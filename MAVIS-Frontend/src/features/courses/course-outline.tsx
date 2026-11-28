@@ -201,6 +201,7 @@ function CourseOutlineBody({
   const session = useSession();
   const theoryStorageKey = theoryCompletionStorageKey(session.data?.user?.id, workspaceId);
   const [completedTheoryIds, setCompletedTheoryIds] = useState<string[]>([]);
+  const [expandedPreviewIds, setExpandedPreviewIds] = useState<string[]>([]);
   useEffect(() => {
     setCompletedTheoryIds(readCompletedTheoryIds(theoryStorageKey));
   }, [theoryStorageKey]);
@@ -612,19 +613,20 @@ function CourseOutlineBody({
                             : [])
                       : [];
                   const isTheoryDone = !canManage && item.type === "THEORY" && completedTheoryIds.includes(item.id);
-                  const quizSummaryLabel = item.assignmentId
-                    ? canManage
-                      ? t("View Question Bank", "Xem Bộ Câu Hỏi")
-                      : t("Take Quiz", "Làm Trắc Nghiệm")
-                    : canManage
-                      ? t(
-                          `View Question Bank (${quizQuestions.length} ${quizQuestions.length === 1 ? "Q" : "Qs"})`,
-                          `Xem Bộ Câu Hỏi (${quizQuestions.length} câu)`,
-                        )
-                      : t(
-                          `Take Quiz (${quizQuestions.length} ${quizQuestions.length === 1 ? "Q" : "Qs"})`,
-                          `Làm Trắc Nghiệm (${quizQuestions.length} câu)`,
-                        );
+                  const canPreviewFromContent =
+                    (item.type === "THEORY" && typeof item.content?.["body"] === "string") ||
+                    (item.type === "QUIZ" &&
+                      (!lockedForStudent || canManage) &&
+                      (Boolean(item.assignmentId) || quizQuestions.length > 0));
+                  const previewExpanded = expandedPreviewIds.includes(item.id);
+                  const togglePreview = () => {
+                    if (!canPreviewFromContent) return;
+                    setExpandedPreviewIds((current) =>
+                      current.includes(item.id)
+                        ? current.filter((id) => id !== item.id)
+                        : [...current, item.id],
+                    );
+                  };
                   return (
                     <li key={item.id} className="flex flex-wrap items-start gap-3.5 px-5 py-4">
                       {item.type !== "THEORY" && item.type !== "QUIZ" && (
@@ -632,7 +634,22 @@ function CourseOutlineBody({
                           <Icon className="size-4" aria-hidden="true" />
                         </span>
                       )}
-                      <div className="min-w-0 flex-1">
+                      <div
+                        className={`min-w-0 flex-1 ${canPreviewFromContent ? "cursor-pointer rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring" : ""}`}
+                        role={canPreviewFromContent ? "button" : undefined}
+                        tabIndex={canPreviewFromContent ? 0 : undefined}
+                        aria-expanded={canPreviewFromContent ? previewExpanded : undefined}
+                        onClick={(event) => {
+                          if ((event.target as HTMLElement).closest("button, a, input, select, textarea")) return;
+                          togglePreview();
+                        }}
+                        onKeyDown={(event) => {
+                          if (canPreviewFromContent && (event.key === "Enter" || event.key === " ")) {
+                            event.preventDefault();
+                            togglePreview();
+                          }
+                        }}
+                      >
                         <div className="flex flex-wrap items-center gap-2">
                           {isLab && (
                             <span className="rounded bg-primary/10 px-2 py-0.5 font-mono text-xs font-bold text-primary">
@@ -691,11 +708,7 @@ function CourseOutlineBody({
                             {formatCoursePlainText(item.description || assignment?.title)}
                           </p>
                         )}
-                        {item.type === "THEORY" && typeof item.content?.["body"] === "string" && (
-                          <details className="mt-2.5 text-sm">
-                            <summary className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-primary/10 px-3 py-1.5 text-sm font-semibold text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                              {t("Read lesson", "Đọc bài học")}
-                            </summary>
+                        {item.type === "THEORY" && typeof item.content?.["body"] === "string" && previewExpanded && (
                             <div className="mt-3 max-w-4xl space-y-4 rounded-xl border bg-background p-4 shadow-xs sm:p-5">
                               <MarkdownPreview markdown={String(item.content["body"])} />
                               {!canManage && (
@@ -729,13 +742,12 @@ function CourseOutlineBody({
                                 </div>
                               )}
                             </div>
-                          </details>
                         )}
                         {item.type === "QUIZ" &&
                           (!lockedForStudent || canManage) &&
                           (Boolean(item.assignmentId) || quizQuestions.length > 0) && (
                           <LazyOutlineQuizDetails
-                            summaryLabel={quizSummaryLabel}
+                            open={previewExpanded}
                             title={item.title}
                             questions={quizQuestions}
                             canManage={canManage}
@@ -795,7 +807,7 @@ function CourseOutlineBody({
                           >
                             <Link href={href}>
                               {canManage
-                                ? t("Manage", "Quản lý")
+                                ? t("Update", "Cập nhật")
                                 : lockedForStudent
                                   ? t("Locked", "Đang khóa")
                                   : isLab
@@ -825,7 +837,7 @@ function CourseOutlineBody({
 }
 
 function LazyOutlineQuizDetails({
-  summaryLabel,
+  open,
   title,
   questions,
   canManage,
@@ -834,7 +846,7 @@ function LazyOutlineQuizDetails({
   courseItemId,
   inlinePassPercent,
 }: {
-  summaryLabel: string;
+  open: boolean;
   title: string;
   questions: QuizQuestionData[];
   canManage: boolean;
@@ -844,17 +856,14 @@ function LazyOutlineQuizDetails({
   inlinePassPercent?: number | undefined;
 }) {
   const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (open) setOpened(true);
+  }, [open]);
+
+  if (!open || !opened) return null;
+
   return (
-    <details
-      className="mt-2 text-sm"
-      onToggle={(event) => {
-        if (event.currentTarget.open) setOpened(true);
-      }}
-    >
-      <summary className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:bg-sky-950/50 dark:text-sky-300">
-        {summaryLabel}
-      </summary>
-      {opened && (
+    <div className="mt-2 text-sm" onClick={(event) => event.stopPropagation()}>
         <ChapterQuizRunner
           title={title}
           questions={questions}
@@ -864,7 +873,6 @@ function LazyOutlineQuizDetails({
           courseItemId={courseItemId}
           inlinePassPercent={inlinePassPercent}
         />
-      )}
-    </details>
+    </div>
   );
 }
