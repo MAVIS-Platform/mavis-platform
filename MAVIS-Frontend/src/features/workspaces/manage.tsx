@@ -137,8 +137,9 @@ export function WorkspaceControls({
   const [email, setEmail] = useState(""),
     [name, setName] = useState(workspace.name),
     [memberRole, setMemberRole] = useState<"STUDENT" | "LECTURER">("STUDENT");
-  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "restore" | null>(null);
+  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "restore" | "deactivate" | null>(null);
   const archived = workspace.status === "ARCHIVED";
+  const activeClass = workspace.status === "ACTIVE";
   useEffect(() => {
     setName(workspace.name);
     setDescription(workspace.description ?? "");
@@ -268,6 +269,32 @@ export function WorkspaceControls({
           </details>
         </>
       )}
+      {showOverview && activeClass && (
+        <section className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="font-semibold">
+                {t("Switch to Inactive (Edit mode)", "Chuyển về Chưa hoạt động (Chế độ chỉnh sửa)")}
+              </div>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t(
+                  "Temporarily pause student access so you can edit Labs, Studio exercises, Quizzes, or Course modules, then publish again.",
+                  "Tạm dừng truy cập sinh viên để chỉnh sửa Lab, bài tập Studio, Quiz hoặc các chương, sau đó công bố lại.",
+                )}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="shrink-0 border-sky-500/50 text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
+              disabled={update.isPending}
+              onClick={() => setLifecycleAction("deactivate")}
+            >
+              {t("Switch to Inactive", "Chuyển sang Chưa hoạt động")}
+            </Button>
+          </div>
+        </section>
+      )}
       {showOverview && !archived && (
         <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -336,7 +363,9 @@ export function WorkspaceControls({
             <DialogTitle>
               {lifecycleAction === "archive"
                 ? t("Archive this class?", "Lưu trữ lớp học này?")
-                : t("Restore this class?", "Khôi phục lớp học này?")}
+                : lifecycleAction === "deactivate"
+                  ? t("Switch this class to Inactive?", "Chuyển lớp về Chưa hoạt động?")
+                  : t("Restore this class?", "Khôi phục lớp học này?")}
             </DialogTitle>
             <DialogDescription>
               {lifecycleAction === "archive"
@@ -344,10 +373,15 @@ export function WorkspaceControls({
                     "Students will no longer be able to access this class. Course content, members, grades, and submission history will not be deleted.",
                     "Sinh viên sẽ không thể truy cập lớp học này. Nội dung, thành viên, điểm số và lịch sử bài nộp sẽ không bị xóa.",
                   )
-                : t(
-                    "The class will return as Inactive. Students will remain unable to access it until you review the content and activate it.",
-                    "Lớp sẽ trở về trạng thái Chưa hoạt động. Sinh viên vẫn chưa thể truy cập cho đến khi bạn kiểm tra nội dung và kích hoạt lớp.",
-                  )}
+                : lifecycleAction === "deactivate"
+                  ? t(
+                      "Editing for Labs, Studio exercises, and Course Builder will be unlocked. Existing student progress and submissions are preserved until you activate the class again.",
+                      "Mở khóa chỉnh sửa Lab, bài tập Studio và Khung khóa học. Tiến độ và bài nộp hiện có của sinh viên vẫn được giữ nguyên cho tới khi bạn kích hoạt lại.",
+                    )
+                  : t(
+                      "The class will return as Inactive. Students will remain unable to access it until you review the content and activate it.",
+                      "Lớp sẽ trở về trạng thái Chưa hoạt động. Sinh viên vẫn chưa thể truy cập cho đến khi bạn kiểm tra nội dung và kích hoạt lớp.",
+                    )}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2">
@@ -386,7 +420,9 @@ export function WorkspaceControls({
                 ? t("Updating…", "Đang cập nhật…")
                 : lifecycleAction === "archive"
                   ? t("Archive class", "Lưu trữ lớp")
-                  : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
+                  : lifecycleAction === "deactivate"
+                    ? t("Switch to Inactive", "Chuyển về Chưa hoạt động")
+                    : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
             </Button>
           </DialogFooter>
         </DialogContent>

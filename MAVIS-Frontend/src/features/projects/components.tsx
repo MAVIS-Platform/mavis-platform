@@ -83,6 +83,21 @@ export function ProjectSelector({
     !projects.some((project) => project.id === selectedProject.id)
       ? [selectedProject, ...projects]
       : projects;
+  const workspacesQuery = useApiQuery("workspaces", {});
+  const workspaceById = new Map(
+    (workspacesQuery.data ?? []).map((ws) => [ws.id, ws.code || ws.name]),
+  );
+  const formatProjectLabel = (p: Project) => {
+    const cleaned = (p.repository ?? "").trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+    const match = cleaned.match(/github\.com\/([^/\s]+)\/([^/\s]+)/i);
+    const repoName = match ? match[2]! : "";
+    const isGeneric = /^(course repository|repository khóa học)(\s*·\s*reference)?$/i.test(
+      p.name.trim(),
+    );
+    const base = repoName ? (isGeneric ? repoName : `${repoName} · ${p.name}`) : p.name;
+    const wsTag = p.workspaceId ? workspaceById.get(p.workspaceId) : undefined;
+    return wsTag ? `${wsTag} · ${base}` : base;
+  };
   return (
     <RequestState query={query} empty={!options.length}>
       <div data-tour="project-selector">
@@ -99,7 +114,7 @@ export function ProjectSelector({
                   (p.workspaceId === workspaceId &&
                     (p.assignmentId === assignmentId || (!requireAssignment && !p.assignmentId))),
               )
-              .map((p) => ({ value: p.id, label: p.name })),
+              .map((p) => ({ value: p.id, label: formatProjectLabel(p) })),
           ]}
         />
       </div>

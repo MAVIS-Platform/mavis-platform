@@ -123,7 +123,7 @@ function staticDiagramQuizTemplate(t: (en: string, vi?: string) => string): Quiz
       },
       {
         prompt: t(
-          "Which strategies reduce cascading timeout failures in C3 service integrations? (Select all that apply)",
+          "Which strategies reduce cascading timeout failures in C3 service integrations?",
           "Những giải pháp nào giúp giảm lỗi timeout dây chuyền ở tầng C3 Component? (Chọn nhiều đáp án)",
         ),
         type: "MULTI_CHOICE",

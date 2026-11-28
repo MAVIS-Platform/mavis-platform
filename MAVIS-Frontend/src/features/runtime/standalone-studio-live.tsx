@@ -1934,7 +1934,8 @@ function StandaloneStudioContent() {
             size="sm"
             className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-500"
             onClick={() => {
-              if (!assignment) {
+              const isFrozenActiveCourse = setup.data?.status === "ACTIVE";
+              if (!assignment || isFrozenActiveCourse) {
                 router.push(publishHref);
                 return;
               }
@@ -2267,7 +2268,9 @@ function StandaloneStudioContent() {
               const persistedLabMode =
                 preservedTier === "THEORY_ONLY" ? "THEORY_QUIZ" : preservedTier;
               const referenceModelId =
-                assignment.referenceSource?.modelId ?? previewModelId ?? undefined;
+                assignment.labOrder != null
+                  ? assignment.referenceSource?.modelId ?? undefined
+                  : (assignment.referenceSource?.modelId ?? previewModelId ?? undefined);
               const payload: Record<string, unknown> = {
                 workspaceId,
                 assignmentId: assignment.id,

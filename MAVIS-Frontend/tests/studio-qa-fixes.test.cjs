@@ -136,3 +136,38 @@ test("F-07 & F-08: expandModuleFlowItems keeps inline Quiz in authored position 
   assert.ok(staticTitles[0].includes("Lab 01 Easy"));
   assert.ok(staticTitles[1].includes("Lab 02 Medium"));
 });
+
+test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, Visual Builder auto-save footer, 3E shortLocator, Quiz Q3 & Admin redirects", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
+
+  const workbench = read("src/features/runtime/live-studio-workbench.tsx");
+  assert.ok(workbench.includes(".filter((block) => !isInfraService(block.service))"));
+  assert.ok(workbench.includes('t("Auto-saved", "Đã tự động lưu")'));
+  assert.ok(workbench.includes("const showImpactBlast ="));
+
+  const standalone = read("src/features/runtime/standalone-studio-live.tsx");
+  assert.ok(standalone.includes('const isFrozenActiveCourse = setup.data?.status === "ACTIVE"'));
+  assert.ok(standalone.includes("assignment.labOrder != null"));
+
+  const manage = read("src/features/workspaces/manage.tsx");
+  assert.ok(manage.includes('setLifecycleAction("deactivate")'));
+  assert.ok(manage.includes('t("Switch to Inactive", "Chuyển sang Chưa hoạt động")'));
+
+  const labAuth = read("src/features/assignments/lab-authoring.tsx");
+  assert.ok(labAuth.includes("onDirtyChange={setInfoDirty}"));
+
+  const threeE = read("src/features/architecture/three-e-evidence.tsx");
+  assert.ok(threeE.includes("shortLocator(item.location)"));
+
+  const threeEContent = read("src/features/architecture/three-e-content.ts");
+  assert.ok(threeEContent.includes("Source reference:"));
+
+  const quizLib = read("src/features/courses/quiz-library.tsx");
+  assert.ok(!quizLib.includes("service integrations? (Select all that apply)"));
+
+  const adminPage = read("app/administration/[screen]/page.tsx");
+  assert.ok(adminPage.includes('if (screen === "overview") redirect("/administration/health")'));
+  assert.ok(adminPage.includes('if (screen === "ai-usage") redirect("/administration/profiles")'));
+});

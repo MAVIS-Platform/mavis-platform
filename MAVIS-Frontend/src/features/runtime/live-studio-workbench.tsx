@@ -1819,15 +1819,22 @@ export function LiveStudioWorkbench({
   const authoringRequiredEdge = authoring?.requiredTraceEdge ?? null;
   const authorHighlights = useMemo<StudioAuthorHighlights | undefined>(() => {
     if (!authoringStoppedServices || !authoringScalable) return undefined;
+    const showImpactBlast =
+      authoring?.exerciseType === "CHANGE_IMPACT" ||
+      authoring?.targetChangeAction?.action === "PAUSE" ||
+      authoring?.targetChangeAction?.action === "STOP" ||
+      authoringStoppedServices.length > 0;
     return {
       authorStoppedServices: new Set(authoringStoppedServices),
-      impactTarget: authoringTargetService,
-      predictedUpstream: new Set(staticBlastRadius.upstreamImpacted),
-      impactEdgeKeys: staticBlastRadius.impactedEdgeKeys,
+      impactTarget: showImpactBlast ? authoringTargetService : null,
+      predictedUpstream: showImpactBlast ? new Set(staticBlastRadius.upstreamImpacted) : new Set<string>(),
+      impactEdgeKeys: showImpactBlast ? staticBlastRadius.impactedEdgeKeys : new Set<string>(),
       requiredTraceEdge: authoringRequiredEdge,
       scalableServices: new Set(authoringScalable),
     };
   }, [
+    authoring?.exerciseType,
+    authoring?.targetChangeAction?.action,
     authoringStoppedServices,
     authoringTargetService,
     authoringRequiredEdge,
@@ -1842,6 +1849,13 @@ export function LiveStudioWorkbench({
       impactTargetService: authoringTargetService,
       predictedImpactedServices: staticBlastRadius.upstreamImpacted,
       onDropAuthorChip: (chipId: string, svc: string) => {
+        if (
+          /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
+            svc,
+          )
+        ) {
+          return;
+        }
         authoring.onApplyBlockChip?.(chipId as AuthorBlockChipId, svc);
       },
     };
@@ -7088,8 +7102,14 @@ export function LiveStudioWorkbench({
               })()
             ) : authoring ? (
               (() => {
+                const isInfraService = (name: string) =>
+                  /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
+                    name,
+                  );
                 const goalTargetSvc = authoringTargetService ?? "";
-                const svc = canvasSelected || goalTargetSvc;
+                const rawSelectedSvc = canvasSelected || goalTargetSvc;
+                const isSelectedInfra = Boolean(rawSelectedSvc && isInfraService(rawSelectedSvc));
+                const svc = isSelectedInfra ? goalTargetSvc : rawSelectedSvc;
                 const startsDown = Boolean(svc && authoring.initialStoppedServices.includes(svc));
                 const isImpactTarget =
                   Boolean(svc) &&
@@ -7163,7 +7183,7 @@ export function LiveStudioWorkbench({
                         authoring.initialStoppedServices.includes(name) ||
                         authoring.initialStoppedControllers.includes(name),
                     })),
-                ];
+                ].filter((block) => !isInfraService(block.service));
 
                 return (
                   <section
@@ -7196,7 +7216,11 @@ export function LiveStudioWorkbench({
                         )}
                       </div>
                       <Select
-                        value={canvasSelected || "__none__"}
+                        value={
+                          canvasSelected && !isInfraService(canvasSelected)
+                            ? canvasSelected
+                            : "__none__"
+                        }
                         onValueChange={(nextVal) => {
                           studio.setService(nextVal === "__none__" ? "" : nextVal);
                           setSelectedAuthorWire(null);
@@ -7325,7 +7349,9 @@ export function LiveStudioWorkbench({
                                 );
                                 authoring.onSelectGoal?.(
                                   goal.id,
-                                  canvasSelected || goalTargetSvc || undefined,
+                                  (canvasSelected && !isInfraService(canvasSelected)
+                                    ? canvasSelected
+                                    : goalTargetSvc) || undefined,
                                 );
                               }}
                               className={`border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:opacity-45 ${themeRadius} ${
@@ -7406,11 +7432,6 @@ export function LiveStudioWorkbench({
 
                     {/* Direct 3D Initial Fault Painter (works independently on ANY service — Easy or Hard Exam) */}
                     {(() => {
-                      const isInfraService = (name: string) =>
-                        /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
-                          name,
-                        );
-                      const isSelectedInfra = Boolean(svc && isInfraService(svc));
                       const selCpuLimit = svc ? authoring.initialCpuLimits?.[svc] ?? null : null;
                       const activeCpuTraps = Object.entries(authoring.initialCpuLimits ?? {}).filter(
                         ([, pct]) => pct > 0 && pct < 100,
@@ -7433,13 +7454,13 @@ export function LiveStudioWorkbench({
                             >
                               {t("Initial Fault Painter (3D)", "Cài sẵn sự cố trên khối 3D")}
                             </span>
-                            {svc && (
+                            {(isSelectedInfra ? rawSelectedSvc : svc) && (
                               <span className="truncate font-mono text-xs font-semibold text-foreground">
-                                {svc}
+                                {isSelectedInfra ? rawSelectedSvc : svc}
                               </span>
                             )}
                           </div>
-                          {svc && isSelectedInfra ? (
+                          {isSelectedInfra ? (
                             <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
                               {t(
                                 "Read-only infrastructure container (auto-managed by Docker Compose).",
@@ -8072,16 +8093,6 @@ export function LiveStudioWorkbench({
                       </div>
                     )}
 
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setSetupPanel("mission")}
-                      style={{ fontSize: 12.5 }}
-                      className={`h-9 w-full border font-semibold ${themeRadius} ${themeIdleBtn}`}
-                    >
-                      {t("Next: Mission & Endpoint", "Tiếp: Đề bài & Endpoint")}
-                    </Button>
                   </section>
                 );
               })()
@@ -8089,6 +8100,46 @@ export function LiveStudioWorkbench({
               </div>
               )}
             </div>
+            {authoring && rightCardMode !== "diagnostics" && setupPanel !== "mission" && (
+              <div
+                className={`flex shrink-0 items-center justify-between gap-2 border-t px-3.5 py-2.5 ${
+                  isLight
+                    ? "border-slate-200 bg-white"
+                    : "border-slate-800 bg-slate-950"
+                }`}
+              >
+                <span
+                  className={`text-xs font-medium ${
+                    authoring.frozen
+                      ? isLight
+                        ? "text-amber-700"
+                        : "text-amber-300"
+                      : authoring.saving
+                        ? isLight
+                          ? "text-amber-700"
+                          : "text-amber-300"
+                        : isLight
+                          ? "text-emerald-700"
+                          : "text-emerald-400"
+                  }`}
+                >
+                  {authoring.frozen
+                    ? t("Active course — read-only", "Lớp đang Active — chỉ xem")
+                    : authoring.saving
+                      ? t("Saving…", "Đang lưu…")
+                      : t("Auto-saved", "Đã tự động lưu")}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setSetupPanel("mission")}
+                  className="h-8 text-xs font-semibold"
+                >
+                  {t("Next: Mission & Endpoint", "Tiếp: Đề bài & Endpoint")}
+                </Button>
+              </div>
+            )}
             {authoring && rightCardMode !== "diagnostics" && setupPanel === "mission" && (
               <div
                 className={`flex shrink-0 items-center justify-between gap-2 border-t px-3.5 py-2.5 ${

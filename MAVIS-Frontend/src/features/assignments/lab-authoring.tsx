@@ -75,6 +75,7 @@ export function LabAuthoring() {
   const [tab, setTab] = useState<Tab>(
     activeAssignmentId && isTab(requestedTab) ? requestedTab : "info",
   );
+  const [infoDirty, setInfoDirty] = useState(false);
 
   const workspaces = useApiQuery("workspaces", {});
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
@@ -140,6 +141,19 @@ export function LabAuthoring() {
   }, [activeAssignmentId, requestedTab, tab]);
 
   const navigate = (next: Tab) => {
+    if (
+      tab === "info" &&
+      next !== "info" &&
+      infoDirty &&
+      !window.confirm(
+        t(
+          "You have unsaved changes to Lab information. Discard them and switch tabs?",
+          "Bạn có thay đổi chưa lưu ở Thông tin Lab. Bỏ thay đổi và chuyển tab?",
+        ),
+      )
+    ) {
+      return;
+    }
     setTab(next);
     const query = new URLSearchParams(params?.toString() ?? "");
     if (activeAssignmentId) query.set("assignment", activeAssignmentId);
@@ -239,6 +253,7 @@ export function LabAuthoring() {
           workspaceId={workspaceId}
           assignment={assignment}
           onSaved={onSaved}
+          onDirtyChange={setInfoDirty}
         />
       ) : (
         <LabStudioSection
