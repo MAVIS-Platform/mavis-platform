@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { Evidence } from "@/types/domain";
-import { sourceLabel, explainEvidenceSnippetSimply } from "./three-e-content";
+import { sourceLabel, shortLocator, explainEvidenceSnippetSimply } from "./three-e-content";
 import { Button } from "@/components/ui/button";
 import { communicationEvidenceRole } from "./communication-evidence";
 import { Copy, FileCode2 } from "lucide-react";
@@ -45,11 +45,11 @@ export function ThreeEEvidence({
               </span>
             </div>
             <p
-              title={item.location}
+              title={item.location ? shortLocator(item.location) : undefined}
               className="mt-3 flex items-start gap-2 break-all font-mono text-xs leading-5 text-muted-foreground"
             >
               <FileCode2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{item.location || "Source location unavailable"}</span>
+              <span>{item.location ? shortLocator(item.location) : "Source location unavailable"}</span>
             </p>
             {item.origin === "preview" && (
               <p className="mt-2 text-xs text-muted-foreground">

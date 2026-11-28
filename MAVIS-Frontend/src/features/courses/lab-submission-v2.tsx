@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { Camera, CheckCircle2, FileText, Lock, PlayCircle, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
@@ -107,6 +108,7 @@ export function LabSubmissionV2({
   const [revising, setRevising] = useState(false);
 
   useEffect(() => {
+    setRevising(false);
     try {
       const saved = window.localStorage.getItem(draftKey);
       setAnswer(saved ?? "");
@@ -139,7 +141,10 @@ export function LabSubmissionV2({
     { submissionId: latest?.id ?? "" },
     { enabled: Boolean(latest) },
   );
-  const activeReview = review.data ?? initialReview;
+  // Avoid leaking an older attempt's review (e.g. 4.00/10) onto a newly created resubmission.
+  const activeReview =
+    review.data ??
+    (latest && initialSubmission && latest.id === initialSubmission.id ? initialReview : undefined);
   const canSubmit = answer.trim().length > 0 && (!studio || Boolean(runtimeSessionId));
   const missingStudioSnapshot =
     studio &&
@@ -201,7 +206,7 @@ export function LabSubmissionV2({
       {effectiveDescription && (
         <div className="space-y-1 rounded-lg border bg-background/90 p-3">
           <p className="text-[11px] font-semibold text-muted-foreground">
-            {t("Exercise description", "Mô tả đề bài thực hành")}
+            {t("Assignment prompt", "Đề bài tự luận")}
           </p>
           <MarkdownPreview markdown={effectiveDescription} />
         </div>
@@ -302,7 +307,7 @@ export function LabSubmissionV2({
     return (
       <div id="lab-submit">
         <DetailPanel
-          title={t("Review & Lab Submission", "Xem lại & Xác nhận nộp bài Lab")}
+          title={t("Written Assignment & Submission", "Bài tập tự luận & Nộp bài")}
         >
           <div className="space-y-4 rounded-xl border border-emerald-300/70 bg-emerald-500/5 p-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -326,7 +331,7 @@ export function LabSubmissionV2({
             {!studio && essayPrompt?.trim() && (
               <div className="space-y-1.5 rounded-md border bg-background p-3 text-xs">
                 <p className="font-semibold text-muted-foreground">
-                  {t("Assignment prompt", "Đề bài")}
+                  {t("Assignment prompt", "Đề bài tự luận")}
                 </p>
                 <MarkdownPreview markdown={essayPrompt} />
               </div>
@@ -335,7 +340,7 @@ export function LabSubmissionV2({
             {submittedAnswer && (
               <div className="space-y-1.5 rounded-md border bg-background/95 p-3 text-xs">
                 <p className="font-semibold text-muted-foreground">
-                  {t("Your submitted description & explanation", "Mô tả & giải thích bài làm đã nộp")}
+                  {t("Your submitted written assignment", "Bài làm tự luận đã nộp")}
                 </p>
                 <p className="whitespace-pre-wrap leading-5 text-foreground">{submittedAnswer}</p>
               </div>
@@ -393,8 +398,8 @@ export function LabSubmissionV2({
                           <span className="font-medium">
                             {(() => {
                               const rawTitle = (g.title || g.snapshotId).trim();
-                              if (/^theory explanation$/i.test(rawTitle)) {
-                                return t("Theory explanation", "Giải trình lý thuyết");
+                              if (/^theory explanation$/i.test(rawTitle) || /^written assignment$/i.test(rawTitle)) {
+                                return t("Written assignment", "Bài làm tự luận");
                               }
                               const snapMatch = /^studio snapshot\s*#?(\d+)$/i.exec(rawTitle);
                               if (snapMatch) {
@@ -445,7 +450,7 @@ export function LabSubmissionV2({
                     setRevising(true);
                   }}
                 >
-                  {t("Revise and resubmit", "Chỉnh sửa và nộp lại")}
+                  {t("Revise and resubmit", "Sửa & nộp lại")}
                 </Button>
               </div>
             )}
@@ -458,7 +463,7 @@ export function LabSubmissionV2({
   return (
     <div id="lab-submit">
       <DetailPanel
-        title={t("Review & Confirm Lab Submission", "Xem lại bài thực hành & Xác nhận nộp bài")}
+        title={t("Written Assignment & Submission", "Bài tập tự luận & Nộp bài")}
       >
         <div className="space-y-4">
           {revising && activeReview && (activeReview.status === "RETURNED" || activeReview.labOutcome === "NEEDS_REVISION") && (
@@ -490,7 +495,7 @@ export function LabSubmissionV2({
               <div className="space-y-1.5 rounded-lg border bg-muted/20 p-3.5 text-sm">
                 <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
                   <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-                  {t("Assignment prompt", "Đề bài")}
+                  {t("Assignment prompt", "Đề bài tự luận")}
                 </p>
                 <MarkdownPreview markdown={essayPrompt} />
               </div>
@@ -516,45 +521,52 @@ export function LabSubmissionV2({
               <span className="font-semibold text-foreground">
                 {studio
                   ? t(
-                      "Lab observation & explanation (sent to Lecturer)",
-                      "Mô tả & giải thích kết quả bài làm (gửi cho Giảng viên chấm)",
+                      "Your written assignment & Studio observations",
+                      "Bài làm tự luận & kết quả thực hành Studio của bạn",
                     )
-                  : t("Your response", "Nội dung bài làm của bạn")}
+                  : t("Your written assignment", "Bài làm tự luận của bạn")}
               </span>
-              {studio && capturedSnapshots && capturedSnapshots.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const notes = capturedSnapshots
-                      .map((snap, idx) => {
-                        const text = snap.explanation?.trim();
-                        return text ? `${idx + 1}. ${text}` : "";
-                      })
-                      .filter(Boolean)
-                      .join("\n");
-                    if (!notes) return;
-                    setAnswer(notes);
-                    try {
-                      window.localStorage.setItem(draftKey, notes);
-                    } catch {
-                      // Ignore storage quota / private-mode restrictions
-                    }
-                  }}
-                  className="rounded-md border border-primary/30 bg-primary/5 px-2 py-0.5 text-xs font-medium text-primary transition hover:bg-primary/10"
-                >
-                  {t("Fill from Snapshot notes", "Điền từ ghi chú Snapshot")}
-                </button>
-              )}
+              {studio && capturedSnapshots && capturedSnapshots.length > 0 && (() => {
+                const filledNotes = capturedSnapshots
+                  .map((snap, idx) => {
+                    const text = snap.explanation?.trim();
+                    return text ? `${idx + 1}. ${text}` : "";
+                  })
+                  .filter(Boolean)
+                  .join("\n");
+                const notesLoading = studioStateLoading && !filledNotes;
+                if (!filledNotes && !notesLoading) return null;
+                return (
+                  <button
+                    type="button"
+                    disabled={notesLoading}
+                    onClick={() => {
+                      if (!filledNotes) return;
+                      setAnswer(filledNotes);
+                      try {
+                        window.localStorage.setItem(draftKey, filledNotes);
+                      } catch {
+                        // Ignore storage quota / private-mode restrictions
+                      }
+                    }}
+                    className="rounded-md border border-primary/30 bg-primary/5 px-2 py-0.5 text-xs font-medium text-primary transition hover:bg-primary/10 disabled:cursor-wait disabled:opacity-60"
+                  >
+                    {notesLoading
+                      ? t("Loading snapshot notes…", "Đang tải ghi chú Snapshot…")
+                      : t("Fill from Snapshot notes", "Điền từ ghi chú Snapshot")}
+                  </button>
+                );
+              })()}
             </span>
             <textarea
               className="min-h-36 w-full rounded-lg border bg-background p-3 text-sm"
               placeholder={
                 studio
                   ? t(
-                      "Explain what happened in your Docker experiment, why affected services behaved that way, and what your screenshots/video show…",
-                      "Mô tả quá trình thực hành trong Studio, nguyên nhân hệ thống phản hồi như vậy và giải thích ảnh chụp / video minh chứng của bạn…",
+                      "Summarize what you observed in MAVIS Studio and write your module assignment response…",
+                      "Trình bày kết quả quan sát trong MAVIS Studio và nội dung bài làm tự luận của bạn…",
                     )
-                  : t("Write your explanation here…", "Nhập nội dung giải thích của bạn tại đây…")
+                  : t("Write your answer here…", "Nhập nội dung bài làm tự luận của bạn tại đây…")
               }
               value={answer}
               maxLength={20000}
@@ -568,7 +580,7 @@ export function LabSubmissionV2({
                   // Ignore storage quota / private-mode restrictions
                 }
               }}
-              aria-label={t("Module essay response", "Nội dung giải thích bài làm")}
+              aria-label={t("Written assignment response", "Nội dung bài làm tự luận")}
             />
           </label>
 
@@ -630,13 +642,13 @@ export function LabSubmissionV2({
                 <span className="ml-2 text-amber-700 dark:text-amber-300">
                   ·{" "}
                   {t(
-                    "Enter your explanation to confirm submission",
-                    "Nhập phần giải thích để xác nhận nộp bài",
+                    "Write your assignment response before submitting",
+                    "Vui lòng nhập bài làm tự luận trước khi nộp",
                   )}
                 </span>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               {revising && latest && (
                 <Button
                   type="button"
@@ -683,22 +695,45 @@ export function LabSubmissionV2({
                     runtimeSessionId: studio ? runtimeSessionId! : null,
                     submissionNotes: trimmed,
                     theoryAnswers: [
-                      { sectionId: "THEORY", title: "Theory explanation", answer: trimmed },
+                      { sectionId: "THEORY", title: "Written assignment", answer: trimmed },
                     ],
                     ...(snapshots.length > 0 ? { studentSnapshots: snapshots } : {}),
                   },
                   {
-                    onSuccess: () => {
+                    onSuccess: (created) => {
                       try {
                         window.localStorage.removeItem(draftKey);
                       } catch {
                         // Ignore storage cleanup errors
                       }
+                      const createdRec = created as Response<"submissions">[number] | undefined;
+                      if (createdRec?.id) {
+                        cache.setQueryData<Response<"submissions">>(
+                          ["api", "submissions", { workspaceId }],
+                          (prev) => {
+                            const entry: Response<"submissions">[number] = {
+                              ...createdRec,
+                              assignmentId: createdRec.assignmentId || assignmentId,
+                              submittedAt: createdRec.submittedAt || nowIso,
+                              submissionNotes: createdRec.submissionNotes || trimmed,
+                            };
+                            return [entry, ...(prev ?? []).filter((item) => item.id !== entry.id)];
+                          },
+                        );
+                      }
                       setAnswer("");
                       setRevising(false);
+                      toast.success(
+                        t(
+                          "Assignment submitted! Waiting for your Lecturer to grade.",
+                          "Đã nộp bài thành công! Đang chờ Giảng viên chấm điểm.",
+                        ),
+                      );
                       void cache.invalidateQueries({ queryKey: ["api", "submissions"] });
                       void cache.invalidateQueries({ queryKey: ["api", "submission"] });
+                      void cache.invalidateQueries({ queryKey: ["api", "submissionReview"] });
                       void cache.invalidateQueries({ queryKey: ["api", "workspaceSubmissions"] });
+                      void cache.invalidateQueries({ queryKey: ["api", "student-lab-studio-sessions"] });
                       void cache.invalidateQueries({
                         queryKey: ["api", "student-lab-context", workspaceId, assignmentId],
                       });
@@ -715,7 +750,7 @@ export function LabSubmissionV2({
             >
               {submit.isPending
                 ? t("Submitting…", "Đang nộp bài…")
-                : t("Confirm & Submit for Grading", "Xác nhận nộp bài")}
+                : t("Submit", "Nộp bài")}
             </Button>
             </div>
           </div>

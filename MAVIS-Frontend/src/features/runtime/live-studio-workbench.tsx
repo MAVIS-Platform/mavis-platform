@@ -58,6 +58,7 @@ import { ErrorState } from "@/components/shared/request-state";
 import { ScreenHelpTrigger } from "@/components/shared/screen-guided-tour";
 import { useQueryClient } from "@tanstack/react-query";
 import { useApiQuery } from "@/hooks/use-api";
+import { formatLocalizedTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
 import type { Response } from "@/lib/api/contracts";
 import {
@@ -76,9 +77,11 @@ import {
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
   type AuthorBlockChipId,
+  type DeclarativeRuleInput,
   type DerivedExerciseFromDemo,
   type EndpointOption,
   type ExerciseTypeKey,
+  type PredictionMode,
   type StudioGoalId,
   type TargetChangeAction,
 } from "./studio-authoring-helpers";
@@ -243,6 +246,13 @@ type SessionOption = {
 export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   instructions: string;
   baselinePath: string;
+  baselinePaths?: readonly string[] | undefined;
+  initialCpuLimits?: Readonly<Record<string, number>> | undefined;
+  initialLoadRps?: number | null | undefined;
+  blindMode?: boolean | undefined;
+  predictionMode?: PredictionMode | undefined;
+  maxActions?: number | null | undefined;
+  declarativeRules?: readonly DeclarativeRuleInput[] | undefined;
   maxErrorRatePercent: string;
   maxP95Ms?: string | undefined;
   minImpactF1?: string | undefined;
@@ -254,6 +264,7 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   endpointOptions?: readonly EndpointOption[] | undefined;
   replicaService: string;
   replicaCount: string;
+  frozen?: boolean | undefined;
   saving?: boolean | undefined;
   saved?: boolean | undefined;
   syncingDocker?: boolean | undefined;
@@ -263,12 +274,18 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   hasVerifiedSession?: boolean | undefined;
   publishHref?: string | undefined;
   onSelectGoal?: ((goalId: StudioGoalId, preferredService?: string) => void) | undefined;
+  onClearGoal?: (() => void) | undefined;
+  onApplyExamPreset?: (() => void) | undefined;
+  onSetInitialCpuLimit?: ((service: string, cpuPercent: number | null) => void) | undefined;
   onApplyBlockChip?: ((chipId: AuthorBlockChipId, service: string) => void) | undefined;
   onUpdateGoalRule?:
     | ((patch: {
         targetChangeAction?: TargetChangeAction | null;
         requiredTraceEdge?: { from: string; to: string } | null;
         predictionRequired?: boolean;
+        predictionMode?: PredictionMode;
+        blindMode?: boolean;
+        maxActions?: number | null;
         maxErrorRatePercent?: string;
         minReplicas?: Array<{ service: string; count: number }>;
         instructions?: string;
@@ -279,11 +296,18 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   onSaveMission: (patch: {
     instructions: string;
     baselinePath: string;
+    baselinePaths?: string[];
+    initialLoadRps?: number | null;
     maxErrorRatePercent: string;
     maxP95Ms?: string;
     minImpactF1?: string;
     predictionRequired?: boolean;
+    predictionMode?: PredictionMode;
+    blindMode?: boolean;
+    maxActions?: number | null;
+    rules?: DeclarativeRuleInput[];
     allowedActions?: string[];
+    requiredTraceEdge?: { from: string; to: string } | null;
     replicaService: string;
     replicaCount: string;
   }) => void;
@@ -450,6 +474,10 @@ export function LiveStudioWorkbench({
   missionCard?: {
     instructions?: string | null | undefined;
     predictionRequired?: boolean | null | undefined;
+    predictionMode?: PredictionMode | null | undefined;
+    blindMode?: boolean | null | undefined;
+    maxActions?: number | null | undefined;
+    initialLoadRps?: number | null | undefined;
     maxErrorRatePercent?: number | null | undefined;
     maxP95Ms?: number | null | undefined;
     minReplicas?: Array<{ service?: string; count?: number }> | null | undefined;
@@ -683,8 +711,23 @@ export function LiveStudioWorkbench({
     }
     prevFinishSuccessRef.current = finish.isSuccess;
   }, [finish.isSuccess]);
+  // Poll every 2.5s while sealing modal is open without aborting an in-flight /studio/state request.
+  const refetchStudioState = state.refetch;
+  useEffect(() => {
+    if (!verifiedModalOpen || !activeSessionId) return;
+    const done =
+      (data.executionStatus === "COMPLETED" && Boolean(data.receiptDigest)) ||
+      data.executionStatus === "FAILED" ||
+      data.executionStatus === "CANCELLED";
+    if (done) return;
+    void refetchStudioState({ cancelRefetch: false });
+    const id = window.setInterval(() => {
+      void refetchStudioState({ cancelRefetch: false });
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [verifiedModalOpen, activeSessionId, data.executionStatus, data.receiptDigest, refetchStudioState]);
   const [leftWidth, setLeftWidth] = useState(244);
-  const [rightWidth, setRightWidth] = useState(() => (authoring ? 360 : 340));
+  const [rightWidth, setRightWidth] = useState(() => (authoring ? 440 : 360));
   const [rightHeight, setRightHeight] = useState<number | null>(null);
   const [rightOffset, setRightOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [missionWidth, setMissionWidth] = useState(316);
@@ -989,6 +1032,24 @@ export function LiveStudioWorkbench({
   );
   const [missionDraft, setMissionDraft] = useState(authoring?.instructions ?? "");
   const [baselineDraft, setBaselineDraft] = useState(authoring?.baselinePath ?? "/health");
+  const [baselinePathsDraft, setBaselinePathsDraft] = useState<string[]>(() =>
+    authoring?.baselinePaths?.length
+      ? [...authoring.baselinePaths]
+      : [authoring?.baselinePath ?? "/health"],
+  );
+  const [initialLoadRpsDraft, setInitialLoadRpsDraft] = useState<number | null>(
+    authoring?.initialLoadRps ?? null,
+  );
+  const [predictionModeDraft, setPredictionModeDraft] = useState<PredictionMode>(
+    authoring?.predictionMode ?? "BLAST_RADIUS",
+  );
+  const [maxActionsDraft, setMaxActionsDraft] = useState<number | null>(
+    authoring?.maxActions ?? null,
+  );
+  const [rulesDraft, setRulesDraft] = useState<DeclarativeRuleInput[]>(() =>
+    authoring?.declarativeRules?.length ? [...authoring.declarativeRules] : [],
+  );
+  const [p95ValidationError, setP95ValidationError] = useState("");
   const [maxErrDraft, setMaxErrDraft] = useState(authoring?.maxErrorRatePercent ?? "0");
   const [maxP95Draft, setMaxP95Draft] = useState(authoring?.maxP95Ms ?? "");
   const [minImpactF1Draft, setMinImpactF1Draft] = useState(authoring?.minImpactF1 ?? "0.7");
@@ -1046,14 +1107,15 @@ export function LiveStudioWorkbench({
     };
   }, [activeSessionId, evidenceScopeId]);
 
+  const savingReplayRef = useRef(false);
   useEffect(() => {
     if (!recordingSteps) return;
     const started = replayCaptureRef.current?.started ?? performance.now();
     const timer = window.setInterval(() => {
       const secs = Math.floor((performance.now() - started) / 1000);
       setRecordingSeconds(secs);
-      // Auto-stop cleanly at 20s so 1.5 Mbps HD video always stays safely below the 4.9 MB server upload cap.
-      if (secs >= 20 && !savingReplay) {
+      // Auto-stop cleanly at 20s using ref guard (avoids stale closure duplicate saves).
+      if (secs >= 20 && !savingReplayRef.current) {
         void stopAndSaveLiveReplay();
       }
     }, 1000);
@@ -1061,17 +1123,42 @@ export function LiveStudioWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordingSteps > 0]);
 
+  // Stop any active 3D video recorder if the session ends, cancels, or switches.
+  useEffect(() => {
+    if (!recordingSteps) return;
+    if (data.executionStatus !== "RUNNING" || data.finishRequested) {
+      void videoRecorderRef.current?.stop().catch(() => undefined);
+      videoRecorderRef.current = null;
+      replayCaptureRef.current = null;
+      setRecordingSteps(0);
+      setRecordingSeconds(0);
+    }
+  }, [recordingSteps, data.executionStatus, data.finishRequested, activeSessionId]);
+
   useEffect(
     () => () => {
-      void videoRecorderRef.current?.stop();
+      void videoRecorderRef.current?.stop().catch(() => undefined);
     },
     [],
   );
 
+  const authoringBaselinePathsKey = authoring?.baselinePaths?.join(",") ?? "";
+  const authoringRulesKey = authoring?.declarativeRules ? JSON.stringify(authoring.declarativeRules) : "";
+  const authoringAllowedActionsKey = authoring?.allowedActions?.join(",") ?? "";
   useEffect(() => {
     if (!authoring) return;
     setMissionDraft(authoring.instructions);
     setBaselineDraft(authoring.baselinePath);
+    setBaselinePathsDraft(
+      authoring.baselinePaths?.length
+        ? [...authoring.baselinePaths]
+        : [authoring.baselinePath || "/health"],
+    );
+    setInitialLoadRpsDraft(authoring.initialLoadRps ?? null);
+    setPredictionModeDraft(authoring.predictionMode ?? "BLAST_RADIUS");
+    setMaxActionsDraft(authoring.maxActions ?? null);
+    setRulesDraft(authoring.declarativeRules?.length ? [...authoring.declarativeRules] : []);
+    setP95ValidationError("");
     setMaxErrDraft(authoring.maxErrorRatePercent);
     setMaxP95Draft(authoring.maxP95Ms ?? "");
     setMinImpactF1Draft(authoring.minImpactF1 ?? "0.7");
@@ -1084,11 +1171,16 @@ export function LiveStudioWorkbench({
   }, [
     authoring?.instructions,
     authoring?.baselinePath,
+    authoringBaselinePathsKey,
+    authoring?.initialLoadRps,
+    authoring?.predictionMode,
+    authoring?.maxActions,
+    authoringRulesKey,
     authoring?.maxErrorRatePercent,
     authoring?.maxP95Ms,
     authoring?.minImpactF1,
     authoring?.predictionRequired,
-    authoring?.allowedActions,
+    authoringAllowedActionsKey,
     authoring?.replicaService,
     authoring?.replicaCount,
   ]);
@@ -1133,7 +1225,7 @@ export function LiveStudioWorkbench({
     reclamp();
     window.addEventListener("resize", reclamp);
     return () => window.removeEventListener("resize", reclamp);
-  }, [bottomCollapsed, bottomHeight, rightWidth, missionWidth]);
+  }, [bottomCollapsed, bottomHeight, rightWidth, missionWidth, showLeft, leftWidth]);
 
   const confirmedActions = data.actions.filter((item) => item.status === "CONFIRMED" && item.result);
   const firstConfirmed = confirmedActions[0];
@@ -1257,6 +1349,7 @@ export function LiveStudioWorkbench({
     () =>
       buildSmartSnapshotPlan(data, {
         locale: locale === "en" ? "en" : "vi",
+        includeAutoCheck: Boolean(authoring),
         selectedService: canvasSelected || null,
         authoringExerciseType: authoring?.exerciseType ?? null,
         authoringTargetService: authoring?.targetChangeAction?.service ?? null,
@@ -1264,6 +1357,7 @@ export function LiveStudioWorkbench({
     [
       data,
       locale,
+      authoring,
       canvasSelected,
       authoring?.exerciseType,
       authoring?.targetChangeAction?.service,
@@ -1382,6 +1476,10 @@ export function LiveStudioWorkbench({
       return;
     }
     const svg = graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]");
+    if (videoRecorderRef.current) {
+      void videoRecorderRef.current.stop().catch(() => undefined);
+      videoRecorderRef.current = null;
+    }
     if (svg) {
       try {
         const sessionUser = queryClient.getQueryData<Response<"session">>([
@@ -1416,7 +1514,8 @@ export function LiveStudioWorkbench({
 
   async function stopAndSaveLiveReplay() {
     const rec = replayCaptureRef.current;
-    if (!rec) return;
+    if (!rec || savingReplayRef.current) return;
+    savingReplayRef.current = true;
     setSavingReplay(true);
     setReplayError("");
     try {
@@ -1502,6 +1601,7 @@ export function LiveStudioWorkbench({
     } catch (cause) {
       setReplayError(cause instanceof Error ? cause.message : "Could not save runtime replay.");
     } finally {
+      savingReplayRef.current = false;
       setSavingReplay(false);
     }
   }
@@ -1674,6 +1774,7 @@ export function LiveStudioWorkbench({
 
   const activeGoalId = useMemo<StudioGoalId | null>(() => {
     if (!authoring) return null;
+    if (authoring.exerciseType === "CUSTOM") return null;
     if (
       authoring.exerciseType === "CHANGE_IMPACT" ||
       (authoring.predictionRequired &&
@@ -1718,15 +1819,22 @@ export function LiveStudioWorkbench({
   const authoringRequiredEdge = authoring?.requiredTraceEdge ?? null;
   const authorHighlights = useMemo<StudioAuthorHighlights | undefined>(() => {
     if (!authoringStoppedServices || !authoringScalable) return undefined;
+    const showImpactBlast =
+      authoring?.exerciseType === "CHANGE_IMPACT" ||
+      authoring?.targetChangeAction?.action === "PAUSE" ||
+      authoring?.targetChangeAction?.action === "STOP" ||
+      authoringStoppedServices.length > 0;
     return {
       authorStoppedServices: new Set(authoringStoppedServices),
-      impactTarget: authoringTargetService,
-      predictedUpstream: new Set(staticBlastRadius.upstreamImpacted),
-      impactEdgeKeys: staticBlastRadius.impactedEdgeKeys,
+      impactTarget: showImpactBlast ? authoringTargetService : null,
+      predictedUpstream: showImpactBlast ? new Set(staticBlastRadius.upstreamImpacted) : new Set<string>(),
+      impactEdgeKeys: showImpactBlast ? staticBlastRadius.impactedEdgeKeys : new Set<string>(),
       requiredTraceEdge: authoringRequiredEdge,
       scalableServices: new Set(authoringScalable),
     };
   }, [
+    authoring?.exerciseType,
+    authoring?.targetChangeAction?.action,
     authoringStoppedServices,
     authoringTargetService,
     authoringRequiredEdge,
@@ -1741,6 +1849,13 @@ export function LiveStudioWorkbench({
       impactTargetService: authoringTargetService,
       predictedImpactedServices: staticBlastRadius.upstreamImpacted,
       onDropAuthorChip: (chipId: string, svc: string) => {
+        if (
+          /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
+            svc,
+          )
+        ) {
+          return;
+        }
         authoring.onApplyBlockChip?.(chipId as AuthorBlockChipId, svc);
       },
     };
@@ -1750,6 +1865,15 @@ export function LiveStudioWorkbench({
     authoring &&
       (missionDraft !== authoring.instructions ||
         baselineDraft !== authoring.baselinePath ||
+        baselinePathsDraft.join(",") !==
+          (authoring.baselinePaths?.length
+            ? authoring.baselinePaths
+            : [authoring.baselinePath || "/health"]
+          ).join(",") ||
+        initialLoadRpsDraft !== (authoring.initialLoadRps ?? null) ||
+        predictionModeDraft !== (authoring.predictionMode ?? "BLAST_RADIUS") ||
+        maxActionsDraft !== (authoring.maxActions ?? null) ||
+        JSON.stringify(rulesDraft) !== JSON.stringify(authoring.declarativeRules ?? []) ||
         maxErrDraft !== authoring.maxErrorRatePercent ||
         maxP95Draft !== (authoring.maxP95Ms ?? "") ||
         minImpactF1Draft !== (authoring.minImpactF1 ?? "0.7") ||
@@ -1863,8 +1987,8 @@ export function LiveStudioWorkbench({
             )
           : !hasConfirmedAction
             ? t(
-                "Run at least one confirmed action (Pause, Resume, Stop, Start, or Scale) and capture a snapshot before finishing",
-                "Thực hiện ít nhất 1 thao tác được xác nhận (Pause, Resume, Stop, Start hoặc Scale) và chụp 1 Snapshot trước khi kết thúc",
+                "Run at least one confirmed action (Pause, Resume, Stop, Start, Scale, CPU Throttle, or Set Load) and capture a snapshot before finishing",
+                "Thực hiện ít nhất 1 thao tác được xác nhận (Tạm dừng, Tiếp tục, Dừng, Khởi động, Scale, Giới hạn CPU hoặc Đổi tải RPS) và chụp 1 Snapshot trước khi kết thúc",
               )
             : (data.snapshots?.length ?? 0) === 0
               ? t(
@@ -1921,6 +2045,26 @@ export function LiveStudioWorkbench({
       ?.predictionRequired ||
       data.exerciseEvaluation?.predictionRequired ||
       missionCard?.predictionRequired,
+  );
+  const exercisePredictionMode = String(
+    (data.exerciseCriteria as { predictionMode?: string } | null | undefined)?.predictionMode ??
+      data.exerciseEvaluation?.predictionMode ??
+      missionCard?.predictionMode ??
+      "BLAST_RADIUS",
+  ).toUpperCase();
+  const isRootCauseDiagnosis = exercisePredictionMode === "ROOT_CAUSE";
+  const exerciseMaxActions =
+    data.maxActions ??
+    (data.exerciseCriteria as { maxActions?: number | null } | null | undefined)?.maxActions ??
+    missionCard?.maxActions ??
+    null;
+  const exerciseActionsUsed =
+    data.actionsUsed ?? data.actions.filter((a) => a.status !== "FAILED").length;
+  const actionBudgetExhausted = Boolean(
+    !authoring &&
+      !isPreviewMode &&
+      exerciseMaxActions != null &&
+      exerciseActionsUsed >= exerciseMaxActions,
   );
   const needsPrediction =
     !isPreviewMode &&
@@ -1988,6 +2132,7 @@ export function LiveStudioWorkbench({
           isBooting ||
           isCancelling ||
           data.executionStatus === "COMPLETED" ||
+          data.executionStatus === "CANCELLED" ||
           lastSessionFailed) && (
           <span
             className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 font-mono text-[11.5px] font-semibold ${
@@ -2065,6 +2210,7 @@ export function LiveStudioWorkbench({
           <ScreenHelpTrigger
             screenId={authoring ? "studio-live-author" : "studio-live"}
             surfaceTheme={isLight ? "light" : "dark"}
+            directStart
             onTriggerClick={() => {
               setTelemetryPopoverOpen(false);
               setStylePopoverOpen(false);
@@ -2294,7 +2440,7 @@ export function LiveStudioWorkbench({
               className="h-8 px-2.5 text-xs"
               onClick={onSwitchToSandbox}
             >
-              Switch to Sandbox
+              {t("Switch to Sandbox", "Chuyển sang Sandbox")}
             </Button>
           )}
 
@@ -2745,7 +2891,7 @@ export function LiveStudioWorkbench({
             ) : isBooting ? (
               <div
                 className={`grid h-full place-items-center p-6 pb-20 text-center ${
-                  !authoring && !missionHidden ? "lg:pl-[380px]" : ""
+                  !authoring && !missionHidden ? "md:pl-[360px]" : ""
                 } ${showRight ? "lg:pr-[360px]" : ""}`}
               >
                 <div className={`max-w-sm space-y-2.5 p-5 ${styleCfg.floatingCardClass}`}>
@@ -2761,7 +2907,7 @@ export function LiveStudioWorkbench({
             ) : (
               <div
                 className={`grid h-full place-items-center p-6 pb-20 text-center ${
-                  !authoring && !missionHidden ? "lg:pl-[380px]" : ""
+                  !authoring && !missionHidden ? "md:pl-[360px]" : ""
                 } ${showRight ? "lg:pr-[360px]" : ""}`}
               >
                 <div className={`max-w-sm space-y-3 p-6 ${styleCfg.floatingCardClass}`}>
@@ -2780,8 +2926,8 @@ export function LiveStudioWorkbench({
                     <Button asChild size="sm">
                       <Link href={startHref}>
                         {projectName
-                          ? `Prepare and start ${projectName}`
-                          : "Prepare and start Live project"}
+                          ? t(`Prepare and start ${projectName}`, `Chuẩn bị và chạy ${projectName}`)
+                          : t("Prepare and start Live project", "Chuẩn bị và chạy dự án Live")}
                       </Link>
                     </Button>
                   )}
@@ -2849,31 +2995,33 @@ export function LiveStudioWorkbench({
                 <Layers className="size-4" aria-hidden="true" />
               </button>
 
-              <button
-                type="button"
-                data-tour="studio-tool-diagnostics"
-                title={t("Impact & Root Cause Diagnostics", "Chẩn đoán Change Impact")}
-                aria-label={t("Impact & Root Cause Diagnostics", "Chẩn đoán Change Impact")}
-                aria-pressed={showRight && rightCardMode === "diagnostics"}
-                onClick={() => {
-                  setRightCardMode("diagnostics");
-                  setShowRight((open) => (rightCardMode === "diagnostics" ? !open : true));
-                }}
-                className={`relative grid size-9 place-items-center transition ${
-                  showRight && rightCardMode === "diagnostics"
-                    ? styleCfg.railActiveClass
-                    : styleCfg.railIdleClass
-                }`}
-              >
-                <Lightbulb className="size-4" aria-hidden="true" />
-                {faultedServices.length > 0 && (
-                  <span
-                    className={`absolute top-1 right-1 size-2 rounded-full bg-amber-500 ring-2 ${
-                      isLight ? "ring-white" : "ring-slate-900"
-                    }`}
-                  />
-                )}
-              </button>
+              {authoring && (
+                <button
+                  type="button"
+                  data-tour="studio-tool-diagnostics"
+                  title={t("Impact & Root Cause Diagnostics", "Chẩn đoán Change Impact")}
+                  aria-label={t("Impact & Root Cause Diagnostics", "Chẩn đoán Change Impact")}
+                  aria-pressed={showRight && rightCardMode === "diagnostics"}
+                  onClick={() => {
+                    setRightCardMode("diagnostics");
+                    setShowRight((open) => (rightCardMode === "diagnostics" ? !open : true));
+                  }}
+                  className={`relative grid size-9 place-items-center transition ${
+                    showRight && rightCardMode === "diagnostics"
+                      ? styleCfg.railActiveClass
+                      : styleCfg.railIdleClass
+                  }`}
+                >
+                  <Lightbulb className="size-4" aria-hidden="true" />
+                  {faultedServices.length > 0 && (
+                    <span
+                      className={`absolute top-1 right-1 size-2 rounded-full bg-amber-500 ring-2 ${
+                        isLight ? "ring-white" : "ring-slate-900"
+                      }`}
+                    />
+                  )}
+                </button>
+              )}
 
               <span className={`my-0.5 h-px w-6 ${styleCfg.dividerClass}`} aria-hidden="true" />
 
@@ -2966,10 +3114,30 @@ export function LiveStudioWorkbench({
                   onDoubleClick={() => setMissionOffset({ x: 0, y: 0 })}
                   className="flex shrink-0 cursor-grab items-center justify-between gap-2 px-3 py-2.5 select-none active:cursor-grabbing"
                 >
-                  <span className="inline-flex items-center gap-1.5 text-[13px] font-bold tracking-tight">
+                  <span className="inline-flex min-w-0 items-center gap-1.5 text-[13px] font-bold tracking-tight">
                     <GripVertical className="size-3.5 shrink-0 opacity-45" aria-hidden="true" />
                     <Target className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                    {t("Lab Mission", "Mục tiêu Lab")}
+                    <span className="truncate">{t("Lab Mission", "Mục tiêu Lab")}</span>
+                    {!authoring && exerciseMaxActions != null && (
+                      <span
+                        data-testid="mission-action-budget-badge"
+                        className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          actionBudgetExhausted
+                            ? isLight
+                              ? "border-rose-300 bg-rose-50 text-rose-700"
+                              : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                            : exerciseMaxActions - exerciseActionsUsed <= 1
+                              ? isLight
+                                ? "border-amber-300 bg-amber-50 text-amber-800"
+                                : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                              : isLight
+                                ? "border-sky-300 bg-sky-50 text-sky-800"
+                                : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                        }`}
+                      >
+                        {exerciseActionsUsed}/{exerciseMaxActions}
+                      </span>
+                    )}
                   </span>
                   <div className="flex items-center gap-0.5">
                     <button
@@ -3082,10 +3250,15 @@ export function LiveStudioWorkbench({
                       >
                         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
                         <span>
-                          {t(
-                            "Lock your impact prediction before your first action.",
-                            "Hãy khóa dự đoán tác động trước thao tác đầu tiên.",
-                          )}
+                          {isRootCauseDiagnosis
+                            ? t(
+                                "Lock your root-cause diagnosis before your first repair action.",
+                                "Hãy khóa chẩn đoán nguyên nhân gốc trước thao tác sửa đầu tiên.",
+                              )
+                            : t(
+                                "Lock your impact prediction before your first action.",
+                                "Hãy khóa dự đoán tác động trước thao tác đầu tiên.",
+                              )}
                         </span>
                       </p>
                     )}
@@ -3094,7 +3267,9 @@ export function LiveStudioWorkbench({
                         {isPredictionRequired && (
                           <li className="flex items-center justify-between gap-2">
                             <span className="text-muted-foreground">
-                              {t("Lock impact prediction", "Khóa dự đoán tác động")}
+                              {isRootCauseDiagnosis
+                                ? t("Lock root-cause diagnosis", "Khóa chẩn đoán nguyên nhân gốc")
+                                : t("Lock impact prediction", "Khóa dự đoán tác động")}
                             </span>
                             <span
                               className={`font-bold ${
@@ -3217,7 +3392,7 @@ export function LiveStudioWorkbench({
               <div
                 data-tour="studio-command-dock"
                 aria-label={t("Live Command Dock", "Thanh điều khiển trực tiếp")}
-                className={`pointer-events-auto absolute bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 px-3 py-2 ${styleCfg.floatingPillClass}`}
+                className={`pointer-events-auto absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${styleCfg.floatingPillClass}`}
               >
                 {faultedServices.length > 0 && (
                   <>
@@ -3297,12 +3472,13 @@ export function LiveStudioWorkbench({
                       Snapshot
                     </Button>
 
-                    <span className="inline-flex" title={finishDisabledReason}>
+                    <span className="inline-flex shrink-0" title={finishDisabledReason}>
                       <Button
                         type="button"
                         size="sm"
-                        className="h-8 rounded-full bg-emerald-600 px-3.5 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
+                        className="h-8 whitespace-nowrap rounded-full bg-emerald-600 px-3.5 text-[13px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
                         disabled={finishDisabled}
+                        title={finishDisabled ? finishDisabledReason : undefined}
                         aria-label={
                           finishDisabled
                             ? `${t("Finish Studio", "Kết thúc Studio")} (${finishDisabledReason})`
@@ -3315,48 +3491,6 @@ export function LiveStudioWorkbench({
                     </span>
                   </>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRightCardMode("diagnostics");
-                    setShowRight(true);
-                  }}
-                  className={`h-8 whitespace-nowrap border px-3 text-[12.5px] font-semibold transition ${
-                    studioStyle === "blueprint" ? "rounded-sm" : "rounded-full"
-                  } ${styleCfg.controlIdleClass}`}
-                >
-                  {t("Impact", "Tác động")}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab("logs");
-                    setBottomCollapsed(false);
-                  }}
-                  className={`inline-flex h-8 items-center gap-1.5 whitespace-nowrap border px-3 text-[12.5px] font-semibold transition ${
-                    studioStyle === "blueprint" ? "rounded-sm" : "rounded-full"
-                  } ${styleCfg.controlIdleClass}`}
-                >
-                  <Terminal className="size-3.5 opacity-80" aria-hidden="true" />
-                  <span>{t("Logs & Traces", "Log & Trace")}</span>
-                  {logsAndTracesCount > 0 && (
-                    <span
-                      className={`rounded-full px-1.5 font-mono text-[11px] font-bold ${
-                        studioStyle === "pop"
-                          ? "border border-slate-900 bg-[#DBEAFE] text-slate-950"
-                          : studioStyle === "blueprint"
-                            ? "bg-blue-100 text-blue-800"
-                            : isLight
-                              ? "bg-sky-100 text-sky-800"
-                              : "bg-sky-500/20 text-sky-200"
-                      }`}
-                    >
-                      {logsAndTracesCount}
-                    </span>
-                  )}
-                </button>
 
                 {missionCard?.verified && missionCard.submitHref && (
                   <Button asChild size="sm" className="h-8 rounded-full bg-emerald-600 px-3.5 text-[13px] font-semibold text-white hover:bg-emerald-700">
@@ -3486,13 +3620,14 @@ export function LiveStudioWorkbench({
                   </Button>
                 )}
                 {showLiveSessionControls && data.executionStatus === "RUNNING" && (
-                  <span className="inline-flex" title={finishDisabledReason}>
+                  <span className="inline-flex shrink-0" title={finishDisabledReason}>
                     <Button
                       type="button"
                       size="sm"
                       data-testid="drawer-finish-studio-btn"
-                      className="h-6 rounded-full bg-emerald-600 px-2.5 text-[11.5px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
+                      className="h-6 whitespace-nowrap rounded-full bg-emerald-600 px-2.5 text-[11.5px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-45"
                       disabled={finishDisabled}
+                      title={finishDisabled ? finishDisabledReason : undefined}
                       aria-label={
                         finishDisabled
                           ? `${t("Finish Studio", "Kết thúc Studio")} (${finishDisabledReason})`
@@ -3522,7 +3657,9 @@ export function LiveStudioWorkbench({
                 {data.executionStatus === "RUNNING" &&
                   data.telemetry?.probe && (
                   <span
-                    className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono lg:inline-flex ${
+                    className={`hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-0.5 font-mono ${
+                      showLeft ? "xl:inline-flex" : "lg:inline-flex"
+                    } ${
                       isLight
                         ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                         : "border-emerald-500/30 bg-emerald-950/50 text-emerald-200"
@@ -3546,7 +3683,9 @@ export function LiveStudioWorkbench({
                 )}
                 {studio.sseConnected && (
                   <span
-                    className={`hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 font-mono text-[10px] xl:inline-flex ${
+                    className={`hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 font-mono text-[10px] ${
+                      showLeft ? "2xl:inline-flex" : "xl:inline-flex"
+                    } ${
                       isLight
                         ? "border-sky-200 bg-sky-50 text-sky-700"
                         : "border-sky-500/30 bg-sky-950/40 text-sky-300"
@@ -3569,7 +3708,7 @@ export function LiveStudioWorkbench({
                     }
                   >
                     <RefreshCw aria-hidden="true" className="size-3" />
-                    {new Date(data.telemetry.observedAt).toLocaleTimeString()}
+                    {formatLocalizedTime(data.telemetry.observedAt, locale)}
                     {telemetryStale && (
                       <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300">
                         Stale
@@ -3711,8 +3850,8 @@ export function LiveStudioWorkbench({
               }
             }
             const avgCpuPct = cpuSamples > 0 ? totalCpuPct / cpuSamples : 0;
-            const maxPoolVcpu = Math.max(totalVcpuAllocated, blocks.length * 2, 4);
-            const ramPoolMiB = Math.max(totalRamLimitMiB, blocks.length * 1024, 1024);
+            const maxPoolVcpu = Math.max(totalVcpuAllocated, blocks.length * cpusPerPod, cpusPerPod);
+            const ramPoolMiB = Math.max(totalRamLimitMiB, blocks.length * memPerPodMiB, memPerPodMiB);
             // Never show a fake 50-100% CPU usage bar in Preview before real container docker stats arrive.
             const cpuBarPct =
               cpuSamples > 0
@@ -3936,7 +4075,7 @@ export function LiveStudioWorkbench({
               : null;
             const observedLabel =
               observedDate && Number.isFinite(observedDate.getTime())
-                ? `${t("Observed", "Ghi nhận lúc")} ${observedDate.toLocaleTimeString()}${
+                ? `${t("Observed", "Ghi nhận lúc")} ${formatLocalizedTime(observedDate, locale)}${
                     lastSessionFailed
                       ? isTimedOut
                         ? ` · ${t("Timed out", "Hết thời gian")}`
@@ -4003,9 +4142,27 @@ export function LiveStudioWorkbench({
               const throttleAction = [...observedData.actions]
                 .reverse()
                 .find((a) => a.service === service && a.status === "CONFIRMED" && a.action === "THROTTLE_CPU");
+              const telemetryQuotaPct =
+                typeof telemetry?.cpuQuotaPercent === "number" && telemetry.cpuQuotaPercent < 100
+                  ? telemetry.cpuQuotaPercent
+                  : null;
               const cpuQuotaPct =
-                typeof throttleAction?.cpuPercent === "number" && throttleAction.cpuPercent < 100
+                telemetryQuotaPct ??
+                (typeof throttleAction?.cpuPercent === "number" && throttleAction.cpuPercent < 100
                   ? throttleAction.cpuPercent
+                  : null);
+              const rawCpuNumMatch = agg.cpu.match(/(\d+(?:\.\d+)?)\s*%/);
+              const rawCpuPct = rawCpuNumMatch ? Number(rawCpuNumMatch[1]) : null;
+              const baseCpus = observedData.limits?.cpus ?? 0.5;
+              const effPerPodCpus =
+                cpuQuotaPct !== null
+                  ? Math.max(0.05, Math.round(baseCpus * cpuQuotaPct) / 100)
+                  : baseCpus;
+              const effTotalCpus =
+                Math.round(effPerPodCpus * Math.max(1, running ?? agg.containers ?? 1) * 100) / 100;
+              const cpuSaturationPct =
+                rawCpuPct !== null && effTotalCpus > 0
+                  ? Math.min(100, Math.round((rawCpuPct / (effTotalCpus * 100)) * 100))
                   : null;
               const allServiceSpans = (observedData.telemetry?.spans ?? []).filter(
                 (span) => span.runtimeService === service,
@@ -4098,6 +4255,7 @@ export function LiveStudioWorkbench({
                 desired,
                 isPaused,
                 cpuQuotaPct,
+                cpuSaturationPct,
                 svcLimit,
                 serviceSpans,
                 errorSpanCount,
@@ -4229,13 +4387,15 @@ export function LiveStudioWorkbench({
                             <td
                               title={(() => {
                                 const baseCpus = observedData.limits?.cpus ?? 0.5;
-                                const effCpus =
+                                const replicas = Math.max(1, row.running ?? row.agg.containers ?? 1);
+                                const perPodCpus =
                                   row.cpuQuotaPct !== null
                                     ? Math.max(0.05, Math.round(baseCpus * row.cpuQuotaPct) / 100)
                                     : baseCpus;
+                                const effCpus = Math.round(perPodCpus * replicas * 100) / 100;
                                 return t(
-                                  `% of 1 host CPU core · Pod cgroup limit: ${effCpus} vCPU (${Math.round(effCpus * 100)}% host core)`,
-                                  `% trên 1 nhân CPU máy chủ · Hạn mức pod hiện tại: ${effCpus} vCPU (${Math.round(effCpus * 100)}% 1 nhân)`,
+                                  `% of 1 host CPU core · Total cgroup limit: ${effCpus} vCPU (${replicas}×${perPodCpus} vCPU)`,
+                                  `% trên 1 nhân CPU máy chủ · Tổng hạn mức: ${effCpus} vCPU (${replicas}×${perPodCpus} vCPU)`,
                                 );
                               })()}
                               className={`px-2.5 py-1.5 font-mono tabular-nums ${isLight ? "text-slate-900" : "text-slate-200"}`}
@@ -4244,12 +4404,17 @@ export function LiveStudioWorkbench({
                               {observedData.limits?.cpus !== undefined && (
                                 <span className="ml-1 text-[10px] text-muted-foreground">
                                   /
-                                  {row.cpuQuotaPct !== null
-                                    ? Math.max(
-                                        0.05,
-                                        Math.round(observedData.limits.cpus * row.cpuQuotaPct) / 100,
-                                      )
-                                    : observedData.limits.cpus}
+                                  {(() => {
+                                    const replicas = Math.max(1, row.running ?? row.agg.containers ?? 1);
+                                    const perPod =
+                                      row.cpuQuotaPct !== null
+                                        ? Math.max(
+                                            0.05,
+                                            Math.round(observedData.limits.cpus * row.cpuQuotaPct) / 100,
+                                          )
+                                        : observedData.limits.cpus;
+                                    return Math.round(perPod * replicas * 100) / 100;
+                                  })()}
                                   vCPU
                                 </span>
                               )}
@@ -4262,6 +4427,21 @@ export function LiveStudioWorkbench({
                                   }`}
                                 >
                                   Quota {row.cpuQuotaPct}%
+                                </span>
+                              )}
+                              {row.cpuSaturationPct !== null && row.cpuSaturationPct >= 75 && (
+                                <span
+                                  className={`ml-1 rounded px-1 py-0.5 text-[10px] font-bold ${
+                                    row.cpuSaturationPct >= 90
+                                      ? isLight
+                                        ? "bg-rose-100 text-rose-700"
+                                        : "bg-rose-500/20 text-rose-200"
+                                      : isLight
+                                        ? "bg-amber-100 text-amber-800"
+                                        : "bg-amber-500/20 text-amber-200"
+                                  }`}
+                                >
+                                  {t(`Throttled ${row.cpuSaturationPct}%`, `Bão hòa ${row.cpuSaturationPct}%`)}
                                 </span>
                               )}
                             </td>
@@ -4574,17 +4754,27 @@ export function LiveStudioWorkbench({
                       type="button"
                       size="sm"
                       variant="outline"
-                      disabled={isPreviewMode || data.executionStatus !== "RUNNING" || savingReplay}
+                      disabled={
+                        isPreviewMode ||
+                        data.executionStatus !== "RUNNING" ||
+                        savingReplay ||
+                        (data.snapshots?.length ?? 0) >= 8
+                      }
                       title={
-                        isPreviewMode || data.executionStatus !== "RUNNING"
+                        (data.snapshots?.length ?? 0) >= 8
                           ? t(
-                              "Start Live Docker first to record a 3D video clip (max 20s)",
-                              "Hãy chạy Docker thật trước để quay video 3D (tối đa 20 giây)",
+                              "Maximum 8 verified snapshots/videos reached for this session",
+                              "Đã đạt tối đa 8 ảnh/video xác thực trong phiên này",
                             )
-                          : t(
-                              "Record crisp 3D HD video attached to your Lab submission (max 20s)",
-                              "Quay video 3D HD đính kèm bài nộp cho Giảng viên (tối đa 20 giây)",
-                            )
+                          : isPreviewMode || data.executionStatus !== "RUNNING"
+                            ? t(
+                                "Start Live Docker first to record a 3D video clip (max 20s)",
+                                "Hãy chạy Docker thật trước để quay video 3D (tối đa 20 giây)",
+                              )
+                            : t(
+                                "Record crisp 3D HD video attached to your Lab submission (max 20s)",
+                                "Quay video 3D HD đính kèm bài nộp cho Giảng viên (tối đa 20 giây)",
+                              )
                       }
                       onClick={startLiveReplayRecording}
                       className={`h-9 px-3 text-xs font-medium disabled:opacity-40 ${
@@ -4812,7 +5002,7 @@ export function LiveStudioWorkbench({
                                 {t("LOCAL ONLY · NOT SUBMITTED", "LƯU TẠM · CHƯA NỘP")}
                               </span>
                               <span className="text-[11px] text-muted-foreground">
-                                {new Date(replayItem.capturedAt).toLocaleTimeString()}
+                                {formatLocalizedTime(replayItem.capturedAt, locale)}
                                 {replayItem.durationMs
                                   ? ` · ${(replayItem.durationMs / 1000).toFixed(1)}s`
                                   : ""}
@@ -4906,7 +5096,7 @@ export function LiveStudioWorkbench({
               scrollbarWidth: "thin",
               scrollbarColor: isLight ? "#cbd5e1 #ffffff" : "#334155 #0a0f18",
             }}
-            className={`pointer-events-auto absolute flex max-w-[calc(100%-1rem)] flex-col overflow-hidden ${
+            className={`pointer-events-auto absolute flex max-w-[calc(100%-4.5rem)] flex-col overflow-hidden sm:max-w-[calc(100%-1rem)] ${
               frontPanel === "right" ? "z-30" : "z-20"
             } ${styleCfg.floatingCardClass}`}
           >
@@ -4996,7 +5186,7 @@ export function LiveStudioWorkbench({
               <div className="flex min-w-0 items-center gap-1.5">
                 <GripVertical className="size-3.5 shrink-0 opacity-45" aria-hidden="true" />
                 <p className="truncate text-sm font-bold">
-                  {rightCardMode === "diagnostics"
+                  {authoring && rightCardMode === "diagnostics"
                     ? t("Impact & Diagnostics", "Chẩn đoán Change Impact")
                     : authoring && setupPanel === "mission"
                       ? t("Mission & Advanced", "Đề bài & Nâng cao")
@@ -5016,7 +5206,7 @@ export function LiveStudioWorkbench({
             </div>
 
             <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-3 pb-5">
-              {rightCardMode === "diagnostics" ? (
+              {authoring && rightCardMode === "diagnostics" ? (
                 (() => {
                   const cpuLimitBySvc = new Map<string, number>();
                   for (const act of data.actions) {
@@ -5259,26 +5449,75 @@ export function LiveStudioWorkbench({
                   const selPhase = selSvc ? servicePhase(data, selSvc) : "stopped";
                   const selPaused = selPhase === "paused";
                   const selStopped = selRunning === 0 && !selPaused;
-                  const canLiveAct = !isPreviewMode && data.executionStatus === "RUNNING" && Boolean(selSvc);
+                  const sessionLiveActive = !isPreviewMode && data.executionStatus === "RUNNING" && Boolean(selSvc);
+                  const canLiveAct = sessionLiveActive && !actionBudgetExhausted;
                   const allowedSet =
                     missionCard?.allowedActions && missionCard.allowedActions.length > 0
                       ? new Set(missionCard.allowedActions.map((a) => a.toUpperCase()))
                       : null;
                   const isAllowed = (act: string) => !allowedSet || allowedSet.has(act);
                   const disabledHint = (act: string) =>
-                    needsPrediction
+                    actionBudgetExhausted
                       ? t(
-                          "Lock your impact prediction below before running a Docker action",
-                          "Hãy khóa dự đoán phạm vi ảnh hưởng ở khung bên dưới trước khi chạy thao tác Docker",
+                          `Action budget exhausted (${exerciseActionsUsed}/${exerciseMaxActions}). Capture a Snapshot and finish Studio to submit.`,
+                          `Đã hết giới hạn lượt thao tác (${exerciseActionsUsed}/${exerciseMaxActions}). Hãy chụp Snapshot và bấm Kết thúc Studio để nộp bài.`,
                         )
-                      : !isAllowed(act)
-                        ? t("Disabled by exercise configuration", "Thao tác bị tắt trong cấu hình đề bài")
-                        : undefined;
+                      : needsPrediction
+                        ? isRootCauseDiagnosis
+                          ? t(
+                              "Lock your root-cause diagnosis above before running a Docker action",
+                              "Hãy khóa chẩn đoán nguyên nhân gốc ở khung bên trên trước khi chạy thao tác Docker",
+                            )
+                          : t(
+                              "Lock your impact prediction above before running a Docker action",
+                              "Hãy khóa dự đoán phạm vi ảnh hưởng ở khung bên trên trước khi chạy thao tác Docker",
+                            )
+                        : !isAllowed(act)
+                          ? t("Disabled by exercise configuration", "Thao tác bị tắt trong cấu hình đề bài")
+                          : undefined;
+                  const selThrottleAct = [...data.actions]
+                    .reverse()
+                    .find(
+                      (a) =>
+                        a.service === selSvc &&
+                        a.status === "CONFIRMED" &&
+                        a.action === "THROTTLE_CPU",
+                    );
+                  const selLiveQuotaPct =
+                    typeof selObs?.cpuQuotaPercent === "number"
+                      ? selObs.cpuQuotaPercent
+                      : typeof selThrottleAct?.cpuPercent === "number"
+                        ? selThrottleAct.cpuPercent
+                        : 100;
+                  const selActiveQuotaPct = selLiveQuotaPct < 100 ? selLiveQuotaPct : null;
                   return (
                     <section
                       aria-label={t("Live Service Controls", "Điều khiển Service")}
                       className={`space-y-3.5 text-[13px] ${isLight ? "text-slate-900" : "dark text-slate-100"}`}
                     >
+                      {/* When prediction/diagnosis lock is required and not locked yet, pin it at the very top so newcomers immediately see why Docker buttons wait. */}
+                      {needsPrediction &&
+                        !isPreviewMode &&
+                        studio.services.length > 0 &&
+                        data.executionStatus === "RUNNING" && (
+                          <StudioExercisePanel
+                            data={data}
+                            services={studio.services}
+                            busy={busy}
+                            isLight={isLight}
+                            submittingPrediction={studio.prediction.isPending}
+                            onLockPrediction={(svcs, rationale) =>
+                              void studio.submitPrediction(svcs, rationale)
+                            }
+                            onRunPrescribedChange={(kind, svc, rep, cpuPct, targetRps) => {
+                              if (kind === "STOP" || kind === "START" || kind === "SCALE") {
+                                void dispatchCommand(kind, svc, rep);
+                              } else {
+                                void studio.send(kind, svc, rep, cpuPct, targetRps);
+                              }
+                            }}
+                          />
+                        )}
                       {/* Service Picker & Status */}
                       <div className={`p-3 ${styleCfg.subSurfaceClass}`}>
                         <div className="flex items-center justify-between gap-2">
@@ -5323,26 +5562,13 @@ export function LiveStudioWorkbench({
                           <div
                             title={(() => {
                               const baseCpus = data.limits?.cpus ?? 0.5;
-                              const throttleAct = [...data.actions]
-                                .reverse()
-                                .find(
-                                  (a) =>
-                                    a.service === selSvc &&
-                                    a.status === "CONFIRMED" &&
-                                    a.action === "THROTTLE_CPU",
-                                );
-                              const quotaPct =
-                                typeof throttleAct?.cpuPercent === "number" &&
-                                throttleAct.cpuPercent < 100
-                                  ? throttleAct.cpuPercent
-                                  : null;
                               const effCpus =
-                                quotaPct !== null
-                                  ? Math.max(0.05, Math.round(baseCpus * quotaPct) / 100)
+                                selActiveQuotaPct !== null
+                                  ? Math.max(0.05, Math.round(baseCpus * selActiveQuotaPct) / 100)
                                   : baseCpus;
                               return t(
-                                `% of 1 host CPU core · Pod cgroup limit: ${effCpus} vCPU (${Math.round(effCpus * 100)}% host core)`,
-                                `% trên 1 nhân CPU máy chủ · Hạn mức pod: ${effCpus} vCPU (${Math.round(effCpus * 100)}% 1 nhân)`,
+                                `% of 1 host CPU core · Pod cgroup limit: ${effCpus} vCPU (${Math.round(effCpus * 100)}% host core)${selActiveQuotaPct !== null ? ` · Quota ${selActiveQuotaPct}%` : ""}`,
+                                `% trên 1 nhân CPU máy chủ · Hạn mức pod: ${effCpus} vCPU (${Math.round(effCpus * 100)}% 1 nhân)${selActiveQuotaPct !== null ? ` · Quota ${selActiveQuotaPct}%` : ""}`,
                               );
                             })()}
                             className={`flex items-center justify-between gap-1.5 border px-2.5 py-1.5 ${styleCfg.controlRadiusClass} ${styleCfg.controlIdleClass}`}
@@ -5351,28 +5577,18 @@ export function LiveStudioWorkbench({
                             <dd className="whitespace-nowrap font-mono text-xs font-bold">
                               {selStats.cpu}
                               {data.limits?.cpus !== undefined && (
-                                <span className={`ml-1 text-[10px] font-medium ${styleCfg.subtleTextClass}`}>
+                                <span className={`ml-1 text-[10px] font-medium ${selActiveQuotaPct !== null ? (isLight ? "text-amber-700 font-bold" : "text-amber-300 font-bold") : styleCfg.subtleTextClass}`}>
                                   /
                                   {(() => {
-                                    const throttleAct = [...data.actions]
-                                      .reverse()
-                                      .find(
-                                        (a) =>
-                                          a.service === selSvc &&
-                                          a.status === "CONFIRMED" &&
-                                          a.action === "THROTTLE_CPU",
-                                      );
-                                    const quotaPct =
-                                      typeof throttleAct?.cpuPercent === "number" &&
-                                      throttleAct.cpuPercent < 100
-                                        ? throttleAct.cpuPercent
-                                        : null;
-                                    return quotaPct !== null
-                                      ? Math.max(
-                                          0.05,
-                                          Math.round(data.limits.cpus * quotaPct) / 100,
-                                        )
-                                      : data.limits.cpus;
+                                    const replicas = Math.max(1, selRunning ?? selStats.containers ?? 1);
+                                    const perPod =
+                                      selActiveQuotaPct !== null
+                                        ? Math.max(
+                                            0.05,
+                                            Math.round(data.limits.cpus * selActiveQuotaPct) / 100,
+                                          )
+                                        : data.limits.cpus;
+                                    return Math.round(perPod * replicas * 100) / 100;
                                   })()}
                                   v
                                 </span>
@@ -5419,21 +5635,49 @@ export function LiveStudioWorkbench({
                         </dl>
                       </div>
 
-                      {/* Real Docker Lifecycle & Fault Injection Actions (Unified Light + Dark, enforces allowedActions) */}
+                      {/* Real Docker Lifecycle & Fault Injection Actions (Unified Light + Dark, enforces allowedActions & maxActions) */}
                       <div className="space-y-2.5">
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <p className={`text-[11px] font-bold uppercase tracking-wider ${styleCfg.subtleTextClass}`}>
                             {t("Live Docker Actions", "Thao tác Docker thật")}
                           </p>
-                          {!canLiveAct ? (
-                            <span className={`text-[11px] font-medium ${isLight ? "text-amber-700" : "text-amber-300"}`}>
-                              {t("Click Run to activate", "Bấm Chạy Docker để bật")}
-                            </span>
-                          ) : needsPrediction ? (
-                            <span className={`text-[11px] font-medium ${isLight ? "text-indigo-700" : "text-indigo-300"}`}>
-                              {t("Lock prediction first", "Khóa dự đoán trước")}
-                            </span>
-                          ) : null}
+                          <div className="flex items-center gap-1.5">
+                            {exerciseMaxActions != null && (
+                              <span
+                                data-testid="studio-action-budget-pill"
+                                className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-bold ${
+                                  actionBudgetExhausted
+                                    ? isLight
+                                      ? "border-rose-300 bg-rose-50 text-rose-700"
+                                      : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                    : exerciseMaxActions - exerciseActionsUsed <= 1
+                                      ? isLight
+                                        ? "border-amber-300 bg-amber-50 text-amber-800"
+                                        : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                      : isLight
+                                        ? "border-sky-300 bg-sky-50 text-sky-800"
+                                        : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                                }`}
+                              >
+                                {t("Actions", "Lượt")}: {exerciseActionsUsed}/{exerciseMaxActions}
+                              </span>
+                            )}
+                            {!sessionLiveActive ? (
+                              <span className={`text-[11px] font-medium ${isLight ? "text-amber-700" : "text-amber-300"}`}>
+                                {t("Click Run to activate", "Bấm Chạy Docker để bật")}
+                              </span>
+                            ) : actionBudgetExhausted ? (
+                              <span className={`text-[11px] font-semibold ${isLight ? "text-rose-700" : "text-rose-300"}`}>
+                                {t("Budget reached", "Hết lượt")}
+                              </span>
+                            ) : needsPrediction ? (
+                              <span className={`text-[11px] font-medium ${isLight ? "text-indigo-700" : "text-indigo-300"}`}>
+                                {isRootCauseDiagnosis
+                                  ? t("Lock diagnosis first", "Khóa chẩn đoán trước")
+                                  : t("Lock prediction first", "Khóa dự đoán trước")}
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <Button
@@ -5540,24 +5784,45 @@ export function LiveStudioWorkbench({
 
                         {/* CPU Throttle (cgroup) */}
                         <div className="space-y-1">
-                          <span className={`text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
-                            {t("CPU Throttle (cgroup)", "Giới hạn CPU (cgroup)")}
-                          </span>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {[25, 50, 100].map((pct) => (
-                              <Button
-                                key={pct}
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                title={disabledHint("THROTTLE_CPU")}
-                                disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("THROTTLE_CPU")}
-                                onClick={() => void studio.send("THROTTLE_CPU", selSvc, undefined, pct)}
-                                className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${styleCfg.controlIdleClass}`}
+                          <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
+                            <span>{t("CPU Throttle (cgroup)", "Giới hạn CPU (cgroup)")}</span>
+                            {selPhase === "running" && (
+                              <span
+                                className={`font-mono font-bold ${
+                                  selActiveQuotaPct !== null
+                                    ? isLight
+                                      ? "text-amber-700"
+                                      : "text-amber-300"
+                                    : "text-foreground"
+                                }`}
                               >
-                                CPU {pct}%
-                              </Button>
-                            ))}
+                                {selLiveQuotaPct}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {[25, 50, 100].map((pct) => {
+                              const isCurrentQuota = selPhase === "running" && selLiveQuotaPct === pct;
+                              return (
+                                <Button
+                                  key={pct}
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  aria-pressed={isCurrentQuota}
+                                  title={disabledHint("THROTTLE_CPU")}
+                                  disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("THROTTLE_CPU")}
+                                  onClick={() => void studio.send("THROTTLE_CPU", selSvc, undefined, pct)}
+                                  className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
+                                    isCurrentQuota
+                                      ? styleCfg.controlActiveClass
+                                      : styleCfg.controlIdleClass
+                                  }`}
+                                >
+                                  CPU {pct}%
+                                </Button>
+                              );
+                            })}
                           </div>
                         </div>
 
@@ -5641,8 +5906,9 @@ export function LiveStudioWorkbench({
                         </div>
                       )}
 
-                      {/* Change Impact Exercise Panel (Prediction Lock & Prescribed Action) */}
+                      {/* Change Impact Exercise Panel (when prediction already locked or not gating actions) */}
                       {!isPreviewMode &&
+                        !needsPrediction &&
                         studio.services.length > 0 &&
                         (data.executionStatus === "RUNNING" || Boolean(data.exerciseEvaluation)) && (
                           <StudioExercisePanel
@@ -5662,16 +5928,6 @@ export function LiveStudioWorkbench({
 
                       {/* Bottom Quick Shortcuts */}
                       <div className={`flex gap-2 border-t pt-2.5 ${isLight ? "border-slate-200" : "border-slate-800"}`}>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="flex-1 text-xs"
-                          onClick={() => setRightCardMode("diagnostics")}
-                        >
-                          <Lightbulb className="mr-1.5 size-3.5" aria-hidden="true" />
-                          {t("Why / Impact", "Xem tác động")}
-                        </Button>
                         <Button
                           type="button"
                           size="sm"
@@ -5791,14 +6047,19 @@ export function LiveStudioWorkbench({
                               : authoring.exerciseType,
                     targetAction: authoring.targetChangeAction,
                     stoppedServices: authoring.initialStoppedServices,
+                    initialCpuLimits: authoring.initialCpuLimits,
+                    initialLoadRps: initialLoadRpsDraft,
                     minReplicas:
                       replicaSvcDraft && Number(replicaCountDraft) >= 2
                         ? [{ service: replicaSvcDraft, count: Number(replicaCountDraft) }]
                         : [],
                     predictionRequired: predictionRequiredDraft,
+                    predictionMode: predictionModeDraft,
+                    maxActions: maxActionsDraft,
                     minImpactF1: Number.isFinite(parsedF1) ? parsedF1 : 0.7,
                     maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
                     maxP95Ms: parsedP95 != null && Number.isFinite(parsedP95) ? parsedP95 : null,
+                    rules: rulesDraft,
                     locale,
                   });
                   setMissionDraft(nextText);
@@ -5815,6 +6076,7 @@ export function LiveStudioWorkbench({
                   "DISCONNECT",
                 ] as const;
                 const toggleAllowedAction = (act: string) => {
+                  if (authoring.frozen) return;
                   setAllowedActionsDraft((prev) =>
                     prev.includes(act)
                       ? prev.length > 1
@@ -5823,8 +6085,46 @@ export function LiveStudioWorkbench({
                       : [...prev, act],
                   );
                 };
+                const toggleBaselinePath = (epPath: string) => {
+                  if (authoring.frozen) return;
+                  setBaselinePathsDraft((prev) => {
+                    if (prev.includes(epPath)) {
+                      if (prev.length <= 1) return prev;
+                      const next = prev.filter((p) => p !== epPath);
+                      setBaselineDraft(next[0]!);
+                      return next;
+                    }
+                    if (prev.length >= 4) return prev;
+                    return [...prev, epPath];
+                  });
+                };
+                const addComposableRule = () => {
+                  if (authoring.frozen || rulesDraft.length >= 6) return;
+                  setRulesDraft((prev) => [
+                    ...prev,
+                    {
+                      metric: "P95_DELTA_PCT",
+                      target: "ALL",
+                      operator: "LTE",
+                      threshold: -20,
+                    },
+                  ]);
+                };
+                const updateComposableRule = (idx: number, patch: Partial<DeclarativeRuleInput>) => {
+                  if (authoring.frozen) return;
+                  setRulesDraft((prev) =>
+                    prev.map((rule, i) => (i === idx ? { ...rule, ...patch } : rule)),
+                  );
+                };
+                const removeComposableRule = (idx: number) => {
+                  if (authoring.frozen) return;
+                  setRulesDraft((prev) => prev.filter((_, i) => i !== idx));
+                };
+                const initialCpuEntries = Object.entries(authoring.initialCpuLimits ?? {}).filter(
+                  ([, pct]) => pct > 0 && pct < 100,
+                );
                 const presetBtn = (active: boolean) =>
-                  `h-7 whitespace-nowrap border px-1.5 font-mono text-[11px] font-semibold transition ${themeRadius} ${
+                  `h-7 whitespace-nowrap border px-1.5 font-mono text-[11px] font-semibold transition disabled:opacity-45 ${themeRadius} ${
                     active ? styleCfg.controlActiveClass : styleCfg.controlIdleClass
                   }`;
                 const goalPillClass =
@@ -5836,54 +6136,51 @@ export function LiveStudioWorkbench({
                         ? "border-sky-200 bg-sky-50 text-sky-900"
                         : "border-sky-500/40 bg-sky-500/15 text-sky-200";
                 const gradingSummary = (() => {
-                  if (activeGoalId === "change-impact") {
+                  const parts: string[] = [];
+                  if (predictionRequiredDraft) {
                     const pct = Math.round((Number(minImpactF1Draft) || 0.7) * 100);
-                    return predictionRequiredDraft
-                      ? t(`Auto-check prediction F1 >= ${pct}%`, `Tự kiểm tra dự đoán F1 >= ${pct}%`)
-                      : t("Evidence-based impact report", "Đánh giá qua bằng chứng Snapshot");
+                    parts.push(
+                      predictionModeDraft === "ROOT_CAUSE"
+                        ? t(`Root Cause F1 >= ${pct}%`, `Chẩn đoán gốc F1 >= ${pct}%`)
+                        : t(`Impact F1 >= ${pct}%`, `Dự đoán F1 >= ${pct}%`),
+                    );
                   }
-                  if (activeGoalId === "scale") {
-                    const rep = Number(replicaCountDraft) || 2;
-                    const parts = [
-                      replicaSvcDraft ? `${replicaSvcDraft} >= ${rep}x` : `>= ${rep}x`,
-                      maxErrDraft.trim() ? `${t("Error", "Lỗi")} <= ${maxErrDraft}%` : null,
-                      maxP95Draft.trim() ? `p95 <= ${maxP95Draft}ms` : null,
-                    ].filter(Boolean);
-                    return parts.join(" · ");
+                  if (replicaSvcDraft && Number(replicaCountDraft) >= 2) {
+                    parts.push(`${replicaSvcDraft} >= ${replicaCountDraft}x`);
                   }
-                  if (activeGoalId === "recovery") {
-                    const err = maxErrDraft.trim() || "0";
-                    return [
-                      t(`Recover to <= ${err}% errors`, `Khôi phục về <= ${err}% lỗi`),
-                      maxP95Draft.trim() ? `p95 <= ${maxP95Draft}ms` : null,
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
+                  if (maxErrDraft.trim()) {
+                    parts.push(`${t("Error", "Lỗi")} <= ${maxErrDraft}%`);
                   }
-                  if (activeGoalId === "cpu") {
-                    const parts = [
-                      maxP95Draft.trim() ? `p95 <= ${maxP95Draft}ms` : t("Observe p95 latency jump", "Quan sát độ trễ p95 tăng"),
-                      maxErrDraft.trim() ? `${t("Error", "Lỗi")} <= ${maxErrDraft}%` : null,
-                    ].filter(Boolean);
-                    return parts.join(" · ");
+                  if (maxP95Draft.trim()) {
+                    parts.push(`p95 <= ${maxP95Draft}ms`);
                   }
-                  return null;
+                  if (rulesDraft.length > 0) {
+                    parts.push(
+                      t(`+${rulesDraft.length} custom rule(s)`, `+${rulesDraft.length} điều kiện thêm`),
+                    );
+                  }
+                  return parts.length > 0 ? parts.join(" · ") : null;
                 })();
 
                 return (
                   <section aria-label="Mission setup" className="space-y-3 text-xs">
-                    {/* Baseline Endpoint (Themed Radix Select + Smart Auto-Pick Indicator) */}
-                    <div className="space-y-1.5">
+                    {/* Baseline Endpoint(s) + Initial Probe Load RPS */}
+                    <div className="space-y-2">
                       <span
                         className={`block text-[11.5px] font-medium ${isLight ? "text-slate-700" : "text-slate-300"}`}
                       >
                         {t("Baseline Endpoint (auto-detected)", "Endpoint kiểm thử (tự quét từ repo)")}
                       </span>
                       <Select
+                        disabled={Boolean(authoring.frozen)}
                         value={hasSelectedEndpoint ? baselineDraft : "__custom__"}
                         onValueChange={(nextVal) => {
                           if (nextVal !== "__custom__") {
                             setBaselineDraft(nextVal);
+                            setBaselinePathsDraft((prev) => {
+                              const rest = prev.filter((p) => p !== nextVal && p !== baselineDraft);
+                              return [nextVal, ...rest].slice(0, 4);
+                            });
                           }
                         }}
                       >
@@ -5891,7 +6188,7 @@ export function LiveStudioWorkbench({
                           aria-label={t("Baseline Endpoint", "Endpoint kiểm thử")}
                           data-testid="studio-baseline-endpoint-select"
                           style={{ fontSize: 12.5, lineHeight: "1.25" }}
-                          className={`h-9 w-full px-2.5 py-0 font-mono font-medium shadow-none focus:ring-1 focus:ring-offset-0 ${styleCfg.inputClass}`}
+                          className={`h-9 w-full px-2.5 py-0 font-mono font-medium shadow-none focus:ring-1 focus:ring-offset-0 disabled:opacity-50 ${styleCfg.inputClass}`}
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -5921,6 +6218,37 @@ export function LiveStudioWorkbench({
                         </SelectContent>
                       </Select>
 
+                      {endpointList.length > 1 && (
+                        <div className="space-y-1">
+                          <span className={`block text-[10.5px] ${styleCfg.subtleTextClass}`}>
+                            {t(
+                              `Multi-endpoint mix (${baselinePathsDraft.length}/4 active, round-robin)`,
+                              `Chạy nhiều endpoint cùng lúc (${baselinePathsDraft.length}/4 đang bật, luân phiên)`,
+                            )}
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {endpointList.slice(0, 6).map((ep) => {
+                              const on = baselinePathsDraft.includes(ep.path);
+                              return (
+                                <button
+                                  key={ep.path}
+                                  type="button"
+                                  disabled={authoring.frozen}
+                                  onClick={() => toggleBaselinePath(ep.path)}
+                                  className={`max-w-full truncate border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition disabled:opacity-45 ${themeRadius} ${
+                                    on ? styleCfg.controlActiveClass : styleCfg.controlIdleClass
+                                  }`}
+                                  title={ep.label}
+                                >
+                                  {on ? "✓ " : "+ "}
+                                  {ep.path}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
                       {hasVerifiedRoutes && (
                         <div data-testid="smart-endpoint-hint">
                           {smartPick.isCurrentStale && smartPick.recommendedPath !== baselineDraft ? (
@@ -5942,9 +6270,13 @@ export function LiveStudioWorkbench({
                               </span>
                               <button
                                 type="button"
+                                disabled={authoring.frozen}
                                 data-testid="apply-smart-endpoint-btn"
-                                onClick={() => setBaselineDraft(smartPick.recommendedPath)}
-                                className={`shrink-0 border px-2 py-0.5 text-[11px] font-semibold transition ${themeRadius} ${styleCfg.controlActiveClass}`}
+                                onClick={() => {
+                                  setBaselineDraft(smartPick.recommendedPath);
+                                  setBaselinePathsDraft([smartPick.recommendedPath]);
+                                }}
+                                className={`shrink-0 border px-2 py-0.5 text-[11px] font-semibold transition disabled:opacity-45 ${themeRadius} ${styleCfg.controlActiveClass}`}
                               >
                                 {t("Use smart pick", "Áp dụng ngay")}
                               </button>
@@ -5958,6 +6290,128 @@ export function LiveStudioWorkbench({
                           ) : null}
                         </div>
                       )}
+
+                      {/* Initial Load RPS on session start */}
+                      <div data-testid="studio-initial-load-rps" className="space-y-1 pt-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
+                            {t("Initial traffic load on open", "Tải nền khi sinh viên mở bài")}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-foreground">
+                            {initialLoadRpsDraft ?? 1} RPS
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {([1, 5, 15, 30, 50] as const).map((rps) => {
+                            const active = (initialLoadRpsDraft ?? 1) === rps;
+                            return (
+                              <button
+                                key={rps}
+                                type="button"
+                                disabled={authoring.frozen}
+                                onClick={() => setInitialLoadRpsDraft(rps === 1 ? null : rps)}
+                                className={presetBtn(active)}
+                              >
+                                {rps}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {(initialLoadRpsDraft ?? 1) >= 30 && (
+                          <p className={`text-[10.5px] leading-snug ${isLight ? "text-amber-700" : "text-amber-300"}`}>
+                            {t(
+                              "High boot load (30–50 RPS) stresses runner CPU — Playtest once before locking.",
+                              "Tải cao lúc mở bài (30–50 RPS) nặng CPU runner — nên Chạy thử trước khi khóa đề.",
+                            )}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* 4 Composable Game Rules & Difficulty Controls */}
+                    <div
+                      data-testid="studio-difficulty-rules"
+                      className={`space-y-2.5 p-2.5 ${styleCfg.subSurfaceClass}`}
+                    >
+                      <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
+                        {t("Rules & Difficulty", "Luật chơi & Độ khó")}
+                      </p>
+
+                      <div className="space-y-1.5">
+                        <label className="flex cursor-pointer items-center justify-between gap-2">
+                          <span className={`text-[11.5px] font-medium ${isLight ? "text-slate-800" : "text-slate-200"}`}>
+                            {t("Require prediction / diagnosis first", "Bắt dự đoán / chẩn đoán trước khi sửa")}
+                          </span>
+                          <input
+                            type="checkbox"
+                            data-testid="toggle-prediction-required"
+                            disabled={authoring.frozen}
+                            checked={predictionRequiredDraft}
+                            onChange={(e) => setPredictionRequiredDraft(e.target.checked)}
+                            className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
+                          />
+                        </label>
+
+                        {predictionRequiredDraft && (
+                          <div className="space-y-1.5 pl-1">
+                            <div className="grid grid-cols-2 gap-1">
+                              {(
+                                [
+                                  ["BLAST_RADIUS", t("Blast Radius", "Vùng ảnh hưởng")],
+                                  ["ROOT_CAUSE", t("Root Cause", "Nguyên nhân gốc")],
+                                ] as const
+                              ).map(([mode, lbl]) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  disabled={authoring.frozen}
+                                  onClick={() => setPredictionModeDraft(mode)}
+                                  className={presetBtn(predictionModeDraft === mode)}
+                                >
+                                  {lbl}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="grid grid-cols-4 gap-1">
+                              {(["0.6", "0.7", "0.85", "1"] as const).map((f1) => (
+                                <button
+                                  key={f1}
+                                  type="button"
+                                  disabled={authoring.frozen}
+                                  onClick={() => setMinImpactF1Draft(f1)}
+                                  className={presetBtn(Number(minImpactF1Draft || "0.7") === Number(f1))}
+                                >
+                                  F1 {Math.round(Number(f1) * 100)}%
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      <div data-testid="studio-max-actions" className="space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
+                            {t("Action budget (max Docker actions)", "Giới hạn lượt thao tác Docker")}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-foreground">
+                            {maxActionsDraft ? `${maxActionsDraft}` : "∞"}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-5 gap-1">
+                          {([null, 2, 3, 4, 6] as const).map((cap) => (
+                            <button
+                              key={cap ?? "inf"}
+                              type="button"
+                              disabled={authoring.frozen}
+                              onClick={() => setMaxActionsDraft(cap)}
+                              className={presetBtn(maxActionsDraft === cap)}
+                            >
+                              {cap ?? "∞"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     </div>
 
                     {/* Structured Student Instructions + 1-Click Regenerate */}
@@ -5970,14 +6424,16 @@ export function LiveStudioWorkbench({
                         </span>
                         <button
                           type="button"
+                          disabled={authoring.frozen}
                           data-testid="regenerate-instructions-btn"
                           onClick={regenerateInstructions}
-                          className={`text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 ${styleCfg.subtleTextClass}`}
+                          className={`text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 disabled:opacity-45 ${styleCfg.subtleTextClass}`}
                         >
                           {t("Regenerate from setup", "Viết lại mẫu chuẩn")}
                         </button>
                       </div>
                       <Textarea
+                        disabled={authoring.frozen}
                         value={missionDraft}
                         onChange={(e) => setMissionDraft(e.target.value)}
                         style={{ fontSize: 12.5, lineHeight: "1.45" }}
@@ -5985,7 +6441,7 @@ export function LiveStudioWorkbench({
                           "Pick a goal or click a 3D block to auto-draft step-by-step instructions.",
                           "Chọn dạng bài hoặc bấm vào khối 3D để tự sinh hướng dẫn từng bước cho sinh viên.",
                         )}
-                        className={`min-h-28 ${styleCfg.inputClass}`}
+                        className={`min-h-28 disabled:opacity-55 ${styleCfg.inputClass}`}
                       />
                     </div>
 
@@ -5998,7 +6454,7 @@ export function LiveStudioWorkbench({
                         {t("Initial State:", "Trạng thái ban đầu:")}{" "}
                         <code
                           className={`font-mono font-semibold ${
-                            authoring.initialStoppedServices.length > 0
+                            authoring.initialStoppedServices.length > 0 || initialCpuEntries.length > 0
                               ? isLight
                                 ? "text-rose-700"
                                 : "text-rose-300"
@@ -6007,11 +6463,33 @@ export function LiveStudioWorkbench({
                                 : "text-emerald-300"
                           }`}
                         >
-                          {authoring.initialStoppedServices.length > 0
-                            ? `${t("Starts down (0x)", "Tắt sẵn (0x)")}: ${authoring.initialStoppedServices.join(", ")}`
-                            : t("All services running", "Tất cả chạy bình thường")}
+                          {authoring.initialStoppedServices.length === 0 && initialCpuEntries.length === 0
+                            ? t("All services running", "Tất cả chạy bình thường")
+                            : [
+                                authoring.initialStoppedServices.length > 0
+                                  ? `${t("Down 0x", "Tắt 0x")}: ${authoring.initialStoppedServices.join(", ")}`
+                                  : null,
+                                initialCpuEntries.length > 0
+                                  ? `CPU: ${initialCpuEntries.map(([s, pct]) => `${s}=${pct}%`).join(", ")}`
+                                  : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
                         </code>
                       </p>
+                      {(maxActionsDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
+                        <p className={isLight ? "text-slate-700" : "text-slate-300"}>
+                          {t("Difficulty:", "Độ khó:")}{" "}
+                          <span className="font-semibold text-foreground">
+                            {[
+                              maxActionsDraft != null ? t(`Max ${maxActionsDraft} actions`, `Tối đa ${maxActionsDraft} lượt`) : null,
+                              (initialLoadRpsDraft ?? 1) > 1 ? `${initialLoadRpsDraft} RPS` : null,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </span>
+                        </p>
+                      )}
                       {authoring.targetChangeAction?.service && (
                         <p className={isLight ? "text-slate-700" : "text-slate-300"}>
                           {t("Target Action:", "Thao tác mục tiêu:")}{" "}
@@ -6048,15 +6526,16 @@ export function LiveStudioWorkbench({
                         <code
                           className={`font-mono font-semibold ${isLight ? "text-sky-700" : "text-sky-300"}`}
                         >
-                          GET {baselineDraft || "/health"}
+                          GET {baselinePathsDraft.join(", ")}
                         </code>
                       </p>
                     </div>
 
-                    {/* Goal-Specific Collapsible Advanced Settings */}
+                    {/* Composable Win Conditions & Goal-Specific Advanced Settings */}
                     <details
+                      open={activeGoalId === null || rulesDraft.length > 0}
                       data-testid="goal-specific-advanced"
-                      data-advanced-goal={activeGoalId ?? "none"}
+                      data-advanced-goal={activeGoalId ?? "custom"}
                       className={`mb-2 p-2.5 ${styleCfg.subSurfaceClass}`}
                     >
                       <summary
@@ -6064,11 +6543,11 @@ export function LiveStudioWorkbench({
                           isLight ? "text-slate-800 hover:text-slate-950" : "text-slate-200 hover:text-white"
                         }`}
                       >
-                        <span>{t("Advanced settings", "Tùy chỉnh nâng cao")}</span>
+                        <span>{t("Advanced settings & Win Conditions", "Tiêu chí đạt & Tùy chỉnh nâng cao")}</span>
                         <span
                           className={`border px-2 py-0.5 text-[10.5px] font-semibold ${themeRadius} ${goalPillClass}`}
                         >
-                          {advancedGoalBadge}
+                          {activeGoalId === null ? t("Compound", "Tổng hợp") : advancedGoalBadge}
                         </span>
                       </summary>
 
@@ -6096,6 +6575,7 @@ export function LiveStudioWorkbench({
                                   <button
                                     key={val}
                                     type="button"
+                                    disabled={authoring.frozen}
                                     title={tip}
                                     onClick={() => setMinImpactF1Draft(val)}
                                     className={presetBtn(Number(minImpactF1Draft) === Number(val))}
@@ -6105,6 +6585,7 @@ export function LiveStudioWorkbench({
                                 ))}
                                 <Input
                                   type="number"
+                                  disabled={authoring.frozen}
                                   aria-label="Min F1 (0-1)"
                                   style={{ fontSize: 12 }}
                                   step="0.05"
@@ -6116,12 +6597,6 @@ export function LiveStudioWorkbench({
                                   className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
                                 />
                               </div>
-                              <p className={`text-[10.5px] leading-snug ${styleCfg.subtleTextClass}`}>
-                                {t(
-                                  "Compares student predictions against real impacted services from OpenTelemetry traces as a grading hint.",
-                                  "Tự đối chiếu F1 giữa danh sách sinh viên dự đoán và các nhánh lỗi thực tế từ trace (gợi ý chấm, không thay thế điểm giảng viên).",
-                                )}
-                              </p>
                             </div>
                           </div>
                         )}
@@ -6135,6 +6610,7 @@ export function LiveStudioWorkbench({
                                   {t("Scale target", "Service cần Scale")}
                                 </span>
                                 <Select
+                                  disabled={Boolean(authoring.frozen)}
                                   value={replicaSvcDraft || "__none__"}
                                   onValueChange={(nextVal) =>
                                     setReplicaSvcDraft(nextVal === "__none__" ? "" : nextVal)
@@ -6181,8 +6657,9 @@ export function LiveStudioWorkbench({
                                     <button
                                       key={cnt}
                                       type="button"
+                                      disabled={authoring.frozen}
                                       onClick={() => setReplicaCountDraft(cnt)}
-                                      className={`h-8 border font-mono text-xs font-semibold transition ${themeRadius} ${
+                                      className={`h-8 border font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
                                         (replicaCountDraft || "2") === cnt
                                           ? styleCfg.controlActiveClass
                                           : styleCfg.controlIdleClass
@@ -6194,210 +6671,288 @@ export function LiveStudioWorkbench({
                                 </div>
                               </div>
                             </div>
-
-                            <div className="grid grid-cols-2 gap-2">
-                              <div className="space-y-1">
-                                <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
-                                  {t("Max Error % under load", "Lỗi tối đa khi chịu tải (%)")}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {(["0", "5"] as const).map((val) => (
-                                    <button
-                                      key={val}
-                                      type="button"
-                                      onClick={() => setMaxErrDraft(val)}
-                                      className={presetBtn(maxErrDraft === val)}
-                                    >
-                                      {val}%
-                                    </button>
-                                  ))}
-                                  <Input
-                                    type="number"
-                                    aria-label="Max Error %"
-                                    style={{ fontSize: 12 }}
-                                    min={0}
-                                    max={100}
-                                    value={maxErrDraft}
-                                    onChange={(e) => setMaxErrDraft(e.target.value)}
-                                    placeholder="5"
-                                    className={`h-7 flex-1 px-2 font-mono ${styleCfg.inputClass}`}
-                                  />
-                                </div>
-                              </div>
-
-                              <div className="space-y-1">
-                                <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
-                                  {t("Max p95 latency (ms)", "Độ trễ p95 tối đa (ms)")}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  {(["", "500"] as const).map((val) => (
-                                    <button
-                                      key={val || "none"}
-                                      type="button"
-                                      onClick={() => setMaxP95Draft(val)}
-                                      className={presetBtn(maxP95Draft === val)}
-                                    >
-                                      {val ? `${val}` : "—"}
-                                    </button>
-                                  ))}
-                                  <Input
-                                    type="number"
-                                    aria-label="Max p95 (ms)"
-                                    style={{ fontSize: 12 }}
-                                    min={1}
-                                    value={maxP95Draft}
-                                    onChange={(e) => setMaxP95Draft(e.target.value)}
-                                    placeholder="—"
-                                    className={`h-7 flex-1 px-2 font-mono ${styleCfg.inputClass}`}
-                                  />
-                                </div>
-                              </div>
-                            </div>
                           </div>
                         )}
 
-                        {/* 3. Outage Recovery Specialized Advanced Controls */}
-                        {activeGoalId === "recovery" && (
-                          <div data-testid="advanced-recovery" className="space-y-2.5">
-                            <div className="space-y-1.5">
-                              <span className={`block text-[11px] font-semibold ${isLight ? "text-slate-700" : "text-slate-200"}`}>
-                                {t("Recovery Error Threshold (Max Error %)", "Ngưỡng lỗi xác nhận hồi phục (%)")}
-                              </span>
-                              <div className="grid grid-cols-3 gap-1.5">
+                        {/* 4. CPU Degradation Specialized Advanced Controls */}
+                        {activeGoalId === "cpu" && (
+                          <div data-testid="advanced-cpu" className="space-y-1.5">
+                            <span className={`block text-[11px] font-semibold ${isLight ? "text-slate-700" : "text-slate-200"}`}>
+                              {t(
+                                "Final Max p95 (ms, leave blank if keeping CPU throttled)",
+                                "Giới hạn p95 lúc kết thúc (ms, để trống nếu giữ bóp CPU)",
+                              )}
+                            </span>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(
+                                [
+                                  ["", t("No limit", "Không ép")],
+                                  ["1500", "≤1500ms"],
+                                  ["3000", "≤3000ms"],
+                                ] as const
+                              ).map(([val, lbl]) => (
                                 <button
+                                  key={val || "none"}
                                   type="button"
-                                  title={t("Strict 0% errors", "Tuyệt đối 0% lỗi")}
-                                  onClick={() => setMaxErrDraft("0")}
-                                  className={presetBtn(maxErrDraft === "0")}
+                                  disabled={authoring.frozen}
+                                  onClick={() => {
+                                    setMaxP95Draft(val);
+                                    setP95ValidationError("");
+                                  }}
+                                  className={presetBtn(maxP95Draft === val)}
                                 >
-                                  0%
+                                  {lbl}
                                 </button>
-                                <button
-                                  type="button"
-                                  title={t("Allow <= 5% errors", "Chấp nhận tối đa 5% lỗi")}
-                                  onClick={() => setMaxErrDraft("5")}
-                                  className={presetBtn(maxErrDraft === "5")}
-                                >
-                                  &lt;= 5%
-                                </button>
-                                <Input
-                                  type="number"
-                                  aria-label="Max Error %"
-                                  style={{ fontSize: 12 }}
-                                  min={0}
-                                  max={100}
-                                  value={maxErrDraft}
-                                  onChange={(e) => setMaxErrDraft(e.target.value)}
-                                  placeholder="0"
-                                  className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
-                                />
-                              </div>
-                            </div>
-
-                            <div className="space-y-1">
-                              <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
-                                {t("Optional Max p95 after recovery (ms)", "Ngưỡng độ trễ p95 sau khôi phục (tùy chọn)")}
-                              </span>
+                              ))}
                               <Input
                                 type="number"
+                                disabled={authoring.frozen}
                                 aria-label="Max p95 (ms)"
                                 style={{ fontSize: 12 }}
                                 min={1}
+                                max={60000}
                                 value={maxP95Draft}
-                                onChange={(e) => setMaxP95Draft(e.target.value)}
-                                placeholder={t("Leave empty to skip latency gate", "Để trống nếu không ràng buộc độ trễ")}
+                                onChange={(e) => {
+                                  setMaxP95Draft(e.target.value);
+                                  setP95ValidationError("");
+                                }}
+                                placeholder="—"
                                 className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
                               />
                             </div>
                           </div>
                         )}
 
-                        {/* 4. CPU Degradation Specialized Advanced Controls */}
-                        {activeGoalId === "cpu" && (
-                          <div data-testid="advanced-cpu" className="space-y-2.5">
-                            <div className="space-y-1.5">
-                              <span className={`block text-[11px] font-semibold ${isLight ? "text-slate-700" : "text-slate-200"}`}>
-                                {t(
-                                  "Optional Final Max p95 (ms, leave blank if keeping CPU throttled)",
-                                  "Giới hạn p95 lúc kết thúc (ms, để trống nếu giữ bóp CPU)",
-                                )}
-                              </span>
-                              <div className="grid grid-cols-4 gap-1.5">
-                                {(
-                                  [
-                                    ["", t("No limit", "Không ép")],
-                                    ["1500", "≤1500ms"],
-                                    ["3000", "≤3000ms"],
-                                  ] as const
-                                ).map(([val, lbl]) => (
-                                  <button
-                                    key={val || "none"}
-                                    type="button"
-                                    onClick={() => setMaxP95Draft(val)}
-                                    className={presetBtn(maxP95Draft === val)}
-                                  >
-                                    {lbl}
-                                  </button>
-                                ))}
-                                <Input
-                                  type="number"
-                                  aria-label="Max p95 (ms)"
-                                  style={{ fontSize: 12 }}
-                                  min={1}
-                                  value={maxP95Draft}
-                                  onChange={(e) => setMaxP95Draft(e.target.value)}
-                                  placeholder="—"
-                                  className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
-                                />
-                              </div>
-                            </div>
-
-                            <div className="space-y-1">
-                              <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
-                                {t("Optional Max Error %", "Giới hạn lỗi tối đa (tùy chọn)")}
-                              </span>
-                              <div className="grid grid-cols-3 gap-1.5">
+                        {/* Unified Composable SLA Thresholds (available in EVERY mode — Easy, Medium, Hard Exam!) */}
+                        <div className="space-y-2">
+                          <div
+                            data-testid="advanced-recovery"
+                            className="space-y-1"
+                          >
+                            <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
+                              {t("Max Error (%)", "Lỗi tối đa (%)")}
+                            </span>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(["", "0", "5"] as const).map((val) => (
                                 <button
+                                  key={val || "any"}
                                   type="button"
-                                  onClick={() => setMaxErrDraft("")}
-                                  className={presetBtn(maxErrDraft === "")}
+                                  disabled={authoring.frozen}
+                                  onClick={() => {
+                                    setMaxErrDraft(val);
+                                    setP95ValidationError("");
+                                  }}
+                                  className={presetBtn(maxErrDraft === val)}
                                 >
-                                  {t("No limit", "Không ép")}
+                                  {val ? `${val}%` : "—"}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setMaxErrDraft("5")}
-                                  className={presetBtn(maxErrDraft === "5")}
-                                >
-                                  &lt;= 5%
-                                </button>
-                                <Input
-                                  type="number"
-                                  aria-label="Max Error %"
-                                  style={{ fontSize: 12 }}
-                                  min={0}
-                                  max={100}
-                                  value={maxErrDraft}
-                                  onChange={(e) => setMaxErrDraft(e.target.value)}
-                                  placeholder="—"
-                                  className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
-                                />
-                              </div>
+                              ))}
+                              <Input
+                                type="number"
+                                disabled={authoring.frozen}
+                                aria-label="Max Error %"
+                                style={{ fontSize: 12 }}
+                                min={0}
+                                max={100}
+                                value={maxErrDraft}
+                                onChange={(e) => {
+                                  setMaxErrDraft(e.target.value);
+                                  setP95ValidationError("");
+                                }}
+                                placeholder="—"
+                                className={`h-7 min-w-0 px-2 font-mono ${styleCfg.inputClass}`}
+                              />
                             </div>
                           </div>
-                        )}
 
-                        {!activeGoalId && (
-                          <p className={`text-[11px] leading-snug ${styleCfg.subtleTextClass}`}>
-                            {t(
-                              "Pick one of the 4 Exercise Goals in Visual Builder to unlock specialized grading settings.",
-                              "Chọn 1 trong 4 dạng bài ở tab Thiết kế 3D để mở bộ tùy chỉnh chấm điểm chuyên biệt.",
-                            )}
+                          <div className="space-y-1">
+                            <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
+                              {t("Max p95 (ms)", "p95 tối đa (ms)")}
+                            </span>
+                            <div className="grid grid-cols-4 gap-1.5">
+                              {(["", "500", "1500"] as const).map((val) => (
+                                <button
+                                  key={val || "any"}
+                                  type="button"
+                                  disabled={authoring.frozen}
+                                  onClick={() => {
+                                    setMaxP95Draft(val);
+                                    setP95ValidationError("");
+                                  }}
+                                  className={presetBtn(maxP95Draft === val)}
+                                >
+                                  {val || "—"}
+                                </button>
+                              ))}
+                              <Input
+                                type="number"
+                                disabled={authoring.frozen}
+                                aria-label="Max p95 (ms)"
+                                style={{ fontSize: 12 }}
+                                min={1}
+                                max={60000}
+                                value={maxP95Draft}
+                                onChange={(e) => {
+                                  setMaxP95Draft(e.target.value);
+                                  setP95ValidationError("");
+                                }}
+                                placeholder="—"
+                                className={`h-7 min-w-0 px-2 font-mono ${styleCfg.inputClass}`}
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        {p95ValidationError && (
+                          <p role="alert" className="text-[11px] font-medium text-rose-500">
+                            {p95ValidationError}
                           </p>
                         )}
 
+                        {/* Composable Extra Win Conditions (+ Add Rule) */}
+                        <div
+                          data-testid="studio-composable-rules"
+                          className={`space-y-2 border-t pt-2.5 ${
+                            isLight ? "border-slate-200/90" : "border-slate-800"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
+                              {t("Extra composable criteria", "Điều kiện ghép thêm")} ({rulesDraft.length}/6)
+                            </span>
+                            <button
+                              type="button"
+                              disabled={authoring.frozen || rulesDraft.length >= 6}
+                              data-testid="add-composable-rule-btn"
+                              onClick={addComposableRule}
+                              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap border px-2 py-0.5 text-[10.5px] font-semibold transition disabled:opacity-45 ${themeRadius} ${styleCfg.controlIdleClass}`}
+                            >
+                              <Plus className="size-3" aria-hidden="true" />
+                              {t("Add rule", "Thêm điều kiện")}
+                            </button>
+                          </div>
+
+                          {rulesDraft.map((rule, idx) => {
+                            const isEdgeMetric =
+                              rule.metric === "TRACE_EDGE" || rule.metric === "EDGE_ERROR_RATE";
+                            const isReplicaMetric = rule.metric === "REPLICAS";
+                            const targetOptions: Array<{ value: string; label: string }> = isEdgeMetric
+                              ? staticEdgesForBlast.map((e) => ({
+                                  value: `${e.from}->${e.to}`,
+                                  label: `${e.from} → ${e.to}`,
+                                }))
+                              : isReplicaMetric
+                                ? blocks.map((b) => ({ value: b.service, label: b.service }))
+                                : [
+                                    { value: "ALL", label: t("All (System)", "Toàn hệ thống") },
+                                    ...blocks.map((b) => ({ value: b.service, label: b.service })),
+                                  ];
+                            const normalizedTarget =
+                              !isEdgeMetric &&
+                              !isReplicaMetric &&
+                              rule.target.trim().toLowerCase() === "gateway"
+                                ? "ALL"
+                                : rule.target;
+                            const hasCurrentOption = targetOptions.some(
+                              (opt) => opt.value === normalizedTarget,
+                            );
+                            return (
+                            <div
+                              key={`${rule.metric}-${idx}`}
+                              className={`grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.25fr)_62px_22px] items-center gap-1 border p-1.5 ${themeRadius} ${
+                                isLight
+                                  ? "border-slate-200 bg-slate-50/70"
+                                  : "border-slate-800 bg-slate-900/50"
+                              }`}
+                            >
+                              <select
+                                aria-label="Rule metric"
+                                disabled={authoring.frozen}
+                                value={rule.metric}
+                                onChange={(e) => {
+                                  const nextMetric = e.target.value as DeclarativeRuleInput["metric"];
+                                  updateComposableRule(idx, {
+                                    metric: nextMetric,
+                                    operator:
+                                      nextMetric === "REPLICAS" || nextMetric === "TRACE_EDGE"
+                                        ? "GTE"
+                                        : "LTE",
+                                    target:
+                                      nextMetric === "REPLICAS"
+                                        ? (blocks[0]?.service ?? "order-service")
+                                        : nextMetric === "TRACE_EDGE" || nextMetric === "EDGE_ERROR_RATE"
+                                          ? staticEdgesForBlast[0]
+                                            ? `${staticEdgesForBlast[0].from}->${staticEdgesForBlast[0].to}`
+                                            : "api-gateway->order-service"
+                                          : "ALL",
+                                    threshold:
+                                      nextMetric === "REPLICAS"
+                                        ? 2
+                                        : nextMetric === "TRACE_EDGE"
+                                          ? 1
+                                          : nextMetric === "P95_DELTA_PCT"
+                                            ? -20
+                                            : nextMetric === "P95_MS"
+                                              ? 1000
+                                              : 0,
+                                  });
+                                }}
+                                className={`h-7 min-w-0 truncate rounded border px-1 font-mono text-[10.5px] ${styleCfg.inputClass}`}
+                              >
+                                <option value="P95_DELTA_PCT">p95 Δ%</option>
+                                <option value="REPLICAS">{t("Replicas", "Replica ≥")}</option>
+                                <option value="P95_MS">p95 ≤</option>
+                                <option value="ERROR_RATE">{t("Err % ≤", "Lỗi % ≤")}</option>
+                                <option value="EDGE_ERROR_RATE">{t("Edge Err", "Lỗi cạnh")}</option>
+                                <option value="TRACE_EDGE">Trace</option>
+                              </select>
+                              <select
+                                aria-label="Rule target"
+                                disabled={authoring.frozen}
+                                value={normalizedTarget}
+                                title={normalizedTarget}
+                                onChange={(e) => updateComposableRule(idx, { target: e.target.value })}
+                                className={`h-7 min-w-0 truncate rounded border px-1 font-mono text-[10.5px] ${styleCfg.inputClass}`}
+                              >
+                                {!hasCurrentOption && normalizedTarget && (
+                                  <option value={normalizedTarget}>{normalizedTarget}</option>
+                                )}
+                                {targetOptions.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <input
+                                type="number"
+                                aria-label="Rule threshold"
+                                disabled={authoring.frozen}
+                                value={rule.threshold}
+                                onChange={(e) =>
+                                  updateComposableRule(idx, { threshold: Number(e.target.value) || 0 })
+                                }
+                                className={`h-7 w-full rounded border px-1 font-mono text-[10.5px] ${styleCfg.inputClass}`}
+                              />
+                              <button
+                                type="button"
+                                disabled={authoring.frozen}
+                                aria-label="Remove rule"
+                                onClick={() => removeComposableRule(idx)}
+                                className="grid size-6 place-items-center rounded opacity-65 hover:bg-black/5 hover:opacity-100 disabled:opacity-35"
+                              >
+                                <X className="size-3" aria-hidden="true" />
+                              </button>
+                            </div>
+                            );
+                          })}
+                        </div>
+
                         {/* Shared Technical Controls (Required Trace Edge, Allowed Actions, Sync Docker) */}
-                        <div className={`space-y-2.5 border-t pt-2.5 ${styleCfg.dividerClass}`}>
+                        <div
+                          className={`space-y-2.5 border-t pt-2.5 ${
+                            isLight ? "border-slate-200/90" : "border-slate-800"
+                          }`}
+                        >
                           {(staticEdgesForBlast.length > 0 || authoring.requiredTraceEdge) &&
                             authoring.onUpdateGoalRule && (
                               <div className="space-y-1">
@@ -6405,6 +6960,7 @@ export function LiveStudioWorkbench({
                                   {t("Required trace call edge (optional)", "Đường gọi cần kiểm chứng (tùy chọn)")}
                                 </span>
                                 <Select
+                                  disabled={Boolean(authoring.frozen)}
                                   value={
                                     authoring.requiredTraceEdge
                                       ? `${authoring.requiredTraceEdge.from}->${authoring.requiredTraceEdge.to}`
@@ -6501,9 +7057,10 @@ export function LiveStudioWorkbench({
                                   <button
                                     key={act}
                                     type="button"
+                                    disabled={authoring.frozen}
                                     title={act}
                                     onClick={() => toggleAllowedAction(act)}
-                                    className={`border px-1.5 py-0.5 text-[10.5px] font-semibold transition ${themeRadius} ${
+                                    className={`border px-1.5 py-0.5 text-[10.5px] font-semibold transition disabled:opacity-45 ${themeRadius} ${
                                       on ? styleCfg.controlActiveClass : styleCfg.controlIdleClass
                                     }`}
                                   >
@@ -6515,14 +7072,18 @@ export function LiveStudioWorkbench({
                           </div>
 
                           {authoring.onSyncDocker && (
-                            <div className={`border-t pt-2 ${styleCfg.dividerClass}`}>
+                            <div
+                              className={`border-t pt-2.5 ${
+                                isLight ? "border-slate-200/90" : "border-slate-800"
+                              }`}
+                            >
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                disabled={authoring.syncingDocker}
+                                disabled={authoring.syncingDocker || authoring.frozen}
                                 onClick={authoring.onSyncDocker}
-                                className={`h-7 w-full text-[11px] ${themeRadius} ${styleCfg.controlIdleClass}`}
+                                className={`h-8 w-full text-[11px] ${themeRadius} ${styleCfg.controlIdleClass}`}
                               >
                                 {authoring.syncingDocker && (
                                   <RefreshCw aria-hidden="true" className="mr-1.5 size-3 animate-spin" />
@@ -6536,69 +7097,19 @@ export function LiveStudioWorkbench({
                         </div>
                       </div>
                     </details>
-
-                    <div
-                      className={`sticky bottom-0 z-10 -mx-3 -mb-3 flex items-center justify-between gap-2 border-t px-3 py-2.5 backdrop-blur-sm ${
-                        isLight
-                          ? "border-slate-200 bg-white/95"
-                          : "border-slate-800 bg-slate-950/95"
-                      }`}
-                    >
-                      {authoring.saved && !missionDirty ? (
-                        <span
-                          className={`text-[11.5px] font-semibold ${isLight ? "text-emerald-700" : "text-emerald-400"}`}
-                        >
-                          {t("Saved", "Đã lưu")}
-                        </span>
-                      ) : (
-                        <span
-                          className={`text-[11px] ${missionDirty ? (isLight ? "font-medium text-amber-700" : "text-amber-300") : "text-muted-foreground"}`}
-                        >
-                          {missionDirty
-                            ? t("Unsaved changes", "Có thay đổi chưa lưu")
-                            : t("Applies immediately", "Áp dụng ngay cho Lab")}
-                        </span>
-                      )}
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={authoring.saving}
-                        onClick={() =>
-                          authoring.onSaveMission({
-                            instructions: missionDraft,
-                            baselinePath: baselineDraft,
-                            maxErrorRatePercent:
-                              activeGoalId === "change-impact" ? "" : maxErrDraft,
-                            maxP95Ms: activeGoalId === "change-impact" ? "" : maxP95Draft,
-                            minImpactF1:
-                              activeGoalId === "change-impact" ? minImpactF1Draft : "",
-                            predictionRequired:
-                              activeGoalId === "change-impact" ? predictionRequiredDraft : false,
-                            allowedActions: allowedActionsDraft,
-                            replicaService: activeGoalId === "scale" ? replicaSvcDraft : "",
-                            replicaCount: activeGoalId === "scale" ? replicaCountDraft : "",
-                          })
-                        }
-                        className={`h-8 px-3 text-xs font-semibold ${themeRadius} ${
-                          missionDirty
-                            ? "bg-amber-600 text-white hover:bg-amber-500"
-                            : "bg-teal-600 text-white hover:bg-teal-500"
-                        }`}
-                      >
-                        {authoring.saving
-                          ? t("Saving…", "Đang lưu…")
-                          : missionDirty
-                            ? t("Save Exercise *", "Lưu đề bài *")
-                            : t("Save Exercise", "Lưu đề bài")}
-                      </Button>
-                    </div>
                   </section>
                 );
               })()
             ) : authoring ? (
               (() => {
+                const isInfraService = (name: string) =>
+                  /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
+                    name,
+                  );
                 const goalTargetSvc = authoringTargetService ?? "";
-                const svc = canvasSelected || goalTargetSvc;
+                const rawSelectedSvc = canvasSelected || goalTargetSvc;
+                const isSelectedInfra = Boolean(rawSelectedSvc && isInfraService(rawSelectedSvc));
+                const svc = isSelectedInfra ? goalTargetSvc : rawSelectedSvc;
                 const startsDown = Boolean(svc && authoring.initialStoppedServices.includes(svc));
                 const isImpactTarget =
                   Boolean(svc) &&
@@ -6672,20 +7183,20 @@ export function LiveStudioWorkbench({
                         authoring.initialStoppedServices.includes(name) ||
                         authoring.initialStoppedControllers.includes(name),
                     })),
-                ];
+                ].filter((block) => !isInfraService(block.service));
 
                 return (
                   <section
                     aria-label="Visual Studio Builder"
-                    style={{ fontSize: 12, lineHeight: "1.35" }}
-                    className="space-y-3"
+                    style={{ fontSize: 13.5, lineHeight: "1.4" }}
+                    className="space-y-3.5"
                   >
                     {/* Top Stage Service Selector (belongs to the 3D Stage, separate from Exercise Goal details) */}
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor="studio-stage-service-select"
-                          style={{ fontSize: 11 }}
+                          style={{ fontSize: 12 }}
                           className={`font-semibold uppercase tracking-wide ${themeSubtleText}`}
                         >
                           {t("Service on 3D Stage", "Service trên sân khấu 3D")} ({stageBlocks.length})
@@ -6697,7 +7208,7 @@ export function LiveStudioWorkbench({
                               studio.setService("");
                               setSelectedAuthorWire(null);
                             }}
-                            style={{ fontSize: 11 }}
+                            style={{ fontSize: 12 }}
                             className={`font-medium underline underline-offset-2 transition hover:opacity-100 ${themeSubtleText}`}
                           >
                             {t("Clear", "Bỏ chọn")}
@@ -6705,7 +7216,11 @@ export function LiveStudioWorkbench({
                         )}
                       </div>
                       <Select
-                        value={canvasSelected || "__none__"}
+                        value={
+                          canvasSelected && !isInfraService(canvasSelected)
+                            ? canvasSelected
+                            : "__none__"
+                        }
                         onValueChange={(nextVal) => {
                           studio.setService(nextVal === "__none__" ? "" : nextVal);
                           setSelectedAuthorWire(null);
@@ -6715,8 +7230,8 @@ export function LiveStudioWorkbench({
                           id="studio-stage-service-select"
                           aria-label={t("Select service on 3D stage", "Chọn service trên sân khấu 3D")}
                           data-testid="studio-stage-service-select"
-                          style={{ fontSize: 13, lineHeight: "1.25" }}
-                          className={`h-9 w-full px-2.5 py-0 font-sans font-medium shadow-none focus:ring-1 focus:ring-offset-0 ${styleCfg.inputClass}`}
+                          style={{ fontSize: 13.5, lineHeight: "1.25" }}
+                          className={`h-10 w-full px-3 py-0 font-sans font-medium shadow-none focus:ring-1 focus:ring-offset-0 ${styleCfg.inputClass}`}
                         >
                           <SelectValue placeholder={t("Select service…", "Chọn service…")} />
                         </SelectTrigger>
@@ -6747,6 +7262,10 @@ export function LiveStudioWorkbench({
                             const tags: string[] = [];
                             if (authoring.initialStoppedServices.includes(block.service)) {
                               tags.push(t("Down", "Tắt sẵn"));
+                            }
+                            const initialCpuPct = authoring.initialCpuLimits?.[block.service];
+                            if (initialCpuPct != null && initialCpuPct > 0 && initialCpuPct < 100) {
+                              tags.push(`${t("Init CPU", "Bóp CPU")} ${initialCpuPct}%`);
                             }
                             if (
                               authoring.targetChangeAction?.service === block.service &&
@@ -6796,54 +7315,61 @@ export function LiveStudioWorkbench({
                       </Select>
                     </div>
 
-                    {/* 1. 4-Card Exercise Goal Picker (Theme-Synchronized) */}
-                    <div className="space-y-1.5">
+                    {/* 1. Quick Starters (4 Easy/Medium Goals + 1 Hard Blind Exam Preset) */}
+                    <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <p
-                          style={{ fontSize: 11 }}
+                          style={{ fontSize: 12 }}
                           className={`font-semibold uppercase tracking-wide ${themeSubtleText}`}
                         >
                           {t("1. Exercise Goal", "1. Chọn dạng bài")}
                         </p>
                         {authoring.saving && (
-                          <span style={{ fontSize: 11 }} className={themeSubtleText}>
+                          <span style={{ fontSize: 12 }} className={themeSubtleText}>
                             {t("Saving…", "Đang lưu…")}
                           </span>
                         )}
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-2 gap-2">
                         {AUTHOR_GOALS.map((goal) => {
                           const isActive = activeGoalId === goal.id;
                           return (
                             <button
                               key={goal.id}
                               type="button"
-                              disabled={authoring.busy}
+                              disabled={authoring.busy || authoring.frozen}
                               onClick={() => {
+                                if (isActive) {
+                                  setMaxErrDraft("");
+                                  authoring.onClearGoal?.();
+                                  return;
+                                }
                                 setMaxErrDraft(
                                   goal.id === "scale" ? "5" : goal.id === "recovery" ? "0" : "",
                                 );
                                 authoring.onSelectGoal?.(
                                   goal.id,
-                                  canvasSelected || goalTargetSvc || undefined,
+                                  (canvasSelected && !isInfraService(canvasSelected)
+                                    ? canvasSelected
+                                    : goalTargetSvc) || undefined,
                                 );
                               }}
-                              className={`border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:opacity-45 ${themeRadius} ${
+                              className={`border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:opacity-45 ${themeRadius} ${
                                 isActive ? themeActiveBtn : themeIdleBtn
                               }`}
                             >
                               <div className="flex items-center justify-between gap-1">
-                                <span style={{ fontSize: 12.5, lineHeight: "1.3" }} className="font-semibold">
+                                <span style={{ fontSize: 13.5, lineHeight: "1.3" }} className="font-semibold">
                                   {t(goal.titleEn, goal.titleVi)}
                                 </span>
                                 {isActive && (
-                                  <span style={{ fontSize: 10 }} className="font-mono font-bold opacity-85">
+                                  <span style={{ fontSize: 11 }} className="font-mono font-bold opacity-85">
                                     ON
                                   </span>
                                 )}
                               </div>
                               <p
-                                style={{ fontSize: 11.5, lineHeight: "1.35" }}
+                                style={{ fontSize: 12.5, lineHeight: "1.4" }}
                                 className={`mt-1 ${isActive ? themeActiveMuted : themeSubtleText}`}
                               >
                                 {t(goal.descEn, goal.descVi)}
@@ -6852,7 +7378,201 @@ export function LiveStudioWorkbench({
                           );
                         })}
                       </div>
+
+                      {authoring.onApplyExamPreset && (() => {
+                        const isCompoundActive =
+                          activeGoalId === null &&
+                          (authoring.predictionMode === "ROOT_CAUSE" ||
+                            Object.keys(authoring.initialCpuLimits ?? {}).length > 0 ||
+                            authoring.maxActions != null);
+                        return (
+                        <button
+                          type="button"
+                          data-testid="author-exam-preset-btn"
+                          disabled={authoring.busy || authoring.frozen}
+                          onClick={() => {
+                            if (isCompoundActive) {
+                              setMaxErrDraft("");
+                              authoring.onClearGoal?.();
+                              return;
+                            }
+                            authoring.onApplyExamPreset?.();
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 border px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 disabled:opacity-45 ${themeRadius} ${
+                            isCompoundActive
+                              ? themeActiveBtn
+                              : themeIdleBtn
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span style={{ fontSize: 13.5 }} className="block font-semibold">
+                              {t("Compound Incident Exam (Hard)", "Đề thi Tổng hợp (Hard)")}
+                            </span>
+                            <span
+                              style={{ fontSize: 12 }}
+                              className={
+                                isCompoundActive
+                                  ? themeActiveMuted
+                                  : themeSubtleText
+                              }
+                            >
+                              {t(
+                                "CPU throttle + 0x outage · Root Cause F1 · 4 actions",
+                                "Bóp CPU + tắt 0x · Chẩn đoán gốc F1 · Giới hạn 4 lượt",
+                              )}
+                            </span>
+                          </div>
+                          <span style={{ fontSize: 11 }} className="shrink-0 font-mono font-bold uppercase opacity-85">
+                            {isCompoundActive ? "ON" : "HARD"}
+                          </span>
+                        </button>
+                        );
+                      })()}
                     </div>
+
+                    {/* Direct 3D Initial Fault Painter (works independently on ANY service — Easy or Hard Exam) */}
+                    {(() => {
+                      const selCpuLimit = svc ? authoring.initialCpuLimits?.[svc] ?? null : null;
+                      const activeCpuTraps = Object.entries(authoring.initialCpuLimits ?? {}).filter(
+                        ([, pct]) => pct > 0 && pct < 100,
+                      );
+                      const hasAnyPaintedFault =
+                        authoring.initialStoppedServices.length > 0 || activeCpuTraps.length > 0;
+                      const painterBtn = (active: boolean) =>
+                        `h-8 border px-2 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
+                          active ? themeActiveBtn : themeIdleBtn
+                        }`;
+                      return (
+                        <div
+                          data-testid="studio-3d-fault-painter"
+                          className={`space-y-2.5 p-3 ${themeBox}`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              style={{ fontSize: 12 }}
+                              className={`font-semibold uppercase tracking-wide ${themeSubtleText}`}
+                            >
+                              {t("Initial Fault Painter (3D)", "Cài sẵn sự cố trên khối 3D")}
+                            </span>
+                            {(isSelectedInfra ? rawSelectedSvc : svc) && (
+                              <span className="truncate font-mono text-xs font-semibold text-foreground">
+                                {isSelectedInfra ? rawSelectedSvc : svc}
+                              </span>
+                            )}
+                          </div>
+                          {isSelectedInfra ? (
+                            <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
+                              {t(
+                                "Read-only infrastructure container (auto-managed by Docker Compose).",
+                                "Container hạ tầng chỉ-xem (tự động quản lý bởi Docker Compose).",
+                              )}
+                            </p>
+                          ) : svc ? (
+                            <div className="grid grid-cols-4 gap-1.5">
+                              <button
+                                type="button"
+                                disabled={authoring.busy || authoring.frozen}
+                                onClick={() => {
+                                  if (startsDown) authoring.onToggleInitialStopped(svc, false);
+                                  if (selCpuLimit != null) authoring.onSetInitialCpuLimit?.(svc, null);
+                                }}
+                                className={painterBtn(!startsDown && selCpuLimit == null)}
+                              >
+                                {t("Normal", "Khỏe")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={authoring.busy || authoring.frozen}
+                                onClick={() => authoring.onToggleInitialStopped(svc, false)}
+                                className={painterBtn(startsDown)}
+                              >
+                                {t("Down 0x", "Tắt 0x")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={authoring.busy || authoring.frozen}
+                                onClick={() =>
+                                  authoring.onSetInitialCpuLimit?.(
+                                    svc,
+                                    !startsDown && selCpuLimit === 25 ? null : 25,
+                                  )
+                                }
+                                className={painterBtn(!startsDown && selCpuLimit === 25)}
+                              >
+                                CPU 25%
+                              </button>
+                              <button
+                                type="button"
+                                disabled={authoring.busy || authoring.frozen}
+                                onClick={() =>
+                                  authoring.onSetInitialCpuLimit?.(
+                                    svc,
+                                    !startsDown && selCpuLimit === 50 ? null : 50,
+                                  )
+                                }
+                                className={painterBtn(!startsDown && selCpuLimit === 50)}
+                              >
+                                CPU 50%
+                              </button>
+                            </div>
+                          ) : (
+                            <p style={{ fontSize: 12.5, lineHeight: "1.45" }} className={themeSubtleText}>
+                              {t(
+                                "Click any service on the 3D stage to paint a stopped (0x) or hidden CPU-throttled fault.",
+                                "Bấm vào bất kỳ khối service nào trên sân khấu 3D để cài sẵn lỗi dừng 0x hoặc bóp CPU ẩn.",
+                              )}
+                            </p>
+                          )}
+
+                          {hasAnyPaintedFault && (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {authoring.initialStoppedServices.map((downName) => (
+                                <span
+                                  key={`down-${downName}`}
+                                  className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                    isLight
+                                      ? "border-rose-300 bg-rose-50 text-rose-800"
+                                      : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                  }`}
+                                >
+                                  {downName} · 0x
+                                  <button
+                                    type="button"
+                                    disabled={authoring.busy || authoring.frozen}
+                                    aria-label={`Clear ${downName} down fault`}
+                                    onClick={() => authoring.onToggleInitialStopped(downName, false)}
+                                    className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                              {activeCpuTraps.map(([cpuName, pct]) => (
+                                <span
+                                  key={`cpu-${cpuName}`}
+                                  className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                    isLight
+                                      ? "border-violet-300 bg-violet-50 text-violet-800"
+                                      : "border-violet-500/40 bg-violet-500/15 text-violet-200"
+                                  }`}
+                                >
+                                  {cpuName} · CPU {pct}%
+                                  <button
+                                    type="button"
+                                    disabled={authoring.busy || authoring.frozen}
+                                    aria-label={`Clear ${cpuName} CPU trap`}
+                                    onClick={() => authoring.onSetInitialCpuLimit?.(cpuName, null)}
+                                    className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                  >
+                                    ×
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {/* 2. Pure Goal-Specific Details (strictly scoped to the Exercise Goal chosen in #1) */}
                     <div
@@ -6874,8 +7594,8 @@ export function LiveStudioWorkbench({
                           <div className="space-y-2.5">
                             <button
                               type="button"
-                              draggable={!authoring.busy}
-                              disabled={authoring.busy || !impactSvc}
+                              draggable={!authoring.busy && !authoring.frozen}
+                              disabled={authoring.busy || authoring.frozen || !impactSvc}
                               title={t(chip.hintEn, chip.hintVi)}
                               onDragStart={(e) => startChipDrag(e, "author-impact-target")}
                               onClick={() =>
@@ -6915,13 +7635,14 @@ export function LiveStudioWorkbench({
                                         <button
                                           key={act}
                                           type="button"
+                                          disabled={authoring.busy || authoring.frozen}
                                           onClick={() =>
                                             authoring.onUpdateGoalRule?.({
                                               targetChangeAction: { action: act, service: impactSvc },
                                             })
                                           }
                                           style={{ fontSize: 11 }}
-                                          className={`px-2.5 py-0.5 font-mono font-semibold transition ${
+                                          className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
                                             on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
                                           }`}
                                         >
@@ -6941,13 +7662,14 @@ export function LiveStudioWorkbench({
                                   </span>
                                   <input
                                     type="checkbox"
+                                    disabled={authoring.busy || authoring.frozen}
                                     checked={authoring.predictionRequired === true}
                                     onChange={(e) =>
                                       authoring.onUpdateGoalRule?.({
                                         predictionRequired: e.target.checked,
                                       })
                                     }
-                                    className={`size-4 rounded border-slate-400 ${styleCfg.checkboxAccentClass}`}
+                                    className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
                                   />
                                 </label>
                               </div>
@@ -6964,8 +7686,8 @@ export function LiveStudioWorkbench({
                           <div className="space-y-2.5">
                             <button
                               type="button"
-                              draggable={!authoring.busy}
-                              disabled={authoring.busy || !scaleSvc}
+                              draggable={!authoring.busy && !authoring.frozen}
+                              disabled={authoring.busy || authoring.frozen || !scaleSvc}
                               title={t(chip.hintEn, chip.hintVi)}
                               onDragStart={(e) => startChipDrag(e, "author-scale-2x")}
                               onClick={() =>
@@ -7004,9 +7726,10 @@ export function LiveStudioWorkbench({
                                       <button
                                         key={cnt}
                                         type="button"
+                                        disabled={authoring.busy || authoring.frozen}
                                         onClick={() => authoring.onSetReplicaTarget?.(scaleSvc, cnt)}
                                         style={{ fontSize: 11 }}
-                                        className={`px-2.5 py-0.5 font-mono font-semibold transition ${
+                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
                                           on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
                                         }`}
                                       >
@@ -7028,8 +7751,8 @@ export function LiveStudioWorkbench({
                           <div className="space-y-2.5">
                             <button
                               type="button"
-                              draggable={!authoring.busy}
-                              disabled={authoring.busy || !downSvc}
+                              draggable={!authoring.busy && !authoring.frozen}
+                              disabled={authoring.busy || authoring.frozen || !downSvc}
                               title={t(chip.hintEn, chip.hintVi)}
                               onDragStart={(e) => startChipDrag(e, "author-starts-down")}
                               onClick={() =>
@@ -7070,11 +7793,12 @@ export function LiveStudioWorkbench({
                                     {stoppedName}
                                     <button
                                       type="button"
+                                      disabled={authoring.busy || authoring.frozen}
                                       aria-label={`Remove ${stoppedName} from Starts Down`}
                                       onClick={() =>
                                         authoring.onApplyBlockChip?.("author-starts-down", stoppedName)
                                       }
-                                      className="ml-0.5 opacity-60 hover:opacity-100"
+                                      className="ml-0.5 opacity-60 hover:opacity-100 disabled:opacity-35"
                                     >
                                       ×
                                     </button>
@@ -7097,8 +7821,8 @@ export function LiveStudioWorkbench({
                           <div className="space-y-2.5">
                             <button
                               type="button"
-                              draggable={!authoring.busy}
-                              disabled={authoring.busy || !cpuSvc}
+                              draggable={!authoring.busy && !authoring.frozen}
+                              disabled={authoring.busy || authoring.frozen || !cpuSvc}
                               title={t(chip.hintEn, chip.hintVi)}
                               onDragStart={(e) => startChipDrag(e, "author-cpu-target")}
                               onClick={() =>
@@ -7137,6 +7861,7 @@ export function LiveStudioWorkbench({
                                       <button
                                         key={pct}
                                         type="button"
+                                        disabled={authoring.busy || authoring.frozen}
                                         onClick={() =>
                                           authoring.onUpdateGoalRule?.({
                                             targetChangeAction: {
@@ -7147,7 +7872,7 @@ export function LiveStudioWorkbench({
                                           })
                                         }
                                         style={{ fontSize: 11 }}
-                                        className={`px-2.5 py-0.5 font-mono font-semibold transition ${
+                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
                                           on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
                                         }`}
                                       >
@@ -7164,10 +7889,17 @@ export function LiveStudioWorkbench({
 
                       {!activeGoalId && (
                         <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
-                          {t(
-                            "Pick an Exercise Goal above to show its settings.",
-                            "Chọn 1 dạng bài phía trên để hiện phần cấu hình riêng.",
-                          )}
+                          {authoring.predictionMode === "ROOT_CAUSE" ||
+                          Object.keys(authoring.initialCpuLimits ?? {}).length > 0 ||
+                          authoring.initialStoppedServices.length > 0
+                            ? t(
+                                "Compound Exam armed — switch to Mission & Advanced to tune load, rules, or extra criteria.",
+                                "Đề thi Tổng hợp đã sẵn sàng — mở tab Đề bài & Nâng cao để chỉnh tải nền, luật chơi hoặc tiêu chí kiểm tra.",
+                              )
+                            : t(
+                                "Pick an Exercise Goal above or paint faults directly on 3D blocks.",
+                                "Chọn 1 dạng bài phía trên hoặc cài sẵn lỗi trực tiếp trên các khối 3D.",
+                              )}
                         </p>
                       )}
 
@@ -7185,7 +7917,7 @@ export function LiveStudioWorkbench({
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={busy}
+                              disabled={busy || liveSvcPhase === "stopped"}
                               onClick={() =>
                                 void studio.send(
                                   liveSvcPhase === "paused" ? "RESUME" : "PAUSE",
@@ -7201,7 +7933,7 @@ export function LiveStudioWorkbench({
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={busy}
+                              disabled={busy || liveSvcPhase === "paused"}
                               onClick={() =>
                                 void dispatchCommand(
                                   liveSvcPhase === "stopped" ? "START" : "STOP",
@@ -7217,7 +7949,7 @@ export function LiveStudioWorkbench({
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={busy || !canScaleFor(svc)}
+                              disabled={busy || !canScaleFor(svc) || liveSvcPhase !== "running"}
                               onClick={() => void dispatchCommand("SCALE", svc, 2)}
                               style={{ fontSize: 12 }}
                               className={`h-8 border ${themeRadius} ${themeIdleBtn}`}
@@ -7228,7 +7960,7 @@ export function LiveStudioWorkbench({
                               type="button"
                               size="sm"
                               variant="outline"
-                              disabled={busy}
+                              disabled={busy || liveSvcPhase !== "running"}
                               onClick={() => void studio.send("THROTTLE_CPU", svc, undefined, 25)}
                               style={{ fontSize: 12 }}
                               className={`h-8 border ${themeRadius} ${themeIdleBtn}`}
@@ -7361,16 +8093,6 @@ export function LiveStudioWorkbench({
                       </div>
                     )}
 
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setSetupPanel("mission")}
-                      style={{ fontSize: 12.5 }}
-                      className={`h-9 w-full border font-semibold ${themeRadius} ${themeIdleBtn}`}
-                    >
-                      {t("Next: Mission & Endpoint", "Tiếp: Đề bài & Endpoint")}
-                    </Button>
                   </section>
                 );
               })()
@@ -7378,6 +8100,145 @@ export function LiveStudioWorkbench({
               </div>
               )}
             </div>
+            {authoring && rightCardMode !== "diagnostics" && setupPanel !== "mission" && (
+              <div
+                className={`flex shrink-0 items-center justify-between gap-2 border-t px-3.5 py-2.5 ${
+                  isLight
+                    ? "border-slate-200 bg-white"
+                    : "border-slate-800 bg-slate-950"
+                }`}
+              >
+                <span
+                  className={`text-xs font-medium ${
+                    authoring.frozen
+                      ? isLight
+                        ? "text-amber-700"
+                        : "text-amber-300"
+                      : authoring.saving
+                        ? isLight
+                          ? "text-amber-700"
+                          : "text-amber-300"
+                        : isLight
+                          ? "text-emerald-700"
+                          : "text-emerald-400"
+                  }`}
+                >
+                  {authoring.frozen
+                    ? t("Active course — read-only", "Lớp đang Active — chỉ xem")
+                    : authoring.saving
+                      ? t("Saving…", "Đang lưu…")
+                      : t("Auto-saved", "Đã tự động lưu")}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setSetupPanel("mission")}
+                  className="h-8 text-xs font-semibold"
+                >
+                  {t("Next: Mission & Endpoint", "Tiếp: Đề bài & Endpoint")}
+                </Button>
+              </div>
+            )}
+            {authoring && rightCardMode !== "diagnostics" && setupPanel === "mission" && (
+              <div
+                className={`flex shrink-0 items-center justify-between gap-2 border-t px-3.5 py-2.5 ${
+                  isLight
+                    ? "border-slate-200 bg-white"
+                    : "border-slate-800 bg-slate-950"
+                }`}
+              >
+                {authoring.frozen ? (
+                  <span
+                    className={`text-[11px] font-medium ${isLight ? "text-emerald-700" : "text-emerald-300"}`}
+                  >
+                    {t("Active course — exercise frozen", "Khóa đang mở — đề bài đã khóa")}
+                  </span>
+                ) : authoring.saved && !missionDirty ? (
+                  <span
+                    className={`text-[11.5px] font-semibold ${isLight ? "text-emerald-700" : "text-emerald-400"}`}
+                  >
+                    {t("Saved", "Đã lưu")}
+                  </span>
+                ) : (
+                  <span
+                    className={`text-[11px] ${missionDirty ? (isLight ? "font-medium text-amber-700" : "text-amber-300") : "text-muted-foreground"}`}
+                  >
+                    {missionDirty
+                      ? t("Unsaved changes", "Có thay đổi chưa lưu")
+                      : t("Applies immediately", "Áp dụng ngay cho Lab")}
+                  </span>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={authoring.saving || authoring.frozen}
+                  title={
+                    authoring.frozen
+                      ? t(
+                          "Published active course exercises are frozen to keep grading consistent.",
+                          "Đề bài của khóa học đang hoạt động đã được khóa để đảm bảo công bằng khi chấm điểm.",
+                        )
+                      : undefined
+                  }
+                  onClick={() => {
+                    if (maxErrDraft.trim()) {
+                      const parsedErr = Number(maxErrDraft);
+                      if (!Number.isFinite(parsedErr) || parsedErr < 0 || parsedErr > 100) {
+                        setP95ValidationError(
+                          t(
+                            "Max error rate must be between 0% and 100%.",
+                            "Tỉ lệ lỗi tối đa phải nằm trong khoảng 0% đến 100%.",
+                          ),
+                        );
+                        return;
+                      }
+                    }
+                    if (maxP95Draft.trim()) {
+                      const parsedP95 = Number(maxP95Draft);
+                      if (!Number.isFinite(parsedP95) || parsedP95 < 1 || parsedP95 > 60000) {
+                        setP95ValidationError(
+                          t(
+                            "Max p95 latency must be between 1 and 60000 ms.",
+                            "Độ trễ p95 tối đa phải nằm trong khoảng 1 đến 60000 ms.",
+                          ),
+                        );
+                        return;
+                      }
+                    }
+                    setP95ValidationError("");
+                    authoring.onSaveMission({
+                      instructions: missionDraft,
+                      baselinePath: baselineDraft,
+                      baselinePaths: baselinePathsDraft,
+                      initialLoadRps: initialLoadRpsDraft,
+                      maxErrorRatePercent: maxErrDraft,
+                      maxP95Ms: maxP95Draft,
+                      minImpactF1: predictionRequiredDraft ? minImpactF1Draft : "",
+                      predictionRequired: predictionRequiredDraft,
+                      predictionMode: predictionModeDraft,
+                      maxActions: maxActionsDraft,
+                      rules: rulesDraft,
+                      allowedActions: allowedActionsDraft,
+                      requiredTraceEdge: authoring.requiredTraceEdge ?? null,
+                      replicaService: replicaSvcDraft,
+                      replicaCount: replicaCountDraft,
+                    });
+                  }}
+                  className={`h-8 shrink-0 px-3 text-xs font-semibold ${styleCfg.controlRadiusClass} ${
+                    missionDirty
+                      ? "bg-amber-600 text-white hover:bg-amber-500"
+                      : "bg-teal-600 text-white hover:bg-teal-500"
+                  }`}
+                >
+                  {authoring.saving
+                    ? t("Saving…", "Đang lưu…")
+                    : missionDirty
+                      ? t("Save Exercise *", "Lưu đề bài *")
+                      : t("Save Exercise", "Lưu đề bài")}
+                </Button>
+              </div>
+            )}
           </aside>
           );
         })()}
@@ -7394,7 +8255,7 @@ export function LiveStudioWorkbench({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={t("Live Session Verified", "Phiên Studio Live đã xác minh")}
+          aria-label={t("Studio Session Completed", "Hoàn tất phiên thực hành Studio")}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           onClick={() => setVerifiedModalOpen(false)}
         >
@@ -7406,7 +8267,7 @@ export function LiveStudioWorkbench({
               <span
                 className={`inline-flex items-center gap-1 rounded-full border px-3 py-0.5 text-xs font-bold ${
                   isReceiptSealed
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                    ? "border-sky-300 bg-sky-50 text-sky-700"
                     : isSealingFailed
                       ? "border-rose-300 bg-rose-50 text-rose-700"
                       : "border-amber-300 bg-amber-50 text-amber-800"
@@ -7418,10 +8279,10 @@ export function LiveStudioWorkbench({
                   <CheckCircle2 className="size-3.5" aria-hidden="true" />
                 )}
                 {isReceiptSealed
-                  ? t("Verified", "Đã xác minh")
+                  ? t("Session Recorded", "Đã lưu phiên thực hành")
                   : isSealingFailed
                     ? t("Session ended", "Phiên đã kết thúc")
-                    : t("Sealing receipt…", "Đang niêm phong…")}
+                    : t("Saving session…", "Đang lưu phiên…")}
               </span>
               <button
                 type="button"
@@ -7436,7 +8297,7 @@ export function LiveStudioWorkbench({
               <div
                 className={`mx-auto grid size-14 place-items-center rounded-2xl ${
                   isReceiptSealed
-                    ? "bg-emerald-100 text-emerald-700"
+                    ? "bg-sky-100 text-sky-700"
                     : isSealingFailed
                       ? "bg-rose-100 text-rose-700"
                       : "bg-amber-100 text-amber-700"
@@ -7450,25 +8311,25 @@ export function LiveStudioWorkbench({
               </div>
               <h3 className="text-xl font-bold tracking-tight">
                 {isReceiptSealed
-                  ? t("Runtime Evidence Sealed!", "Minh chứng Runtime đã niêm phong!")
+                  ? t("Studio Session Completed", "Hoàn tất phiên thực hành Studio")
                   : isSealingFailed
                     ? t("Session Closed", "Phiên Studio đã đóng")
-                    : t("Sealing Runtime Evidence…", "Đang niêm phong minh chứng Runtime…")}
+                    : t("Saving Studio Session…", "Đang lưu minh chứng thực hành…")}
               </h3>
               <p className="text-sm text-slate-600">
                 {isReceiptSealed
                   ? t(
-                      "Your live Docker session and OpenTelemetry receipt are ready to attach to your Lab submission.",
-                      "Phiên chạy Docker thật và biên nhận OpenTelemetry của bạn đã sẵn sàng để nộp bài Lab.",
+                      "Your session actions and evidence have been saved. Submit your Lab now — results and grading breakdown will appear after your Lecturer grades it.",
+                      "Thao tác và minh chứng thực hành của bạn đã được lưu lại. Hãy nộp bài Lab — kết quả và đáp án đối chiếu sẽ hiển thị sau khi Giảng viên chấm điểm.",
                     )
                   : isSealingFailed
                     ? t(
-                        "The Runner closed this session without a verified receipt. Check Logs & Traces or run a new session.",
-                        "Runner đã đóng phiên mà chưa tạo được biên nhận xác minh. Hãy kiểm tra Log & Trace hoặc chạy phiên mới.",
+                        "The Runner closed this session without a saved receipt. Check Logs & Traces or run a new session.",
+                        "Runner đã đóng phiên mà chưa lưu được biên nhận. Hãy kiểm tra Log & Trace hoặc chạy phiên mới.",
                       )
                     : t(
-                        "Collecting final OpenTelemetry spans, signing the receipt, and cleaning up Docker containers (a few seconds)…",
-                        "Đang thu thập trace OpenTelemetry cuối, ký niêm phong biên nhận và dọn sạch container Docker (chỉ vài giây)…",
+                        "Collecting final OpenTelemetry spans, saving session evidence, and cleaning up Docker containers (a few seconds)…",
+                        "Đang thu thập trace OpenTelemetry cuối, lưu minh chứng phiên làm bài và dọn sạch container Docker (chỉ vài giây)…",
                       )}
               </p>
             </div>

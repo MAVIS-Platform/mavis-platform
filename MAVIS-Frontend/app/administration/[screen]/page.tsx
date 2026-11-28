@@ -35,6 +35,8 @@ function AdminSessions() {
 export default async function AdminPage({ params }: { params: Promise<{ screen: string }> }) {
   const { screen } = await params;
   if (screen === "accounts") redirect("/administration/users");
+  if (screen === "overview") redirect("/administration/health");
+  if (screen === "ai-usage") redirect("/administration/profiles");
   const config = screens[screen];
   if (!config) notFound();
   if (screen === "studio") return <StudioWorkbench />;

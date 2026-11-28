@@ -82,6 +82,9 @@ public class RuntimeStudioService {
         ObjectNode result=mapper.createObjectNode().put("sessionId",id.toString()).put("digest",session.getReceiptDigest());
         result.set("signature",control.path("receiptSignature"));
         result.set("receipt",session.getRunnerReceiptJson().deepCopy());
+        if (isStudentActor()) {
+            stripEvaluationFieldsRecursively(result);
+        }
         return result;
     }
     @Transactional(readOnly = true)
@@ -91,9 +94,9 @@ public class RuntimeStudioService {
         boolean student = isStudentActor();
         for(JsonNode snapshot:control(session).withArray("snapshots"))
             if(snapshotId.toString().equals(snapshot.path("id").asText())) {
-                if (student && snapshot.isObject()) {
-                    ObjectNode copy = ((ObjectNode) snapshot).deepCopy();
-                    copy.remove("exerciseEvaluation");
+                if (student && (snapshot.isObject() || snapshot.isArray())) {
+                    JsonNode copy = snapshot.deepCopy();
+                    stripEvaluationFieldsRecursively(copy);
                     return copy;
                 }
                 return snapshot;
@@ -115,6 +118,7 @@ public class RuntimeStudioService {
         if (!request.telemetry().isObject() || request.telemetry().toString().length() > 524288)
             throw error(ErrorCode.BAD_REQUEST, "Telemetry exceeds the session budget.");
         JsonNode redacted = com.mavis.analyzer.runtime.util.SecretRedactor.redactJson(request.telemetry());
+        applyCpuQuotas(redacted, activeCpuQuotaByService(session.getStudioControl()));
         String nowIso = OffsetDateTime.now().toString();
         if (telemetryHub != null) {
             boolean forcePersist = !"RUNNING".equals(session.getExecutionStatus());
@@ -184,7 +188,11 @@ public class RuntimeStudioService {
             .put("modelVersionId", session.getModelVersion() == null ? "" : session.getModelVersion().getId().toString())
             .put("capturedAt", OffsetDateTime.now().toString()).put("explanation", request.explanation().trim());
         evidence.set("telemetry", effectiveTelemetry.deepCopy());
-        evidence.set("actions", control.withArray("actions").deepCopy());
+        var userActions = mapper.createArrayNode();
+        for (JsonNode act : control.withArray("actions")) {
+            if (!act.path("systemSetup").asBoolean(false)) userActions.add(act.deepCopy());
+        }
+        evidence.set("actions", userActions);
         JsonNode exerciseCriteria = extractExerciseCriteria(session);
         if (control.hasNonNull("prediction")) {
             evidence.set("prediction", control.get("prediction").deepCopy());
@@ -192,7 +200,7 @@ public class RuntimeStudioService {
         if (exerciseCriteria != null || control.hasNonNull("prediction")) {
             java.util.List<JsonNode> history = liveSnapshot != null ? liveSnapshot.history() : java.util.List.of();
             evidence.set("exerciseEvaluation",
-                    StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history));
+                    StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history, extractInitialState(session)));
         }
         if(request.imageData()!=null) {
             try {
@@ -218,7 +226,7 @@ public class RuntimeStudioService {
         notifyStateAfterCommit(session);
         if (isStudentActor()) {
             ObjectNode copy = evidence.deepCopy();
-            copy.remove("exerciseEvaluation");
+            stripEvaluationFieldsRecursively(copy);
             return copy;
         }
         return evidence;
@@ -258,7 +266,7 @@ public class RuntimeStudioService {
             throw error(ErrorCode.CONFLICT, "Change Impact prediction is already locked for this session.");
         }
         for (JsonNode action : control.withArray("actions")) {
-            if ("CONFIRMED".equals(action.path("status").asText())) {
+            if ("CONFIRMED".equals(action.path("status").asText()) && !action.path("systemSetup").asBoolean(false)) {
                 throw error(ErrorCode.CONFLICT, "Lock your Change Impact prediction before applying a change.");
             }
         }
@@ -362,11 +370,28 @@ public class RuntimeStudioService {
                 && session.getScenarioConfig() != null
                 && session.getScenarioConfig().path("exerciseCriteria").path("predictionRequired").asBoolean(false)
                 && !control.hasNonNull("prediction")) {
+            String predMode = session.getScenarioConfig().path("exerciseCriteria").path("predictionMode").asText("BLAST_RADIUS");
             throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_PREDICTION_REQUIRED",
-                    "Lock your Change Impact prediction before running a Docker action.");
+                    "ROOT_CAUSE".equalsIgnoreCase(predMode)
+                            ? "Lock your Root Cause diagnosis before running a Docker action."
+                            : "Lock your Change Impact prediction before running a Docker action.");
+        }
+        expireStaleActions(control);
+        int configuredBudget = session.getScenarioConfig() != null
+                ? session.getScenarioConfig().path("exerciseCriteria").path("maxActions").asInt(0)
+                : 0;
+        int effectiveBudget = (isStudentActor() && configuredBudget >= 1 && configuredBudget <= 32)
+                ? configuredBudget
+                : 32;
+        int usedBudget = countBudgetActions(control);
+        if (usedBudget >= effectiveBudget) {
+            if (isStudentActor() && configuredBudget >= 1 && configuredBudget < 32) {
+                throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED",
+                        "Action budget exhausted (" + usedBudget + "/" + effectiveBudget + ").");
+            }
+            throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
         }
         if (control.withArray("actions").size() >= 32) throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
-        expireStaleActions(control);
         for (JsonNode action : control.withArray("actions"))
             if ("PENDING".equals(action.path("status").asText()) || "RUNNING".equals(action.path("status").asText()))
                 throw error(ErrorCode.CONFLICT, "Wait for the current action to complete.");
@@ -515,7 +540,9 @@ public class RuntimeStudioService {
             for (JsonNode action : control.withArray("actions")) {
                 if (Set.of("PENDING", "RUNNING").contains(action.path("status").asText()))
                     throw error(ErrorCode.CONFLICT, "Wait for the current action before finishing.");
-                confirmed |= "CONFIRMED".equals(action.path("status").asText());
+                if (!action.path("systemSetup").asBoolean(false)) {
+                    confirmed |= "CONFIRMED".equals(action.path("status").asText());
+                }
             }
             if (!confirmed) throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "INCOMPLETE_SCENARIO",
                     "Perform a confirmed action before saving Studio evidence. Cancel the session to discard it.");
@@ -527,7 +554,7 @@ public class RuntimeStudioService {
                         : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
                 java.util.List<JsonNode> history = liveSnapshot != null ? liveSnapshot.history() : java.util.List.of();
                 control.set("finalExerciseEvaluation",
-                        StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history));
+                        StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history, extractInitialState(session)));
             }
             control.put("finishRequested", true);
             if (control.path("simulatedSandbox").asBoolean(false)) {
@@ -561,11 +588,16 @@ public class RuntimeStudioService {
         JsonNode existingControl = session.getStudioControl();
         JsonNode existingActions = existingControl != null ? existingControl.path("actions") : null;
         boolean hasPending = false;
+        OffsetDateTime staleCutoff = OffsetDateTime.now().minus(ACTION_STALE_AFTER);
         if (existingActions != null && existingActions.isArray()) {
             for (JsonNode node : existingActions) {
                 String status = node.path("status").asText();
                 if ("RUNNING".equals(status)) {
-                    response.put("finishRequested", false).put("cancelRequested", false).set("command", node.deepCopy());
+                    if (isActionStale(node, staleCutoff)) {
+                        hasPending = true;
+                        break;
+                    }
+                    response.put("finishRequested", false).put("cancelRequested", false).set("command", sanitizeRunnerCommand(node));
                     return response;
                 }
                 if ("PENDING".equals(status)) {
@@ -574,11 +606,12 @@ public class RuntimeStudioService {
                 }
             }
         }
-        if (!hasPending) {
-            boolean finishRequested = existingControl != null && existingControl.path("finishRequested").asBoolean();
-            return response.put("finishRequested", finishRequested).put("cancelRequested", false);
+        boolean finishRequestedNow = existingControl != null && existingControl.path("finishRequested").asBoolean();
+        boolean hasInitialCpuSetup = !finishRequestedNow && nextPendingInitialCpuLimit(session, existingControl) != null;
+        if (!hasPending && !hasInitialCpuSetup) {
+            return response.put("finishRequested", finishRequestedNow).put("cancelRequested", false);
         }
-        // Only lock the session row and rewrite studio_control when actually claiming a PENDING action.
+        // Only lock the session row and rewrite studio_control when actually claiming, expiring, or auto-seeding an action.
         // Flush any outer test-tx changes, then detach the unlocked L1 entity before acquiring the row lock.
         if (entityManager != null) {
             entityManager.flush();
@@ -593,19 +626,49 @@ public class RuntimeStudioService {
             return response.put("finishRequested", true).put("cancelRequested", false);
         }
         ObjectNode control = control(lockedSession);
+        boolean expired = expireStaleActions(control);
         for (JsonNode node : control.withArray("actions")) {
             String status = node.path("status").asText();
             if ("PENDING".equals(status)) {
                 ObjectNode action = (ObjectNode) node;
                 action.put("status", "RUNNING");
                 save(lockedSession, control);
-                response.put("finishRequested", false).put("cancelRequested", false).set("command", action.deepCopy());
+                if (expired) {
+                    notifyStateAfterCommit(lockedSession);
+                }
+                response.put("finishRequested", false).put("cancelRequested", false).set("command", sanitizeRunnerCommand(action));
                 return response;
             }
             if ("RUNNING".equals(status)) {
-                response.put("finishRequested", false).put("cancelRequested", false).set("command", node.deepCopy());
+                if (expired) {
+                    save(lockedSession, control);
+                    notifyStateAfterCommit(lockedSession);
+                }
+                response.put("finishRequested", false).put("cancelRequested", false).set("command", sanitizeRunnerCommand(node));
                 return response;
             }
+        }
+        if (!control.path("finishRequested").asBoolean()) {
+            java.util.Map.Entry<String, Integer> pendingCpu = nextPendingInitialCpuLimit(lockedSession, control);
+            if (pendingCpu != null) {
+                control.withArray("appliedInitialCpuLimits").add(pendingCpu.getKey());
+                ObjectNode setupAction = mapper.createObjectNode()
+                        .put("actionId", UUID.randomUUID().toString())
+                        .put("action", "THROTTLE_CPU")
+                        .put("service", pendingCpu.getKey())
+                        .put("cpuPercent", pendingCpu.getValue())
+                        .put("systemSetup", true)
+                        .put("status", "RUNNING")
+                        .put("requestedAt", OffsetDateTime.now().toString());
+                control.withArray("actions").add(setupAction);
+                save(lockedSession, control);
+                response.put("finishRequested", false).put("cancelRequested", false).set("command", sanitizeRunnerCommand(setupAction));
+                return response;
+            }
+        }
+        if (expired) {
+            save(lockedSession, control);
+            notifyStateAfterCommit(lockedSession);
         }
         return response.put("finishRequested", control.path("finishRequested").asBoolean()).put("cancelRequested", false);
     }
@@ -655,18 +718,28 @@ public class RuntimeStudioService {
     /** Longest legitimate action: compose wait (60s) + readiness (60s) + workload replay (150s), plus margin. */
     private static final java.time.Duration ACTION_STALE_AFTER = java.time.Duration.ofSeconds(300);
 
-    /** A runner that died mid-action never acks; without this the session's Submit/Capture/Finish stay blocked forever. */
-    static void expireStaleActions(ObjectNode control) {
+    private static boolean isActionStale(JsonNode node, OffsetDateTime cutoff) {
+        String st = node.path("status").asText();
+        if (!"RUNNING".equals(st) && !"PENDING".equals(st)) return false;
+        try {
+            return OffsetDateTime.parse(node.path("requestedAt").asText()).isBefore(cutoff);
+        } catch (java.time.format.DateTimeParseException ignored) {
+            // Unparseable legacy timestamp: leave the action as is.
+            return false;
+        }
+    }
+
+    /** A runner that died mid-action or before polling never acks; expire both PENDING and RUNNING so UI never deadlocks. */
+    static boolean expireStaleActions(ObjectNode control) {
         OffsetDateTime cutoff = OffsetDateTime.now().minus(ACTION_STALE_AFTER);
+        boolean changed = false;
         for (JsonNode node : control.withArray("actions")) {
-            if (!"RUNNING".equals(node.path("status").asText())) continue;
-            try {
-                if (OffsetDateTime.parse(node.path("requestedAt").asText()).isBefore(cutoff))
-                    ((ObjectNode) node).put("status", "INTERRUPTED");
-            } catch (java.time.format.DateTimeParseException ignored) {
-                // Unparseable legacy timestamp: leave the action as is.
+            if (isActionStale(node, cutoff)) {
+                ((ObjectNode) node).put("status", "INTERRUPTED");
+                changed = true;
             }
         }
+        return changed;
     }
     private ObjectNode control(RuntimeSession session) {
         if (session.getScenarioConfig() == null || !session.getScenarioConfig().path("interactiveStudio").asBoolean())
@@ -693,13 +766,15 @@ public class RuntimeStudioService {
             for (JsonNode action : result.withArray("actions"))
                 if (Set.of("PENDING", "RUNNING").contains(action.path("status").asText()))
                     ((ObjectNode) action).put("status", "INTERRUPTED");
+        else
+            expireStaleActions(result);
         java.util.List<JsonNode> historyList = java.util.List.of();
         if (interactive && telemetryHub != null && !terminal) {
             var liveOpt = telemetryHub.latest(session.getId());
             if (liveOpt.isPresent()) {
                 var live = liveOpt.get();
                 if (live.latestTelemetry() != null) {
-                    result.set("telemetry", live.latestTelemetry());
+                    result.set("telemetry", live.latestTelemetry().deepCopy());
                     if (live.receivedAt() != null) result.put("telemetryReceivedAt", live.receivedAt());
                 }
                 if (!live.history().isEmpty()) {
@@ -716,13 +791,18 @@ public class RuntimeStudioService {
         if (exerciseCriteria != null) {
             result.set("exerciseCriteria", exerciseCriteria.deepCopy());
         }
+        result.put("actionsUsed", countBudgetActions(result));
+        int maxActions = exerciseCriteria != null ? exerciseCriteria.path("maxActions").asInt(0) : 0;
+        if (maxActions >= 1 && maxActions <= 32) {
+            result.put("maxActions", maxActions);
+        }
         if (interactive && (exerciseCriteria != null || result.hasNonNull("prediction"))) {
             if (terminal && result.hasNonNull("finalExerciseEvaluation") && result.get("finalExerciseEvaluation").isObject()) {
                 result.set("exerciseEvaluation", result.get("finalExerciseEvaluation").deepCopy());
             } else {
                 JsonNode effectiveTelemetry = result.hasNonNull("telemetry") ? result.get("telemetry") : null;
                 result.set("exerciseEvaluation",
-                        StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, result, effectiveTelemetry, historyList));
+                        StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, result, effectiveTelemetry, historyList, extractInitialState(session)));
             }
         }
         var services = result.putArray("services");
@@ -751,6 +831,8 @@ public class RuntimeStudioService {
             .put("sourceSnapshotId", session.getSourceSnapshot() == null ? "" : session.getSourceSnapshot().getId().toString())
             .put("receiptDigest", session.getReceiptDigest())
             .put("executionStatus", execution).put("cleanupStatus", session.getCleanupStatus() == null ? "UNKNOWN" : session.getCleanupStatus());
+        applyCpuQuotas(out.get("telemetry"), activeCpuQuotaByService(out));
+        stripSystemSetupActions(out);
         if (redactForStudent) {
             redactStudioViewForStudent(out);
         }
@@ -791,25 +873,129 @@ public class RuntimeStudioService {
         }
     }
 
-    private static void redactStudioViewForStudent(ObjectNode node) {
-        node.remove(java.util.List.of("exerciseEvaluation", "finalExerciseEvaluation"));
-        if (node.path("snapshots").isArray()) {
-            for (JsonNode snap : node.path("snapshots")) {
-                if (snap.isObject()) {
-                    ((ObjectNode) snap).remove("exerciseEvaluation");
-                }
+    private static void stripEvaluationFieldsRecursively(JsonNode node) {
+        if (node instanceof ObjectNode obj) {
+            obj.remove(java.util.List.of("exerciseEvaluation", "finalExerciseEvaluation"));
+            obj.elements().forEachRemaining(RuntimeStudioService::stripEvaluationFieldsRecursively);
+        } else if (node instanceof com.fasterxml.jackson.databind.node.ArrayNode arr) {
+            arr.elements().forEachRemaining(RuntimeStudioService::stripEvaluationFieldsRecursively);
+        }
+    }
+
+    private static int countBudgetActions(JsonNode control) {
+        if (control == null || !control.path("actions").isArray()) return 0;
+        int used = 0;
+        for (JsonNode action : control.path("actions")) {
+            if (action.path("systemSetup").asBoolean(false)) continue;
+            String st = action.path("status").asText("");
+            if ("PENDING".equals(st) || "RUNNING".equals(st) || "CONFIRMED".equals(st)) {
+                used++;
             }
         }
-        boolean isOutageRecovery = false;
+        return used;
+    }
+
+    private static ObjectNode sanitizeRunnerCommand(JsonNode action) {
+        ObjectNode copy = action.deepCopy();
+        copy.remove("systemSetup");
+        return copy;
+    }
+
+    private static java.util.Map<String, Integer> activeCpuQuotaByService(JsonNode control) {
+        java.util.Map<String, Integer> quotas = new java.util.LinkedHashMap<>();
+        if (control == null || !control.path("actions").isArray()) return quotas;
+        for (JsonNode action : control.path("actions")) {
+            if (!"CONFIRMED".equals(action.path("status").asText())) continue;
+            if (!"THROTTLE_CPU".equals(action.path("action").asText())) continue;
+            String svc = action.path("service").asText("").trim();
+            int pct = action.path("cpuPercent").asInt(100);
+            if (!svc.isBlank() && pct >= 10 && pct <= 100) {
+                quotas.put(svc, pct);
+            }
+        }
+        return quotas;
+    }
+
+    private static void applyCpuQuotas(JsonNode telemetryNode, java.util.Map<String, Integer> quotas) {
+        if (telemetryNode == null || !telemetryNode.isObject() || !telemetryNode.path("services").isArray()) return;
+        for (JsonNode svcNode : telemetryNode.path("services")) {
+            if (!(svcNode instanceof ObjectNode obj)) continue;
+            if (obj.has("cpuQuotaPercent") && obj.get("cpuQuotaPercent").isNumber()) continue;
+            String name = obj.path("service").asText("").trim();
+            Integer pct = quotas.get(name);
+            if (pct != null) {
+                obj.put("cpuQuotaPercent", pct);
+            }
+        }
+    }
+
+    private static void stripSystemSetupActions(ObjectNode out) {
+        out.remove("appliedInitialCpuLimits");
+        if (!out.path("actions").isArray()) return;
+        var filtered = out.arrayNode();
+        for (JsonNode action : out.path("actions")) {
+            if (!action.path("systemSetup").asBoolean(false)) {
+                filtered.add(action);
+            }
+        }
+        out.set("actions", filtered);
+    }
+
+    private static java.util.Map.Entry<String, Integer> nextPendingInitialCpuLimit(RuntimeSession session, JsonNode control) {
+        JsonNode initial = extractInitialState(session);
+        if (initial == null || !initial.path("cpuLimits").isObject() || initial.path("cpuLimits").isEmpty()) {
+            return null;
+        }
+        java.util.Set<String> applied = new java.util.HashSet<>();
+        if (control != null && control.path("appliedInitialCpuLimits").isArray()) {
+            for (JsonNode item : control.path("appliedInitialCpuLimits")) {
+                if (item.isTextual()) applied.add(item.asText());
+            }
+        }
+        java.util.Set<String> stopped = new java.util.HashSet<>();
+        if (initial.path("stoppedServices").isArray()) {
+            for (JsonNode item : initial.path("stoppedServices")) {
+                if (item.isTextual()) stopped.add(item.asText());
+            }
+        }
+        var mappings = session.getConfirmedServiceMappings();
+        var fields = initial.path("cpuLimits").fields();
+        while (fields.hasNext()) {
+            var entry = fields.next();
+            String svc = entry.getKey() == null ? "" : entry.getKey().trim();
+            int pct = entry.getValue().asInt(100);
+            if (svc.isBlank() || "mavis-collector".equals(svc) || pct < 10 || pct >= 100) continue;
+            if (applied.contains(svc) || stopped.contains(svc)) continue;
+            if (mappings != null && !mappings.containsKey(svc)) continue;
+            return java.util.Map.entry(svc, pct);
+        }
+        return null;
+    }
+
+    private static JsonNode extractInitialState(RuntimeSession session) {
+        if (session == null || session.getScenarioConfig() == null) return null;
+        JsonNode init = session.getScenarioConfig().get("initialState");
+        return init != null && init.isObject() ? init : null;
+    }
+
+    private static void redactStudioViewForStudent(ObjectNode node) {
+        stripEvaluationFieldsRecursively(node);
+        boolean hideFaultSetup = false;
         if (node.path("exerciseCriteria").isObject()) {
             ObjectNode criteria = (ObjectNode) node.get("exerciseCriteria");
-            isOutageRecovery = "CIRCUIT_BREAKER".equalsIgnoreCase(criteria.path("exerciseType").asText(""));
+            String exType = criteria.path("exerciseType").asText("");
+            String predMode = criteria.path("predictionMode").asText("");
+            hideFaultSetup = "CIRCUIT_BREAKER".equalsIgnoreCase(exType)
+                    || "CUSTOM".equalsIgnoreCase(exType)
+                    || "ROOT_CAUSE".equalsIgnoreCase(predMode)
+                    || criteria.path("blindMode").asBoolean(false);
             criteria.remove(java.util.List.of("rules", "minImpactF1", "expectedAffectedServices"));
-            if (isOutageRecovery) {
-                criteria.remove("targetChangeAction");
+            if (hideFaultSetup) {
+                criteria.remove(java.util.List.of("targetChangeAction", "requiredTraceEdge", "minReplicas"));
             }
         }
-        if (isOutageRecovery && node.path("topology").isObject()) {
+        // Always clear pre-configured initiallyStopped flags from student topology (students observe live runtime state).
+        if (node.path("topology").isObject()) {
             ObjectNode topo = (ObjectNode) node.get("topology");
             for (String key : java.util.List.of("blocks", "connections")) {
                 if (topo.path(key).isArray()) {
@@ -856,7 +1042,7 @@ public class RuntimeStudioService {
                 : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
         java.util.List<JsonNode> history = liveSnapshot != null ? liveSnapshot.history() : java.util.List.of();
         control.set("finalExerciseEvaluation",
-                StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history));
+                StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history, extractInitialState(session)));
         session.setStudioControl(control);
     }
 

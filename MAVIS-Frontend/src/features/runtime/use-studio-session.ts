@@ -65,6 +65,16 @@ export function resolveRunningReplicas(
   return confirmedReplicas;
 }
 
+export function shouldAcceptTelemetryFrame(
+  currentObservedAt: string | null | undefined,
+  candidateObservedAt: string | null | undefined,
+): boolean {
+  if (!currentObservedAt || !candidateObservedAt) return true;
+  const currentTime = Date.parse(currentObservedAt);
+  const candidateTime = Date.parse(candidateObservedAt);
+  return !Number.isFinite(currentTime) || !Number.isFinite(candidateTime) || candidateTime > currentTime;
+}
+
 /**
  * Shared Live-session state and commands for the card and workbench layouts.
  * Keeping this in one hook prevents the two layouts from drifting apart.
@@ -74,8 +84,13 @@ export function useStudioSession(sessionId: string) {
   const queryClient = useQueryClient();
   const [sseConnected, setSseConnected] = useState(false);
   const [cachedStatus, setCachedStatus] = useState("");
-  const isTerminalCached = TERMINAL_STUDIO_STATUSES.has(cachedStatus);
-  const slowPoll = sseConnected && cachedStatus === "RUNNING";
+  const [hasSealedReceipt, setHasSealedReceipt] = useState(false);
+  const isTerminalCached =
+    TERMINAL_STUDIO_STATUSES.has(cachedStatus) &&
+    (cachedStatus !== "COMPLETED" || hasSealedReceipt);
+  const fastFinishPoll = cachedStatus === "FINISHING" || (cachedStatus === "COMPLETED" && !hasSealedReceipt);
+  const slowPoll = sseConnected && cachedStatus === "RUNNING" && !fastFinishPoll;
+  // Omit refreshMs during finishing so useApiQuery uses its native 1500ms non-aborting poll instead of clamping to 10s.
   const state = useApiQuery(
     "studioState",
     { sessionId },
@@ -113,6 +128,7 @@ export function useStudioSession(sessionId: string) {
   const prevStatusRef = useRef<string | undefined>(undefined);
   const sawQueuedRef = useRef(false);
   const sendingRef = useRef(false);
+  const sseRetryAttemptRef = useRef(0);
   const [cancelledWhileQueued, setCancelledWhileQueued] = useState(false);
 
   // Reset transient per-session UI state when switching or restarting sessions.
@@ -127,10 +143,12 @@ export function useStudioSession(sessionId: string) {
     setDownloadError(null);
     setChaosTarget("");
     setSseConnected(false);
+    setHasSealedReceipt(false);
     setCancelledWhileQueued(false);
     pending.current = null;
     prevStatusRef.current = undefined;
     sawQueuedRef.current = false;
+    sseRetryAttemptRef.current = 0;
     resetAction();
     resetPrediction();
     resetFinish();
@@ -143,6 +161,7 @@ export function useStudioSession(sessionId: string) {
   latestObservedAtRef.current = data?.telemetry?.observedAt;
   const executionStatus = data?.executionStatus?.toUpperCase() ?? "";
   useEffect(() => {
+    setHasSealedReceipt(Boolean(data?.receiptDigest));
     setCachedStatus(
       TERMINAL_STUDIO_STATUSES.has(executionStatus)
         ? executionStatus
@@ -159,7 +178,7 @@ export function useStudioSession(sessionId: string) {
       sawQueuedRef.current = false;
       setCancelledWhileQueued(false);
     }
-  }, [executionStatus, data?.finishRequested]);
+  }, [executionStatus, data?.finishRequested, data?.receiptDigest]);
 
   // Visible-tab heartbeat: refetch /studio/state every 30s (and on tab return) so only visible tabs keep QUEUED/RUNNING sessions alive.
   const activeHeartbeatStatus =
@@ -194,17 +213,54 @@ export function useStudioSession(sessionId: string) {
     !data?.finishRequested &&
     !TERMINAL_STUDIO_STATUSES.has(executionStatus);
 
+  const MAX_SSE_RETRIES = 8;
+  const [sseRetryNonce, setSseRetryNonce] = useState(0);
   // Subscribe to live SSE frames from the backend ring buffer; automatically falls back to polling if disconnected.
   useEffect(() => {
     if (!streamEnabled || typeof EventSource === "undefined") {
       setSseConnected(false);
       return;
     }
+    let reconnectTimer: number | null = null;
     const source = new EventSource(
       `/api/backend/analyzer/runtime/sessions/${sessionId}/studio/stream`,
     );
-    const onOpen = () => setSseConnected(true);
-    const onError = () => setSseConnected(false);
+    const onOpen = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      sseRetryAttemptRef.current = 0;
+      setSseConnected(true);
+    };
+    const onError = () => {
+      setSseConnected(false);
+      // Bounded exponential backoff when proxy/network closes EventSource permanently (CLOSED).
+      if (
+        source.readyState === EventSource.CLOSED &&
+        reconnectTimer === null &&
+        sseRetryAttemptRef.current < MAX_SSE_RETRIES &&
+        (typeof document === "undefined" || document.visibilityState === "visible")
+      ) {
+        const delayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
+        sseRetryAttemptRef.current += 1;
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          setSseRetryNonce((n) => n + 1);
+        }, delayMs);
+      }
+    };
+    const onVisibilityResume = () => {
+      if (
+        typeof document !== "undefined" &&
+        document.visibilityState === "visible" &&
+        source.readyState === EventSource.CLOSED &&
+        reconnectTimer === null
+      ) {
+        sseRetryAttemptRef.current = 0;
+        setSseRetryNonce((n) => n + 1);
+      }
+    };
     const onTelemetry = (event: MessageEvent<string>) => {
       try {
         const payload = JSON.parse(event.data) as {
@@ -224,6 +280,9 @@ export function useStudioSession(sessionId: string) {
         let shouldSyncState = false;
         queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], (prev) => {
           if (!prev) return prev;
+          const previousObservedAt = prev.telemetry?.observedAt;
+          const nextObservedAt = nextTelemetry.observedAt;
+          if (!shouldAcceptTelemetryFrame(previousObservedAt, nextObservedAt)) return prev;
           const nextHistory =
             parsedFrame?.success
               ? [...(prev.telemetryHistory ?? []).slice(-59), parsedFrame.data]
@@ -271,7 +330,14 @@ export function useStudioSession(sessionId: string) {
     source.addEventListener("error", onError);
     source.addEventListener("telemetry", onTelemetry as EventListener);
     source.addEventListener("state", onState as EventListener);
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityResume);
+    }
     return () => {
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityResume);
+      }
       source.removeEventListener("open", onOpen);
       source.removeEventListener("error", onError);
       source.removeEventListener("telemetry", onTelemetry as EventListener);
@@ -279,7 +345,7 @@ export function useStudioSession(sessionId: string) {
       source.close();
       setSseConnected(false);
     };
-  }, [sessionId, streamEnabled, queryClient]);
+  }, [sessionId, streamEnabled, queryClient, sseRetryNonce]);
   const services = data?.services ?? [];
   const target = services.includes(service) ? service : (services[0] ?? "");
   const waiting =

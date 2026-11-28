@@ -151,7 +151,7 @@ test("studioState contract preserves simulatedSandbox and derives operationName 
 
 test("resolveRunningReplicas reflects post-action container crashes once newer telemetry arrives", () => {
   const originalLoad = Module._load;
-  let resolveRunningReplicas;
+  let resolveRunningReplicas, shouldAcceptTelemetryFrame;
   try {
     Module._load = function (id, ...args) {
       if (id.endsWith("use-api") || id.endsWith("studio-observability") || id === "@tanstack/react-query") {
@@ -159,7 +159,7 @@ test("resolveRunningReplicas reflects post-action container crashes once newer t
       }
       return originalLoad.call(this, id, ...args);
     };
-    ({ resolveRunningReplicas } = require("../src/features/runtime/use-studio-session.ts"));
+    ({ resolveRunningReplicas, shouldAcceptTelemetryFrame } = require("../src/features/runtime/use-studio-session.ts"));
   } finally {
     Module._load = originalLoad;
   }
@@ -187,6 +187,9 @@ test("resolveRunningReplicas reflects post-action container crashes once newer t
     ),
     0,
   );
+  assert.equal(shouldAcceptTelemetryFrame("2026-11-20T19:00:15Z", "2026-11-20T19:00:14Z"), false);
+  assert.equal(shouldAcceptTelemetryFrame("2026-11-20T19:00:15Z", "2026-11-20T19:00:15Z"), false);
+  assert.equal(shouldAcceptTelemetryFrame("2026-11-20T19:00:15Z", "2026-11-20T19:00:16Z"), true);
 });
 
 test("terminal timestamp parser normalizes container UTC logs and comparator is strictly transitive", () => {
@@ -562,10 +565,10 @@ test("Batch 2: Admin Studio Setup points to /workspaces and grading evidence dis
     path.join(__dirname, "../src/features/submissions/studio-evidence.tsx"),
     "utf8",
   );
-  assert.ok(evidenceSrc.includes("Automated grading assistant (hint only)"));
+  assert.ok(evidenceSrc.includes("Studio automated check"));
   assert.ok(evidenceSrc.includes("canReview && evidence.success"));
   assert.match(evidenceSrc, /exerciseEvaluation:\s*exerciseEvaluationSchema/);
-  assert.match(evidenceSrc, /\{\s*enabled:\s*available\s*\}/);
+  assert.match(evidenceSrc, /\{\s*enabled:\s*available\s*&&/);
 });
 
 test("Batch 3: Scale capped at 1..3, PNG snapshot downscales within 440k chars, visible-tab heartbeat active", () => {
@@ -666,7 +669,7 @@ test("Studio Live mounts comprehensive bilingual Guided Tour (?) with confirmati
   const studentTour = resolveScreenTour("studio-live");
   assert.ok(studentTour, "Missing studio-live guided tour catalog entry");
   assert.equal(studentTour.cards.length, 2);
-  assert.equal(studentTour.steps.length, 10);
+  assert.equal(studentTour.steps.length, 9);
   for (const step of studentTour.steps) {
     assert.ok(step.title.en && step.title.vi, `Missing bilingual title on ${step.id}`);
     assert.ok(step.description.en && step.description.vi, `Missing bilingual description on ${step.id}`);
@@ -676,7 +679,7 @@ test("Studio Live mounts comprehensive bilingual Guided Tour (?) with confirmati
   const authorTour = resolveScreenTour("studio-live-author");
   assert.ok(authorTour, "Missing studio-live-author guided tour catalog entry");
   assert.equal(authorTour.cards.length, 2);
-  assert.equal(authorTour.steps.length, 11);
+  assert.equal(authorTour.steps.length, 10);
   for (const step of authorTour.steps) {
     assert.ok(step.title.en && step.title.vi, `Missing bilingual title on author step ${step.id}`);
     assert.ok(step.description.en && step.description.vi, `Missing bilingual description on author step ${step.id}`);
@@ -1067,13 +1070,12 @@ test("Floating 3D Camera card stays ultra-compact with 3 presets and a single 4-
     "utf8",
   );
   const start = obsSrc.indexOf('data-testid="studio-3d-controls"');
-  const end = obsSrc.indexOf("</section>", start);
-  const card = obsSrc.slice(start, end);
-  assert.ok(card.includes("w-[216px]"), "3D Camera card should stay compact (216px) with clean preset padding");
-  assert.ok(card.includes("grid-cols-4"), "Rotate/tilt controls should share one compact 4-icon row");
-  assert.ok(card.includes('aria-label={t("Rotate left"') && card.includes('aria-label={t("Tilt down"'));
-  assert.ok(!card.includes("Right-drag to orbit"), "Verbose 2-line mouse hint should stay removed from floating card");
-  assert.ok(!card.includes('"CIRCULAR"'), "Redundant Layered/Circular/Grid row should stay removed from floating card");
+  const end = obsSrc.indexOf("</div>", start);
+  const pill = obsSrc.slice(start, end);
+  assert.ok(!obsSrc.includes('aria-label={t("3D Camera"'), "Separate floating 3D Camera card should stay removed");
+  assert.ok(pill.includes('aria-label={t("Rotate left"') && pill.includes('aria-label={t("Tilt down"'));
+  assert.ok(pill.includes('aria-label={t("Auto-layout"') && pill.includes('aria-label={t("Fit to view"'));
+  assert.ok(!pill.includes("Right-drag to orbit"), "Verbose 2-line mouse hint should stay removed");
 });
 
 test("LiveTerminalConsole omits fake compose header and red error card, streaming diagnostics inline in logs", () => {
@@ -1379,6 +1381,19 @@ test("Studio 3D WYSIWYG authoring: Reverse BFS blast radius (incl. cycles), repo
   assert.doesNotMatch(labStudioSrc, /[\u26A1\u{1F3AF}\u{1F525}\u{1F680}\u2705\u274C\u{1F527}]/u);
 });
 
+test("Studio deployment metrics distinguish observed data and warn within the supported scale range", () => {
+  const observability = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
+    "utf8",
+  );
+  assert.match(observability, /replicasNow >= 2 && dsReplicas <= 1/);
+  assert.doesNotMatch(observability, /replicasNow >= 4 && dsReplicas <= 1/);
+  assert.match(observability, /Observed running instances/);
+  assert.match(observability, /Average observed CPU \/ container/);
+  assert.match(observability, /observedContainerCount/);
+  assert.match(observability, /planned \/ not observed/);
+});
+
 test("Studio Settings toggles 3D node & edge tags, Stats shows rich Service Health & Lab Scope overview, and SE EN/VI switcher sits next to ?", () => {
   const workbenchSrc = fs.readFileSync(
     path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
@@ -1615,6 +1630,7 @@ test("Studio Live serializes visual saves (zero 409), supports text/plain 3D DnD
     assert.ok(Number.isFinite(z.cx) && Number.isFinite(z.cz));
     assert.ok(z.width >= 1.75 && z.depth >= 1.65);
   }
+
   const edgeZ = zones.find((z) => z.key === "EDGE");
   const coreZ = zones.find((z) => z.key === "CORE");
   assert.ok(edgeZ.cx + edgeZ.width / 2 <= coreZ.cx - coreZ.width / 2 + 0.01, "EDGE & CORE zones stay separated");
@@ -2622,7 +2638,7 @@ test("Critical Audit 26 P0/P1/P2 Overhaul: initials, watermark, waterfall peers,
   const courseOutline = readSrc("src/features/courses/course-outline.tsx");
 
   // P0/P1 Studio invariants
-  assert.ok(obs.includes("const [cameraFormOpen, setCameraFormOpen] = useState(false);"));
+  assert.ok(!obs.includes("cameraFormOpen"), "Separate 3D Camera collapsible card stays removed in favor of unified 2D/3D pill");
   assert.ok(workbench.includes("if (!bottomCollapsed) setMissionCollapsed(true);"));
   assert.ok(workbench.includes("window.confirm("));
   assert.ok(workbench.includes('data-testid="drawer-run-docker-btn"'));
@@ -3056,4 +3072,85 @@ test("Studio Improvement Wave IMP-01..IMP-13: preserves multi-item config, expos
   assert.ok(workbenchSrc.includes('{t("Run Docker", "Chạy Docker")}'));
   assert.ok(standaloneSrc.includes('<span className="hidden sm:inline">{t("Back", "Quay lại")}</span>'));
   assert.ok(workbenchSrc.includes('<span className="min-w-0 break-all font-semibold">'));
+});
+
+test("Branch 4 hardening: studio-recording stop() is idempotent with stream cleanup and SSE uses bounded exponential backoff", () => {
+  const recordingSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-recording.ts"),
+    "utf8",
+  );
+  const sessionHookSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/use-studio-session.ts"),
+    "utf8",
+  );
+
+  assert.match(recordingSrc, /let stopPromise:\s*Promise<StudioVideoRecordingResult>\s*\|\s*null\s*=\s*null;/);
+  assert.match(recordingSrc, /if \(stopPromise\) return stopPromise;/);
+  assert.match(recordingSrc, /recorder\.start\(500\)/);
+  assert.match(recordingSrc, /stream\.getTracks\(\)\.forEach\(\(track\) => track\.stop\(\)\)/);
+
+  assert.match(sessionHookSrc, /const MAX_SSE_RETRIES = 8;/);
+  assert.match(sessionHookSrc, /sseRetryAttemptRef\.current < MAX_SSE_RETRIES/);
+  assert.match(sessionHookSrc, /Math\.min\(30_000,\s*3_000 \* 2 \*\* sseRetryAttemptRef\.current\)/);
+  assert.match(sessionHookSrc, /document\.addEventListener\("visibilitychange",\s*onVisibilityResume\)/);
+});
+
+test("Unified Composable Level Editor (Easy -> Hard Exam): blind SRE prompt redacts culprits, exposes 3D fault painter, rules/difficulty, composable criteria, and student action budget", () => {
+  const { buildStudentExerciseInstructions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+
+  const blindVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    blindMode: true,
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    stoppedServices: ["fraud-service"],
+    initialCpuLimits: { "pricing-service": 25 },
+    initialLoadRps: 15,
+    maxActions: 4,
+    maxErrorRatePercent: 0,
+    maxP95Ms: 1500,
+    locale: "vi",
+  });
+  assert.ok(!blindVi.includes("fraud-service"), "Blind prompt must NEVER leak stopped culprit name");
+  assert.ok(!blindVi.includes("pricing-service"), "Blind prompt must NEVER leak throttled culprit name");
+  assert.ok(blindVi.includes("15 RPS") && blindVi.includes("4 lượt") && blindVi.includes("Khóa chẩn đoán"));
+
+  const blindEn = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    blindMode: true,
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    stoppedServices: ["fraud-service"],
+    initialCpuLimits: { "pricing-service": 25 },
+    initialLoadRps: 20,
+    maxActions: 3,
+    maxErrorRatePercent: 0,
+    maxP95Ms: 1200,
+    locale: "en",
+  });
+  assert.ok(!blindEn.includes("fraud-service") && !blindEn.includes("pricing-service"));
+  assert.ok(blindEn.includes("20 RPS") && blindEn.includes("3 Docker actions") && blindEn.includes("Lock Diagnosis"));
+
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const panelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  const apiErrorSrc = fs.readFileSync(
+    path.join(__dirname, "../src/lib/errors/api-error.ts"),
+    "utf8",
+  );
+
+  assert.ok(workbenchSrc.includes('data-testid="author-exam-preset-btn"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-3d-fault-painter"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-initial-load-rps"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-difficulty-rules"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-composable-rules"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-action-budget-pill"'));
+  assert.ok(workbenchSrc.includes("const canLiveAct = sessionLiveActive && !actionBudgetExhausted;"));
+  assert.ok(panelSrc.includes('t("Root Cause Diagnosis", "Chẩn đoán nguyên nhân gốc")'));
+  assert.ok(apiErrorSrc.includes("STUDIO_ACTION_BUDGET_EXCEEDED"));
 });

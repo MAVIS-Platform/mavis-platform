@@ -32,6 +32,7 @@ import { ApiError as ProxyError, api } from "@/lib/mainflow-api";
 import { ApiError, backendErrorCode, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { formatCourseLabTitle } from "@/lib/format/course-display";
+import { formatLocalizedDate } from "@/lib/format/date-time";
 import type { Response } from "@/lib/api/contracts";
 
 type Lab = {
@@ -305,6 +306,7 @@ export type PublishedCourse = {
   draftRevision: number;
   snapshotDigest: string;
   publishedAt: string;
+  passedInlineQuizItemIds: string[];
   snapshot: {
     title: string;
     description: string | null;
@@ -726,13 +728,22 @@ export type StudentLabContext = {
   latestReview: StudentLabLatestReview | null;
   studioExercise?: {
     baselineRequests?: Array<{ method?: string; path?: string; expectedStatus?: number | null }>;
-    initialState?: { stoppedServices?: string[]; stoppedControllers?: string[] };
+    initialState?: {
+      stoppedServices?: string[];
+      stoppedControllers?: string[];
+      cpuLimits?: Record<string, number>;
+      initialLoadRps?: number | null;
+    };
     allowedActions?: string[];
     successCriteria?: {
       maxErrorRatePercent?: number | null;
       maxP95Ms?: number | null;
       requiredTraceEdge?: { from?: string; to?: string } | null;
       minReplicas?: Array<{ service?: string; count?: number }>;
+      predictionRequired?: boolean | null;
+      blindMode?: boolean | null;
+      predictionMode?: string | null;
+      maxActions?: number | null;
     };
     instructions?: string;
     revision?: number;
@@ -939,8 +950,10 @@ export function useRuntimeSetupReadiness(projectId: string | null) {
 
 export function CourseEnrollment({
   destination = "workspaces",
+  embedded = destination === "roadmap",
 }: {
   destination?: "workspaces" | "roadmap" | "workspace-overview";
+  embedded?: boolean;
 }) {
   const t = useCourseText();
   const client = useApi();
@@ -965,8 +978,8 @@ export function CourseEnrollment({
   if (client.mode !== "backend") return null;
   const status = redeem.error instanceof ApiError ? redeem.error.status : undefined;
   const formatInvalid = code.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(code);
-  return (
-    <DetailPanel title={t("Join a class with Passkey", "Tham gia lớp bằng Passkey")}>
+  const body = (
+    <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t(
           "Enter the 4–32 character Passkey issued by your Lecturer to enroll immediately.",
@@ -1048,6 +1061,12 @@ export function CourseEnrollment({
                 )}
         </p>
       )}
+    </div>
+  );
+  if (embedded) return body;
+  return (
+    <DetailPanel title={t("Join a class with Passkey", "Tham gia lớp bằng Passkey")}>
+      {body}
     </DetailPanel>
   );
 }
@@ -1231,6 +1250,7 @@ function isUsablePasskey(item: PasskeyItem): boolean {
 }
 
 export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
+  const { locale } = useLocale();
   const t = useCourseText();
   const passkeys = useCoursePasskeys(workspaceId);
   const createKey = useCreateCoursePasskey(workspaceId);
@@ -1434,7 +1454,7 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
                     <tr key={item.id}>
                       <td className="px-4 py-3 font-mono font-semibold">{item.code ?? "••••"}</td>
                       <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
-                        {new Date(item.createdAt).toLocaleDateString()} – {new Date(item.expiresAt).toLocaleDateString()}
+                        {formatLocalizedDate(item.createdAt, locale)} – {formatLocalizedDate(item.expiresAt, locale)}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
                         {item.usedCount}/{item.maxUses ?? "∞"}

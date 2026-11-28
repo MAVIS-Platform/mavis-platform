@@ -48,6 +48,7 @@ import com.mavis.platform.workspace.curriculum.JavaCourseraCatalog;
 import com.mavis.platform.workspace.service.CourseQuizService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -89,6 +90,7 @@ public class CourseLabStudentService {
     private final SubmissionReviewService submissionReviewService;
     private final com.mavis.common.repository.LabStudioExerciseRepository labStudioExercises;
     private final ObjectMapper json;
+    private final JdbcTemplate jdbc;
 
     @org.springframework.beans.factory.annotation.Value("${mavis.runtime.max-active-studio-sessions:2}")
     private int maxActiveStudioSessions = 2;
@@ -132,7 +134,8 @@ public class CourseLabStudentService {
             SubmissionService submissionService,
             SubmissionReviewService submissionReviewService,
             com.mavis.common.repository.LabStudioExerciseRepository labStudioExercises,
-            ObjectMapper json) {
+            ObjectMapper json,
+            JdbcTemplate jdbc) {
         this.access = access;
         this.courseLabs = courseLabs;
         this.assignments = assignments;
@@ -156,6 +159,7 @@ public class CourseLabStudentService {
         this.submissionReviewService = submissionReviewService;
         this.labStudioExercises = labStudioExercises;
         this.json = json;
+        this.jdbc = jdbc;
     }
 
     public record ReferenceDiagramView(
@@ -315,45 +319,63 @@ public class CourseLabStudentService {
             exerciseType = copy.path("successCriteria").path("exerciseType").asText("");
         }
         boolean isOutageRecovery = "CIRCUIT_BREAKER".equalsIgnoreCase(exerciseType);
-        Set<String> hiddenStoppedServices = new LinkedHashSet<>();
-        if (isOutageRecovery) {
+        String predMode = copy.path("successCriteria").path("predictionMode").asText("");
+        boolean hasInitialFault = (copy.path("initialState").path("stoppedServices").isArray()
+                && !copy.path("initialState").path("stoppedServices").isEmpty())
+                || (copy.path("initialState").path("cpuLimits").isObject()
+                && !copy.path("initialState").path("cpuLimits").isEmpty());
+        boolean hideFaultSetup = isOutageRecovery
+                || "CUSTOM".equalsIgnoreCase(exerciseType)
+                || "ROOT_CAUSE".equalsIgnoreCase(predMode)
+                || hasInitialFault
+                || copy.path("successCriteria").path("blindMode").asBoolean(false);
+        Set<String> hiddenFaultServices = new LinkedHashSet<>();
+        if (hideFaultSetup) {
             JsonNode tca = copy.path("successCriteria").path("targetChangeAction");
             if (tca.isObject()) {
                 String svc = tca.path("service").asText("").trim();
-                if (!svc.isEmpty()) hiddenStoppedServices.add(svc);
+                if (!svc.isEmpty()) hiddenFaultServices.add(svc);
             } else if (tca.isTextual()) {
                 String targetAction = tca.asText("");
                 int colon = targetAction.indexOf(':');
                 if (colon >= 0 && colon + 1 < targetAction.length()) {
-                    hiddenStoppedServices.add(targetAction.substring(colon + 1).trim());
+                    hiddenFaultServices.add(targetAction.substring(colon + 1).trim());
                 }
             }
             if (copy.path("initialState").path("stoppedServices").isArray()) {
                 for (JsonNode svcNode : copy.path("initialState").path("stoppedServices")) {
                     String svc = svcNode.asText("").trim();
-                    if (!svc.isEmpty()) hiddenStoppedServices.add(svc);
+                    if (!svc.isEmpty()) hiddenFaultServices.add(svc);
                 }
+            }
+            if (copy.path("initialState").path("cpuLimits").isObject()) {
+                copy.path("initialState").path("cpuLimits").fieldNames().forEachRemaining(name -> {
+                    String svc = name == null ? "" : name.trim();
+                    if (!svc.isEmpty()) hiddenFaultServices.add(svc);
+                });
             }
         }
         if (copy.path("successCriteria").isObject()) {
             ObjectNode sc = (ObjectNode) copy.get("successCriteria");
             sc.remove(List.of("rules", "minImpactF1", "expectedAffectedServices"));
-            if (isOutageRecovery) {
-                sc.remove("targetChangeAction");
+            if (hideFaultSetup) {
+                sc.remove(List.of("targetChangeAction", "requiredTraceEdge", "minReplicas"));
             }
         }
-        if (isOutageRecovery && copy.path("initialState").isObject()) {
+        if (copy.path("initialState").isObject()) {
             ObjectNode init = (ObjectNode) copy.get("initialState");
             init.putArray("stoppedServices");
             init.putArray("stoppedControllers");
+            init.remove("cpuLimits");
         }
-        if (isOutageRecovery && copy.hasNonNull("instructions")) {
+        if (hideFaultSetup && copy.hasNonNull("instructions")) {
             String sanitized = copy.path("instructions").asText("");
-            for (String svc : hiddenStoppedServices) {
+            String placeholder = isOutageRecovery ? "service đang dừng" : "service gặp sự cố";
+            for (String svc : hiddenFaultServices) {
                 if (svc.isEmpty()) continue;
                 String quoted = java.util.regex.Pattern.quote(svc);
                 sanitized = sanitized.replaceAll("(?i)\\s*\\(\\s*" + quoted + "\\s*\\)", "");
-                sanitized = sanitized.replaceAll("(?i)\\b" + quoted + "\\b", "service đang dừng");
+                sanitized = sanitized.replaceAll("(?i)\\b" + quoted + "\\b", placeholder);
             }
             copy.put("instructions", sanitized);
         }
@@ -366,6 +388,7 @@ public class CourseLabStudentService {
         Assignment lab = requireLab(workspaceId, assignmentId);
         if (CourseLabPolicy.isStudent(actor)) {
             courseLabs.requireOpen(lab, actor);
+            requireStandaloneInlineQuizPassed(workspaceId, assignmentId, actor.getId());
             if (!courseLabs.hasPassedCurrentQuiz(lab, actor.getId())) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "RUNTIME_QUIZ_REQUIRED",
                         "Vui lòng vượt qua bài Quiz của Lab trước khi mở phòng thí nghiệm MAVIS Studio Live");
@@ -414,6 +437,42 @@ public class CourseLabStudentService {
             return isStudentActor ? RuntimeSessionResponseDTO.redactForStudent(started) : started;
         } finally {
             startLock.unlock();
+        }
+    }
+
+    private void requireStandaloneInlineQuizPassed(UUID workspaceId, UUID assignmentId, UUID userId) {
+        Boolean blocked = jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM course_definitions c
+                    JOIN course_versions v
+                      ON v.course_id = c.id AND v.version = c.published_version
+                    CROSS JOIN LATERAL jsonb_array_elements(v.snapshot -> 'modules') module
+                    CROSS JOIN LATERAL jsonb_array_elements(module -> 'items') WITH ORDINALITY AS lab_item(item, ord)
+                    WHERE c.workspace_id = ?
+                      AND lab_item.item ->> 'assignmentId' = ?
+                      AND lab_item.item ->> 'type' IN ('RUNTIME_LAB', 'STATIC_LAB', 'IMPACT_LAB')
+                      AND EXISTS (
+                          SELECT 1
+                          FROM jsonb_array_elements(module -> 'items') WITH ORDINALITY AS quiz_item(quiz, ord)
+                          WHERE quiz_item.ord < lab_item.ord
+                            AND quiz_item.quiz ->> 'type' = 'QUIZ'
+                            AND COALESCE(quiz_item.quiz ->> 'assignmentId', '') = ''
+                            AND COALESCE((quiz_item.quiz ->> 'required')::boolean, TRUE)
+                            AND NOT EXISTS (
+                                SELECT 1 FROM course_inline_quiz_progress progress
+                                WHERE progress.user_id = ?
+                                  AND progress.workspace_id = ?
+                                  AND progress.course_version = v.version
+                                  AND progress.item_id = (quiz_item.quiz ->> 'id')::uuid
+                                  AND progress.passed = TRUE
+                            )
+                      )
+                )
+                """, Boolean.class, workspaceId, assignmentId.toString(), userId, workspaceId);
+        if (Boolean.TRUE.equals(blocked)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "INLINE_QUIZ_REQUIRED",
+                    "Vui lòng vượt qua bài Quiz của chương trước khi mở MAVIS Studio Live");
         }
     }
 
@@ -504,6 +563,18 @@ public class CourseLabStudentService {
         if (resolvedTopology != null && resolvedTopology.isObject()) {
             profileNode.set("studioTopology", resolvedTopology.deepCopy());
         }
+        JsonNode initialStateNode = activeExercise != null
+                ? activeExercise.get("initialState")
+                : (exercise == null ? null : exercise.getInitialState());
+        if (initialStateNode != null && initialStateNode.isObject()) {
+            scenarioConfig.set("initialState", initialStateNode.deepCopy());
+            int bootRps = initialStateNode.path("initialLoadRps").asInt(0);
+            if (bootRps >= 1 && bootRps <= 50) {
+                profileNode.put("probeRps", bootRps);
+            }
+            // Note: initialState.cpuLimits are applied via RuntimeStudioService.poll() using standard THROTTLE_CPU
+            // actions so remote Worker VPSs never fail strict UnmappedMemberHandling deserialization.
+        }
         ObjectNode scenarioNode = scenarioConfig.putObject("scenario");
         ArrayNode stepsNode = scenarioNode.putArray("steps");
         String primaryService = selectPrimaryService(resolvedTopology, appsNode);
@@ -511,14 +582,30 @@ public class CourseLabStudentService {
                 ? activeExercise.get("baselineRequests")
                 : exercise == null ? null : exercise.getBaselineRequests();
         if (configuredBaseline != null && configuredBaseline.isArray() && !configuredBaseline.isEmpty()) {
+            // Map detected GET/HEAD endpoints by path so any non-gateway baseline route hits its real owning service instead of 404ing on api-gateway.
+            Map<String, java.util.Set<String>> pathServices = new LinkedHashMap<>();
+            if (refProfile != null && refProfile.path("detectedEndpoints").isArray()) {
+                for (JsonNode ep : refProfile.path("detectedEndpoints")) {
+                    String epPath = ep.path("path").asText("").trim();
+                    String epSvc = ep.path("service").asText("").trim();
+                    if (!epPath.isBlank() && !epSvc.isBlank() && appsNode != null && appsNode.has(epSvc)) {
+                        pathServices.computeIfAbsent(epPath, k -> new java.util.LinkedHashSet<>()).add(epSvc);
+                    }
+                }
+            }
             int index = 0;
             for (JsonNode request : configuredBaseline) {
                 if (!request.isObject()) continue;
+                String reqPath = request.path("path").asText("/health");
+                java.util.Set<String> owners = pathServices.get(reqPath);
+                String targetService = (owners != null && !owners.isEmpty() && !owners.contains(primaryService))
+                        ? owners.iterator().next()
+                        : primaryService;
                 stepsNode.addObject()
                         .put("id", "studio-baseline-" + index)
-                        .put("service", primaryService)
+                        .put("service", targetService)
                         .put("method", request.path("method").asText("GET"))
-                        .put("path", request.path("path").asText("/health"))
+                        .put("path", reqPath)
                         .put("expectedStatus", request.path("expectedStatus").asInt(200));
                 index++;
             }
@@ -725,13 +812,13 @@ public class CourseLabStudentService {
         Set<String> stoppedControllers = textValues(initial.get("stoppedControllers"));
         ObjectNode copy = topology.deepCopy();
         for (JsonNode block : copy.withArray("blocks")) {
-            if (block.isObject() && stoppedServices.contains(block.path("service").asText())) {
-                ((ObjectNode) block).put("initiallyStopped", true);
+            if (block.isObject()) {
+                ((ObjectNode) block).put("initiallyStopped", stoppedServices.contains(block.path("service").asText()));
             }
         }
         for (JsonNode connection : copy.withArray("connections")) {
-            if (connection.isObject() && stoppedControllers.contains(connection.path("controllerService").asText())) {
-                ((ObjectNode) connection).put("initiallyStopped", true);
+            if (connection.isObject()) {
+                ((ObjectNode) connection).put("initiallyStopped", stoppedControllers.contains(connection.path("controllerService").asText()));
             }
         }
         return copy;

@@ -907,6 +907,74 @@ class SubmissionServiceImplTest {
     }
 
     @Test
+    @DisplayName("Security: studentSnapshots array strips nested exerciseEvaluation/finalExerciseEvaluation for STUDENT but preserves for LECTURER")
+    void testStudentSnapshotsArrayRedactsNestedEvaluationForStudentButPreservesForLecturer() {
+        UUID subId = UUID.randomUUID();
+        ObjectMapper mapper = new ObjectMapper();
+        var snapsArr = mapper.createArrayNode();
+        var snap1 = snapsArr.addObject().put("snapshotId", "snap-1").put("writtenExplanation", "Observed delay");
+        snap1.putObject("exerciseEvaluation").put("autoScorePercent", 95).put("passed", true);
+        snap1.putObject("finalExerciseEvaluation").put("f1Score", 0.92);
+
+        SubmissionSnapshot subSnapshot = SubmissionSnapshot.builder()
+                .id(subId)
+                .assignment(assignment)
+                .project(project)
+                .submittedBy(student)
+                .sourceSnapshot(this.snapshot)
+                .modelVersion(modelVersion)
+                .studentSnapshots(snapsArr)
+                .submittedAt(OffsetDateTime.now())
+                .build();
+
+        when(submissionSnapshotRepository.findWithDetailsById(subId)).thenReturn(Optional.of(subSnapshot));
+        when(feedbackCommentRepository.findBySubmissionIdOrderByCreatedAtAsc(subId)).thenReturn(List.of());
+        when(submissionReviewRepository.findBySubmissionId(subId)).thenReturn(Optional.empty());
+
+        com.mavis.common.entity.Role studentRole = new com.mavis.common.entity.Role();
+        studentRole.setCode("STUDENT");
+        student.setRole(studentRole);
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(student);
+
+        var studentRead = submissionService.getSubmissionById(subId);
+        assertThat(studentRead.getStudentSnapshots().isArray()).isTrue();
+        assertThat(studentRead.getStudentSnapshots().get(0).path("writtenExplanation").asText()).isEqualTo("Observed delay");
+        assertThat(studentRead.getStudentSnapshots().toString()).doesNotContain("exerciseEvaluation");
+        assertThat(studentRead.getStudentSnapshots().toString()).doesNotContain("finalExerciseEvaluation");
+
+        var studentExport = submissionService.exportSubmissionBundle(subId);
+        assertThat(studentExport.getStudentSnapshots().toString()).doesNotContain("exerciseEvaluation");
+        assertThat(studentExport.getStudentSnapshots().toString()).doesNotContain("finalExerciseEvaluation");
+
+        com.mavis.common.entity.Role lecturerRole = new com.mavis.common.entity.Role();
+        lecturerRole.setCode("LECTURER");
+        User lecturerUser = User.builder().id(UUID.randomUUID()).email("lec@mavis.edu.vn").role(lecturerRole).build();
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(lecturerUser);
+
+        var lecturerRead = submissionService.getSubmissionById(subId);
+        assertThat(lecturerRead.getStudentSnapshots().get(0).path("exerciseEvaluation").path("autoScorePercent").asInt()).isEqualTo(95);
+        assertThat(lecturerRead.getStudentSnapshots().get(0).path("finalExerciseEvaluation").path("f1Score").asDouble()).isEqualTo(0.92);
+
+        var lecturerExport = submissionService.exportSubmissionBundle(subId);
+        assertThat(lecturerExport.getStudentSnapshots().get(0).path("exerciseEvaluation").path("passed").asBoolean()).isTrue();
+
+        // Once the Lecturer grades (GRADED), Student sees the attached Studio evaluation alongside their grade
+        var gradedReview = new com.mavis.common.entity.SubmissionReview();
+        gradedReview.setSubmission(subSnapshot);
+        gradedReview.setLecturer(lecturerUser);
+        gradedReview.setStatus("GRADED");
+        gradedReview.setScore(java.math.BigDecimal.valueOf(90));
+        gradedReview.setSummary("Well diagnosed.");
+        when(submissionReviewRepository.findBySubmissionId(subId)).thenReturn(Optional.of(gradedReview));
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(student);
+
+        var gradedStudentRead = submissionService.getSubmissionById(subId);
+        assertThat(gradedStudentRead.getStudentSnapshots().get(0).path("finalExerciseEvaluation").path("f1Score").asDouble()).isEqualTo(0.92);
+        var gradedStudentExport = submissionService.exportSubmissionBundle(subId);
+        assertThat(gradedStudentExport.getStudentSnapshots().get(0).path("exerciseEvaluation").path("passed").asBoolean()).isTrue();
+    }
+
+    @Test
     @DisplayName("Ticket V11/T15: exportSubmissionBundle ném NOT_FOUND khi submissionId không tồn tại")
     void testExportSubmissionBundle_NotFound() {
         UUID nonExistent = UUID.randomUUID();
@@ -1493,5 +1561,52 @@ class SubmissionServiceImplTest {
 
         SubmissionResponseDTO lecturerDto = SubmissionResponseDTO.fromEntity(persisted[0], 0L, null, true);
         assertThat(lecturerDto.getStudioEvidence().path("finalExerciseEvaluation").path("scorePercent").asInt()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("getSubmissionById enriches courseQuizEvidence from course_quiz_attempts when missing on submission")
+    void getSubmissionByIdEnrichesMissingCourseQuizEvidence() {
+        var jdbcMock = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(submissionService, "jdbc", jdbcMock);
+        try {
+            UUID subId = UUID.randomUUID();
+            User lecturer = User.builder().id(UUID.randomUUID()).role(Role.builder().code("LECTURER").build()).build();
+            when(accessPolicyService.requireCurrentActiveUser()).thenReturn(lecturer);
+
+            SubmissionResponseDTO rawDto = SubmissionResponseDTO.builder()
+                    .id(subId)
+                    .workspaceId(UUID.randomUUID())
+                    .assignmentId(assignmentId)
+                    .submittedById(userId)
+                    .labMode("THEORY_QUIZ")
+                    .courseQuizEvidence(null)
+                    .build();
+            var listMethod = Arrays.stream(SubmissionServiceImpl.class.getDeclaredClasses())
+                    .filter(c -> c.getSimpleName().equals("LightweightSubmissionRow"))
+                    .findFirst().orElseThrow();
+            var ctor = listMethod.getDeclaredConstructors()[0];
+            ctor.setAccessible(true);
+            Object row = ctor.newInstance(rawDto, true, false);
+
+            when(jdbcMock.query(contains("FROM submission_snapshots s"), any(org.springframework.jdbc.core.RowMapper.class), eq(subId)))
+                    .thenReturn(List.of(row));
+            var enrichedNode = objectMapper.createObjectNode()
+                    .put("status", "PASSED")
+                    .put("correctCount", 11)
+                    .put("questionCount", 12)
+                    .put("passPercent", 70);
+            when(jdbcMock.query(contains("FROM course_quiz_attempts a"), any(org.springframework.jdbc.core.RowMapper.class), eq(assignmentId), eq(userId)))
+                    .thenReturn(List.of(enrichedNode));
+
+            SubmissionResponseDTO result = submissionService.getSubmissionById(subId);
+            assertThat(result.getCourseQuizEvidence()).isNotNull();
+            assertThat(result.getCourseQuizEvidence().path("status").asText()).isEqualTo("PASSED");
+            assertThat(result.getCourseQuizEvidence().path("correctCount").asInt()).isEqualTo(11);
+            assertThat(result.getCourseQuizEvidence().path("questionCount").asInt()).isEqualTo(12);
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(submissionService, "jdbc", null);
+        }
     }
 }

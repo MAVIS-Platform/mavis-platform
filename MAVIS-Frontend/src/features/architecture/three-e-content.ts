@@ -1108,12 +1108,17 @@ export function collectConcreteThreeEEvidences(
 
   const pushIfValid = (ev: Evidence | undefined | null) => {
     if (!ev) return;
-    const snippet = (ev.snippet ?? "").trim();
+    const rawSnippet = (ev.snippet ?? "").trim();
+    const cleanLoc = ev.location ? shortLocator(ev.location) : "";
+    const hasRealFileLoc = /\.(cs|java|kt|ts|tsx|js|yml|yaml|json|xml|properties|csproj|pom|dockerfile)(:\d+)?/i.test(
+      cleanLoc,
+    );
+    const snippet = rawSnippet || (hasRealFileLoc ? `Source reference: ${cleanLoc}` : "");
     if (!snippet) return;
-    const dedupeKey = `${shortLocator(ev.location)}::${snippet.slice(0, 120)}`;
+    const dedupeKey = `${cleanLoc}::${snippet.slice(0, 120)}`;
     if (seen.has(dedupeKey)) return;
     seen.add(dedupeKey);
-    collected.push(ev);
+    collected.push(rawSnippet ? ev : { ...ev, location: cleanLoc, snippet });
   };
 
   for (const ev of apiEvidences ?? []) pushIfValid(ev);

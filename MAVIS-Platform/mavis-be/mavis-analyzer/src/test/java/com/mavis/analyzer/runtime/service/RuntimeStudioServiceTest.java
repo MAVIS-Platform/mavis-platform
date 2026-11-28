@@ -643,4 +643,130 @@ class RuntimeStudioServiceTest {
             org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
         }
     }
+
+    @Test
+    void studentReceiptStripsNestedEvaluationsAndPollExpiresStaleRunningAction() throws Exception {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+
+        ObjectNode receiptJson = mapper.createObjectNode().put("digest", "sha256:test");
+        receiptJson.putObject("exerciseEvaluation").put("passed", true);
+        receiptJson.putArray("snapshots").addObject().put("id", "s1")
+                .putObject("finalExerciseEvaluation").put("autoScorePercent", 100);
+        session.setRunnerReceiptJson(receiptJson);
+        session.setReceiptDigest("sha256:test");
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+        var studentReceipt = service.receipt(id);
+        assertFalse(studentReceipt.toString().contains("exerciseEvaluation"));
+        assertFalse(studentReceipt.toString().contains("finalExerciseEvaluation"));
+
+        session.setRunnerReceiptJson(null);
+        session.setReceiptDigest(null);
+        ObjectNode control = mapper.createObjectNode().put("finishRequested", false);
+        control.putArray("actions").addObject()
+                .put("actionId", UUID.randomUUID().toString())
+                .put("action", "STOP")
+                .put("service", "orders")
+                .put("status", "RUNNING")
+                .put("requestedAt", java.time.OffsetDateTime.now().minusMinutes(10).toString());
+        session.setStudioControl(control);
+
+        var pollRes = service.poll(id, session.getResourceProject());
+        assertFalse(pollRes.has("command"), "Stale RUNNING action must be expired instead of re-dispatched");
+        assertEquals("INTERRUPTED", session.getStudioControl().withArray("actions").get(0).path("status").asText());
+    }
+
+    @Test
+    void enforcesStudentActionBudgetAndBlindModeRedaction() {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+
+        ObjectNode scenario = (ObjectNode) session.getScenarioConfig();
+        ObjectNode criteria = scenario.putObject("exerciseCriteria");
+        criteria.put("exerciseType", "CUSTOM");
+        criteria.put("blindMode", true);
+        criteria.put("predictionRequired", false);
+        criteria.put("maxActions", 2);
+        criteria.putObject("targetChangeAction").put("action", "START").put("service", "orders");
+        criteria.putArray("rules").addObject().put("metric", "ERROR_RATE").put("threshold", 0);
+        ObjectNode initialState = scenario.putObject("initialState");
+        initialState.putArray("stoppedServices").add("orders");
+        initialState.putObject("cpuLimits").put("pricing", 25);
+
+        // First 2 actions succeed within budget
+        var first = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null));
+        assertEquals(1, first.path("actionsUsed").asInt());
+        assertEquals(2, first.path("maxActions").asInt());
+        assertFalse(first.path("exerciseCriteria").has("targetChangeAction"), "Blind mode must hide culprit targetChangeAction");
+        assertFalse(first.path("exerciseCriteria").has("rules"), "Blind mode must hide detailed grading rules");
+        assertTrue(first.path("exerciseCriteria").path("blindMode").asBoolean());
+
+        // Mark action 1 as FAILED -> failed actions must NOT consume the student's action budget
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(0)).put("status", "FAILED");
+        var second = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "START", "orders", null));
+        assertEquals(1, second.path("actionsUsed").asInt());
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(1)).put("status", "CONFIRMED");
+
+        var third = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "orders", 2));
+        assertEquals(2, third.path("actionsUsed").asInt());
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(2)).put("status", "CONFIRMED");
+
+        // 3rd non-failed action exceeds maxActions=2 -> 409 CONFLICT
+        BusinessException budgetEx = assertThrows(BusinessException.class, () ->
+                service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, budgetEx.getErrorCode());
+        assertTrue(budgetEx.getMessage().contains("Action budget exhausted (2/2)"));
+    }
+
+    @Test
+    void pollAutoDispatchesInitialCpuLimitsViaStandardThrottleAndHidesSystemSetupFromViewAndBudget() {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+
+        ObjectNode scenario = (ObjectNode) session.getScenarioConfig();
+        scenario.putObject("exerciseCriteria").put("blindMode", true).put("maxActions", 4);
+        ObjectNode initialState = scenario.putObject("initialState");
+        initialState.putArray("stoppedServices");
+        initialState.putObject("cpuLimits").put("orders", 25);
+
+        // First poll dispatches THROTTLE_CPU without leaking systemSetup flag to Runner
+        var poll1 = service.poll(id, session.getResourceProject());
+        assertEquals("THROTTLE_CPU", poll1.path("command").path("action").asText());
+        assertEquals("orders", poll1.path("command").path("service").asText());
+        assertEquals(25, poll1.path("command").path("cpuPercent").asInt());
+        assertFalse(poll1.path("command").has("systemSetup"));
+
+        // Acknowledge system setup throttle as CONFIRMED
+        UUID setupActionId = UUID.fromString(poll1.path("command").path("actionId").asText());
+        ObjectNode ackResult = mapper.createObjectNode()
+                .put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "orders")
+                .put("replicasBefore", 1).put("replicasAfter", 1);
+        ackResult.putObject("metricsAfter").put("cpuPercent", 25);
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(setupActionId, id, session.getResourceProject(), "CONFIRMED", ackResult));
+
+        // Subsequent poll sees no more pending CPU traps
+        var poll2 = service.poll(id, session.getResourceProject());
+        assertFalse(poll2.has("command"));
+
+        // Telemetry frame published while CPU limit is active exposes live container cpuQuotaPercent without leaking systemSetup actions
+        ObjectNode rawTel = mapper.createObjectNode().put("observedAt", "2026-11-28T01:00:00Z");
+        rawTel.putArray("services").addObject().put("service", "orders").put("replicas", 1).put("runningReplicas", 1);
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), rawTel));
+
+        // Student view hides systemSetup action, keeps actionsUsed=0, exposes real cgroup cpuQuotaPercent, allows submitPrediction, and finish() still demands a real student action
+        var state = service.state(id);
+        assertEquals(0, state.path("actions").size());
+        assertEquals(0, state.path("actionsUsed").asInt());
+        assertFalse(state.has("appliedInitialCpuLimits"));
+        assertEquals(25, state.path("telemetry").path("services").get(0).path("cpuQuotaPercent").asInt());
+        var predicted = service.submitPrediction(id, new RuntimeStudioService.PredictionRequest(java.util.List.of("orders"), "CPU bottleneck"));
+        assertEquals("orders", predicted.path("prediction").path("predictedServices").get(0).asText());
+        assertThrows(BusinessException.class, () -> service.finish(id));
+    }
 }

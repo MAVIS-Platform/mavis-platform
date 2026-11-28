@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, ClipboardList } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,10 +16,12 @@ export function LabInfoForm({
   workspaceId,
   assignment,
   onSaved,
+  onDirtyChange,
 }: {
   workspaceId: string;
   assignment?: Assignment | undefined;
   onSaved?: ((saved: Assignment) => void) | undefined;
+  onDirtyChange?: ((dirty: boolean) => void) | undefined;
 }) {
   const { t } = useLocale();
   const cache = useQueryClient();
@@ -28,6 +30,13 @@ export function LabInfoForm({
   const [instructions, setInstructions] = useState(assignment?.instructions ?? "");
   const [guideTab, setGuideTab] = useState<"write" | "preview">("write");
   const [stayMessage, setStayMessage] = useState("");
+  const isDirty =
+    title.trim() !== (assignment?.title ?? "").trim() ||
+    instructions !== (assignment?.instructions ?? "");
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+    return () => onDirtyChange?.(false);
+  }, [isDirty, onDirtyChange]);
 
   const persist = (advance: boolean) => {
     if (!title.trim()) return;
@@ -95,9 +104,22 @@ export function LabInfoForm({
               {t("Lab information", "Thông tin Lab")}
             </h2>
           </div>
-          <span className="text-xs font-semibold text-foreground/65 tabular-nums">
-            {title.length}/255
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-foreground/65 tabular-nums">
+              {title.length}/255
+            </span>
+            {assignment && (
+              <Button
+                type="button"
+                size="sm"
+                variant={isDirty ? "default" : "outline"}
+                disabled={save.isPending || !title.trim()}
+                onClick={() => persist(false)}
+              >
+                {save.isPending ? t("Saving…", "Đang lưu…") : t("Save changes", "Lưu thay đổi")}
+              </Button>
+            )}
+          </div>
         </div>
 
         <div>

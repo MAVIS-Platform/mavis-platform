@@ -82,6 +82,12 @@ public class StudioTelemetryHub {
             String prevObserved = stream.latestTelemetry != null
                     ? stream.latestTelemetry.path("observedAt").asText("")
                     : "";
+            String nextObserved = redactedTelemetry.path("observedAt").asText("");
+            if (!isStrictlyNewer(nextObserved, prevObserved)) {
+                log.debug("Ignoring out-of-order Studio telemetry for session {}: observedAt={} latest={}",
+                        sessionId, nextObserved, prevObserved);
+                return false;
+            }
             if (!prevObserved.isBlank()) {
                 stream.recentObservedAt.addLast(prevObserved);
                 while (stream.recentObservedAt.size() > MAX_RECENT_OBSERVED_AT) {
@@ -115,6 +121,18 @@ public class StudioTelemetryHub {
         return shouldPersist;
     }
 
+    private static boolean isStrictlyNewer(String candidate, String current) {
+        if (candidate == null || candidate.isBlank() || current == null || current.isBlank()) {
+            return true;
+        }
+        try {
+            return Instant.parse(candidate).isAfter(Instant.parse(current));
+        } catch (RuntimeException ignored) {
+            // Keep compatibility with older/custom Runners whose observedAt was not strict ISO-8601.
+            return true;
+        }
+    }
+
     /** Pushes a state transition (action submitted/acked, finish requested, terminal status) over SSE. */
     public void notifyState(UUID sessionId, JsonNode stateView) {
         notifyState(sessionId, stateView, stateView);
@@ -132,6 +150,7 @@ public class StudioTelemetryHub {
                 sub.emitter().send(SseEmitter.event().name("state").data(payload));
             } catch (Exception ex) {
                 stream.subscribers.remove(sub);
+                try { sub.emitter().complete(); } catch (Exception ignored) {}
             }
         }
     }
@@ -168,22 +187,30 @@ public class StudioTelemetryHub {
 
     public SseEmitter subscribe(UUID sessionId, JsonNode initialState, boolean redactForStudent) {
         SessionStream stream = streams.computeIfAbsent(sessionId, ignored -> new SessionStream());
-        stream.lastTouchedAtMs = System.currentTimeMillis();
-        while (stream.subscribers.size() >= MAX_SUBSCRIBERS_PER_SESSION) {
-            Subscriber oldest = stream.subscribers.remove(0);
-            try { oldest.emitter().complete(); } catch (Exception ignored) {}
-        }
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         Subscriber sub = new Subscriber(emitter, redactForStudent);
-        Runnable detach = () -> stream.subscribers.remove(sub);
+        Runnable detach = () -> {
+            synchronized (stream) {
+                stream.subscribers.remove(sub);
+            }
+        };
         emitter.onCompletion(detach);
         emitter.onTimeout(detach);
         emitter.onError(ex -> detach.run());
-        stream.subscribers.add(sub);
+        synchronized (stream) {
+            stream.lastTouchedAtMs = System.currentTimeMillis();
+            while (stream.subscribers.size() >= MAX_SUBSCRIBERS_PER_SESSION && !stream.subscribers.isEmpty()) {
+                Subscriber oldest = stream.subscribers.remove(0);
+                try { oldest.emitter().complete(); } catch (Exception ignored) {}
+            }
+            stream.subscribers.add(sub);
+        }
         try {
             emitter.send(SseEmitter.event().name("state").data(initialState));
         } catch (Exception ex) {
-            stream.subscribers.remove(sub);
+            synchronized (stream) {
+                stream.subscribers.remove(sub);
+            }
             emitter.completeWithError(ex);
         }
         return emitter;
@@ -194,10 +221,14 @@ public class StudioTelemetryHub {
         if (removed == null) {
             return;
         }
-        for (Subscriber sub : removed.subscribers) {
+        List<Subscriber> snapshot;
+        synchronized (removed) {
+            snapshot = new ArrayList<>(removed.subscribers);
+            removed.subscribers.clear();
+        }
+        for (Subscriber sub : snapshot) {
             try { sub.emitter().complete(); } catch (Exception ignored) {}
         }
-        removed.subscribers.clear();
     }
 
     @Scheduled(fixedDelay = 20_000L)
@@ -210,6 +241,7 @@ public class StudioTelemetryHub {
                     sub.emitter().send(SseEmitter.event().comment("keepalive"));
                 } catch (Exception ex) {
                     stream.subscribers.remove(sub);
+                    try { sub.emitter().complete(); } catch (Exception ignored) {}
                 }
             }
         }
@@ -232,6 +264,7 @@ public class StudioTelemetryHub {
                 sub.emitter().send(SseEmitter.event().name(eventName).data(payload));
             } catch (Exception ex) {
                 stream.subscribers.remove(sub);
+                try { sub.emitter().complete(); } catch (Exception ignored) {}
             }
         }
     }
@@ -247,6 +280,9 @@ public class StudioTelemetryHub {
                 s.put("service", svc.path("service").asText(""));
                 s.put("replicas", svc.path("replicas").asInt(0));
                 s.put("runningReplicas", svc.path("runningReplicas").asInt(0));
+                if (svc.has("cpuQuotaPercent") && svc.get("cpuQuotaPercent").isNumber()) {
+                    s.put("cpuQuotaPercent", svc.get("cpuQuotaPercent").asInt());
+                }
                 if (svc.has("stats") && svc.get("stats").isArray()) {
                     s.set("stats", svc.get("stats").deepCopy());
                 }

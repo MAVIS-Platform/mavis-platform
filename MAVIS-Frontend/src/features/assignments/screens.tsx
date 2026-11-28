@@ -63,11 +63,16 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
 
   const rows = useMemo(() => {
     return labs.map((lab) => {
-      const inClass = roadmap.data?.labs.find((item) => item.assignmentId === lab.id) ?? null;
+      const roadmapLab = roadmap.data?.labs.find((item) => item.assignmentId === lab.id) ?? null;
       const setupLab = setup.data?.labs.find((item) => item.assignmentId === lab.id) ?? null;
+      const inClass =
+        roadmapLab ??
+        (setupLab?.published || lab.labOrder != null
+          ? { assignmentId: lab.id, position: lab.labOrder ?? 1 }
+          : null);
       const sourceReady = Boolean(lab.referenceSource?.modelId);
       const quizPublished = Boolean(setupLab?.quizPublished && (setupLab?.quizVersion ?? 0) > 0);
-      const studioReady = Boolean(setupLab?.topologyFrozen);
+      const studioReady = Boolean(setupLab?.topologyFrozen || setupLab?.studioReady);
       return { lab, inClass, setupLab, sourceReady, quizPublished, studioReady };
     });
   }, [labs, roadmap.data?.labs, setup.data?.labs]);

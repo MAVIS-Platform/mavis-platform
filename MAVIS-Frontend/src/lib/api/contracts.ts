@@ -781,6 +781,7 @@ export const contracts = {
               service: z.string(),
               replicas: z.number(),
               runningReplicas: z.number(),
+              cpuQuotaPercent: z.number().nullable().optional(),
               stats: z.array(
                 z.object({
                   containerId: z.string().nullable(),
@@ -869,6 +870,7 @@ export const contracts = {
                 errorsPerSec: z.number(),
                 errorRatePercent: z.number(),
                 p95Ms: z.number().nullable().optional(),
+                stale: z.boolean().optional(),
               }),
             )
             .nullish(),
@@ -884,6 +886,7 @@ export const contracts = {
                   service: z.string(),
                   replicas: z.number(),
                   runningReplicas: z.number(),
+                  cpuQuotaPercent: z.number().nullable().optional(),
                   stats: z
                     .array(
                       z.object({
@@ -928,6 +931,8 @@ export const contracts = {
       activeSlots: z.number().int().nonnegative().nullable().optional(),
       maxSlots: z.number().int().positive().nullable().optional(),
       cleanupStatus: z.string(),
+      actionsUsed: z.number().int().nonnegative().optional(),
+      maxActions: z.number().int().positive().nullable().optional(),
       prediction: z
         .object({
           predictedServices: z.array(z.string()),
@@ -939,6 +944,7 @@ export const contracts = {
       exerciseEvaluation: z
         .object({
           exerciseType: z.string(),
+          predictionMode: z.string().optional(),
           predictionRequired: z.boolean(),
           predictionLocked: z.boolean(),
           predictedServices: z.array(z.string()),

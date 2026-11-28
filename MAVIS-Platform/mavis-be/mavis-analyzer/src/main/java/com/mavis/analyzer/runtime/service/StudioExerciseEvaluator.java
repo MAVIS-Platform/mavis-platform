@@ -18,7 +18,7 @@ public final class StudioExerciseEvaluator {
 
     private static final double ERROR_DELTA_THRESHOLD_PCT = 5.0;
     private static final double P95_RELATIVE_JUMP = 0.40;
-    private static final double P95_ABSOLUTE_JUMP_MS = 20.0;
+    private static final double P95_ABSOLUTE_JUMP_MS = 80.0;
     private static final double DEFAULT_MIN_IMPACT_F1 = 0.70;
 
     private StudioExerciseEvaluator() {}
@@ -29,13 +29,28 @@ public final class StudioExerciseEvaluator {
             JsonNode control,
             JsonNode latestTelemetry,
             List<JsonNode> historyFrames) {
+        return evaluate(mapper, criteria, control, latestTelemetry, historyFrames, null);
+    }
+
+    public static ObjectNode evaluate(
+            ObjectMapper mapper,
+            JsonNode criteria,
+            JsonNode control,
+            JsonNode latestTelemetry,
+            List<JsonNode> historyFrames,
+            JsonNode initialState) {
         ObjectNode out = mapper.createObjectNode();
         String exerciseType = criteria != null && criteria.path("exerciseType").isTextual()
                 ? criteria.path("exerciseType").asText("CUSTOM").trim().toUpperCase(Locale.ROOT)
                 : "CUSTOM";
         boolean predictionRequired = criteria != null && criteria.path("predictionRequired").asBoolean(false);
+        String predictionMode = criteria != null && criteria.path("predictionMode").isTextual()
+                ? criteria.path("predictionMode").asText("BLAST_RADIUS").trim().toUpperCase(Locale.ROOT)
+                : "BLAST_RADIUS";
+        boolean isRootCauseMode = "ROOT_CAUSE".equals(predictionMode);
         out.put("exerciseType", exerciseType);
         out.put("predictionRequired", predictionRequired);
+        out.put("predictionMode", isRootCauseMode ? "ROOT_CAUSE" : "BLAST_RADIUS");
 
         JsonNode prediction = control != null && control.path("prediction").isObject()
                 ? control.path("prediction")
@@ -44,23 +59,26 @@ public final class StudioExerciseEvaluator {
                 && !prediction.path("predictedServices").isEmpty();
         out.put("predictionLocked", predictionLocked);
 
-        Set<String> predicted = new TreeSet<>();
-        if (predictionLocked) {
-            for (JsonNode s : prediction.path("predictedServices")) {
-                String svc = s.asText("").trim();
-                if (!svc.isBlank()) predicted.add(svc);
-            }
-        }
-        ArrayNode predictedArr = out.putArray("predictedServices");
-        predicted.forEach(predictedArr::add);
-
         List<JsonNode> confirmedActions = collectConfirmedActions(control);
         JsonNode primaryChange = selectPrimaryChangeAction(criteria, confirmedActions);
         boolean hasTelemetry = latestTelemetry != null && latestTelemetry.isObject();
         boolean hasChange = primaryChange != null;
 
         List<JsonNode> frames = historyFrames != null ? historyFrames : List.of();
-        Map<String, String> canonicalServices = buildCanonicalServiceIndex(confirmedActions, predicted, frames, latestTelemetry);
+        Map<String, String> canonicalServices = buildCanonicalServiceIndex(confirmedActions, frames, latestTelemetry);
+
+        Set<String> predicted = new TreeSet<>();
+        if (predictionLocked) {
+            for (JsonNode s : prediction.path("predictedServices")) {
+                String svc = s.asText("").trim();
+                if (!svc.isBlank()) {
+                    predicted.add(normalizeServiceName(svc, canonicalServices));
+                }
+            }
+        }
+        ArrayNode predictedArr = out.putArray("predictedServices");
+        predicted.forEach(predictedArr::add);
+
         WindowSplit split = splitBeforeAfter(frames, primaryChange, confirmedActions, latestTelemetry);
 
         Map<String, ServiceImpact> observedMap = detectObservedAffectedServices(
@@ -79,18 +97,27 @@ public final class StudioExerciseEvaluator {
             if (impact.replicasAfter != null) d.put("replicasAfter", impact.replicasAfter);
         }
 
+        Set<String> rootCauseExpected = isRootCauseMode
+                ? resolveRootCauseTargets(initialState, criteria, canonicalServices)
+                : Set.of();
+
         Double f1Score = null;
-        if (predictionLocked && (hasChange || !observedMap.isEmpty())) {
-            String primaryTarget = primaryChange != null ? primaryChange.path("service").asText("").trim() : "";
-            Set<String> observed = observedMap.keySet();
-            // Step 1 asks students to predict propagated callers; do not penalize omitting the fault target itself when callers exist.
-            Set<String> effectiveObserved = (!primaryTarget.isBlank()
-                    && predicted.stream().noneMatch(s -> s.equalsIgnoreCase(primaryTarget))
-                    && observed.stream().anyMatch(s -> !s.equalsIgnoreCase(primaryTarget)))
-                    ? observed.stream()
-                            .filter(s -> !s.equalsIgnoreCase(primaryTarget))
-                            .collect(java.util.stream.Collectors.toCollection(TreeSet::new))
-                    : observed;
+        if (predictionLocked && (isRootCauseMode ? (!rootCauseExpected.isEmpty() || hasChange || !observedMap.isEmpty()) : (hasChange || !observedMap.isEmpty()))) {
+            Set<String> effectiveObserved;
+            if (isRootCauseMode && !rootCauseExpected.isEmpty()) {
+                effectiveObserved = rootCauseExpected;
+            } else {
+                String primaryTarget = primaryChange != null ? primaryChange.path("service").asText("").trim() : "";
+                Set<String> observed = observedMap.keySet();
+                // Step 1 asks students to predict propagated callers; do not penalize omitting the fault target itself when callers exist.
+                effectiveObserved = (!primaryTarget.isBlank()
+                        && predicted.stream().noneMatch(s -> s.equalsIgnoreCase(primaryTarget))
+                        && observed.stream().anyMatch(s -> !s.equalsIgnoreCase(primaryTarget)))
+                        ? observed.stream()
+                                .filter(s -> !s.equalsIgnoreCase(primaryTarget))
+                                .collect(java.util.stream.Collectors.toCollection(TreeSet::new))
+                        : observed;
+            }
             List<String> tp = predicted.stream().filter(effectiveObserved::contains).sorted().toList();
             List<String> fp = predicted.stream().filter(s -> !effectiveObserved.contains(s)).sorted().toList();
             List<String> fn = effectiveObserved.stream().filter(s -> !predicted.contains(s)).sorted().toList();
@@ -112,12 +139,12 @@ public final class StudioExerciseEvaluator {
         }
 
         // Build unified rule list (legacy fields + C3 declarative rules)
-        List<RuleSpec> specs = extractRuleSpecs(criteria, predictionRequired);
+        List<RuleSpec> specs = extractRuleSpecs(criteria, predictionRequired, isRootCauseMode);
         ArrayNode rulesArr = out.putArray("rules");
         int passedCount = 0;
         for (int i = 0; i < specs.size(); i++) {
             RuleSpec spec = specs.get(i);
-            RuleOutcome outcome = evaluateRule(spec, split, latestTelemetry, confirmedActions, f1Score, predictionLocked, hasChange, canonicalServices);
+            RuleOutcome outcome = evaluateRule(spec, split, frames, latestTelemetry, confirmedActions, f1Score, predictionLocked, hasChange, canonicalServices);
             if (outcome.passed) passedCount++;
             ObjectNode r = rulesArr.addObject()
                     .put("id", "rule-" + (i + 1))
@@ -136,7 +163,8 @@ public final class StudioExerciseEvaluator {
         }
 
         int totalRules = specs.size();
-        boolean evaluated = hasTelemetry && (!predictionRequired || (predictionLocked && hasChange));
+        boolean predictionReady = !predictionRequired || (predictionLocked && (hasChange || (isRootCauseMode && !rootCauseExpected.isEmpty())));
+        boolean evaluated = hasTelemetry && predictionReady;
         int autoScorePercent;
         boolean passed;
         if (totalRules == 0) {
@@ -183,7 +211,7 @@ public final class StudioExerciseEvaluator {
         if (control == null || !control.path("actions").isArray()) return List.of();
         List<JsonNode> confirmed = new ArrayList<>();
         for (JsonNode a : control.path("actions")) {
-            if ("CONFIRMED".equals(a.path("status").asText())) {
+            if ("CONFIRMED".equals(a.path("status").asText()) && !a.path("systemSetup").asBoolean(false)) {
                 confirmed.add(a);
             }
         }
@@ -337,9 +365,14 @@ public final class StudioExerciseEvaluator {
             Double curP95 = after.avgP95();
             if (prevP95 != null && curP95 != null && isLatencyRegression(prevP95, curP95)) {
                 double delta = curP95 - prevP95;
-                for (String endpoint : List.of(after.client, after.server)) {
-                    if (isIgnoredServiceEndpoint(endpoint)) continue;
-                    ServiceImpact imp = map.computeIfAbsent(endpoint, ServiceImpact::new);
+                // Only attribute pure latency jump to caller (and callee if already impacted) so client thread contention never blames healthy sibling servers.
+                if (!isIgnoredServiceEndpoint(after.client)) {
+                    ServiceImpact imp = map.computeIfAbsent(after.client, ServiceImpact::new);
+                    imp.reasons.add("EDGE_LATENCY_DEGRADATION:" + after.client + "->" + after.server);
+                    imp.p95DeltaMs = maxAbs(imp.p95DeltaMs, delta);
+                }
+                if (!isIgnoredServiceEndpoint(after.server) && map.containsKey(after.server)) {
+                    ServiceImpact imp = map.get(after.server);
                     imp.reasons.add("EDGE_LATENCY_DEGRADATION:" + after.client + "->" + after.server);
                     imp.p95DeltaMs = maxAbs(imp.p95DeltaMs, delta);
                 }
@@ -398,7 +431,35 @@ public final class StudioExerciseEvaluator {
         return map;
     }
 
-    private static List<RuleSpec> extractRuleSpecs(JsonNode criteria, boolean predictionRequired) {
+    private static Set<String> resolveRootCauseTargets(
+            JsonNode initialState,
+            JsonNode criteria,
+            Map<String, String> canonicalServices) {
+        Set<String> targets = new TreeSet<>();
+        if (initialState != null && initialState.isObject()) {
+            if (initialState.path("stoppedServices").isArray()) {
+                for (JsonNode s : initialState.path("stoppedServices")) {
+                    String svc = s.asText("").trim();
+                    if (!svc.isBlank()) targets.add(normalizeServiceName(svc, canonicalServices));
+                }
+            }
+            if (initialState.path("cpuLimits").isObject()) {
+                initialState.path("cpuLimits").fields().forEachRemaining(entry -> {
+                    String svc = entry.getKey() == null ? "" : entry.getKey().trim();
+                    if (!svc.isBlank() && entry.getValue().asInt(100) < 100) {
+                        targets.add(normalizeServiceName(svc, canonicalServices));
+                    }
+                });
+            }
+        }
+        if (targets.isEmpty() && criteria != null && criteria.path("targetChangeAction").isObject()) {
+            String svc = criteria.path("targetChangeAction").path("service").asText("").trim();
+            if (!svc.isBlank()) targets.add(normalizeServiceName(svc, canonicalServices));
+        }
+        return targets;
+    }
+
+    private static List<RuleSpec> extractRuleSpecs(JsonNode criteria, boolean predictionRequired, boolean isRootCauseMode) {
         List<RuleSpec> specs = new ArrayList<>();
         if (criteria == null || !criteria.isObject()) return specs;
 
@@ -447,7 +508,10 @@ public final class StudioExerciseEvaluator {
             double minF1 = criteria.hasNonNull("minImpactF1")
                     ? criteria.path("minImpactF1").asDouble(DEFAULT_MIN_IMPACT_F1)
                     : DEFAULT_MIN_IMPACT_F1;
-            specs.add(new RuleSpec("Change Impact F1 >= " + formatNum(minF1), "IMPACT_F1", "PREDICTION", "GTE", minF1));
+            String f1Label = isRootCauseMode
+                    ? "Root Cause Diagnosis F1 >= " + formatNum(minF1)
+                    : "Change Impact F1 >= " + formatNum(minF1);
+            specs.add(new RuleSpec(f1Label, "IMPACT_F1", "PREDICTION", "GTE", minF1));
         }
         return specs;
     }
@@ -455,6 +519,7 @@ public final class StudioExerciseEvaluator {
     private static RuleOutcome evaluateRule(
             RuleSpec spec,
             WindowSplit split,
+            List<JsonNode> allFrames,
             JsonNode latestTelemetry,
             List<JsonNode> confirmedActions,
             Double f1Score,
@@ -464,11 +529,11 @@ public final class StudioExerciseEvaluator {
         Double observed = switch (spec.metric) {
             case "IMPACT_F1" -> f1Score;
             case "REPLICAS" -> resolveReplicas(spec.target, latestTelemetry, confirmedActions);
-            case "TRACE_EDGE" -> resolveTraceEdgeObserved(spec.target, latestTelemetry, split.after(), canonicalServices);
+            case "TRACE_EDGE" -> resolveTraceEdgeObserved(spec.target, latestTelemetry, split, canonicalServices);
             case "ERROR_RATE" -> resolveErrorRate(spec.target, latestTelemetry, split.after(), confirmedActions, canonicalServices);
             case "EDGE_ERROR_RATE" -> resolveEdgeErrorRate(spec.target, latestTelemetry, split.after(), canonicalServices);
             case "P95_MS" -> resolveP95Ms(spec.target, latestTelemetry, split.after(), confirmedActions, canonicalServices);
-            case "P95_DELTA_PCT" -> resolveP95DeltaPct(spec.target, split, confirmedActions);
+            case "P95_DELTA_PCT" -> resolveP95DeltaPct(spec.target, split, allFrames, latestTelemetry, confirmedActions, canonicalServices);
             default -> null;
         };
 
@@ -503,43 +568,63 @@ public final class StudioExerciseEvaluator {
         return null;
     }
 
-    private static Double resolveTraceEdgeObserved(String edgeTarget, JsonNode latestTelemetry, List<JsonNode> afterFrames, Map<String, String> canonicalServices) {
+    private static Double resolveTraceEdgeObserved(String edgeTarget, JsonNode latestTelemetry, WindowSplit split, Map<String, String> canonicalServices) {
         String[] parts = edgeTarget.split("->");
         if (parts.length != 2) return 0.0;
         String from = normalizeServiceName(parts[0], canonicalServices);
         String to = normalizeServiceName(parts[1], canonicalServices);
-        if (latestTelemetry != null) {
-            for (JsonNode edge : latestTelemetry.path("interactions")) {
-                if (from.equals(normalizeServiceName(edge.path("fromService").asText(), canonicalServices))
-                        && to.equals(normalizeServiceName(edge.path("toService").asText(), canonicalServices))) {
-                    return 1.0;
-                }
-            }
-            for (JsonNode sg : latestTelemetry.path("serviceGraph")) {
-                if (from.equals(normalizeServiceName(sg.path("client").asText(), canonicalServices))
-                        && to.equals(normalizeServiceName(sg.path("server").asText(), canonicalServices))
-                        && sg.path("rps").asDouble(0) > 0) {
-                    return 1.0;
-                }
-            }
+        if (hasTraceEdgeInFrame(latestTelemetry, from, to, canonicalServices)) {
+            return 1.0;
         }
-        for (JsonNode frame : afterFrames) {
-            for (JsonNode sg : frame.path("serviceGraph")) {
-                if (from.equals(normalizeServiceName(sg.path("client").asText(), canonicalServices))
-                        && to.equals(normalizeServiceName(sg.path("server").asText(), canonicalServices))
-                        && sg.path("rps").asDouble(0) > 0) {
-                    return 1.0;
-                }
-            }
+        for (JsonNode frame : split.after()) {
+            if (hasTraceEdgeInFrame(frame, from, to, canonicalServices)) return 1.0;
+        }
+        // When target service is PAUSED/STOPPED it stops emitting server spans (so post-fault OTel logs caller -> unknown); baseline frames prove the edge was exercised.
+        for (JsonNode frame : split.before()) {
+            if (hasTraceEdgeInFrame(frame, from, to, canonicalServices)) return 1.0;
         }
         return 0.0;
+    }
+
+    private static boolean hasTraceEdgeInFrame(JsonNode frame, String from, String to, Map<String, String> canonicalServices) {
+        if (frame == null) return false;
+        for (JsonNode edge : frame.path("interactions")) {
+            if (from.equals(normalizeServiceName(edge.path("fromService").asText(), canonicalServices))
+                    && to.equals(normalizeServiceName(edge.path("toService").asText(), canonicalServices))) {
+                return true;
+            }
+        }
+        for (JsonNode sg : frame.path("serviceGraph")) {
+            if (sg.path("stale").asBoolean(false)) continue;
+            if (from.equals(normalizeServiceName(sg.path("client").asText(), canonicalServices))
+                    && to.equals(normalizeServiceName(sg.path("server").asText(), canonicalServices))
+                    && sg.path("rps").asDouble(0) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isGlobalTarget(String target) {
+        if (target == null || target.isBlank()) return true;
+        String trimmed = target.trim();
+        return "ALL".equalsIgnoreCase(trimmed)
+                || "gateway".equalsIgnoreCase(trimmed)
+                || "*".equals(trimmed);
+    }
+
+    private static boolean routeMatchesService(String target, String routeService, Map<String, String> canonicalServices) {
+        if (target == null || routeService == null) return false;
+        if (target.equalsIgnoreCase(routeService)) return true;
+        return normalizeServiceName(target, canonicalServices)
+                .equals(normalizeServiceName(routeService, canonicalServices));
     }
 
     private static Double resolveErrorRate(String target, JsonNode latestTelemetry, List<JsonNode> afterFrames, List<JsonNode> confirmedActions, Map<String, String> canonicalServices) {
         if (target.contains("->")) {
             return resolveEdgeErrorRate(target, latestTelemetry, afterFrames, canonicalServices);
         }
-        if ("ALL".equalsIgnoreCase(target)) {
+        if (isGlobalTarget(target)) {
             if (latestTelemetry != null && latestTelemetry.path("probe").isObject()
                     && latestTelemetry.path("probe").path("requests").asInt(0) > 0) {
                 return latestTelemetry.path("probe").path("errorRatePercent").asDouble();
@@ -555,7 +640,7 @@ public final class StudioExerciseEvaluator {
         if (latestTelemetry != null && latestTelemetry.path("probe").path("routes").isArray()) {
             double reqs = 0, errs = 0;
             for (JsonNode r : latestTelemetry.path("probe").path("routes")) {
-                if (target.equals(r.path("service").asText())) {
+                if (routeMatchesService(target, r.path("service").asText(""), canonicalServices)) {
                     reqs += r.path("requests").asDouble(0);
                     errs += r.path("errors").asDouble(0);
                 }
@@ -573,6 +658,7 @@ public final class StudioExerciseEvaluator {
         if (agg.containsKey(key)) return agg.get(key).avgErrorPct();
         if (latestTelemetry != null && latestTelemetry.path("serviceGraph").isArray()) {
             for (JsonNode sg : latestTelemetry.path("serviceGraph")) {
+                if (sg.path("stale").asBoolean(false)) continue;
                 String sgKey = normalizeServiceName(sg.path("client").asText(""), canonicalServices) + "->"
                         + normalizeServiceName(sg.path("server").asText(""), canonicalServices);
                 if (key.equals(sgKey) && sg.path("errorRatePercent").isNumber()) {
@@ -592,6 +678,7 @@ public final class StudioExerciseEvaluator {
             if (agg.containsKey(key) && agg.get(key).avgP95() != null) return agg.get(key).avgP95();
             if (latestTelemetry != null && latestTelemetry.path("serviceGraph").isArray()) {
                 for (JsonNode sg : latestTelemetry.path("serviceGraph")) {
+                    if (sg.path("stale").asBoolean(false)) continue;
                     String sgKey = normalizeServiceName(sg.path("client").asText(""), canonicalServices) + "->"
                             + normalizeServiceName(sg.path("server").asText(""), canonicalServices);
                     if (key.equals(sgKey) && sg.path("p95Ms").isNumber()) return sg.path("p95Ms").asDouble();
@@ -599,7 +686,7 @@ public final class StudioExerciseEvaluator {
             }
             return null;
         }
-        if ("ALL".equalsIgnoreCase(target)) {
+        if (isGlobalTarget(target)) {
             if (latestTelemetry != null && latestTelemetry.path("probe").isObject()
                     && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
                 return latestTelemetry.path("probe").path("p95Ms").asDouble();
@@ -615,7 +702,7 @@ public final class StudioExerciseEvaluator {
         if (latestTelemetry != null && latestTelemetry.path("probe").path("routes").isArray()) {
             double maxP95 = -1;
             for (JsonNode r : latestTelemetry.path("probe").path("routes")) {
-                if (target.equals(r.path("service").asText()) && r.path("p95Ms").isNumber()) {
+                if (routeMatchesService(target, r.path("service").asText(""), canonicalServices) && r.path("p95Ms").isNumber()) {
                     maxP95 = Math.max(maxP95, r.path("p95Ms").asDouble());
                 }
             }
@@ -624,13 +711,44 @@ public final class StudioExerciseEvaluator {
         return spanP95Ms(target, latestTelemetry, canonicalServices);
     }
 
-    private static Double resolveP95DeltaPct(String target, WindowSplit split, List<JsonNode> confirmedActions) {
-        Double beforeP95 = avgWindowP95(target, split.before());
-        Double afterP95 = avgWindowP95(target, split.after());
+    private static Double resolveP95DeltaPct(
+            String target,
+            WindowSplit split,
+            List<JsonNode> allFrames,
+            JsonNode latestTelemetry,
+            List<JsonNode> confirmedActions,
+            Map<String, String> canonicalServices) {
+        Double beforeP95 = avgWindowP95(target, split.before(), canonicalServices);
+        Double afterP95 = null;
+        // For multi-step remediations, compare baseline before the first action against steady state after the last action.
+        if (confirmedActions.size() > 1 && allFrames != null && !allFrames.isEmpty()) {
+            JsonNode lastAction = confirmedActions.get(confirmedActions.size() - 1);
+            Instant lastEnd = parseInstant(lastAction.path("completedAt").asText(""));
+            if (lastEnd == null) lastEnd = parseInstant(lastAction.path("requestedAt").asText(""));
+            if (lastEnd != null) {
+                List<JsonNode> postLast = new ArrayList<>();
+                for (JsonNode f : allFrames) {
+                    Instant ts = parseInstant(f.path("observedAt").asText(""));
+                    if (ts != null && !ts.isBefore(lastEnd)) {
+                        postLast.add(f);
+                    }
+                }
+                if (!postLast.isEmpty()) {
+                    afterP95 = avgWindowP95(target, postLast, canonicalServices);
+                }
+            }
+        }
+        if (afterP95 == null) {
+            afterP95 = avgWindowP95(target, split.after(), canonicalServices);
+        }
+        if (afterP95 == null && latestTelemetry != null && latestTelemetry.isObject()) {
+            afterP95 = avgWindowP95(target, List.of(latestTelemetry), canonicalServices);
+        }
         if ((beforeP95 == null || afterP95 == null) && !confirmedActions.isEmpty()) {
+            JsonNode first = confirmedActions.get(0).path("result");
             JsonNode last = confirmedActions.get(confirmedActions.size() - 1).path("result");
-            if (beforeP95 == null && last.path("metricsBefore").path("p95LatencyMs").isNumber()) {
-                beforeP95 = last.path("metricsBefore").path("p95LatencyMs").asDouble();
+            if (beforeP95 == null && first.path("metricsBefore").path("p95LatencyMs").isNumber()) {
+                beforeP95 = first.path("metricsBefore").path("p95LatencyMs").asDouble();
             }
             if (afterP95 == null && last.path("metricsAfter").path("p95LatencyMs").isNumber()) {
                 afterP95 = last.path("metricsAfter").path("p95LatencyMs").asDouble();
@@ -640,26 +758,35 @@ public final class StudioExerciseEvaluator {
         return ((afterP95 - beforeP95) / beforeP95) * 100.0;
     }
 
-    private static Double avgWindowP95(String target, List<JsonNode> frames) {
+    private static Double avgWindowP95(String target, List<JsonNode> frames, Map<String, String> canonicalServices) {
         if (frames.isEmpty()) return null;
-        double sum = 0;
-        int count = 0;
+        List<Double> values = new ArrayList<>();
         for (JsonNode f : frames) {
-            if ("ALL".equalsIgnoreCase(target)) {
+            if (isGlobalTarget(target)) {
                 if (f.path("probe").path("p95Ms").isNumber()) {
-                    sum += f.path("probe").path("p95Ms").asDouble();
-                    count++;
+                    values.add(f.path("probe").path("p95Ms").asDouble());
                 }
             } else if (f.path("probe").path("routes").isArray()) {
                 for (JsonNode r : f.path("probe").path("routes")) {
-                    if (target.equals(r.path("service").asText()) && r.path("p95Ms").isNumber()) {
-                        sum += r.path("p95Ms").asDouble();
-                        count++;
+                    if (routeMatchesService(target, r.path("service").asText(""), canonicalServices) && r.path("p95Ms").isNumber()) {
+                        values.add(r.path("p95Ms").asDouble());
                     }
                 }
             }
         }
-        return count > 0 ? sum / count : null;
+        if (values.isEmpty()) return null;
+        // Drop a JVM/Spring cold-start outlier in the very first frame if steady-state samples follow.
+        if (values.size() >= 3) {
+            List<Double> rest = new ArrayList<>(values.subList(1, values.size()));
+            Collections.sort(rest);
+            double medianRest = rest.get(rest.size() / 2);
+            if (medianRest > 0 && values.get(0) > medianRest * 2.5) {
+                values = values.subList(1, values.size());
+            }
+        }
+        double sum = 0;
+        for (double v : values) sum += v;
+        return sum / values.size();
     }
 
     private static Double spanErrorRate(String service, JsonNode telemetry, Map<String, String> canonicalServices) {
@@ -728,6 +855,7 @@ public final class StudioExerciseEvaluator {
         for (JsonNode frame : frames) {
             if (!frame.path("serviceGraph").isArray()) continue;
             for (JsonNode sg : frame.path("serviceGraph")) {
+                if (sg.path("stale").asBoolean(false)) continue;
                 String c = normalizeServiceName(sg.path("client").asText(""), canonicalServices);
                 String s = normalizeServiceName(sg.path("server").asText(""), canonicalServices);
                 if (c.isBlank() || s.isBlank()) continue;
@@ -747,11 +875,9 @@ public final class StudioExerciseEvaluator {
 
     private static Map<String, String> buildCanonicalServiceIndex(
             List<JsonNode> confirmedActions,
-            Set<String> predicted,
             List<JsonNode> frames,
             JsonNode latestTelemetry) {
         Set<String> canonical = new LinkedHashSet<>();
-        if (predicted != null) canonical.addAll(predicted);
         for (JsonNode a : confirmedActions) {
             String svc = a.path("service").asText("").trim();
             if (!svc.isBlank()) canonical.add(svc);
@@ -764,7 +890,7 @@ public final class StudioExerciseEvaluator {
             String norm = alnumLower(svc);
             if (norm.isEmpty()) continue;
             String existing = index.putIfAbsent(norm, svc);
-            if (existing != null && !existing.equals(svc)) ambiguous.add(norm);
+            if (existing != null && !existing.equalsIgnoreCase(svc)) ambiguous.add(norm);
         }
         ambiguous.forEach(index::remove);
         return index;

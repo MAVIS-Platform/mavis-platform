@@ -64,7 +64,12 @@ function formatSyllabusItemTitle(
   item: Pick<OutlineItemData, "title">,
   t: (en: string, vi: string) => string,
 ) {
-  return item.title.replace(/^Quiz Gate\s*·\s*/i, `${t("Quiz", "Bài kiểm tra")} · `);
+  return item.title
+    .replace(/^Quiz Gate\s*·\s*/i, `${t("Quiz", "Bài kiểm tra")} · `)
+    .replace(
+      /^(?:Tổng hợp & Nộp bài|Summary & Submit)(\s*·\s*|$)/i,
+      `${t("Written Assignment & Submission", "Bài tập tự luận & Nộp bài")}$1`,
+    );
 }
 
 function stripModulePrefix(title: string) {
@@ -120,7 +125,7 @@ function itemBadgeMeta(
       };
     default:
       return {
-        label: t("Module submission", "Nộp bài Module"),
+        label: t("Written assignment", "Bài tập tự luận"),
         pillClass:
           "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
       };
@@ -405,6 +410,9 @@ export function StudentCourseSyllabus({
   const isStandaloneQuizItemPassed = (item: Pick<OutlineItemData, "id" | "type" | "assignmentId" | "title">) => {
     void inlineQuizTick;
     if (item.type !== "QUIZ" || item.assignmentId) return false;
+    if (client.mode === "backend") {
+      return publishedCourse.data?.passedInlineQuizItemIds?.includes(item.id) === true;
+    }
     return hasPassedInlineQuiz(session.data?.user?.id, workspaceId, item.id, [
       formatSyllabusItemTitle(item, t),
       item.title,
@@ -412,17 +420,26 @@ export function StudentCourseSyllabus({
   };
 
   const inlineQuizGateItemFor = (item: OutlineItemData): OutlineItemData | undefined => {
-    if (resolveModuleFlowKind(item) !== "STUDIO_RUNTIME") return undefined;
+    const flowKind = resolveModuleFlowKind(item);
+    if (flowKind !== "STUDIO_RUNTIME" && flowKind !== "MODULE_SUBMIT") return undefined;
     const owner = syllabusModules.find((mod) =>
       mod.items.some((candidate) => candidate.id === item.id),
     );
     if (!owner) return undefined;
-    const inlineQuiz = owner.items.find(
-      (candidate) =>
-        candidate.type === "QUIZ" &&
-        !candidate.assignmentId &&
-        candidate.required !== false,
-    );
+    const itemIdx = owner.items.findIndex((candidate) => candidate.id === item.id);
+    const labCountInOwner = new Set(
+      owner.items
+        .filter((c) => c.assignmentId && ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(c.type))
+        .map((c) => c.assignmentId),
+    ).size;
+    // Scope standalone module Quiz Gates strictly to Labs placed AFTER the Quiz (single-lab modules keep gating that lab).
+    const inlineQuiz = owner.items.find((candidate, candidateIdx) => {
+      if (candidate.type !== "QUIZ" || candidate.assignmentId || candidate.required === false) {
+        return false;
+      }
+      if (labCountInOwner <= 1) return true;
+      return candidateIdx < itemIdx;
+    });
     if (inlineQuiz && !isStandaloneQuizItemPassed(inlineQuiz)) {
       return inlineQuiz;
     }
@@ -430,6 +447,7 @@ export function StudentCourseSyllabus({
       (candidate) =>
         candidate.type === "QUIZ" &&
         Boolean(candidate.assignmentId) &&
+        candidate.assignmentId === item.assignmentId &&
         candidate.required !== false,
     );
     if (
@@ -799,10 +817,13 @@ export function StudentCourseSyllabus({
                                 {lockedLabRecord?.reason === "COURSE_ARCHIVED"
                                   ? t("This archived course is read-only", "Khóa học đã lưu trữ · chỉ xem")
                                   : inlineQuizGate
-                                    ? t(
-                                        "Pass the Quiz (>= 70%) to unlock Studio Live",
-                                        "Hoàn thành bài Quiz (>= 70%) để mở khóa MAVIS Studio",
-                                      )
+                                    ? (() => {
+                                        const reqPct = parseInlineQuizPassPercent(inlineQuizGate.content);
+                                        return t(
+                                          `Pass the Quiz (>= ${reqPct}%) to unlock Studio Live`,
+                                          `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa MAVIS Studio`,
+                                        );
+                                      })()
                                     : t("Pass previous Lab to unlock", "Hoàn thành Lab trước để mở khóa")}
                               </span>
                             )}
@@ -837,7 +858,12 @@ export function StudentCourseSyllabus({
                       ? labs.find((l) => l.assignmentId === submitItem.assignmentId)
                       : undefined;
                     const isPassed = linkedLab?.state === "PASSED";
+                    const latestSubmissionForLab = submitItem.assignmentId
+                      ? classSubmissions.find((sub) => sub.assignmentId === submitItem.assignmentId)
+                      : undefined;
+                    const hasSubmitted = isPassed || Boolean(latestSubmissionForLab);
                     const lockedLabRecord = lockedLabForItem(submitItem);
+                    const submitQuizGate = inlineQuizGateItemFor(submitItem);
                     const isLocked = isItemLocked(submitItem);
                     return (
                       <div
@@ -849,34 +875,47 @@ export function StudentCourseSyllabus({
                             {formatSyllabusItemTitle(submitItem, t)}
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            {submitItem.description ||
-                              t(
-                                "Review your completed work in this Module before submitting.",
-                                "Kiểm tra lại kết quả học tập của Module trước khi nộp bài.",
-                              )}
+                            {t(
+                              "Review your written assignment for this module and submit it to your lecturer.",
+                              "Xem lại bài tập tự luận của Module và nộp cho Giảng viên.",
+                            )}
                           </p>
                           {isLocked && (
                             <p className="text-xs text-amber-700 dark:text-amber-300">
                               {lockedLabRecord?.reason === "COURSE_ARCHIVED"
                                 ? t("This archived course is read-only", "Khóa học đã lưu trữ · chỉ xem")
-                                : t("Pass previous Lab to unlock", "Hoàn thành Lab trước để mở khóa")}
+                                : submitQuizGate
+                                  ? (() => {
+                                      const reqPct = parseInlineQuizPassPercent(submitQuizGate.content);
+                                      return t(
+                                        `Pass the Quiz (>= ${reqPct}%) to unlock submission`,
+                                        `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa nộp bài`,
+                                      );
+                                    })()
+                                  : t("Pass previous Lab to unlock", "Hoàn thành Lab trước để mở khóa")}
                             </p>
                           )}
                         </div>
                         <Button
                           type="button"
                           size="sm"
-                          variant={isPassed ? "outline" : "default"}
-                          disabled={isLocked}
+                          variant={hasSubmitted ? "outline" : "default"}
+                          disabled={isLocked && !hasSubmitted}
                           onClick={() => {
+                            if (hasSubmitted && latestSubmissionForLab?.id) {
+                              router.push(
+                                `/submissions/${encodeURIComponent(latestSubmissionForLab.id)}`,
+                              );
+                              return;
+                            }
                             if (!isLocked) selectCurriculumItem(submitItem);
                           }}
                         >
-                          {isPassed
-                            ? t("Review submission", "Xem bài đã nộp")
+                          {hasSubmitted
+                            ? t("View submission", "Xem bài đã nộp")
                             : isLocked
                               ? t("Locked", "Đang khóa")
-                              : t("Review & Submit", "Tổng hợp & Nộp bài")}
+                              : t("Submit", "Nộp bài")}
                         </Button>
                       </div>
                     );
@@ -1393,8 +1432,8 @@ export function StudentCourseSyllabus({
                 query={submissionsQuery}
                 empty={!classSubmissions.length}
                 emptyMessage={t(
-                  "You have not submitted any Labs in this class yet. Open Evidence & Submit in a Lab to submit.",
-                  "Bạn chưa nộp bài Lab nào trong lớp này. Hãy vào mục Tổng hợp & Nộp bài trong Lab để nộp bài.",
+                  "You have not submitted any Labs in this class yet. Open Written Assignment & Submission in a Module to submit.",
+                  "Bạn chưa nộp bài nào trong lớp này. Hãy vào mục Bài tập tự luận & Nộp bài ở cuối Module để nộp bài.",
                 )}
               >
                 <div className="divide-y">

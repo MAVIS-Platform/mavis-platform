@@ -2,14 +2,18 @@
 
 import Link from "next/link";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Lock } from "lucide-react";
+import { ArrowLeft, ArrowRight, Lock, X } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { ErrorState, LoadingState } from "@/components/shared/request-state";
 import { RequireSession } from "@/features/auth/access";
-import { useApi, useApiQuery, useSession } from "@/hooks/use-api";
+import { resolveLabTier } from "@/features/assignments/requirements";
+import { useApi, useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import type { Response } from "@/lib/api/contracts";
 import { ApiError } from "@/lib/errors/api-error";
 import { api } from "@/lib/mainflow-api";
@@ -33,8 +37,10 @@ import {
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
   type AuthorBlockChipId,
+  type DeclarativeRuleInput,
   type DerivedExerciseFromDemo,
   type ExerciseTypeKey,
+  type PredictionMode,
   type StudioGoalId,
   type TargetChangeAction,
 } from "./studio-authoring-helpers";
@@ -46,7 +52,12 @@ export type StudioExerciseView = {
   runtimeModelId: string | null;
   runtimeSnapshotId: string | null;
   baselineRequests: Array<{ method: "GET" | "HEAD"; path: string; expectedStatus: number | null }>;
-  initialState: { stoppedServices: string[]; stoppedControllers: string[] };
+  initialState: {
+    stoppedServices: string[];
+    stoppedControllers: string[];
+    cpuLimits?: Record<string, number> | null;
+    initialLoadRps?: number | null;
+  };
   allowedActions: string[];
   successCriteria: {
     maxErrorRatePercent: number | null;
@@ -62,6 +73,9 @@ export type StudioExerciseView = {
       | "CUSTOM"
       | null;
     predictionRequired?: boolean | null;
+    predictionMode?: PredictionMode | null;
+    blindMode?: boolean | null;
+    maxActions?: number | null;
     minImpactF1?: number | null;
     targetChangeAction?: {
       action: "STOP" | "START" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD";
@@ -146,10 +160,15 @@ function safeRelativeHref(raw: string | null, fallback: string) {
 
 function StandaloneStudioContent() {
   const { locale, t } = useLocale();
+  const router = useRouter();
   const params = useSearchParams();
   const client = useApi();
   const cache = useQueryClient();
   const session = useSession();
+  const updateAssignment = useApiMutation("updateAssignment");
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [exportTitle, setExportTitle] = useState("");
+  const [exportDescription, setExportDescription] = useState("");
 
   const workspaceId = params?.get("workspace") ?? "";
   const assignmentId = params?.get("assignment") ?? "";
@@ -307,6 +326,37 @@ function StandaloneStudioContent() {
     exercise.isPending,
     exercise.data,
   ]);
+  const infrastructureServices = useMemo(() => {
+    const raw = runtimeConfig.data?.profile?.["infrastructureServices"];
+    if (!Array.isArray(raw)) return [] as string[];
+    return Array.from(
+      new Set(
+        raw
+          .map((item) => (typeof item === "string" ? item.trim() : ""))
+          .filter(Boolean),
+      ),
+    );
+  }, [runtimeConfig.data?.profile]);
+
+  const displayTopology = useMemo(() => {
+    if (!previewTopology) return undefined;
+    if (infrastructureServices.length === 0) return previewTopology;
+    const existing = new Set(previewTopology.blocks.map((b) => b.service));
+    const infraBlocks = infrastructureServices
+      .filter((svc) => !existing.has(svc))
+      .map((svc) => ({
+        service: svc,
+        label: svc,
+        canScale: false,
+        initiallyStopped: false,
+      }));
+    if (infraBlocks.length === 0) return previewTopology;
+    return {
+      ...previewTopology,
+      blocks: [...previewTopology.blocks, ...infraBlocks],
+    };
+  }, [previewTopology, infrastructureServices]);
+
   const previewModelId =
     runtimeConfig.data?.modelId ??
     assignment?.referenceSource?.modelId ??
@@ -416,27 +466,44 @@ function StandaloneStudioContent() {
       ),
     );
     if (!ownerMod) return undefined;
-    const inlineQuiz = ownerMod.items.find(
-      (candidate) =>
-        candidate.type === "QUIZ" &&
-        !candidate.assignmentId &&
-        candidate.required !== false,
+    const sortedModItems = [...ownerMod.items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const targetLabIdx = sortedModItems.findIndex(
+      (item) =>
+        item.assignmentId === assignmentId &&
+        ["RUNTIME_LAB", "STATIC_LAB", "IMPACT_LAB"].includes(item.type),
     );
+    const labCountInMod = new Set(
+      sortedModItems
+        .filter((item) => item.assignmentId && ["RUNTIME_LAB", "STATIC_LAB", "IMPACT_LAB"].includes(item.type))
+        .map((item) => item.assignmentId),
+    ).size;
+    // Only require standalone module quizzes positioned BEFORE this lab (or the sole lab in a single-lab module).
+    const inlineQuiz = sortedModItems.find((candidate, candidateIdx) => {
+      if (candidate.type !== "QUIZ" || candidate.assignmentId || candidate.required === false) {
+        return false;
+      }
+      if (labCountInMod <= 1) return true;
+      return targetLabIdx >= 0 && candidateIdx < targetLabIdx;
+    });
     if (!inlineQuiz) return undefined;
     const normalizedTitle = inlineQuiz.title.replace(
       /^Quiz Gate\s*·\s*/i,
       `${t("Quiz", "Bài kiểm tra")} · `,
     );
-    const passed = hasPassedInlineQuiz(session.data?.user?.id, workspaceId, inlineQuiz.id, [
-      normalizedTitle,
-      inlineQuiz.title,
-    ]);
+    const passed = client.mode === "backend"
+      ? publishedCourse.data?.passedInlineQuizItemIds?.includes(inlineQuiz.id) === true
+      : hasPassedInlineQuiz(session.data?.user?.id, workspaceId, inlineQuiz.id, [
+          normalizedTitle,
+          inlineQuiz.title,
+        ]);
     return passed ? undefined : inlineQuiz;
   }, [
     isAuthorMode,
     canManage,
     assignmentId,
     publishedCourse.data?.snapshot?.modules,
+    publishedCourse.data?.passedInlineQuizItemIds,
+    client.mode,
     session.data?.user?.id,
     workspaceId,
     t,
@@ -630,14 +697,21 @@ function StandaloneStudioContent() {
   type VisualExerciseInput = {
     stoppedServices?: string[];
     stoppedControllers?: string[];
+    cpuLimits?: Record<string, number>;
+    initialLoadRps?: number | null;
     instructions?: string;
     baselinePath?: string;
+    baselinePaths?: string[];
     maxErrorRatePercent?: string;
     maxP95Ms?: string;
     minImpactF1?: string;
     minReplicas?: Array<{ service: string; count: number }>;
     exerciseType?: ExerciseTypeKey | null;
     predictionRequired?: boolean;
+    predictionMode?: PredictionMode | null;
+    blindMode?: boolean;
+    maxActions?: number | null;
+    rules?: DeclarativeRuleInput[] | null;
     targetChangeAction?: TargetChangeAction | null;
     requiredTraceEdge?: { from: string; to: string } | null;
     allowedActions?: string[];
@@ -653,13 +727,41 @@ function StandaloneStudioContent() {
       runtimeSnapshotId: string | null;
     },
   ): StudioExerciseView => {
+    const cleanMultiPaths = input.baselinePaths
+      ? Array.from(
+          new Set(
+            input.baselinePaths
+              .map((p) => p.trim())
+              .filter((p) => p.startsWith("/") && p.length <= 200),
+          ),
+        ).slice(0, 4)
+      : null;
     const chosenPath = input.baselinePath?.trim();
     const trailingBaseline = cur?.baselineRequests?.slice(1) ?? [];
-    const nextBaseline = chosenPath
-      ? [{ method: "GET" as const, path: chosenPath, expectedStatus: 200 }, ...trailingBaseline]
-      : cur?.baselineRequests?.length && cur.baselineRequests[0]?.path !== "/"
-        ? cur.baselineRequests
-        : [{ method: "GET" as const, path: defaultBaselinePath, expectedStatus: 200 }];
+    const nextBaseline =
+      cleanMultiPaths && cleanMultiPaths.length > 0
+        ? cleanMultiPaths.map((path) => ({ method: "GET" as const, path, expectedStatus: 200 }))
+        : chosenPath
+          ? [{ method: "GET" as const, path: chosenPath, expectedStatus: 200 }, ...trailingBaseline]
+          : cur?.baselineRequests?.length && cur.baselineRequests[0]?.path !== "/"
+            ? cur.baselineRequests
+            : [{ method: "GET" as const, path: defaultBaselinePath, expectedStatus: 200 }];
+    const nextCpuLimits = (() => {
+      const raw = "cpuLimits" in input ? (input.cpuLimits ?? {}) : (cur?.initialState?.cpuLimits ?? {});
+      const clean: Record<string, number> = {};
+      for (const [svc, pct] of Object.entries(raw)) {
+        if (svc && Number.isFinite(pct) && pct >= 10 && pct < 100) {
+          clean[svc] = Math.round(pct);
+        }
+      }
+      return clean;
+    })();
+    const nextInitialLoadRps =
+      "initialLoadRps" in input
+        ? input.initialLoadRps != null && Number.isFinite(input.initialLoadRps) && input.initialLoadRps >= 1
+          ? Math.max(1, Math.min(50, Math.round(input.initialLoadRps)))
+          : null
+        : (cur?.initialState?.initialLoadRps ?? null);
     const nextExerciseType =
       "exerciseType" in input
         ? input.exerciseType
@@ -690,6 +792,20 @@ function StandaloneStudioContent() {
       "predictionRequired" in input
         ? input.predictionRequired
         : (cur?.successCriteria?.predictionRequired ?? false);
+    const nextPredictionMode =
+      "predictionMode" in input
+        ? input.predictionMode ?? "BLAST_RADIUS"
+        : (cur?.successCriteria?.predictionMode ?? "BLAST_RADIUS");
+    const nextBlindMode =
+      "blindMode" in input ? Boolean(input.blindMode) : Boolean(cur?.successCriteria?.blindMode);
+    const nextMaxActions =
+      "maxActions" in input
+        ? input.maxActions != null && Number.isFinite(input.maxActions) && input.maxActions >= 1
+          ? Math.max(1, Math.min(32, Math.round(input.maxActions)))
+          : null
+        : (cur?.successCriteria?.maxActions ?? null);
+    const nextRules =
+      "rules" in input ? (input.rules ?? []) : (cur?.successCriteria?.rules ?? []);
     const nextTargetAction =
       "targetChangeAction" in input
         ? input.targetChangeAction
@@ -725,6 +841,8 @@ function StandaloneStudioContent() {
         stoppedServices: input.stoppedServices ?? cur?.initialState?.stoppedServices ?? [],
         stoppedControllers:
           input.stoppedControllers ?? cur?.initialState?.stoppedControllers ?? [],
+        cpuLimits: nextCpuLimits,
+        initialLoadRps: nextInitialLoadRps,
       },
       allowedActions: nextAllowedActions,
       successCriteria: {
@@ -735,8 +853,12 @@ function StandaloneStudioContent() {
         minReplicas: input.minReplicas ?? cur?.successCriteria?.minReplicas ?? [],
         exerciseType: nextExerciseType,
         predictionRequired: nextPredictionRequired,
+        predictionMode: nextPredictionMode,
+        blindMode: nextBlindMode,
+        maxActions: nextMaxActions,
         minImpactF1: nextMinImpactF1,
         targetChangeAction: nextTargetAction,
+        rules: nextRules,
       },
       instructions: (input.instructions ?? cur?.instructions ?? "").trim(),
       revision: cur?.revision ?? 0,
@@ -945,6 +1067,25 @@ function StandaloneStudioContent() {
       .map((c) => c.controllerService);
   }, [exercise.data?.initialState?.stoppedControllers, previewTopology]);
 
+  const initialCpuLimits = useMemo<Record<string, number>>(
+    () => exercise.data?.initialState?.cpuLimits ?? {},
+    [exercise.data?.initialState?.cpuLimits],
+  );
+
+  const initialLoadRps = exercise.data?.initialState?.initialLoadRps ?? null;
+
+  const baselinePaths = useMemo<string[]>(() => {
+    const paths = (exercise.data?.baselineRequests ?? [])
+      .map((req) => req.path?.trim() ?? "")
+      .filter((path) => path.startsWith("/") && path !== "/");
+    return paths.length > 0 ? Array.from(new Set(paths)).slice(0, 4) : [defaultBaselinePath];
+  }, [exercise.data?.baselineRequests, defaultBaselinePath]);
+
+  const declarativeRules = useMemo<DeclarativeRuleInput[]>(
+    () => exercise.data?.successCriteria?.rules ?? [],
+    [exercise.data?.successCriteria?.rules],
+  );
+
   const scalableServices = useMemo(
     () => (previewTopology?.blocks ?? []).filter((b) => b.canScale).map((b) => b.service),
     [previewTopology],
@@ -977,6 +1118,13 @@ function StandaloneStudioContent() {
       ? {
           initialStoppedServices,
           initialStoppedControllers,
+          initialCpuLimits,
+          initialLoadRps,
+          baselinePaths,
+          blindMode: exercise.data?.successCriteria?.blindMode === true,
+          predictionMode: exercise.data?.successCriteria?.predictionMode ?? "BLAST_RADIUS",
+          maxActions: exercise.data?.successCriteria?.maxActions ?? null,
+          declarativeRules,
           scalableServices,
           availableServices: composePoolServices,
           impactTargetService: currentTargetAction?.service ?? null,
@@ -1008,12 +1156,144 @@ function StandaloneStudioContent() {
               ? ""
               : String(exercise.data.successCriteria.minReplicas[0].count),
           busy: autoStudio.isPending,
+          frozen: setup.data?.status === "ACTIVE" && Boolean(published),
           saving: saveVisualExercise.isPending,
           saved: visualSaved,
           error: visualError || undefined,
           onClearError: () => setVisualError(""),
           hasVerifiedSession: Boolean(verifiedSession),
           publishHref,
+          onSetInitialCpuLimit: (service, cpuPercent) => {
+            const nextCpuLimits = { ...initialCpuLimits };
+            if (cpuPercent == null || cpuPercent >= 100) {
+              delete nextCpuLimits[service];
+            } else {
+              nextCpuLimits[service] = Math.max(10, Math.min(99, Math.round(cpuPercent)));
+            }
+            // Painting a live CPU throttle clears "Starts Down" on that same service so the 4-state painter stays crisp.
+            const nextStopped =
+              cpuPercent != null && cpuPercent < 100
+                ? initialStoppedServices.filter((s) => s !== service)
+                : initialStoppedServices;
+            const nextTopology = previewTopology
+              ? {
+                  ...previewTopology,
+                  blocks: previewTopology.blocks.map((b) => ({
+                    ...b,
+                    initiallyStopped: nextStopped.includes(b.service),
+                  })),
+                }
+              : undefined;
+            saveVisualExercise.mutate({
+              cpuLimits: nextCpuLimits,
+              stoppedServices: nextStopped,
+              ...(nextTopology ? { nextTopology } : {}),
+            });
+          },
+          onClearGoal: () => {
+            const nextTopology = previewTopology
+              ? {
+                  ...previewTopology,
+                  blocks: previewTopology.blocks.map((b) => ({
+                    ...b,
+                    initiallyStopped: false,
+                  })),
+                  connections: (previewTopology.connections ?? []).map((c) => ({
+                    ...c,
+                    initiallyStopped: false,
+                  })),
+                }
+              : undefined;
+            saveVisualExercise.mutate({
+              exerciseType: "CUSTOM",
+              blindMode: false,
+              predictionRequired: false,
+              predictionMode: null,
+              minImpactF1: "",
+              maxActions: null,
+              rules: [],
+              targetChangeAction: null,
+              stoppedServices: [],
+              stoppedControllers: [],
+              cpuLimits: {},
+              initialLoadRps: null,
+              minReplicas: [],
+              maxErrorRatePercent: "",
+              maxP95Ms: "",
+              instructions: "",
+              ...(nextTopology ? { nextTopology } : {}),
+            });
+          },
+          onApplyExamPreset: () => {
+            const currentBlocks = previewTopology?.blocks ?? [];
+            const serviceNames =
+              currentBlocks.length > 0 ? currentBlocks.map((b) => b.service) : availableApplications;
+            if (serviceNames.length === 0) return;
+            const stateless = serviceNames.filter(
+              (svc) => !isStatefulService(svc) && !/gateway|edge|proxy/i.test(svc),
+            );
+            const nonGateway = serviceNames.filter((svc) => !/gateway|edge|proxy/i.test(svc));
+            const pool = stateless.length > 0 ? stateless : nonGateway.length > 0 ? nonGateway : serviceNames;
+            const cpuCulprit =
+              pool.find((s) => /pricing|catalog|inventory|cart/i.test(s)) ?? pool[0]!;
+            const downCulprit =
+              pool.find((s) => s !== cpuCulprit && /fraud|payment|billing|notification|order/i.test(s)) ??
+              pool.find((s) => s !== cpuCulprit) ??
+              null;
+            const nextStopped = downCulprit ? [downCulprit] : [];
+            const nextCpuLimits: Record<string, number> = { [cpuCulprit]: 25 };
+            const verifiedPaths = endpointOptions
+              .filter((ep) => ep.verified)
+              .map((ep) => ep.path)
+              .slice(0, 3);
+            const examPaths =
+              verifiedPaths.length > 0 ? verifiedPaths : [pickSmartPath(downCulprit ?? cpuCulprit)];
+            const nextTopology = previewTopology
+              ? {
+                  ...previewTopology,
+                  blocks: previewTopology.blocks.map((b) => ({
+                    ...b,
+                    initiallyStopped: nextStopped.includes(b.service),
+                    canScale: b.service === cpuCulprit ? true : b.canScale,
+                  })),
+                  connections: (previewTopology.connections ?? []).map((c) => ({
+                    ...c,
+                    initiallyStopped: false,
+                  })),
+                }
+              : undefined;
+            saveVisualExercise.mutate({
+              exerciseType: "CUSTOM",
+              predictionRequired: true,
+              predictionMode: "ROOT_CAUSE",
+              minImpactF1: "0.7",
+              maxActions: 4,
+              stoppedServices: nextStopped,
+              stoppedControllers: [],
+              cpuLimits: nextCpuLimits,
+              initialLoadRps: 15,
+              targetChangeAction: null,
+              minReplicas: [],
+              maxErrorRatePercent: "0",
+              maxP95Ms: "1500",
+              baselinePath: examPaths[0] ?? defaultBaselinePath,
+              baselinePaths: examPaths,
+              allowedActions: ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"],
+              instructions: buildStudentExerciseInstructions({
+                exerciseType: "CUSTOM",
+                predictionRequired: true,
+                predictionMode: "ROOT_CAUSE",
+                stoppedServices: nextStopped,
+                initialCpuLimits: nextCpuLimits,
+                initialLoadRps: 15,
+                maxActions: 4,
+                maxErrorRatePercent: 0,
+                maxP95Ms: 1500,
+                locale,
+              }),
+              ...(nextTopology ? { nextTopology } : {}),
+            });
+          },
           onToggleInitialStopped: (service, isController) => {
             const nextStoppedServices = isController
               ? initialStoppedServices
@@ -1038,13 +1318,23 @@ function StandaloneStudioContent() {
                   })),
                 }
               : undefined;
+            const nextCpuLimits =
+              !isController && nextStoppedServices.includes(service) && service in initialCpuLimits
+                ? Object.fromEntries(
+                    Object.entries(initialCpuLimits).filter(([k]) => k !== service),
+                  )
+                : initialCpuLimits;
             const isRecoveryMode =
-              exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER" ||
-              (!isController && nextStoppedServices.length > 0 && currentTargetAction?.action === "START");
+              exercise.data?.successCriteria?.exerciseType !== "CUSTOM" &&
+              exercise.data?.successCriteria?.predictionMode !== "ROOT_CAUSE" &&
+              exercise.data?.successCriteria?.blindMode !== true &&
+              (exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER" ||
+                (!isController && nextStoppedServices.length > 0 && currentTargetAction?.action === "START"));
             const nextRecoveryTarget = nextStoppedServices[0];
             saveVisualExercise.mutate({
               stoppedServices: nextStoppedServices,
               stoppedControllers: nextStoppedControllers,
+              cpuLimits: nextCpuLimits,
               ...(isRecoveryMode && nextRecoveryTarget
                 ? {
                     exerciseType: "CIRCUIT_BREAKER" as const,
@@ -1169,17 +1459,25 @@ function StandaloneStudioContent() {
 
             if (goalId === "change-impact") {
               const nextTopology = baseTopology((_svc, b) => ({ ...b, initiallyStopped: false }));
+              const smartPath = pickSmartPath(faultTarget);
               saveVisualExercise.mutate({
                 exerciseType: "CHANGE_IMPACT",
+                blindMode: false,
                 predictionRequired: true,
+                predictionMode: "BLAST_RADIUS",
                 minImpactF1: "0.7",
+                maxActions: null,
+                rules: [],
                 targetChangeAction: { action: "PAUSE", service: faultTarget },
                 stoppedServices: [],
                 stoppedControllers: [],
+                cpuLimits: {},
+                initialLoadRps: null,
                 minReplicas: [],
                 maxErrorRatePercent: "",
                 maxP95Ms: "",
-                baselinePath: pickSmartPath(faultTarget),
+                baselinePath: smartPath,
+                baselinePaths: [smartPath],
                 allowedActions: ["PAUSE", "RESUME", "STOP", "START", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
@@ -1199,16 +1497,24 @@ function StandaloneStudioContent() {
                 initiallyStopped: false,
                 canScale: svc === primaryScale ? true : b.canScale,
               }));
+              const smartPath = pickSmartPath(primaryScale);
               saveVisualExercise.mutate({
                 exerciseType: "SCALE_UNDER_LOAD",
+                blindMode: false,
                 predictionRequired: false,
+                predictionMode: "BLAST_RADIUS",
                 minImpactF1: "",
+                maxActions: null,
+                rules: [],
                 targetChangeAction: { action: "SCALE", service: primaryScale, replicas: 2 },
                 stoppedServices: [],
                 stoppedControllers: [],
+                cpuLimits: {},
+                initialLoadRps: null,
                 minReplicas: [{ service: primaryScale, count: 2 }],
                 maxErrorRatePercent: "5",
-                baselinePath: pickSmartPath(primaryScale),
+                baselinePath: smartPath,
+                baselinePaths: [smartPath],
                 allowedActions: ["SCALE", "SET_LOAD", "START", "STOP"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
@@ -1227,16 +1533,24 @@ function StandaloneStudioContent() {
                 ...b,
                 initiallyStopped: svc === faultTarget,
               }));
+              const smartPath = pickSmartPath(faultTarget);
               saveVisualExercise.mutate({
                 exerciseType: "CIRCUIT_BREAKER",
+                blindMode: false,
                 predictionRequired: false,
+                predictionMode: "BLAST_RADIUS",
                 minImpactF1: "",
+                maxActions: null,
+                rules: [],
                 targetChangeAction: { action: "START", service: faultTarget },
                 stoppedServices: [faultTarget],
                 stoppedControllers: [],
+                cpuLimits: {},
+                initialLoadRps: null,
                 minReplicas: [],
                 maxErrorRatePercent: "0",
-                baselinePath: pickSmartPath(faultTarget),
+                baselinePath: smartPath,
+                baselinePaths: [smartPath],
                 allowedActions: ["START", "STOP", "PAUSE", "RESUME", "CONNECT", "DISCONNECT"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CIRCUIT_BREAKER",
@@ -1256,16 +1570,24 @@ function StandaloneStudioContent() {
               initiallyStopped: false,
               canScale: svc === faultTarget ? true : b.canScale,
             }));
+            const smartCpuPath = pickSmartPath(faultTarget);
             saveVisualExercise.mutate({
               exerciseType: "CONFIG_REGRESSION",
+              blindMode: false,
               predictionRequired: false,
+              predictionMode: "BLAST_RADIUS",
               minImpactF1: "",
+              maxActions: null,
+              rules: [],
               targetChangeAction: { action: "THROTTLE_CPU", service: faultTarget, cpuPercent: 25 },
               stoppedServices: [],
               stoppedControllers: [],
+              cpuLimits: {},
+              initialLoadRps: null,
               minReplicas: [],
               maxErrorRatePercent: "",
-              baselinePath: pickSmartPath(faultTarget),
+              baselinePath: smartCpuPath,
+              baselinePaths: [smartCpuPath],
               allowedActions: ["THROTTLE_CPU", "SET_LOAD", "SCALE", "START", "STOP"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CONFIG_REGRESSION",
@@ -1461,14 +1783,27 @@ function StandaloneStudioContent() {
             saveVisualExercise.mutate({
               instructions: patch.instructions,
               baselinePath: patch.baselinePath,
+              ...(patch.baselinePaths !== undefined ? { baselinePaths: patch.baselinePaths } : {}),
+              ...(patch.initialLoadRps !== undefined
+                ? { initialLoadRps: patch.initialLoadRps }
+                : {}),
               maxErrorRatePercent: patch.maxErrorRatePercent,
               ...(patch.maxP95Ms !== undefined ? { maxP95Ms: patch.maxP95Ms } : {}),
               ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
               ...(patch.predictionRequired !== undefined
                 ? { predictionRequired: patch.predictionRequired }
                 : {}),
+              ...(patch.predictionMode !== undefined
+                ? { predictionMode: patch.predictionMode }
+                : {}),
+              ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
+              ...(patch.maxActions !== undefined ? { maxActions: patch.maxActions } : {}),
+              ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
               ...(patch.allowedActions !== undefined
                 ? { allowedActions: patch.allowedActions }
+                : {}),
+              ...(patch.requiredTraceEdge !== undefined
+                ? { requiredTraceEdge: patch.requiredTraceEdge }
                 : {}),
               minReplicas,
             });
@@ -1595,15 +1930,23 @@ function StandaloneStudioContent() {
             </Link>
           </Button>
           <Button
-            asChild
+            type="button"
             size="sm"
             className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-500"
+            onClick={() => {
+              const isFrozenActiveCourse = setup.data?.status === "ACTIVE";
+              if (!assignment || isFrozenActiveCourse) {
+                router.push(publishHref);
+                return;
+              }
+              setExportTitle(assignment.title ?? "");
+              setExportDescription(assignment.instructions ?? "");
+              setExportModalOpen(true);
+            }}
           >
-            <Link href={publishHref}>
-              <span className="hidden xl:inline">{t("Done · Course Builder", "Xong · Khung khóa học")}</span>
-              <span className="xl:hidden">{t("Done", "Xong")}</span>
-              <ArrowRight className="ml-1 size-3" aria-hidden="true" />
-            </Link>
+            <span className="hidden xl:inline">{t("Done · Course Builder", "Xong · Khung khóa học")}</span>
+            <span className="xl:hidden">{t("Done", "Xong")}</span>
+            <ArrowRight className="ml-1 size-3" aria-hidden="true" />
           </Button>
         </>
       )}
@@ -1641,10 +1984,13 @@ function StandaloneStudioContent() {
     if (!studentExercise && !liveStudioVerified) return undefined;
     return {
       instructions: studentExercise?.instructions ?? null,
-      predictionRequired: Boolean(
-        (studentExercise?.successCriteria as { predictionRequired?: boolean } | null | undefined)
-          ?.predictionRequired,
-      ),
+      predictionRequired: Boolean(studentExercise?.successCriteria?.predictionRequired),
+      predictionMode:
+        (studentExercise?.successCriteria?.predictionMode as PredictionMode | null | undefined) ??
+        null,
+      blindMode: Boolean(studentExercise?.successCriteria?.blindMode),
+      maxActions: studentExercise?.successCriteria?.maxActions ?? null,
+      initialLoadRps: studentExercise?.initialState?.initialLoadRps ?? null,
       maxErrorRatePercent: studentExercise?.successCriteria?.maxErrorRatePercent ?? null,
       maxP95Ms: studentExercise?.successCriteria?.maxP95Ms ?? null,
       minReplicas: studentExercise?.successCriteria?.minReplicas ?? null,
@@ -1667,9 +2013,25 @@ function StandaloneStudioContent() {
       )}
 
       {/* Error strips if any mutation fails (suppress duplicate strip when full-screen initialLoadError is already shown) */}
-      {(autoStudio.error || (startStudio.error && !activeSessionId && !initialLoadError)) && (
-        <div className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2">
+      {(autoStudio.error || visualError || (startStudio.error && !activeSessionId && !initialLoadError)) && (
+        <div
+          role="alert"
+          className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
+        >
           {autoStudio.error && <ErrorState error={autoStudio.error} />}
+          {visualError && (
+            <div className="flex items-center justify-between gap-3 text-xs font-medium text-destructive">
+              <span>{visualError}</span>
+              <button
+                type="button"
+                onClick={() => setVisualError("")}
+                className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
+                aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
+              >
+                ×
+              </button>
+            </div>
+          )}
           {startStudio.error && !activeSessionId && !initialLoadError && <ErrorState error={startStudio.error} />}
         </div>
       )}
@@ -1842,6 +2204,22 @@ function StandaloneStudioContent() {
                   void labSessions.refetch();
                 },
                 onError: (cause) => {
+                  const rawMessage = cause instanceof Error ? cause.message : String(cause);
+                  const isOtherLabLimit =
+                    (cause instanceof ApiError &&
+                      (cause.code === "USER_ACTIVE_SESSION_LIMIT" ||
+                        /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage))) ||
+                    /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage);
+                  if (isOtherLabLimit) {
+                    startStudio.reset();
+                    setVisualError(
+                      t(
+                        "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.",
+                        "Bạn đang có một phiên Studio Live khác đang chạy ở bài Lab khác. Vui lòng dừng hoặc kết thúc phiên đó trước khi khởi chạy phiên mới.",
+                      ),
+                    );
+                    return;
+                  }
                   const isConflict =
                     (cause instanceof ApiError && cause.status === 409) ||
                     (cause instanceof Error &&
@@ -1851,13 +2229,13 @@ function StandaloneStudioContent() {
                     void labSessions.refetch();
                     return;
                   }
-                  setVisualError(cause instanceof Error ? cause.message : String(cause));
+                  setVisualError(rawMessage);
                 },
               });
             }}
             starting={startStudio.isPending}
             hideSwitchToSandbox
-            previewTopology={previewTopology}
+            previewTopology={displayTopology}
             previewModelId={previewModelId}
             previewServiceMappings={previewServiceMappings}
             authoring={authoringProps}
@@ -1865,6 +2243,124 @@ function StandaloneStudioContent() {
           />
         )}
       </main>
+      {exportModalOpen && assignment && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("Save Lab", "Lưu bài Lab")}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+          onClick={() => {
+            if (!updateAssignment.isPending) setExportModalOpen(false);
+          }}
+        >
+          <form
+            className="w-full max-w-md space-y-4 rounded-2xl border bg-card p-6 text-card-foreground shadow-xl"
+            onClick={(event) => event.stopPropagation()}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const cleanTitle = exportTitle.trim();
+              if (!cleanTitle || updateAssignment.isPending) return;
+              const existingPolicy =
+                assignment.aiPolicy && typeof assignment.aiPolicy === "object"
+                  ? (assignment.aiPolicy as Record<string, unknown>)
+                  : {};
+              const preservedTier = resolveLabTier(assignment);
+              const persistedLabMode =
+                preservedTier === "THEORY_ONLY" ? "THEORY_QUIZ" : preservedTier;
+              const referenceModelId =
+                assignment.labOrder != null
+                  ? assignment.referenceSource?.modelId ?? undefined
+                  : (assignment.referenceSource?.modelId ?? previewModelId ?? undefined);
+              const payload: Record<string, unknown> = {
+                workspaceId,
+                assignmentId: assignment.id,
+                title: cleanTitle,
+                description: exportDescription,
+                dueAt:
+                  assignment.dueAt && assignment.dueAt !== "No deadline"
+                    ? assignment.dueAt
+                    : null,
+                requireRuntimeTrace: preservedTier === "THEORY_QUIZ_STUDIO",
+                labMode: persistedLabMode,
+                aiPolicy: {
+                  ...existingPolicy,
+                  labTier: preservedTier,
+                  skipQuiz: preservedTier === "THEORY_ONLY",
+                },
+                requiredDiagramTypes: [],
+                clearReferenceSource: false,
+                ...(referenceModelId ? { referenceModelId } : {}),
+              };
+              updateAssignment.mutate(
+                payload as Parameters<typeof updateAssignment.mutate>[0],
+                {
+                  onSuccess: () => {
+                    void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
+                    void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+                    toast.success(t("Lab saved.", "Đã lưu bài Lab."));
+                    setExportModalOpen(false);
+                    router.push(publishHref);
+                  },
+                },
+              );
+            }}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold">{t("Save Lab", "Lưu bài Lab")}</h2>
+              <button
+                type="button"
+                className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                aria-label={t("Close", "Đóng")}
+                disabled={updateAssignment.isPending}
+                onClick={() => setExportModalOpen(false)}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+            <label className="block space-y-1.5 text-sm">
+              <span className="font-medium">{t("Lab title", "Tên bài Lab")}</span>
+              <Input
+                autoFocus
+                required
+                maxLength={255}
+                value={exportTitle}
+                onChange={(event) => setExportTitle(event.target.value)}
+              />
+            </label>
+            <label className="block space-y-1.5 text-sm">
+              <span className="font-medium">{t("Description", "Mô tả")}</span>
+              <Textarea
+                rows={4}
+                value={exportDescription}
+                onChange={(event) => setExportDescription(event.target.value)}
+              />
+            </label>
+            {updateAssignment.error && <ErrorState error={updateAssignment.error} />}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={updateAssignment.isPending}
+                onClick={() => setExportModalOpen(false)}
+              >
+                {t("Cancel", "Hủy")}
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                className="bg-emerald-600 text-white hover:bg-emerald-500"
+                disabled={!exportTitle.trim() || updateAssignment.isPending}
+              >
+                {updateAssignment.isPending
+                  ? t("Saving…", "Đang lưu…")
+                  : t("Save & Finish", "Lưu & Hoàn tất")}
+                <ArrowRight className="ml-1.5 size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

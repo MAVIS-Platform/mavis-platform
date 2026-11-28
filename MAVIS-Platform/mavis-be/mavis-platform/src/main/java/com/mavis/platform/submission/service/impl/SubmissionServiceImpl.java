@@ -677,6 +677,7 @@ public class SubmissionServiceImpl implements SubmissionService {
             }
             SubmissionResponseDTO dto = rows.get(0).dto();
             requireLightweightSubmissionReadAccess(dto, actor);
+            enrichCourseQuizEvidenceIfMissing(dto);
             return dto;
         }
         SubmissionSnapshot submission = submissionSnapshotRepository.findWithDetailsById(submissionId)
@@ -688,7 +689,78 @@ public class SubmissionServiceImpl implements SubmissionService {
         User actor = accessPolicyService.requireCurrentActiveUser();
         boolean revealDraft = actor != null && actor.getRole() != null
                 && !"STUDENT".equalsIgnoreCase(actor.getRole().getCode());
-        return SubmissionResponseDTO.fromEntity(submission, feedbackCount, review, revealDraft);
+        SubmissionResponseDTO dto = SubmissionResponseDTO.fromEntity(submission, feedbackCount, review, revealDraft);
+        enrichCourseQuizEvidenceIfMissing(dto);
+        return dto;
+    }
+
+    private void enrichCourseQuizEvidenceIfMissing(SubmissionResponseDTO dto) {
+        if (jdbc == null || dto == null || dto.getCourseQuizEvidence() != null
+                || dto.getAssignmentId() == null || dto.getSubmittedById() == null) {
+            return;
+        }
+        try {
+            ObjectMapper mapper = this.json != null ? this.json : new ObjectMapper();
+            List<JsonNode> attempts = jdbc.query("""
+                    SELECT a.attempt_id, a.quiz_version, a.correct_count,
+                           jsonb_array_length(q.questions) AS question_count,
+                           q.pass_percent, a.passed, a.submitted_at
+                    FROM course_quiz_attempts a
+                    JOIN course_quizzes q ON q.assignment_id = a.assignment_id AND q.version = a.quiz_version
+                    WHERE a.assignment_id = ? AND a.student_id = ?
+                    ORDER BY a.passed DESC, a.correct_count DESC, a.submitted_at DESC, a.attempt_id DESC
+                    LIMIT 1
+                    """, (rs, rowNum) -> {
+                var node = mapper.createObjectNode();
+                boolean passed = rs.getBoolean("passed");
+                node.put("status", passed ? "PASSED" : "FAILED");
+                UUID attemptId = toUuid(rs.getObject("attempt_id"));
+                if (attemptId != null) node.put("attemptId", attemptId.toString());
+                Integer quizVersion = toInteger(rs.getObject("quiz_version"));
+                if (quizVersion != null && quizVersion > 0) node.put("quizVersion", quizVersion);
+                Integer correctCount = toInteger(rs.getObject("correct_count"));
+                if (correctCount != null && correctCount >= 0) node.put("correctCount", correctCount);
+                Integer questionCount = toInteger(rs.getObject("question_count"));
+                if (questionCount != null && questionCount > 0) node.put("questionCount", questionCount);
+                Integer passPercent = toInteger(rs.getObject("pass_percent"));
+                if (passPercent != null && passPercent >= 1 && passPercent <= 100) {
+                    node.put("passPercent", passPercent);
+                }
+                OffsetDateTime submittedAt = toOffsetDateTime(rs, "submitted_at");
+                if (submittedAt != null) node.put("submittedAt", submittedAt.toString());
+                return (JsonNode) node;
+            }, dto.getAssignmentId(), dto.getSubmittedById());
+            if (!attempts.isEmpty()) {
+                dto.setCourseQuizEvidence(attempts.get(0));
+                return;
+            }
+            List<JsonNode> quizzes = jdbc.query("""
+                    SELECT jsonb_array_length(q.questions) AS question_count,
+                           q.pass_percent, q.version
+                    FROM course_quizzes q
+                    WHERE q.assignment_id = ?
+                    ORDER BY q.version DESC
+                    LIMIT 1
+                    """, (rs, rowNum) -> {
+                var node = mapper.createObjectNode().put("status", "NOT_ATTEMPTED");
+                Integer quizVersion = toInteger(rs.getObject("version"));
+                if (quizVersion != null && quizVersion > 0) node.put("quizVersion", quizVersion);
+                Integer questionCount = toInteger(rs.getObject("question_count"));
+                if (questionCount != null && questionCount > 0) node.put("questionCount", questionCount);
+                Integer passPercent = toInteger(rs.getObject("pass_percent"));
+                if (passPercent != null && passPercent >= 1 && passPercent <= 100) {
+                    node.put("passPercent", passPercent);
+                }
+                return (JsonNode) node;
+            }, dto.getAssignmentId());
+            if (!quizzes.isEmpty()) {
+                dto.setCourseQuizEvidence(quizzes.get(0));
+            } else {
+                dto.setCourseQuizEvidence(mapper.createObjectNode().put("status", "NOT_REQUIRED"));
+            }
+        } catch (Exception ignored) {
+            // Optional quiz lookup must never block submission retrieval when quiz tables are absent.
+        }
     }
 
     private void requireLightweightSubmissionReadAccess(SubmissionResponseDTO dto, User actor) {
@@ -761,8 +833,12 @@ public class SubmissionServiceImpl implements SubmissionService {
         }
 
         User actor = accessPolicyService.requireCurrentActiveUser();
-        boolean revealLecturerEvaluation = actor != null && actor.getRole() != null
+        boolean isReviewer = actor != null && actor.getRole() != null
                 && !"STUDENT".equalsIgnoreCase(actor.getRole().getCode());
+        boolean releasedGrade = releasedReview
+                .filter(r -> "GRADED".equalsIgnoreCase(r.getStatus()) || "RETURNED".equalsIgnoreCase(r.getStatus()))
+                .isPresent();
+        boolean revealLecturerEvaluation = isReviewer || releasedGrade;
         var assignment = submission.getAssignment();
         var workspace = assignment != null ? assignment.getWorkspace() : null;
 
@@ -797,7 +873,8 @@ public class SubmissionServiceImpl implements SubmissionService {
                 .runtimeSessionId(submission.getRuntimeSession() != null ? submission.getRuntimeSession().getId() : null)
                 .courseQuizEvidence(submission.getCourseQuizEvidence())
                 .theoryEvidence(submission.getTheoryEvidence())
-                .studentSnapshots(submission.getStudentSnapshots())
+                .studentSnapshots(SubmissionResponseDTO.redactStudioEvidenceForRole(
+                        submission.getStudentSnapshots(), revealLecturerEvaluation))
                 .snapshotGrades(releasedReview.map(SubmissionReview::getSnapshotGrades).orElse(null))
                 .labOutcome(releasedReview.map(SubmissionReview::getLabOutcome).orElse(null))
                 .scenarioStatus(submission.getRuntimeSession() != null ? submission.getRuntimeSession().getScenarioStatus() : null)
@@ -890,7 +967,13 @@ public class SubmissionServiceImpl implements SubmissionService {
                 ? control.path("snapshots").deepCopy()
                 : com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode());
         if (control.path("actions").isArray()) {
-            evidence.set("actions", control.path("actions").deepCopy());
+            var userActions = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+            for (var act : control.path("actions")) {
+                if (!act.path("systemSetup").asBoolean(false)) {
+                    userActions.add(act.deepCopy());
+                }
+            }
+            evidence.set("actions", userActions);
         }
         if (control.hasNonNull("finalExerciseEvaluation") && control.get("finalExerciseEvaluation").isObject()) {
             evidence.set("finalExerciseEvaluation", control.get("finalExerciseEvaluation").deepCopy());
@@ -1159,17 +1242,22 @@ public class SubmissionServiceImpl implements SubmissionService {
             String labModeRaw = rs.getString("lab_mode");
             JsonNode courseQuizEvidence = parseJsonOrNull(mapper, rs.getString("course_quiz_evidence_json"));
             JsonNode theoryEvidence = parseJsonOrNull(mapper, rs.getString("theory_evidence_json"));
+            String rawReviewStatus = rs.getString("review_status");
+            boolean releasedGrade = "GRADED".equalsIgnoreCase(rawReviewStatus)
+                    || "RETURNED".equalsIgnoreCase(rawReviewStatus);
+            boolean revealEvaluation = revealDraft || releasedGrade;
             JsonNode studioEvidence = SubmissionResponseDTO.redactStudioEvidenceForRole(
                     parseJsonOrNull(mapper, rs.getString("studio_evidence_summary_json")),
-                    revealDraft);
-            JsonNode studentSnapshots = parseJsonOrNull(mapper, rs.getString("student_snapshots_json"));
+                    revealEvaluation);
+            JsonNode studentSnapshots = SubmissionResponseDTO.redactStudioEvidenceForRole(
+                    parseJsonOrNull(mapper, rs.getString("student_snapshots_json")),
+                    revealEvaluation);
 
             boolean guidedLab = labOrder != null
                     || (courseQuizEvidence != null
                         && ("PASSED".equals(courseQuizEvidence.path("status").asText())
                             || "NOT_REQUIRED".equals(courseQuizEvidence.path("status").asText())));
 
-            String rawReviewStatus = rs.getString("review_status");
             boolean visibleReview = rawReviewStatus != null
                     && (revealDraft || !"DRAFT".equalsIgnoreCase(rawReviewStatus));
             String reviewStatus = visibleReview ? rawReviewStatus : "PENDING";
@@ -1405,8 +1493,11 @@ public class SubmissionServiceImpl implements SubmissionService {
                         .append(" (equivalent ").append(reviewScore).append("/100)\n\n").append(reviewSummary).append("\n");
             }
 
-            boolean revealLecturerEvaluation = actor != null && actor.getRole() != null
+            boolean isReviewer = actor != null && actor.getRole() != null
                     && !"STUDENT".equalsIgnoreCase(actor.getRole().getCode());
+            boolean releasedGrade = "GRADED".equalsIgnoreCase(reviewStatusRaw)
+                    || "RETURNED".equalsIgnoreCase(reviewStatusRaw);
+            boolean revealLecturerEvaluation = isReviewer || releasedGrade;
             return com.mavis.platform.submission.dto.SubmissionExportBundleDTO.builder()
                     .studioEvidence(SubmissionResponseDTO.redactStudioEvidenceForRole(
                             parseJsonOrNull(mapper, rs.getString("studio_evidence_json")),
@@ -1439,7 +1530,9 @@ public class SubmissionServiceImpl implements SubmissionService {
                     .runtimeSessionId(runtimeSessionId)
                     .courseQuizEvidence(parseJsonOrNull(mapper, rs.getString("course_quiz_evidence_json")))
                     .theoryEvidence(parseJsonOrNull(mapper, rs.getString("theory_evidence_json")))
-                    .studentSnapshots(parseJsonOrNull(mapper, rs.getString("student_snapshots_json")))
+                    .studentSnapshots(SubmissionResponseDTO.redactStudioEvidenceForRole(
+                            parseJsonOrNull(mapper, rs.getString("student_snapshots_json")),
+                            revealLecturerEvaluation))
                     .snapshotGrades(snapshotGrades)
                     .labOutcome(labOutcome)
                     .scenarioStatus(scenarioStatus)
