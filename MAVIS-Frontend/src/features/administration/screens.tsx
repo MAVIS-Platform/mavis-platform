@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   Activity,
   ArrowUpRight,
-  Boxes,
   CheckCircle2,
   Clock,
   Cpu,
@@ -568,33 +567,25 @@ const PROFILE_METADATA: Record<
     titleVi: string;
     descEn: string;
     descVi: string;
-    accent: string;
-    tags: string[];
   }
 > = {
   SPRING_BOOT_DOTNET_COMPOSE_V1: {
     titleEn: "Polyglot Docker Compose",
     titleVi: "Docker Compose đa dịch vụ",
-    descEn: "Multi-container microservices stack with automatic OTel injection.",
-    descVi: "Cụm microservice nhiều container tích hợp sẵn OpenTelemetry.",
-    accent: "border-t-primary",
-    tags: ["Compose", "Java", ".NET 8"],
+    descEn: "Multi-container Java + .NET sandbox with automatic OTel tracing.",
+    descVi: "Sandbox đa container Java + .NET tích hợp sẵn trace OTel.",
   },
   JAVA_SPRING_OTEL_V1: {
     titleEn: "Java Spring Boot (OTel)",
     titleVi: "Java Spring Boot (OTel)",
-    descEn: "JVM container runtime with OpenTelemetry Java agent tracing.",
-    descVi: "Runtime JVM kèm Java Agent tự động thu thập trace OTel.",
-    accent: "border-t-amber-500",
-    tags: ["Java 21", "Spring", "OTel"],
+    descEn: "JVM container runtime with OpenTelemetry Java agent.",
+    descVi: "Runtime JVM kèm OpenTelemetry Java agent.",
   },
   DOTNET8_LINUX_OTEL_V1: {
     titleEn: "ASP.NET Core .NET 8 (OTel)",
     titleVi: "ASP.NET Core .NET 8 (OTel)",
-    descEn: "Linux .NET 8 runtime with zero-code OTel auto-instrumentation.",
-    descVi: "Runtime .NET 8 trên Linux tự động đo đạc OTel không cần sửa mã.",
-    accent: "border-t-violet-500",
-    tags: [".NET 8", "Linux", "OTel"],
+    descEn: ".NET 8 Linux runtime with zero-code OTel instrumentation.",
+    descVi: "Runtime .NET 8 Linux tự động đo đạc OTel.",
   },
 };
 
@@ -622,8 +613,14 @@ export function AdminStudioSetup() {
 
   const rt = runtimeHealth.data;
   const readiness = rt?.surveyReadiness;
-  const runnerReady = readiness === "READY";
-  const runnerDegraded = readiness === "DEGRADED";
+  const onlyRegistryAdvisory =
+    readiness === "DEGRADED" &&
+    Boolean(rt?.dockerReachable) &&
+    (rt?.warnings?.length ?? 0) > 0 &&
+    (rt?.warnings ?? []).every((w) => /MAVIS_RUNNER_SANDBOX_REGISTRY/i.test(w));
+  const runnerHealthy = readiness === "READY" || onlyRegistryAdvisory;
+  const runnerDegraded = readiness === "DEGRADED" && !onlyRegistryAdvisory;
+
   const profiles = q.data ?? [];
   const enabledCount = profiles.filter((p) => p.enabled).length;
   const ramTotalGb = rt?.hostRamTotalMiB && rt.hostRamTotalMiB > 0 ? rt.hostRamTotalMiB / 1024 : null;
@@ -631,8 +628,6 @@ export function AdminStudioSetup() {
     ramTotalGb !== null && rt?.hostRamAvailableMiB != null && rt.hostRamAvailableMiB >= 0
       ? Math.max(0, (rt.hostRamTotalMiB! - rt.hostRamAvailableMiB) / 1024)
       : null;
-  const ramPct = ramTotalGb && ramUsedGb !== null ? Math.min(100, Math.round((ramUsedGb / ramTotalGb) * 100)) : null;
-  const diskTotalGb = rt && rt.diskTotalMiB > 0 ? rt.diskTotalMiB / 1024 : null;
   const diskFreeGb = rt && rt.diskFreeMiB >= 0 ? rt.diskFreeMiB / 1024 : null;
   const updatedTime = q.dataUpdatedAt
     ? new Date(q.dataUpdatedAt).toLocaleTimeString(
@@ -642,7 +637,7 @@ export function AdminStudioSetup() {
     : null;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       <AdminCommandHeader
         active="studio-setup"
         refreshing={q.isFetching || runtimeHealth.isFetching}
@@ -652,179 +647,138 @@ export function AdminStudioSetup() {
         }}
       />
 
-      {/* Modern 4-Card Runner Telemetry & Quick Controls Strip */}
+      {/* Compact Single-Line Runner Telemetry & Ops Bar */}
       <section
         aria-label={t("Studio Runner & Quick Launch", "Runner Studio & Mở nhanh Canvas")}
-        className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/80 bg-card px-4 py-3 shadow-xs"
       >
-        {/* Card 1: Runner Node Status */}
-        <div
-          className={`flex flex-col justify-between gap-2 rounded-xl border border-t-4 bg-card p-4 shadow-xs ${
-            runnerReady
-              ? "border-t-emerald-500"
-              : runnerDegraded
-                ? "border-t-amber-500"
-                : "border-t-rose-500"
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Server className="size-3.5" aria-hidden="true" />
-              {t("Runner Engine", "Máy chủ Runner")}
-            </span>
-            <Badge variant={runnerReady ? "success" : runnerDegraded ? "warning" : "destructive"}>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2" title={rt?.warnings?.[0]}>
+            <span
+              className={`size-2 shrink-0 rounded-full ${
+                runtimeHealth.isLoading
+                  ? "bg-muted-foreground/50"
+                  : runnerHealthy
+                    ? "bg-emerald-500"
+                    : runnerDegraded
+                      ? "bg-amber-500"
+                      : "bg-rose-500"
+              }`}
+              aria-hidden="true"
+            />
+            <span className="font-semibold text-foreground">{t("Runner", "Runner")}</span>
+            <Badge
+              variant={runnerHealthy ? "success" : runnerDegraded ? "warning" : "destructive"}
+              className="px-2 py-0 text-[11px]"
+            >
               {runtimeHealth.isLoading
                 ? t("Checking…", "Đang kiểm tra…")
-                : runnerReady
+                : readiness === "READY"
                   ? t("Ready", "Sẵn sàng")
-                  : runnerDegraded
-                    ? t("Degraded", "Suy giảm")
-                    : t("Attention", "Cần kiểm tra")}
+                  : onlyRegistryAdvisory
+                    ? t("Self-hosted", "Tự vận hành")
+                    : runnerDegraded
+                      ? t("Degraded", "Suy giảm")
+                      : t("Attention", "Cần kiểm tra")}
             </Badge>
-          </div>
-          <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-lg font-bold tracking-tight text-foreground">
-              {rt?.runnerMode ?? "—"}
-            </span>
             {rt?.effectiveOciRuntime && (
-              <code className="rounded-md border border-border/70 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                 {rt.effectiveOciRuntime}
               </code>
             )}
           </div>
-          <p className="truncate text-xs text-muted-foreground" title={rt?.warnings?.[0]}>
-            {typeof rt?.workerNodeCount === "number"
-              ? `${rt.workerNodeCount} ${t("worker node", "node worker")}${rt.warnings?.[0] ? ` · ${t(rt.warnings[0])}` : ""}`
-              : t("Docker execution infrastructure", "Hạ tầng thực thi Docker")}
-          </p>
-        </div>
 
-        {/* Card 2: Active Sessions & Elastic Capacity */}
-        <div className="flex flex-col justify-between gap-2 rounded-xl border border-t-4 border-t-primary bg-card p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Activity className="size-3.5" aria-hidden="true" />
-              {t("Active Studio Sessions", "Phiên Studio đang chạy")}
-            </span>
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-              {rt && rt.maxActiveSessions <= 0 ? t("Elastic", "Co giãn") : t("Capped", "Giới hạn")}
-            </span>
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="mavis-tabular text-2xl font-bold text-foreground">
+          <span className="hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden="true" />
+
+          <span className="inline-flex items-center gap-1.5">
+            <Activity className="size-3.5 text-muted-foreground/80" aria-hidden="true" />
+            {t("Active", "Đang chạy")}:{" "}
+            <strong className="mavis-tabular text-foreground">
               {rt
                 ? rt.maxActiveSessions <= 0
                   ? rt.activeSessions
                   : `${rt.activeSessions}/${rt.maxActiveSessions}`
                 : "—"}
+            </strong>
+            <span className="text-muted-foreground/80">
+              (
+              {rt && rt.maxActiveSessions <= 0
+                ? rt.estimatedSmoothUsers
+                  ? `${t("Elastic", "Co giãn")} ~${rt.estimatedSmoothUsers}–${rt.estimatedMaxUsers ?? rt.estimatedSmoothUsers}`
+                  : t("Elastic", "Co giãn")
+                : `${t("Queue", "Chờ")}: ${rt?.queuedSessions ?? 0}`}
+              )
             </span>
-            <span className="text-xs text-muted-foreground">
-              {t("Queue:", "Hàng chờ:")}{" "}
-              <strong className="mavis-tabular text-foreground">{rt?.queuedSessions ?? 0}</strong>
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {rt?.estimatedSmoothUsers
-              ? t(
-                  `Capacity ~${rt.estimatedSmoothUsers}–${rt.estimatedMaxUsers ?? rt.estimatedSmoothUsers} concurrent users`,
-                  `Chịu tải ~${rt.estimatedSmoothUsers}–${rt.estimatedMaxUsers ?? rt.estimatedSmoothUsers} người đồng thời`,
-                )
-              : t("Real-time container scheduling", "Điều phối container thời gian thực")}
-          </p>
-        </div>
+          </span>
 
-        {/* Card 3: Host RAM & Disk */}
-        <div className="flex flex-col justify-between gap-2 rounded-xl border border-t-4 border-t-sky-500 bg-card p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <HardDrive className="size-3.5" aria-hidden="true" />
-              {t("Host Resources", "Tài nguyên máy chủ")}
-            </span>
-            {ramPct !== null && (
-              <span className="mavis-tabular text-xs font-semibold text-foreground">{ramPct}% RAM</span>
-            )}
-          </div>
-          <div className="space-y-1.5">
-            <div className="flex items-baseline justify-between text-xs">
-              <span className="text-muted-foreground">RAM</span>
-              <span className="mavis-tabular font-semibold text-foreground">
-                {ramTotalGb !== null
-                  ? ramUsedGb !== null
-                    ? `${ramUsedGb.toFixed(1)} / ${ramTotalGb.toFixed(1)} GB`
-                    : `${ramTotalGb.toFixed(1)} GB`
-                  : "—"}
+          {ramTotalGb !== null && (
+            <>
+              <span className="hidden h-3.5 w-px bg-border sm:inline-block" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5">
+                <Server className="size-3.5 text-muted-foreground/80" aria-hidden="true" />
+                RAM:{" "}
+                <strong className="mavis-tabular text-foreground">
+                  {ramUsedGb !== null
+                    ? `${ramUsedGb.toFixed(1)}/${ramTotalGb.toFixed(1)} GB`
+                    : `${ramTotalGb.toFixed(1)} GB`}
+                </strong>
               </span>
-            </div>
-            {ramPct !== null && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    ramPct > 85 ? "bg-rose-500" : ramPct > 65 ? "bg-amber-500" : "bg-sky-500"
-                  }`}
-                  style={{ width: `${ramPct}%` }}
-                />
-              </div>
-            )}
-          </div>
-          <p className="mavis-tabular text-xs text-muted-foreground">
-            {diskFreeGb !== null && diskTotalGb !== null
-              ? `${t("Disk free:", "Ổ đĩa trống:")} ${diskFreeGb.toFixed(1)} / ${diskTotalGb.toFixed(1)} GB`
-              : t("Awaiting runner host telemetry", "Đang chờ thông số máy chủ")}
-          </p>
+            </>
+          )}
+
+          {diskFreeGb !== null && (
+            <>
+              <span className="hidden h-3.5 w-px bg-border md:inline-block" aria-hidden="true" />
+              <span className="inline-flex items-center gap-1.5">
+                <HardDrive className="size-3.5 text-muted-foreground/80" aria-hidden="true" />
+                {t("Disk free", "Đĩa trống")}:{" "}
+                <strong className="mavis-tabular text-foreground">{diskFreeGb.toFixed(1)} GB</strong>
+              </span>
+            </>
+          )}
         </div>
 
-        {/* Card 4: Studio Quick Actions */}
-        <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-t-4 border-t-violet-500 bg-card p-4 shadow-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Boxes className="size-3.5" aria-hidden="true" />
-              {t("Studio Quick Actions", "Thao tác nhanh Studio")}
-            </span>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Button asChild size="sm" className="w-full justify-between">
-              <Link
-                href="/workspaces"
-                title={t("Open Studio Live (choose a lab)", "Mở Studio Live (chọn Lab)")}
-              >
-                <span>{t("Open Studio Live", "Mở Studio Live")}</span>
-                <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
-              </Link>
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="w-full justify-between"
-              disabled={sweepOrphans.isPending}
-              onClick={() =>
-                sweepOrphans.mutate(
-                  {},
-                  {
-                    onSuccess: () => {
-                      void runtimeHealth.refetch();
-                    },
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs"
+            disabled={sweepOrphans.isPending}
+            onClick={() =>
+              sweepOrphans.mutate(
+                {},
+                {
+                  onSuccess: () => {
+                    void runtimeHealth.refetch();
                   },
-                )
-              }
+                },
+              )
+            }
+          >
+            <Trash2 className="mr-1.5 size-3.5 text-muted-foreground" aria-hidden="true" />
+            {sweepOrphans.isPending
+              ? t("Sweeping…", "Đang dọn…")
+              : t("Sweep Orphans", "Dọn container mồ côi")}
+          </Button>
+          <Button asChild size="sm" variant="ghost" className="h-8 text-xs text-muted-foreground hover:text-foreground">
+            <Link
+              href="/workspaces"
+              title={t("Open Studio Live (choose a lab)", "Mở Studio Live (chọn Lab)")}
             >
-              <span>
-                {sweepOrphans.isPending
-                  ? t("Sweeping orphans…", "Đang dọn dẹp…")
-                  : t("Sweep Orphans & Cache", "Dọn container mồ côi")}
-              </span>
-              <Trash2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Button>
-          </div>
+              <span>{t("Open Studio Live", "Mở Studio Live")}</span>
+              <ArrowUpRight className="ml-1 size-3.5 shrink-0" aria-hidden="true" />
+            </Link>
+          </Button>
         </div>
       </section>
 
       {sweepOrphans.data && (
         <div
           role="status"
-          className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+          className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"
         >
-          <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
           <span>
             {t(
               `Sweep completed: ${sweepOrphans.data.orphansRemoved} orphan stack(s) removed${sweepOrphans.data.diskPruned ? " · stale cache pruned" : ""}.`,
@@ -835,10 +789,10 @@ export function AdminStudioSetup() {
       )}
       {sweepOrphans.error && <ErrorState error={sweepOrphans.error} />}
 
-      {/* Unified Segmented Tab Bar & Inline Timestamp */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+      {/* Clean Minimal Tab Bar & Inline Timestamp */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div
-          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-muted/40 p-1"
+          className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border/80 bg-muted/40 p-1"
           role="tablist"
           aria-label={t("Studio Setup Sections", "Các mục cấu hình Studio")}
         >
@@ -847,21 +801,15 @@ export function AdminStudioSetup() {
             role="tab"
             aria-selected={tab === "profiles"}
             onClick={() => setTab("profiles")}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+            className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
               tab === "profiles"
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             <span>{t("Execution Profiles", "Hồ sơ thực thi Runtime")}</span>
             {profiles.length > 0 && (
-              <span
-                className={`mavis-tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
-                  tab === "profiles"
-                    ? "bg-primary-foreground/20 text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
-                }`}
-              >
+              <span className="mavis-tabular rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
                 {enabledCount}/{profiles.length}
               </span>
             )}
@@ -871,20 +819,18 @@ export function AdminStudioSetup() {
             role="tab"
             aria-selected={tab === "sessions"}
             onClick={() => setTab("sessions")}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+            className={`inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
               tab === "sessions"
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                ? "bg-background text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
             }`}
           >
             <span>{t("Live Sessions & Force-Stop", "Phiên chạy thực tế & Dừng khẩn cấp")}</span>
             <span
-              className={`mavis-tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+              className={`mavis-tabular rounded px-1.5 py-0.5 text-[10px] font-medium ${
                 (rt?.activeSessions ?? 0) > 0
                   ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
-                  : tab === "sessions"
-                    ? "bg-primary-foreground/20 text-primary-foreground"
-                    : "bg-muted text-muted-foreground"
+                  : "bg-muted text-muted-foreground"
               }`}
             >
               {rt?.activeSessions ?? 0}
@@ -894,17 +840,15 @@ export function AdminStudioSetup() {
 
         {tab === "profiles" && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            <Info className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
+            <Info className="size-3.5 shrink-0 opacity-75" aria-hidden="true" />
             <span>
               {t(
-                "Changes apply immediately to newly launched Studio Live sessions.",
-                "Thay đổi sẽ áp dụng ngay cho các phiên Studio Live mới khởi chạy.",
+                "Changes apply immediately to new Studio Live sessions.",
+                "Thay đổi áp dụng ngay cho các phiên Studio Live mới.",
               )}
             </span>
             {updatedTime && (
-              <span className="mavis-tabular rounded-md bg-muted/60 px-2 py-0.5 text-[11px]">
-                {t("Updated", "Cập nhật")} {updatedTime}
-              </span>
+              <span className="mavis-tabular text-[11px] opacity-80">· {updatedTime}</span>
             )}
           </div>
         )}
@@ -914,7 +858,7 @@ export function AdminStudioSetup() {
         <AdminRuntimeSummary />
       ) : (
         <RequestState query={q} empty={!profiles.length}>
-          <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
             {profiles.map((p) => (
               <ProfileForm key={p.id + ":" + p.revision} item={p} />
             ))}
@@ -974,7 +918,7 @@ export function RuntimeProfiles() {
       {legacyTab === "sessions" ? (
         <AdminRuntimeSummary />
       ) : legacyTab === "profiles" ? (
-        <div className="space-y-5">
+        <div className="space-y-4">
           <AdminToolbar
             fetching={q.isFetching}
             updatedAt={q.dataUpdatedAt}
@@ -982,7 +926,7 @@ export function RuntimeProfiles() {
             refresh={() => void q.refetch()}
           />
           <RequestState query={q} empty={!q.data?.length}>
-            <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
               {q.data?.map((p) => (
                 <ProfileForm key={p.id + ":" + p.revision} item={p} />
               ))}
@@ -1017,7 +961,6 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
         "Container execution limits for Studio Live sandbox sessions.",
         "Giới hạn tài nguyên container cho các phiên Studio Live.",
       );
-  const accentClass = meta?.accent ?? "border-t-primary";
   const dirty =
     enabled !== item.enabled ||
     memory !== initialMemory ||
@@ -1026,9 +969,7 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
 
   return (
     <form
-      className={`flex h-full flex-col justify-between rounded-2xl border border-t-4 ${accentClass} bg-card p-5 shadow-xs transition-colors ${
-        !enabled ? "opacity-80" : ""
-      }`}
+      className={`px-5 py-4 transition-colors hover:bg-muted/20 ${!enabled ? "opacity-75" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate({
@@ -1041,62 +982,100 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
         });
       }}
     >
-      <div className="space-y-4">
-        {/* Card Header: Human Title + Accessible Toggle Switch */}
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-semibold tracking-tight text-foreground">
-                {displayTitle}
-              </h3>
-              <span className="mavis-tabular rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
-                v{item.revision}
-              </span>
-            </div>
-            <p className="font-mono text-[11px] text-muted-foreground/90 break-all">{item.name}</p>
-          </div>
-
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_auto_auto] lg:items-center">
+        {/* Left: Switch + Profile Identity */}
+        <div className="flex min-w-0 items-start gap-3.5">
           <button
             type="button"
             role="switch"
             aria-checked={enabled}
             aria-label={t(`Toggle ${displayTitle}`, `Bật/tắt ${displayTitle}`)}
             onClick={() => setEnabled((prev) => !prev)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`relative mt-0.5 inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               enabled ? "bg-emerald-500" : "bg-muted-foreground/30"
             }`}
           >
             <span
-              className={`pointer-events-none block size-5 rounded-full bg-white shadow-sm transition-transform ${
-                enabled ? "translate-x-5" : "translate-x-0"
+              className={`pointer-events-none block size-4 rounded-full bg-white shadow-xs transition-transform ${
+                enabled ? "translate-x-4" : "translate-x-0"
               }`}
             />
           </button>
+
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-foreground">{displayTitle}</h3>
+              <span className="mavis-tabular rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                v{item.revision}
+              </span>
+              {!enabled && (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {t("Disabled", "Đang tắt")}
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">{displayDesc}</p>
+            <p className="font-mono text-[11px] text-muted-foreground/75">{item.name}</p>
+          </div>
         </div>
 
-        <p className="text-xs leading-relaxed text-muted-foreground">{displayDesc}</p>
+        {/* Middle: Compact 3-Input Limits + Subtle Preset Selector */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-end lg:flex-col lg:items-end xl:flex-row xl:items-end">
+          <div className="flex items-end gap-2">
+            <label className="w-[88px] space-y-1">
+              <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <HardDrive className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                RAM (MiB)
+              </span>
+              <Input
+                type="number"
+                min={64}
+                max={2048}
+                required
+                className="h-8 font-mono text-xs tabular-nums"
+                value={memory}
+                onChange={(e) => setMemory(Number(e.target.value))}
+              />
+            </label>
 
-        {/* Stack Tags + Active State Pill */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={enabled ? "success" : "outline"} className="text-[11px]">
-            {enabled ? t("Enabled", "Đang bật") : t("Disabled", "Đang tắt")}
-          </Badge>
-          {(meta?.tags ?? []).map((tag) => (
-            <span
-              key={tag}
-              className="rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
-            >
-              {tag}
-            </span>
-          ))}
-        </div>
+            <label className="w-[78px] space-y-1">
+              <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <Cpu className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                CPU
+              </span>
+              <Input
+                type="number"
+                min={0.01}
+                max={4}
+                step={0.01}
+                required
+                className="h-8 font-mono text-xs tabular-nums"
+                value={cpus}
+                onChange={(e) => setCpus(Number(e.target.value))}
+              />
+            </label>
 
-        {/* One-Click Resource Presets */}
-        <div className="space-y-1.5">
-          <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-            {t("Quick presets", "Cấu hình nhanh")}
-          </span>
-          <div className="grid grid-cols-3 gap-1.5">
+            <label className="w-[82px] space-y-1">
+              <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                <Clock className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                {t("Timeout", "Hết giờ")} (s)
+              </span>
+              <Input
+                type="number"
+                min={1}
+                max={300}
+                required
+                className="h-8 font-mono text-xs tabular-nums"
+                value={timeout}
+                onChange={(e) => setTimeout(Number(e.target.value))}
+              />
+            </label>
+          </div>
+
+          <div
+            className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5"
+            aria-label={t("Quick presets", "Cấu hình nhanh")}
+          >
             {PROFILE_PRESETS.map((preset) => {
               const active =
                 memory === preset.memoryMiB &&
@@ -1106,131 +1085,72 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
                 <button
                   key={preset.id}
                   type="button"
+                  title={`${preset.memoryMiB} MiB · ${preset.cpus} vCPU · ${preset.timeoutSeconds}s`}
                   onClick={() => {
                     setMemory(preset.memoryMiB);
                     setCpus(preset.cpus);
                     setTimeout(preset.timeoutSeconds);
                   }}
-                  className={`rounded-lg border px-2 py-1.5 text-center text-xs transition-colors ${
+                  className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
-                      ? "border-primary bg-primary/10 font-semibold text-primary"
-                      : "border-border/70 bg-muted/20 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  <span className="block">{t(preset.labelEn, preset.labelVi)}</span>
-                  <span className="mavis-tabular block text-[10px] opacity-80">
-                    {preset.memoryMiB}M · {preset.cpus}c
-                  </span>
+                  {t(preset.labelEn, preset.labelVi)}
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Compact 3-Column Resource Limits */}
-        <div className="grid grid-cols-3 gap-2.5">
-          <label className="space-y-1.5">
-            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-              <HardDrive className="size-3 shrink-0" aria-hidden="true" />
-              {t("RAM (MiB)", "RAM (MiB)")}
-            </span>
-            <Input
-              type="number"
-              min={64}
-              max={2048}
-              required
-              className="h-9 font-mono text-xs tabular-nums"
-              value={memory}
-              onChange={(e) => setMemory(Number(e.target.value))}
-            />
-            <span className="block text-[10px] text-muted-foreground/80">64–2048</span>
-          </label>
-
-          <label className="space-y-1.5">
-            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-              <Cpu className="size-3 shrink-0" aria-hidden="true" />
-              {t("CPU (vCPU)", "CPU (vCPU)")}
-            </span>
-            <Input
-              type="number"
-              min={0.01}
-              max={4}
-              step={0.01}
-              required
-              className="h-9 font-mono text-xs tabular-nums"
-              value={cpus}
-              onChange={(e) => setCpus(Number(e.target.value))}
-            />
-            <span className="block text-[10px] text-muted-foreground/80">0.01–4.0</span>
-          </label>
-
-          <label className="space-y-1.5">
-            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-              <Clock className="size-3 shrink-0" aria-hidden="true" />
-              {t("Timeout (s)", "Giới hạn (s)")}
-            </span>
-            <Input
-              type="number"
-              min={1}
-              max={300}
-              required
-              className="h-9 font-mono text-xs tabular-nums"
-              value={timeout}
-              onChange={(e) => setTimeout(Number(e.target.value))}
-            />
-            <span className="block text-[10px] text-muted-foreground/80">1–300s</span>
-          </label>
-        </div>
-      </div>
-
-      {/* Card Footer */}
-      <div className="mt-5 space-y-2 border-t border-border/60 pt-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0 text-xs">
-            {dirty ? (
-              <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
-                <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                {t("Unsaved changes", "Chưa lưu")}
-              </span>
-            ) : save.isSuccess ? (
-              <span
-                role="status"
-                className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400"
-              >
-                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                {t("Profile saved.", "Đã lưu hồ sơ.")}
-              </span>
-            ) : (
-              <span className="text-muted-foreground">{t("Up to date", "Đã đồng bộ")}</span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {dirty && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-8 px-2 text-xs"
-                disabled={save.isPending}
-                onClick={() => {
-                  setEnabled(item.enabled);
-                  setMemory(initialMemory);
-                  setCpus(initialCpus);
-                  setTimeout(initialTimeout);
-                }}
-              >
-                <RotateCcw className="mr-1 size-3" aria-hidden="true" />
-                {t("Reset", "Hoàn tác")}
-              </Button>
-            )}
-            <Button type="submit" size="sm" className="h-8 px-3 text-xs" disabled={save.isPending || !dirty}>
-              {save.isPending ? t("Saving…", "Đang lưu…") : t("Save changes", "Lưu thay đổi")}
+        {/* Right: Save / Reset Controls */}
+        <div className="flex items-center justify-end gap-1.5">
+          {dirty ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+              title={t("Reset changes", "Hoàn tác thay đổi")}
+              aria-label={t("Reset", "Hoàn tác")}
+              disabled={save.isPending}
+              onClick={() => {
+                setEnabled(item.enabled);
+                setMemory(initialMemory);
+                setCpus(initialCpus);
+                setTimeout(initialTimeout);
+              }}
+            >
+              <RotateCcw className="size-3.5" aria-hidden="true" />
             </Button>
-          </div>
+          ) : save.isSuccess ? (
+            <span
+              role="status"
+              className="inline-flex items-center gap-1 pr-1 text-xs font-medium text-emerald-600 dark:text-emerald-400"
+            >
+              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+              {t("Saved", "Đã lưu")}
+            </span>
+          ) : null}
+
+          <Button
+            type="submit"
+            size="sm"
+            variant={dirty ? "default" : "outline"}
+            className="h-8 px-3 text-xs"
+            disabled={save.isPending || !dirty}
+          >
+            {save.isPending ? t("Saving…", "Đang lưu…") : t("Save changes", "Lưu thay đổi")}
+          </Button>
         </div>
-        {save.error && <ErrorState error={save.error} />}
       </div>
+
+      {save.error && (
+        <div className="mt-3">
+          <ErrorState error={save.error} />
+        </div>
+      )}
     </form>
   );
 }

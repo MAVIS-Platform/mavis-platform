@@ -573,11 +573,12 @@ test("CourseBuilder supports full inline CRUD (edit Markdown, Quiz questions, La
   assert.match(manage, /lifecycleAction === "delete" && removeWorkspace\.error/);
 });
 
-test("Admin Studio Setup uses modern 4-card runner strip, 3-column profile cards, switch toggles, and quick presets", () => {
+test("Admin Studio Setup uses compact 1-line runner bar, unified profile settings rows, switch toggles, and quick presets", () => {
   const screens = read("src/features/administration/screens.tsx");
   assert.match(screens, /const PROFILE_METADATA:/);
   assert.match(screens, /const PROFILE_PRESETS =/);
-  assert.match(screens, /grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3/);
+  assert.match(screens, /divide-y divide-border\/70 overflow-hidden rounded-xl border/);
+  assert.match(screens, /onlyRegistryAdvisory/);
   assert.match(screens, /role="switch"/);
   assert.match(screens, /useApiMutation\("adminSweepOrphans"\)/);
   assert.doesNotMatch(screens, /<input type="checkbox" checked=\{enabled\}/);
