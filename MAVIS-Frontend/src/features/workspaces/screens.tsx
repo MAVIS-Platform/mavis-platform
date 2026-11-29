@@ -52,6 +52,7 @@ import {
 } from "@/features/courses/course-setup-flow-navigation";
 import { QuizLibrary } from "@/features/courses/quiz-library";
 import { CourseSetupPanel } from "@/features/courses/course-setup";
+import { toast } from "sonner";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { api } from "@/lib/mainflow-api";
 import {
@@ -530,7 +531,20 @@ export function Workspaces() {
                                 ) {
                                   return;
                                 }
-                                void deleteWorkspace.mutateAsync({ workspaceId: workspace.id });
+                                void deleteWorkspace
+                                  .mutateAsync({ workspaceId: workspace.id })
+                                  .then(() =>
+                                    toast.success(
+                                      t("Class deleted permanently.", "Đã xóa vĩnh viễn lớp học."),
+                                    ),
+                                  )
+                                  .catch((cause) =>
+                                    toast.error(
+                                      cause instanceof Error
+                                        ? cause.message
+                                        : t("Could not delete this class.", "Không thể xóa lớp học này."),
+                                    ),
+                                  );
                               }}
                             >
                               <Trash2 className="size-4" aria-hidden="true" />

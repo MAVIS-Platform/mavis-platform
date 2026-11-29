@@ -821,7 +821,7 @@ function AddContentDialog({
         : t("Add Practice to milestone", "Thêm Practice vào mốc");
 
   const selectKind = (kind: "LESSON" | "QUIZ" | "PRACTICE") => {
-    const nextSourceMode = mode === "edit" ? "existing" : draft.sourceMode;
+    const nextSourceMode = draft.sourceMode;
     if (kind === "LESSON") {
       onChange({ ...emptyDraft(), sourceMode: nextSourceMode, type: "THEORY" });
     } else if (kind === "QUIZ") {
@@ -874,34 +874,40 @@ function AddContentDialog({
               </div>
             </fieldset>
 
-            {mode === "create" && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
-                <span className="text-xs font-semibold text-muted-foreground">
-                  {t("Creation mode", "Hình thức thêm bài")}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={draft.sourceMode === "create" ? "default" : "ghost"}
-                    className="h-7 text-xs"
-                    onClick={() => onChange({ sourceMode: "create" })}
-                  >
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
+              <span className="text-xs font-semibold text-muted-foreground">
+                {mode === "edit" ? t("Editing mode", "Chế độ chỉnh sửa") : t("Creation mode", "Hình thức thêm bài")}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={draft.sourceMode === "create" ? "default" : "ghost"}
+                  className="h-7 text-xs"
+                  onClick={() => onChange({ sourceMode: "create" })}
+                >
+                  {mode === "edit" ? (
+                    <Pencil className="mr-1 size-3.5" aria-hidden="true" />
+                  ) : (
                     <Plus className="mr-1 size-3.5" aria-hidden="true" />
-                    {t("Create new here", "Tạo mới ngay tại đây")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={draft.sourceMode === "existing" ? "default" : "ghost"}
-                    className="h-7 text-xs"
-                    onClick={() => onChange({ sourceMode: "existing" })}
-                  >
-                    {t("Choose from library", "Chọn từ thư viện có sẵn")}
-                  </Button>
-                </div>
+                  )}
+                  {mode === "edit"
+                    ? t("Edit content directly", "Chỉnh sửa trực tiếp")
+                    : t("Create new here", "Tạo mới ngay tại đây")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={draft.sourceMode === "existing" ? "default" : "ghost"}
+                  className="h-7 text-xs"
+                  onClick={() => onChange({ sourceMode: "existing" })}
+                >
+                  {mode === "edit"
+                    ? t("Switch from library", "Đổi bài từ thư viện")
+                    : t("Choose from library", "Chọn từ thư viện có sẵn")}
+                </Button>
               </div>
-            )}
+            </div>
 
             {loading && (
               <div role="status" className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
@@ -943,7 +949,7 @@ function AddContentDialog({
                     </button>
                   ))}
                 </div>
-                {draft.lessonKind === "THEORY" && draft.sourceMode === "create" && mode === "create" ? (
+                {draft.lessonKind === "THEORY" && draft.sourceMode === "create" ? (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-sm font-medium">
@@ -1078,7 +1084,7 @@ function AddContentDialog({
 
             {contentKind === "QUIZ" && (
               <div className="space-y-4">
-                {draft.sourceMode === "create" && mode === "create" ? (
+                {draft.sourceMode === "create" ? (
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="flex items-center gap-2 text-sm font-medium">
@@ -1238,7 +1244,7 @@ function AddContentDialog({
 
             {contentKind === "PRACTICE" && (
               <div className="space-y-4">
-                {draft.sourceMode === "create" && mode === "create" ? (
+                {draft.sourceMode === "create" ? (
                   <div className="space-y-3.5">
                     <div className="space-y-1.5">
                       <span className="text-sm font-medium">{t("Lab type", "Loại bài Lab")}</span>
@@ -1413,8 +1419,10 @@ export function CourseBuilder({
   const setup = useCourseSetup(workspaceId);
   const publishReference = useApiMutation("publishReference");
   const createAssignment = useApiMutation("createAssignment");
+  const updateAssignment = useApiMutation("updateAssignment");
   const activateCourse = useApiMutation("updateWorkspace");
   const [creatingInline, setCreatingInline] = useState(false);
+  const [savingInlineEdit, setSavingInlineEdit] = useState(false);
   const [repoModalOpen, setRepoModalOpen] = useState(false);
   const assignments = useApiQuery(
     "assignments",
@@ -1727,7 +1735,26 @@ export function CourseBuilder({
     setEditContentError(null);
     course.updateItem.reset();
     setSelectedItem({ moduleId, itemId: item.id });
-    setEditingItem({ moduleId, itemId: item.id, draft: draftFromItem(item) });
+    const baseDraft = draftFromItem(item);
+    const linkedAssignment = item.assignmentId
+      ? assignmentRows.find((entry) => entry.id === item.assignmentId)
+      : undefined;
+    const isArch = baseDraft.type === "THEORY" && baseDraft.lessonKind === "ARCHITECTURE";
+    const nextDraft: ItemDraft = {
+      ...baseDraft,
+      sourceMode: isArch ? "existing" : "create",
+      quizQuestions:
+        baseDraft.type === "QUIZ" && baseDraft.quizQuestions.length === 0
+          ? [defaultInlineQuestion()]
+          : baseDraft.quizQuestions,
+      labInstructions: linkedAssignment?.instructions ?? baseDraft.description ?? "",
+      labKind: linkedAssignment
+        ? linkedAssignment.requireRuntimeTrace
+          ? "STUDIO"
+          : "STATIC"
+        : baseDraft.labKind,
+    };
+    setEditingItem({ moduleId, itemId: item.id, draft: nextDraft });
     setDrawerOpen(false);
   };
 
@@ -1824,7 +1851,19 @@ export function CourseBuilder({
     } = { moduleId: editingModule.id, title: editModuleTitle.trim() };
     if (editModuleDescription.trim()) body.description = editModuleDescription.trim();
     if (editModulePrerequisite) body.prerequisiteModuleId = editModulePrerequisite;
-    course.updateModule.mutate(body, { onSuccess: () => closeDrawer() });
+    course.updateModule.mutate(body, {
+      onSuccess: () => {
+        closeDrawer();
+        toast.success(t("Module updated.", "Đã cập nhật chương."));
+      },
+      onError: (cause) => {
+        toast.error(
+          cause instanceof Error
+            ? cause.message
+            : t("Could not update the module.", "Không cập nhật được chương."),
+        );
+      },
+    });
   };
 
   const addItem = async (moduleId: string, event: React.FormEvent) => {
@@ -2011,7 +2050,7 @@ export function CourseBuilder({
     });
   };
 
-  const saveItem = (event: React.FormEvent) => {
+  const saveItem = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editingItem) return;
     const draft = editingItem.draft;
@@ -2020,6 +2059,158 @@ export function CourseBuilder({
       setEditContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
       return;
     }
+
+    const isInlineEdit =
+      draft.sourceMode === "create" &&
+      !(draft.type === "THEORY" && draft.lessonKind === "ARCHITECTURE");
+
+    if (isInlineEdit) {
+      try {
+        setSavingInlineEdit(true);
+        let effectiveDraft: ItemDraft = { ...draft };
+        if (draft.type === "THEORY") {
+          if (!draft.body.trim()) {
+            setEditContentError(t("Enter lesson Markdown content.", "Hãy nhập nội dung bài học Markdown."));
+            return;
+          }
+          const savedAsset = draft.theoryAssetId
+            ? await api<TheoryAssetRow>(`workspaces/${workspaceId}/theory-assets/${draft.theoryAssetId}`, {
+                method: "PUT",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  body: draft.body.trim(),
+                  language: "vi",
+                  style: "CONCEPT",
+                  source: "LECTURER",
+                }),
+              })
+            : await api<TheoryAssetRow>(`workspaces/${workspaceId}/theory-assets`, {
+                method: "POST",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  body: draft.body.trim(),
+                  language: "vi",
+                  style: "CONCEPT",
+                  source: "LECTURER",
+                }),
+              });
+          void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
+          effectiveDraft.theoryAssetId = savedAsset.id;
+        } else if (draft.type === "QUIZ") {
+          if (
+            draft.quizQuestions.length < 1 ||
+            draft.quizQuestions.some(
+              (q) => !q.prompt.trim() || q.options.filter((opt) => opt.trim()).length < 2,
+            )
+          ) {
+            setEditContentError(
+              t(
+                "Add at least 1 question with prompt and 2 non-empty options.",
+                "Hãy nhập ít nhất 1 câu hỏi có nội dung và tối thiểu 2 đáp án.",
+              ),
+            );
+            return;
+          }
+          const savedQuiz = draft.quizAssetId
+            ? await api<QuizAssetRow>(`workspaces/${workspaceId}/quiz-assets/${draft.quizAssetId}`, {
+                method: "PUT",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  description: draft.description.trim(),
+                  passPercent: draft.passPercent,
+                  questions: draft.quizQuestions,
+                }),
+              })
+            : await api<QuizAssetRow>(`workspaces/${workspaceId}/quiz-assets`, {
+                method: "POST",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  description: draft.description.trim(),
+                  passPercent: draft.passPercent,
+                  questions: draft.quizQuestions,
+                }),
+              });
+          void cache.invalidateQueries({ queryKey: ["api", "quiz-assets", workspaceId] });
+          effectiveDraft.quizAssetId = savedQuiz.id;
+          effectiveDraft.quizQuestions = savedQuiz.questions ?? draft.quizQuestions;
+          effectiveDraft.passPercent = savedQuiz.passPercent ?? draft.passPercent;
+        } else {
+          const isStudio = draft.labKind === "STUDIO";
+          const referenceModelId = setup.data?.reference?.modelId;
+          const savedLab = (draft.assignmentId
+            ? await updateAssignment.mutateAsync({
+                workspaceId,
+                assignmentId: draft.assignmentId,
+                title: draft.title.trim(),
+                description: draft.labInstructions.trim() || draft.description.trim() || draft.title.trim(),
+                dueAt: null,
+                requireRuntimeTrace: isStudio,
+                labMode: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                aiPolicy: {
+                  labTier: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                  skipQuiz: false,
+                },
+                requiredDiagramTypes: [],
+                clearReferenceSource: false,
+                ...(referenceModelId ? { referenceModelId } : {}),
+              } as Parameters<typeof updateAssignment.mutateAsync>[0])
+            : await createAssignment.mutateAsync({
+                workspaceId,
+                title: draft.title.trim(),
+                description: draft.labInstructions.trim() || draft.description.trim() || draft.title.trim(),
+                dueAt: null,
+                requireRuntimeTrace: isStudio,
+                labMode: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                aiPolicy: {
+                  labTier: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                  skipQuiz: false,
+                },
+                requiredDiagramTypes: [],
+                clearReferenceSource: false,
+                ...(referenceModelId ? { referenceModelId } : {}),
+              } as Parameters<typeof createAssignment.mutateAsync>[0])) as AssignmentRow;
+          void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
+          void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+          effectiveDraft.assignmentId = savedLab.id;
+          effectiveDraft.type = itemTypeForAssignment(savedLab);
+        }
+
+        const body: {
+          moduleId: string;
+          itemId: string;
+          type: ItemType;
+          title: string;
+          description?: string;
+          required: boolean;
+          content: Record<string, unknown>;
+          assignmentId?: string;
+        } = {
+          moduleId: editingItem.moduleId,
+          itemId: editingItem.itemId,
+          type: effectiveDraft.type,
+          title: effectiveDraft.title.trim(),
+          required: effectiveDraft.required,
+          content: contentFromDraft(effectiveDraft),
+        };
+        if (effectiveDraft.description.trim()) body.description = effectiveDraft.description.trim();
+        if (effectiveDraft.assignmentId) body.assignmentId = effectiveDraft.assignmentId;
+        await course.updateItem.mutateAsync(body);
+        setEditingItem(null);
+        setEditContentError(null);
+        toast.success(t("Learning content updated.", "Đã cập nhật nội dung học."));
+      } catch (cause) {
+        const message =
+          cause instanceof Error
+            ? cause.message
+            : t("Could not update this content. Try again.", "Không thể cập nhật nội dung. Hãy thử lại.");
+        setEditContentError(message);
+        toast.error(message);
+      } finally {
+        setSavingInlineEdit(false);
+      }
+      return;
+    }
+
     if (
       draft.type === "THEORY" &&
       (draft.lessonKind === "THEORY" ? !draft.theoryAssetId : !draft.referenceModelId)
@@ -2519,7 +2710,19 @@ export function CourseBuilder({
                                       ),
                                     )
                                   ) {
-                                    course.deleteModule.mutate({ moduleId: module.id });
+                                    course.deleteModule.mutate(
+                                      { moduleId: module.id },
+                                      {
+                                        onSuccess: () =>
+                                          toast.success(t("Module deleted.", "Đã xóa chương.")),
+                                        onError: (cause) =>
+                                          toast.error(
+                                            cause instanceof Error
+                                              ? cause.message
+                                              : t("Could not delete the module.", "Không xóa được chương."),
+                                          ),
+                                      },
+                                    );
                                   }
                                 }}
                                 title={t("Delete module", "Xóa chương")}
@@ -2637,18 +2840,31 @@ export function CourseBuilder({
                                               type="button"
                                               disabled={busy}
                                               onClick={() => {
-                                                if (
-                                                  window.confirm(
-                                                    t(
-                                                      "Remove this Lab from the module?",
-                                                      "Xóa bài Lab này khỏi chương?",
-                                                    ),
-                                                  )
-                                                ) {
-                                                  course.deleteItem.mutate({
-                                                    moduleId: module.id,
-                                                    itemId: item.id,
-                                                  });
+                                                const confirmText =
+                                                  item.type === "THEORY"
+                                                    ? t("Remove this Lesson from the module?", "Xóa bài học này khỏi chương?")
+                                                    : item.type === "QUIZ"
+                                                      ? t("Remove this Quiz from the module?", "Xóa bộ Quiz này khỏi chương?")
+                                                      : t("Remove this Lab from the module?", "Xóa bài Lab này khỏi chương?");
+                                                if (window.confirm(confirmText)) {
+                                                  course.deleteItem.mutate(
+                                                    {
+                                                      moduleId: module.id,
+                                                      itemId: item.id,
+                                                    },
+                                                    {
+                                                      onSuccess: () =>
+                                                        toast.success(
+                                                          t("Item removed from module.", "Đã xóa nội dung khỏi chương."),
+                                                        ),
+                                                      onError: (cause) =>
+                                                        toast.error(
+                                                          cause instanceof Error
+                                                            ? cause.message
+                                                            : t("Could not delete this item.", "Không xóa được nội dung."),
+                                                        ),
+                                                    },
+                                                  );
                                                 }
                                               }}
                                               title={t("Delete", "Xóa")}
@@ -2668,8 +2884,8 @@ export function CourseBuilder({
                               <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
                                 <span>
                                   {t(
-                                    "No Labs assigned to this milestone yet.",
-                                    "Chương (Mốc) này chưa được gắn bài Lab nào.",
+                                    "No content in this module yet. Click Add content below to create a Lesson, Quiz, or Lab.",
+                                    "Chương này chưa có nội dung nào. Bấm Thêm nội dung bên dưới để tạo Bài học, Quiz hoặc Lab.",
                                   )}
                                 </span>
                                 {isDraft && assignmentRows.length > 0 && (
@@ -3234,8 +3450,10 @@ export function CourseBuilder({
         }
         loadError={contentLibraryError}
         submitError={editContentError}
-        saving={course.updateItem.isPending}
-        onSubmit={saveItem}
+        saving={course.updateItem.isPending || savingInlineEdit}
+        hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
+        onOpenRepoModal={() => setRepoModalOpen(true)}
+        onSubmit={(event) => void saveItem(event)}
         t={t}
       />
 

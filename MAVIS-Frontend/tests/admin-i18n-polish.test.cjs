@@ -560,3 +560,15 @@ test("Workspace hard-delete operation is wired across API contracts, permissions
   assert.match(manage, /useApiMutation\("deleteWorkspace"\)/);
   assert.match(screens, /useApiMutation\("deleteWorkspace"\)/);
 });
+
+test("CourseBuilder supports full inline CRUD (edit Markdown, Quiz questions, Lab details) and Manage displays delete errors", () => {
+  const cb = read("src/features/courses/course-builder.tsx");
+  const manage = read("src/features/workspaces/manage.tsx");
+
+  assert.match(cb, /Edit content directly/);
+  assert.match(cb, /Chỉnh sửa trực tiếp/);
+  assert.match(cb, /method:\s*"PUT"/);
+  assert.match(cb, /updateAssignment\.mutateAsync/);
+  assert.match(cb, /Remove this Quiz from the module\?/);
+  assert.match(manage, /lifecycleAction === "delete" && removeWorkspace\.error/);
+});
