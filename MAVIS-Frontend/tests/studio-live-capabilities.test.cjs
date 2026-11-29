@@ -2043,7 +2043,7 @@ test("HyperMesh Audit P0-1..P1-9: multi-lab auto-link, receipt sealing & cache s
   // P1-7: CourseBuilder closes drawer cleanly after addModule/saveModule/addItem, supports Escape, never renders empty overlay
   assert.ok(builder.includes("isDrawerVisible"));
   assert.ok(builder.includes('event.key === "Escape"'));
-  assert.ok(builder.includes("onSuccess: () => closeDrawer()"));
+  assert.match(builder, /onSuccess:\s*\(\)\s*=>\s*\{[\s\S]*?closeDrawer\(\)/);
 
   // P1-8: Finish Studio button remains accessible in the expanded bottom drawer header bar
   assert.ok(workbench.includes('data-testid="drawer-finish-studio-btn"'));
