@@ -783,7 +783,10 @@ export function AdminStudioSetup() {
           </div>
           <div className="flex flex-col gap-2">
             <Button asChild size="sm" className="w-full justify-between">
-              <Link href="/workspaces">
+              <Link
+                href="/workspaces"
+                title={t("Open Studio Live (choose a lab)", "Mở Studio Live (chọn Lab)")}
+              >
                 <span>{t("Open Studio Live", "Mở Studio Live")}</span>
                 <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
               </Link>
