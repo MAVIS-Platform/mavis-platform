@@ -443,4 +443,18 @@ class CourseAuthoringServiceTest {
         assertEquals(2, full.correctCount());
         assertEquals("PASSED", full.status());
     }
+
+    @Test
+    void checkInlineQuizRejectsStudentWhenWorkspaceIsInactive() {
+        User student = User.builder().id(UUID.randomUUID())
+                .role(com.mavis.common.entity.Role.builder().code("STUDENT").build()).status("ACTIVE").build();
+        Workspace inactive = Workspace.builder().id(workspaceId).status("INACTIVE").courseMode(true).build();
+        when(access.requireCurrentActiveUser()).thenReturn(student);
+        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(inactive));
+
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.checkInlineQuiz(workspaceId, UUID.randomUUID(), List.of(List.of(0))));
+        assertEquals(com.mavis.common.exception.ErrorCode.FORBIDDEN, ex.getErrorCode());
+        assertEquals("WORKSPACE_INACTIVE", ex.getStableCode());
+    }
 }

@@ -189,22 +189,22 @@ export const contracts = {
   register: contract(
     z.object({
       fullName: z.string().trim().min(1).max(255),
-      email: z.string().email(),
+      email: z.string().trim().email(),
       password: z.string().min(6),
     }),
     z.object({ userId: z.string(), email: z.string(), fullName: z.string(), role: z.string() }),
     true,
   ),
   verifyEmail: contract(
-    z.object({ email: z.string().email(), otpCode: z.string().regex(verificationCodePattern) }),
+    z.object({ email: z.string().trim().email(), otpCode: z.string().regex(verificationCodePattern) }),
     ok,
     true,
   ),
-  resendOtp: contract(z.object({ email: z.string().email() }), ok, true),
-  forgotPassword: contract(z.object({ email: z.string().email() }), ok, true),
+  resendOtp: contract(z.object({ email: z.string().trim().email() }), ok, true),
+  forgotPassword: contract(z.object({ email: z.string().trim().email() }), ok, true),
   resetPassword: contract(
     z.object({
-      email: z.string().email(),
+      email: z.string().trim().email(),
       otpCode: z.string().regex(verificationCodePattern),
       newPassword: z.string().min(6),
     }),
@@ -332,7 +332,7 @@ export const contracts = {
   runtimeStop: contract(z.object({ sessionId: id }), d.runtimeReadSchema, true),
   runtimeApprove: contract(z.object({ sessionId: id }), d.runtimeReadSchema, true),
   signIn: contract(
-    z.object({ email: z.string().email(), password: z.string().min(1) }),
+    z.object({ email: z.string().trim().email(), password: z.string().min(1) }),
     d.sessionSchema,
     true,
   ),
@@ -1183,7 +1183,7 @@ export const contracts = {
   addWorkspaceMember: contract(
     z.object({
       workspaceId: id,
-      email: z.string().email(),
+      email: z.string().trim().email(),
       memberRole: z.enum(["STUDENT", "LECTURER"]),
     }),
     d.workspaceSchema,

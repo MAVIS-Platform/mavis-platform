@@ -161,6 +161,13 @@ public class CourseAuthoringService {
 
     public InlineQuizResult checkInlineQuiz(UUID workspaceId, UUID itemId, List<List<Integer>> selections) {
         access.requireWorkspaceMember(workspaceId);
+        User currentUser = access.requireCurrentActiveUser();
+        if (currentUser != null && com.mavis.common.security.CourseLabPolicy.isStudent(currentUser)) {
+            Workspace ws = workspaces.findById(workspaceId).orElse(null);
+            if (ws != null && !"ACTIVE".equalsIgnoreCase(ws.getStatus())) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "WORKSPACE_INACTIVE", "This class is currently inactive");
+            }
+        }
         if (itemId == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Quiz item ID is required");
         }

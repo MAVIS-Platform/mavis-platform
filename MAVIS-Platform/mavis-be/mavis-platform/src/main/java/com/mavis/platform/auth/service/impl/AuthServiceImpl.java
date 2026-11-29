@@ -78,10 +78,23 @@ public class AuthServiceImpl implements AuthService {
     @Value("${app.google.client-id:}")
     private String googleClientId;
 
+    private static String normalizeEmail(String email) {
+        return email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private Optional<User> findByEmailNormalized(String rawEmail) {
+        String normalized = normalizeEmail(rawEmail);
+        if (normalized.isEmpty()) return Optional.empty();
+        return userRepository.findByEmail(normalized)
+                .or(() -> userRepository.findByEmailIgnoreCase(normalized));
+    }
+
     @Override
     @Transactional
     public RegisterResponse register(RegisterRequest request) {
-        if (userRepository.existsByEmail(request.getEmail())) {
+        String normalizedEmail = normalizeEmail(request.getEmail());
+        if (userRepository.existsByEmail(normalizedEmail)
+                || userRepository.findByEmailIgnoreCase(normalizedEmail).isPresent()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Email is already in use");
         }
 
@@ -90,7 +103,7 @@ public class AuthServiceImpl implements AuthService {
 
         User user = User.builder()
                 .fullName(request.getFullName())
-                .email(request.getEmail())
+                .email(normalizedEmail)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .role(studentRole)
                 .status("PENDING_VERIFICATION") // Yêu cầu xác thực Email
@@ -123,10 +136,12 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void verifyEmail(VerifyEmailRequest request) {
-        if (abuseGuard != null) abuseGuard.check("OTP_VERIFY", request.getEmail());
-        User user = userRepository.findForUpdateByEmail(request.getEmail())
+        String normalizedEmail = normalizeEmail(request.getEmail());
+        if (abuseGuard != null) abuseGuard.check("OTP_VERIFY", normalizedEmail);
+        User user = userRepository.findForUpdateByEmail(normalizedEmail)
+                .or(() -> userRepository.findByEmailIgnoreCase(normalizedEmail))
                 .orElseThrow(() -> {
-                    if (abuseGuard != null) abuseGuard.failure("OTP_VERIFY", request.getEmail());
+                    if (abuseGuard != null) abuseGuard.failure("OTP_VERIFY", normalizedEmail);
                     return new AuthException(AuthErrorCode.AUTH_CODE_INVALID);
                 });
 
@@ -137,7 +152,7 @@ public class AuthServiceImpl implements AuthService {
         try {
             userOtp = requireOtp(user, request.getOtpCode(), "EMAIL_VERIFICATION");
         } catch (AuthException ex) {
-            if (abuseGuard != null) abuseGuard.failure("OTP_VERIFY", request.getEmail());
+            if (abuseGuard != null) abuseGuard.failure("OTP_VERIFY", normalizedEmail);
             throw ex;
         }
         if (!"PENDING_VERIFICATION".equals(user.getStatus()))
@@ -149,18 +164,19 @@ public class AuthServiceImpl implements AuthService {
 
         user.setStatus("ACTIVE");
         userRepository.save(user);
-        if (abuseGuard != null) abuseGuard.success("OTP_VERIFY", request.getEmail(), user.getId());
+        if (abuseGuard != null) abuseGuard.success("OTP_VERIFY", normalizedEmail, user.getId());
     }
 
     @Override
     public AuthResponse login(LoginRequest request) {
-        if(abuseGuard!=null) abuseGuard.check("LOGIN",request.getEmail());
-        User user = userRepository.findByEmail(request.getEmail())
-                .orElseThrow(() -> {if(abuseGuard!=null)abuseGuard.failure("LOGIN",request.getEmail());return new AuthException(AuthErrorCode.LOGIN_CREDENTIALS);});
+        String normalizedEmail = normalizeEmail(request.getEmail());
+        if(abuseGuard!=null) abuseGuard.check("LOGIN",normalizedEmail);
+        User user = findByEmailNormalized(normalizedEmail)
+                .orElseThrow(() -> {if(abuseGuard!=null)abuseGuard.failure("LOGIN",normalizedEmail);return new AuthException(AuthErrorCode.LOGIN_CREDENTIALS);});
 
         // Verify credentials before disclosing verified/locked account state.
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            if(abuseGuard!=null)abuseGuard.failure("LOGIN",request.getEmail());
+            if(abuseGuard!=null)abuseGuard.failure("LOGIN",normalizedEmail);
             throw new AuthException(AuthErrorCode.LOGIN_CREDENTIALS);
         }
 
@@ -283,7 +299,7 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void forgotPassword(com.mavis.platform.auth.dto.ForgotPasswordRequest request) {
-        User user = userRepository.findByEmail(request.getEmail())
+        User user = findByEmailNormalized(request.getEmail())
                 .orElse(null);
 
         // One public response for missing, unverified, blocked and active users.
@@ -307,10 +323,11 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void resetPassword(com.mavis.platform.auth.dto.ResetPasswordRequest request) {
-        if (abuseGuard != null) abuseGuard.check("OTP_RESET", request.getEmail());
-        User user = userRepository.findByEmail(request.getEmail())
+        String normalizedEmail = normalizeEmail(request.getEmail());
+        if (abuseGuard != null) abuseGuard.check("OTP_RESET", normalizedEmail);
+        User user = findByEmailNormalized(normalizedEmail)
                 .orElseThrow(() -> {
-                    if (abuseGuard != null) abuseGuard.failure("OTP_RESET", request.getEmail());
+                    if (abuseGuard != null) abuseGuard.failure("OTP_RESET", normalizedEmail);
                     return new AuthException(AuthErrorCode.AUTH_RESET_INVALID);
                 });
 
@@ -318,7 +335,7 @@ public class AuthServiceImpl implements AuthService {
         try {
             userOtp = requireOtp(user, request.getOtpCode(), "PASSWORD_RESET");
         } catch (AuthException ex) {
-            if (abuseGuard != null) abuseGuard.failure("OTP_RESET", request.getEmail());
+            if (abuseGuard != null) abuseGuard.failure("OTP_RESET", normalizedEmail);
             throw ex;
         }
 
@@ -327,13 +344,13 @@ public class AuthServiceImpl implements AuthService {
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
-        if (abuseGuard != null) abuseGuard.success("OTP_RESET", request.getEmail(), user.getId());
+        if (abuseGuard != null) abuseGuard.success("OTP_RESET", normalizedEmail, user.getId());
     }
 
     @Override
     @Transactional
     public void resendOtp(String email) {
-        User user = userRepository.findByEmail(email)
+        User user = findByEmailNormalized(email)
                 .orElse(null);
 
         if (user == null || !"PENDING_VERIFICATION".equals(user.getStatus())) return;

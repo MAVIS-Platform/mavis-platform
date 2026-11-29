@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowUpRight, Boxes, Plus, X } from "lucide-react";
 import { summarizeJobModel } from "@/lib/navigation/admin-job-review";
-import { useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { DataTable, DetailPanel, StatusBadge, SummaryCard } from "@/components/shared/data";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { RequestState, ErrorState } from "@/components/shared/request-state";
@@ -22,6 +22,8 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import type { Response } from "@/lib/api/contracts";
 export function Accounts() {
   const { locale, t } = useLocale();
+  const session = useSession();
+  const currentUser = session.data?.user;
   const query = useApiQuery("accounts", {});
   const lock = useApiMutation("setAccountLock");
   const updateRole = useApiMutation("setAccountRole");
@@ -341,6 +343,13 @@ export function Accounts() {
                 label: t("Quick Action", "Thao tác nhanh"),
                 render: (a) => {
                   const isPending = a.status === "PENDING_VERIFICATION";
+                  const isSelf = Boolean(
+                    currentUser &&
+                      (currentUser.id === a.id ||
+                        (currentUser.email &&
+                          a.email &&
+                          currentUser.email.toLowerCase() === a.email.toLowerCase())),
+                  );
                   return (
                     <div className="flex items-center justify-end gap-2">
                       {isPending ? (
@@ -359,14 +368,21 @@ export function Accounts() {
                           size="sm"
                           variant="outline"
                           className="whitespace-nowrap"
-                          disabled={busyId !== null}
+                          disabled={busyId !== null || (isSelf && !a.locked)}
+                          title={
+                            isSelf && !a.locked
+                              ? t("You cannot lock your own account", "Không thể tự khóa tài khoản của chính bạn")
+                              : undefined
+                          }
                           onClick={() => void runLock(a.id, !a.locked)}
                         >
                           {busyId === a.id
                             ? t("Updating…", "Đang cập nhật…")
-                            : a.locked
-                              ? t("Unlock", "Mở khóa")
-                              : t("Lock", "Khóa")}
+                            : isSelf && !a.locked
+                              ? t("Current account", "Tài khoản hiện tại")
+                              : a.locked
+                                ? t("Unlock", "Mở khóa")
+                                : t("Lock", "Khóa")}
                         </Button>
                       )}
                     </div>

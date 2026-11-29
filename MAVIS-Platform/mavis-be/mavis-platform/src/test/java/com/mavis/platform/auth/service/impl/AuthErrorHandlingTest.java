@@ -81,4 +81,21 @@ class AuthErrorHandlingTest {
         when(passwords.encode("candidate")).thenReturn("new-hash"); service.resetPassword(r);
         assertTrue(otp.isUsed()); assertEquals("new-hash",user.getPasswordHash()); verify(otps).save(otp); verify(users).save(user);
     }
+
+    @Test void loginNormalizesUppercaseAndWhitespaceEmailAndRegisterBlocksCaseDuplicate() {
+        existing();
+        when(passwords.matches("candidate", "hashed")).thenReturn(true);
+        when(jwt.generateToken(anyString(), any(), anyString())).thenReturn("signed-fixture");
+        var uppercaseLogin = new LoginRequest();
+        uppercaseLogin.setEmail("  FIXTURE@EXAMPLE.INVALID  ");
+        uppercaseLogin.setPassword("candidate");
+        assertEquals("signed-fixture", service.login(uppercaseLogin).getToken());
+
+        when(users.existsByEmail(user.getEmail())).thenReturn(true);
+        var dupReg = new RegisterRequest();
+        dupReg.setFullName("Dup");
+        dupReg.setEmail("  FIXTURE@EXAMPLE.INVALID ");
+        dupReg.setPassword("StrongPass123");
+        assertThrows(BusinessException.class, () -> service.register(dupReg));
+    }
 }

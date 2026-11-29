@@ -2727,3 +2727,17 @@ test("Written Assignment & Submission Refactor: streamlines /roadmap card & sing
   assert.match(subV2, /t\("Revise and resubmit", "Sửa & nộp lại"\)/);
   assert.doesNotMatch(subV2, /giải trình/i);
 });
+
+test("CHAOS-W1/W4/W5 guards: trimmed auth email, Studio Live URL session sync on start/select, and Admin self-lock disable", () => {
+  const contracts = read("src/lib/api/contracts.ts");
+  const studioLive = read("src/features/runtime/standalone-studio-live.tsx");
+  const adminScreens = read("src/features/administration/screens.tsx");
+
+  assert.match(contracts, /signIn:[\s\S]*z\.string\(\)\.trim\(\)\.email\(\)/);
+  assert.match(studioLive, /const selectSession = \(nextId: string\)/);
+  assert.match(studioLive, /url\.searchParams\.set\("session", nextId\)/);
+  assert.match(studioLive, /window\.history\.replaceState/);
+  assert.match(studioLive, /if \(created\?\.id\) selectSession\(created\.id\)/);
+  assert.match(adminScreens, /disabled=\{busyId !== null \|\| \(isSelf && !a\.locked\)\}/);
+  assert.match(adminScreens, /"Current account"/);
+});

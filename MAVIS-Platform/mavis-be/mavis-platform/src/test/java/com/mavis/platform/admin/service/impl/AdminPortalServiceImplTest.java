@@ -262,4 +262,22 @@ class AdminPortalServiceImplTest {
         assertThat(stats.getActiveStudents()).isEqualTo(1L);
         assertThat(stats.getRunningRuntimeSessions()).isEqualTo(3L);
     }
+
+    @Test
+    @DisplayName("CHAOS-W5-01: Chặn Admin tự khóa hoặc tự hạ quyền tài khoản của chính mình")
+    void adminCannotLockOrDemoteOwnAccount() {
+        Role adminRole = Role.builder().id(UUID.randomUUID()).code("SYSTEM_ADMIN").name("Admin").build();
+        User selfAdmin = User.builder().id(userId).email("admin@mavis.edu.vn").role(adminRole).status("ACTIVE").build();
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(selfAdmin);
+
+        assertThatThrownBy(() -> adminPortalService.changeUserStatus(userId, "LOCKED"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Không thể tự khóa");
+
+        assertThatThrownBy(() -> adminPortalService.changeUserRole(userId, "STUDENT"))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("Không thể tự hạ quyền");
+
+        verify(userRepository, never()).save(any());
+    }
 }

@@ -116,6 +116,11 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         }
 
         String normalizedStatus = newStatus.trim().toUpperCase();
+        User actor = accessPolicyService.requireCurrentActiveUser();
+        if (actor != null && userId != null && userId.equals(actor.getId()) && !"ACTIVE".equals(normalizedStatus)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Không thể tự khóa hoặc vô hiệu hóa tài khoản quản trị đang đăng nhập");
+        }
 
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy người dùng với ID: " + userId));
@@ -147,6 +152,11 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         }
 
         String normalizedRoleCode = newRoleCode.trim().toUpperCase();
+        User actor = accessPolicyService.requireCurrentActiveUser();
+        if (actor != null && userId != null && userId.equals(actor.getId()) && !"SYSTEM_ADMIN".equals(normalizedRoleCode)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                    "Không thể tự hạ quyền tài khoản quản trị đang đăng nhập");
+        }
 
         Role role = roleRepository.findByCode(normalizedRoleCode)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy vai trò với mã: " + normalizedRoleCode));

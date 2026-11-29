@@ -288,6 +288,17 @@ function StandaloneStudioContent() {
   );
 
   const [selectedSessionId, setSelectedSessionId] = useState(initialSessionParam);
+  // Keep ?session= synced in the URL so F5 reloads reconnect to a newly started/selected session instead of a stale cancelled one.
+  const selectSession = (nextId: string) => {
+    setSelectedSessionId(nextId);
+    if (typeof window !== "undefined" && nextId) {
+      const url = new URL(window.location.href);
+      if (url.searchParams.get("session") !== nextId) {
+        url.searchParams.set("session", nextId);
+        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      }
+    }
+  };
   const [canvasOpened, setCanvasOpened] = useState(false);
   const [visualSaved, setVisualSaved] = useState(false);
   const [visualError, setVisualError] = useState("");
@@ -2195,12 +2206,12 @@ function StandaloneStudioContent() {
             sessionId={activeSessionId}
             projectId={projectId ?? undefined}
             projectName={!isAuthorMode ? labTitle || undefined : undefined}
-            onSelectSession={setSelectedSessionId}
+            onSelectSession={selectSession}
             onStartSession={() => {
               setVisualError("");
               startStudio.mutate(undefined, {
                 onSuccess: (created) => {
-                  if (created?.id) setSelectedSessionId(created.id);
+                  if (created?.id) selectSession(created.id);
                   void labSessions.refetch();
                 },
                 onError: (cause) => {
