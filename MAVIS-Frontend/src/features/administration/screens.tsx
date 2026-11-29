@@ -3,7 +3,21 @@ import Link from "next/link";
 import { AdminCommandHeader, AdminRuntimeSummary, AdminToolbar, PageResults, Notice } from "./operations";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowUpRight, Boxes, Plus, X } from "lucide-react";
+import {
+  Activity,
+  ArrowUpRight,
+  Boxes,
+  CheckCircle2,
+  Clock,
+  Cpu,
+  HardDrive,
+  Info,
+  Plus,
+  RotateCcw,
+  Server,
+  Trash2,
+  X,
+} from "lucide-react";
 import { summarizeJobModel } from "@/lib/navigation/admin-job-review";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { DataTable, DetailPanel, StatusBadge, SummaryCard } from "@/components/shared/data";
@@ -547,14 +561,85 @@ export function Integrations() {
     </div>
   );
 }
+const PROFILE_METADATA: Record<
+  string,
+  {
+    titleEn: string;
+    titleVi: string;
+    descEn: string;
+    descVi: string;
+    accent: string;
+    tags: string[];
+  }
+> = {
+  SPRING_BOOT_DOTNET_COMPOSE_V1: {
+    titleEn: "Polyglot Docker Compose",
+    titleVi: "Docker Compose đa dịch vụ",
+    descEn: "Multi-container microservices stack with automatic OTel injection.",
+    descVi: "Cụm microservice nhiều container tích hợp sẵn OpenTelemetry.",
+    accent: "border-t-primary",
+    tags: ["Compose", "Java", ".NET 8"],
+  },
+  JAVA_SPRING_OTEL_V1: {
+    titleEn: "Java Spring Boot (OTel)",
+    titleVi: "Java Spring Boot (OTel)",
+    descEn: "JVM container runtime with OpenTelemetry Java agent tracing.",
+    descVi: "Runtime JVM kèm Java Agent tự động thu thập trace OTel.",
+    accent: "border-t-amber-500",
+    tags: ["Java 21", "Spring", "OTel"],
+  },
+  DOTNET8_LINUX_OTEL_V1: {
+    titleEn: "ASP.NET Core .NET 8 (OTel)",
+    titleVi: "ASP.NET Core .NET 8 (OTel)",
+    descEn: "Linux .NET 8 runtime with zero-code OTel auto-instrumentation.",
+    descVi: "Runtime .NET 8 trên Linux tự động đo đạc OTel không cần sửa mã.",
+    accent: "border-t-violet-500",
+    tags: [".NET 8", "Linux", "OTel"],
+  },
+};
+
+const PROFILE_PRESETS = [
+  { id: "light", labelEn: "Light", labelVi: "Nhẹ", memoryMiB: 256, cpus: 0.25, timeoutSeconds: 180 },
+  { id: "standard", labelEn: "Standard", labelVi: "Chuẩn", memoryMiB: 512, cpus: 0.5, timeoutSeconds: 300 },
+  { id: "heavy", labelEn: "Heavy", labelVi: "Cao", memoryMiB: 1024, cpus: 1, timeoutSeconds: 300 },
+] as const;
+
+function prettifyProfileName(raw: string): string {
+  return raw
+    .replace(/_V\d+$/i, "")
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(" ");
+}
+
 export function AdminStudioSetup() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const q = useApiQuery("profiles", {});
   const runtimeHealth = useApiQuery("adminRuntimeHealth", {}, { refreshMs: 30000 });
+  const sweepOrphans = useApiMutation("adminSweepOrphans");
   const [tab, setTab] = useState<"profiles" | "sessions">("profiles");
-  const readiness = runtimeHealth.data?.surveyReadiness;
+
+  const rt = runtimeHealth.data;
+  const readiness = rt?.surveyReadiness;
   const runnerReady = readiness === "READY";
   const runnerDegraded = readiness === "DEGRADED";
+  const profiles = q.data ?? [];
+  const enabledCount = profiles.filter((p) => p.enabled).length;
+  const ramTotalGb = rt?.hostRamTotalMiB && rt.hostRamTotalMiB > 0 ? rt.hostRamTotalMiB / 1024 : null;
+  const ramUsedGb =
+    ramTotalGb !== null && rt?.hostRamAvailableMiB != null && rt.hostRamAvailableMiB >= 0
+      ? Math.max(0, (rt.hostRamTotalMiB! - rt.hostRamAvailableMiB) / 1024)
+      : null;
+  const ramPct = ramTotalGb && ramUsedGb !== null ? Math.min(100, Math.round((ramUsedGb / ramTotalGb) * 100)) : null;
+  const diskTotalGb = rt && rt.diskTotalMiB > 0 ? rt.diskTotalMiB / 1024 : null;
+  const diskFreeGb = rt && rt.diskFreeMiB >= 0 ? rt.diskFreeMiB / 1024 : null;
+  const updatedTime = q.dataUpdatedAt
+    ? new Date(q.dataUpdatedAt).toLocaleTimeString(
+        locale === "vi" ? "vi-VN" : "en-US",
+        locale === "vi" ? { hour12: false } : undefined,
+      )
+    : null;
 
   return (
     <div className="space-y-5">
@@ -567,138 +652,271 @@ export function AdminStudioSetup() {
         }}
       />
 
-      {/* Quick Runner Status & Launch Studio Canvas Bar */}
+      {/* Modern 4-Card Runner Telemetry & Quick Controls Strip */}
       <section
         aria-label={t("Studio Runner & Quick Launch", "Runner Studio & Mở nhanh Canvas")}
-        className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-card p-4 shadow-xs"
+        className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-sm font-bold text-foreground">
-              <Boxes className="size-4 text-primary" aria-hidden="true" />
-              {t("MAVIS Studio Setup Hub", "Trung tâm cấu hình MAVIS Studio")}
+        {/* Card 1: Runner Node Status */}
+        <div
+          className={`flex flex-col justify-between gap-2 rounded-xl border border-t-4 bg-card p-4 shadow-xs ${
+            runnerReady
+              ? "border-t-emerald-500"
+              : runnerDegraded
+                ? "border-t-amber-500"
+                : "border-t-rose-500"
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Server className="size-3.5" aria-hidden="true" />
+              {t("Runner Engine", "Máy chủ Runner")}
             </span>
             <Badge variant={runnerReady ? "success" : runnerDegraded ? "warning" : "destructive"}>
               {runtimeHealth.isLoading
-                ? t("Checking Runner…", "Đang kiểm tra Runner…")
+                ? t("Checking…", "Đang kiểm tra…")
                 : runnerReady
-                  ? t("Runner Ready", "Runner Sẵn sàng")
+                  ? t("Ready", "Sẵn sàng")
                   : runnerDegraded
-                    ? t("Runner Degraded", "Runner Suy giảm")
-                    : t("Runner Attention", "Cần kiểm tra Runner")}
+                    ? t("Degraded", "Suy giảm")
+                    : t("Attention", "Cần kiểm tra")}
             </Badge>
           </div>
-          <p className="text-xs text-muted-foreground">
-            {runtimeHealth.data ? (
-              <>
-                {runtimeHealth.data.maxActiveSessions <= 0 ? (
-                  <>
-                    {t("Active:", "Đang chạy:")}{" "}
-                    <strong className="mavis-tabular text-foreground">
-                      {runtimeHealth.data.activeSessions}
-                    </strong>{" "}
-                    ({t("Elastic", "Co giãn")}
-                    {runtimeHealth.data.estimatedSmoothUsers
-                      ? ` · ~${runtimeHealth.data.estimatedSmoothUsers}–${runtimeHealth.data.estimatedMaxUsers ?? runtimeHealth.data.estimatedSmoothUsers} ${t("users", "người")}`
-                      : ""}
-                    ){" "}
-                    {runtimeHealth.data.hostRamTotalMiB && runtimeHealth.data.hostRamTotalMiB > 0 ? (
-                      <>
-                        · RAM:{" "}
-                        <strong className="mavis-tabular text-foreground">
-                          {(runtimeHealth.data.hostRamTotalMiB / 1024).toFixed(1)} GB
-                        </strong>{" "}
-                      </>
-                    ) : null}
-                    · OCI:{" "}
-                  </>
-                ) : (
-                  <>
-                    {t("Active slots:", "Slot đang chạy:")}{" "}
-                    <strong className="mavis-tabular text-foreground">
-                      {runtimeHealth.data.activeSessions}/{runtimeHealth.data.maxActiveSessions}
-                    </strong>{" "}
-                    · {t("Queue:", "Hàng chờ:")}{" "}
-                    <strong className="mavis-tabular text-foreground">
-                      {runtimeHealth.data.queuedSessions}/{runtimeHealth.data.maxQueuedSessions}
-                    </strong>{" "}
-                    · OCI:{" "}
-                  </>
-                )}
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
-                  {runtimeHealth.data.effectiveOciRuntime}
-                </code>
-              </>
-            ) : (
-              t(
-                "Configure Studio Docker execution profiles (CPU, RAM, timeout, concurrency) and supervise live student sessions.",
-                "Cấu hình hồ sơ thực thi Studio Docker (CPU, RAM, thời gian chờ, đồng thời) và quản lý các phiên đang chạy.",
-              )
+          <div className="flex flex-wrap items-baseline gap-2">
+            <span className="text-lg font-bold tracking-tight text-foreground">
+              {rt?.runnerMode ?? "—"}
+            </span>
+            {rt?.effectiveOciRuntime && (
+              <code className="rounded-md border border-border/70 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-medium text-foreground">
+                {rt.effectiveOciRuntime}
+              </code>
             )}
+          </div>
+          <p className="truncate text-xs text-muted-foreground" title={rt?.warnings?.[0]}>
+            {typeof rt?.workerNodeCount === "number"
+              ? `${rt.workerNodeCount} ${t("worker node", "node worker")}${rt.warnings?.[0] ? ` · ${t(rt.warnings[0])}` : ""}`
+              : t("Docker execution infrastructure", "Hạ tầng thực thi Docker")}
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button asChild size="sm">
-            <Link href="/workspaces">
-              {t("Open Studio Live (choose a lab)", "Mở Studio Live (chọn Lab)")}
-              <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
-            </Link>
-          </Button>
+        {/* Card 2: Active Sessions & Elastic Capacity */}
+        <div className="flex flex-col justify-between gap-2 rounded-xl border border-t-4 border-t-primary bg-card p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Activity className="size-3.5" aria-hidden="true" />
+              {t("Active Studio Sessions", "Phiên Studio đang chạy")}
+            </span>
+            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+              {rt && rt.maxActiveSessions <= 0 ? t("Elastic", "Co giãn") : t("Capped", "Giới hạn")}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="mavis-tabular text-2xl font-bold text-foreground">
+              {rt
+                ? rt.maxActiveSessions <= 0
+                  ? rt.activeSessions
+                  : `${rt.activeSessions}/${rt.maxActiveSessions}`
+                : "—"}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              {t("Queue:", "Hàng chờ:")}{" "}
+              <strong className="mavis-tabular text-foreground">{rt?.queuedSessions ?? 0}</strong>
+            </span>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {rt?.estimatedSmoothUsers
+              ? t(
+                  `Capacity ~${rt.estimatedSmoothUsers}–${rt.estimatedMaxUsers ?? rt.estimatedSmoothUsers} concurrent users`,
+                  `Chịu tải ~${rt.estimatedSmoothUsers}–${rt.estimatedMaxUsers ?? rt.estimatedSmoothUsers} người đồng thời`,
+                )
+              : t("Real-time container scheduling", "Điều phối container thời gian thực")}
+          </p>
+        </div>
+
+        {/* Card 3: Host RAM & Disk */}
+        <div className="flex flex-col justify-between gap-2 rounded-xl border border-t-4 border-t-sky-500 bg-card p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <HardDrive className="size-3.5" aria-hidden="true" />
+              {t("Host Resources", "Tài nguyên máy chủ")}
+            </span>
+            {ramPct !== null && (
+              <span className="mavis-tabular text-xs font-semibold text-foreground">{ramPct}% RAM</span>
+            )}
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex items-baseline justify-between text-xs">
+              <span className="text-muted-foreground">RAM</span>
+              <span className="mavis-tabular font-semibold text-foreground">
+                {ramTotalGb !== null
+                  ? ramUsedGb !== null
+                    ? `${ramUsedGb.toFixed(1)} / ${ramTotalGb.toFixed(1)} GB`
+                    : `${ramTotalGb.toFixed(1)} GB`
+                  : "—"}
+              </span>
+            </div>
+            {ramPct !== null && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    ramPct > 85 ? "bg-rose-500" : ramPct > 65 ? "bg-amber-500" : "bg-sky-500"
+                  }`}
+                  style={{ width: `${ramPct}%` }}
+                />
+              </div>
+            )}
+          </div>
+          <p className="mavis-tabular text-xs text-muted-foreground">
+            {diskFreeGb !== null && diskTotalGb !== null
+              ? `${t("Disk free:", "Ổ đĩa trống:")} ${diskFreeGb.toFixed(1)} / ${diskTotalGb.toFixed(1)} GB`
+              : t("Awaiting runner host telemetry", "Đang chờ thông số máy chủ")}
+          </p>
+        </div>
+
+        {/* Card 4: Studio Quick Actions */}
+        <div className="flex flex-col justify-between gap-2.5 rounded-xl border border-t-4 border-t-violet-500 bg-card p-4 shadow-xs">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Boxes className="size-3.5" aria-hidden="true" />
+              {t("Studio Quick Actions", "Thao tác nhanh Studio")}
+            </span>
+          </div>
+          <div className="flex flex-col gap-2">
+            <Button asChild size="sm" className="w-full justify-between">
+              <Link href="/workspaces">
+                <span>{t("Open Studio Live", "Mở Studio Live")}</span>
+                <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
+              </Link>
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="w-full justify-between"
+              disabled={sweepOrphans.isPending}
+              onClick={() =>
+                sweepOrphans.mutate(
+                  {},
+                  {
+                    onSuccess: () => {
+                      void runtimeHealth.refetch();
+                    },
+                  },
+                )
+              }
+            >
+              <span>
+                {sweepOrphans.isPending
+                  ? t("Sweeping orphans…", "Đang dọn dẹp…")
+                  : t("Sweep Orphans & Cache", "Dọn container mồ côi")}
+              </span>
+              <Trash2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </section>
 
-      <div
-        className="flex flex-wrap gap-2"
-        role="tablist"
-        aria-label={t("Studio Setup Sections", "Các mục cấu hình Studio")}
-      >
-        <Button
-          type="button"
-          role="tab"
-          aria-selected={tab === "profiles"}
-          size="sm"
-          variant={tab === "profiles" ? "default" : "outline"}
-          onClick={() => setTab("profiles")}
+      {sweepOrphans.data && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300"
         >
-          {t("Execution Profiles", "Hồ sơ thực thi Runtime")}
-        </Button>
-        <Button
-          type="button"
-          role="tab"
-          aria-selected={tab === "sessions"}
-          size="sm"
-          variant={tab === "sessions" ? "default" : "outline"}
-          onClick={() => setTab("sessions")}
+          <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+          <span>
+            {t(
+              `Sweep completed: ${sweepOrphans.data.orphansRemoved} orphan stack(s) removed${sweepOrphans.data.diskPruned ? " · stale cache pruned" : ""}.`,
+              `Đã dọn dẹp xong: xóa ${sweepOrphans.data.orphansRemoved} stack mồ côi${sweepOrphans.data.diskPruned ? " · đã giải phóng bộ đệm ổ đĩa" : ""}.`,
+            )}
+          </span>
+        </div>
+      )}
+      {sweepOrphans.error && <ErrorState error={sweepOrphans.error} />}
+
+      {/* Unified Segmented Tab Bar & Inline Timestamp */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/70 pb-3">
+        <div
+          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-muted/40 p-1"
+          role="tablist"
+          aria-label={t("Studio Setup Sections", "Các mục cấu hình Studio")}
         >
-          {t("Live Sessions & Force-Stop", "Phiên chạy thực tế & Dừng khẩn cấp")}
-        </Button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "profiles"}
+            onClick={() => setTab("profiles")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              tab === "profiles"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
+            }`}
+          >
+            <span>{t("Execution Profiles", "Hồ sơ thực thi Runtime")}</span>
+            {profiles.length > 0 && (
+              <span
+                className={`mavis-tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                  tab === "profiles"
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-muted text-muted-foreground"
+                }`}
+              >
+                {enabledCount}/{profiles.length}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "sessions"}
+            onClick={() => setTab("sessions")}
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all ${
+              tab === "sessions"
+                ? "bg-primary text-primary-foreground shadow-xs"
+                : "text-muted-foreground hover:bg-background/70 hover:text-foreground"
+            }`}
+          >
+            <span>{t("Live Sessions & Force-Stop", "Phiên chạy thực tế & Dừng khẩn cấp")}</span>
+            <span
+              className={`mavis-tabular rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                (rt?.activeSessions ?? 0) > 0
+                  ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-300"
+                  : tab === "sessions"
+                    ? "bg-primary-foreground/20 text-primary-foreground"
+                    : "bg-muted text-muted-foreground"
+              }`}
+            >
+              {rt?.activeSessions ?? 0}
+            </span>
+          </button>
+        </div>
+
+        {tab === "profiles" && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <Info className="size-3.5 shrink-0 text-primary/80" aria-hidden="true" />
+            <span>
+              {t(
+                "Changes apply immediately to newly launched Studio Live sessions.",
+                "Thay đổi sẽ áp dụng ngay cho các phiên Studio Live mới khởi chạy.",
+              )}
+            </span>
+            {updatedTime && (
+              <span className="mavis-tabular rounded-md bg-muted/60 px-2 py-0.5 text-[11px]">
+                {t("Updated", "Cập nhật")} {updatedTime}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {tab === "sessions" ? (
         <AdminRuntimeSummary />
       ) : (
-        <div className="space-y-4">
-          <AdminToolbar
-            fetching={q.isFetching}
-            updatedAt={q.dataUpdatedAt}
-            showRefresh={false}
-            refresh={() => void q.refetch()}
-          />
-          <Notice>
-            {t(
-              "Profile changes apply immediately to newly started Studio Live sessions. Review CPU, RAM, and timeout limits before enabling a profile.",
-              "Thay đổi hồ sơ sẽ áp dụng ngay cho các phiên Studio Live mới. Kiểm tra kỹ giới hạn CPU, RAM và thời gian chờ trước khi bật.",
-            )}
-          </Notice>
-          <RequestState query={q} empty={!q.data?.length}>
-            <div className="grid items-start gap-4 lg:grid-cols-2">
-              {q.data?.map((p) => (
-                <ProfileForm key={p.id + ":" + p.revision} item={p} />
-              ))}
-            </div>
-          </RequestState>
-        </div>
+        <RequestState query={q} empty={!profiles.length}>
+          <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {profiles.map((p) => (
+              <ProfileForm key={p.id + ":" + p.revision} item={p} />
+            ))}
+          </div>
+        </RequestState>
       )}
     </div>
   );
@@ -761,7 +979,7 @@ export function RuntimeProfiles() {
             refresh={() => void q.refetch()}
           />
           <RequestState query={q} empty={!q.data?.length}>
-            <div className="grid items-start gap-4 lg:grid-cols-2">
+            <div className="grid items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3">
               {q.data?.map((p) => (
                 <ProfileForm key={p.id + ":" + p.revision} item={p} />
               ))}
@@ -780,88 +998,237 @@ export function RuntimeProfiles() {
 function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
   const { t } = useLocale();
   const save = useApiMutation("configureProfile");
-  const [enabled, setEnabled] = useState(item.enabled),
-    [memory, setMemory] = useState(item.memoryMiB ?? 256),
-    [cpus, setCpus] = useState(item.cpus ?? 1),
-    [timeout, setTimeout] = useState(item.timeoutSeconds ?? 120);
+  const initialMemory = item.memoryMiB ?? 256;
+  const initialCpus = item.cpus ?? 1;
+  const initialTimeout = item.timeoutSeconds ?? 120;
+  const [enabled, setEnabled] = useState(item.enabled);
+  const [memory, setMemory] = useState(initialMemory);
+  const [cpus, setCpus] = useState(initialCpus);
+  const [timeout, setTimeout] = useState(initialTimeout);
+
+  const meta = PROFILE_METADATA[item.id] ?? PROFILE_METADATA[item.name];
+  const displayTitle = meta ? t(meta.titleEn, meta.titleVi) : prettifyProfileName(item.name);
+  const displayDesc = meta
+    ? t(meta.descEn, meta.descVi)
+    : t(
+        "Container execution limits for Studio Live sandbox sessions.",
+        "Giới hạn tài nguyên container cho các phiên Studio Live.",
+      );
+  const accentClass = meta?.accent ?? "border-t-primary";
+  const dirty =
+    enabled !== item.enabled ||
+    memory !== initialMemory ||
+    cpus !== initialCpus ||
+    timeout !== initialTimeout;
+
   return (
-    <DetailPanel title={item.name}>
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          save.mutate({
-            profileId: item.id,
-            expectedRevision: item.revision,
-            enabled,
-            memoryMiB: memory,
-            cpus,
-            timeoutSeconds: timeout,
-          });
-        }}
-      >
-        <p className="text-xs text-muted-foreground">
-          {t("Revision", "Phiên bản")} {item.revision} ·{" "}
-          {item.enabled ? t("Enabled", "Đang bật") : t("Disabled", "Đang tắt")}.{" "}
-          {t("Review resource limits before saving.", "Kiểm tra kỹ giới hạn tài nguyên trước khi lưu.")}
-        </p>
-        <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
-          {t("Enabled", "Đang bật")}
-        </label>
-        <label className="block space-y-2 text-sm">
-          {t("Memory (MiB)", "Bộ nhớ RAM (MiB)")}
-          <Input
-            type="number"
-            min={64}
-            max={2048}
-            required
-            value={memory}
-            onChange={(e) => setMemory(Number(e.target.value))}
-          />
-        </label>
-        <label className="block space-y-2 text-sm">
-          {t("CPU cores", "Số nhân CPU")}
-          <Input
-            type="number"
-            min={0.01}
-            max={4}
-            step={0.01}
-            required
-            value={cpus}
-            onChange={(e) => setCpus(Number(e.target.value))}
-          />
-        </label>
-        <label className="block space-y-2 text-sm">
-          {t("Timeout (seconds)", "Thời gian chờ tối đa (giây)")}
-          <Input
-            type="number"
-            min={1}
-            max={300}
-            required
-            value={timeout}
-            onChange={(e) => setTimeout(Number(e.target.value))}
-          />
-        </label>
-        <Button
-          disabled={
-            save.isPending ||
-            (enabled === item.enabled &&
-              memory === (item.memoryMiB ?? 256) &&
-              cpus === (item.cpus ?? 1) &&
-              timeout === (item.timeoutSeconds ?? 120))
-          }
-        >
-          {save.isPending ? t("Saving…", "Đang lưu…") : t("Save changes", "Lưu thay đổi")}
-        </Button>
-        {save.isSuccess && (
-          <p role="status" className="text-sm text-emerald-500">
-            {t("Profile saved.", "Đã lưu hồ sơ.")}
-          </p>
-        )}
+    <form
+      className={`flex h-full flex-col justify-between rounded-2xl border border-t-4 ${accentClass} bg-card p-5 shadow-xs transition-colors ${
+        !enabled ? "opacity-80" : ""
+      }`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        save.mutate({
+          profileId: item.id,
+          expectedRevision: item.revision,
+          enabled,
+          memoryMiB: memory,
+          cpus,
+          timeoutSeconds: timeout,
+        });
+      }}
+    >
+      <div className="space-y-4">
+        {/* Card Header: Human Title + Accessible Toggle Switch */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold tracking-tight text-foreground">
+                {displayTitle}
+              </h3>
+              <span className="mavis-tabular rounded-md bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                v{item.revision}
+              </span>
+            </div>
+            <p className="font-mono text-[11px] text-muted-foreground/90 break-all">{item.name}</p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-label={t(`Toggle ${displayTitle}`, `Bật/tắt ${displayTitle}`)}
+            onClick={() => setEnabled((prev) => !prev)}
+            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              enabled ? "bg-emerald-500" : "bg-muted-foreground/30"
+            }`}
+          >
+            <span
+              className={`pointer-events-none block size-5 rounded-full bg-white shadow-sm transition-transform ${
+                enabled ? "translate-x-5" : "translate-x-0"
+              }`}
+            />
+          </button>
+        </div>
+
+        <p className="text-xs leading-relaxed text-muted-foreground">{displayDesc}</p>
+
+        {/* Stack Tags + Active State Pill */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge variant={enabled ? "success" : "outline"} className="text-[11px]">
+            {enabled ? t("Enabled", "Đang bật") : t("Disabled", "Đang tắt")}
+          </Badge>
+          {(meta?.tags ?? []).map((tag) => (
+            <span
+              key={tag}
+              className="rounded-md border border-border/70 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+            >
+              {tag}
+            </span>
+          ))}
+        </div>
+
+        {/* One-Click Resource Presets */}
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            {t("Quick presets", "Cấu hình nhanh")}
+          </span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {PROFILE_PRESETS.map((preset) => {
+              const active =
+                memory === preset.memoryMiB &&
+                cpus === preset.cpus &&
+                timeout === preset.timeoutSeconds;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setMemory(preset.memoryMiB);
+                    setCpus(preset.cpus);
+                    setTimeout(preset.timeoutSeconds);
+                  }}
+                  className={`rounded-lg border px-2 py-1.5 text-center text-xs transition-colors ${
+                    active
+                      ? "border-primary bg-primary/10 font-semibold text-primary"
+                      : "border-border/70 bg-muted/20 text-muted-foreground hover:bg-muted/50 hover:text-foreground"
+                  }`}
+                >
+                  <span className="block">{t(preset.labelEn, preset.labelVi)}</span>
+                  <span className="mavis-tabular block text-[10px] opacity-80">
+                    {preset.memoryMiB}M · {preset.cpus}c
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Compact 3-Column Resource Limits */}
+        <div className="grid grid-cols-3 gap-2.5">
+          <label className="space-y-1.5">
+            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+              <HardDrive className="size-3 shrink-0" aria-hidden="true" />
+              {t("RAM (MiB)", "RAM (MiB)")}
+            </span>
+            <Input
+              type="number"
+              min={64}
+              max={2048}
+              required
+              className="h-9 font-mono text-xs tabular-nums"
+              value={memory}
+              onChange={(e) => setMemory(Number(e.target.value))}
+            />
+            <span className="block text-[10px] text-muted-foreground/80">64–2048</span>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+              <Cpu className="size-3 shrink-0" aria-hidden="true" />
+              {t("CPU (vCPU)", "CPU (vCPU)")}
+            </span>
+            <Input
+              type="number"
+              min={0.01}
+              max={4}
+              step={0.01}
+              required
+              className="h-9 font-mono text-xs tabular-nums"
+              value={cpus}
+              onChange={(e) => setCpus(Number(e.target.value))}
+            />
+            <span className="block text-[10px] text-muted-foreground/80">0.01–4.0</span>
+          </label>
+
+          <label className="space-y-1.5">
+            <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+              <Clock className="size-3 shrink-0" aria-hidden="true" />
+              {t("Timeout (s)", "Giới hạn (s)")}
+            </span>
+            <Input
+              type="number"
+              min={1}
+              max={300}
+              required
+              className="h-9 font-mono text-xs tabular-nums"
+              value={timeout}
+              onChange={(e) => setTimeout(Number(e.target.value))}
+            />
+            <span className="block text-[10px] text-muted-foreground/80">1–300s</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Card Footer */}
+      <div className="mt-5 space-y-2 border-t border-border/60 pt-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0 text-xs">
+            {dirty ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-amber-600 dark:text-amber-400">
+                <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                {t("Unsaved changes", "Chưa lưu")}
+              </span>
+            ) : save.isSuccess ? (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400"
+              >
+                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                {t("Profile saved.", "Đã lưu hồ sơ.")}
+              </span>
+            ) : (
+              <span className="text-muted-foreground">{t("Up to date", "Đã đồng bộ")}</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {dirty && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 px-2 text-xs"
+                disabled={save.isPending}
+                onClick={() => {
+                  setEnabled(item.enabled);
+                  setMemory(initialMemory);
+                  setCpus(initialCpus);
+                  setTimeout(initialTimeout);
+                }}
+              >
+                <RotateCcw className="mr-1 size-3" aria-hidden="true" />
+                {t("Reset", "Hoàn tác")}
+              </Button>
+            )}
+            <Button type="submit" size="sm" className="h-8 px-3 text-xs" disabled={save.isPending || !dirty}>
+              {save.isPending ? t("Saving…", "Đang lưu…") : t("Save changes", "Lưu thay đổi")}
+            </Button>
+          </div>
+        </div>
         {save.error && <ErrorState error={save.error} />}
-      </form>
-    </DetailPanel>
+      </div>
+    </form>
   );
 }
 export function PlatformUsage() {
