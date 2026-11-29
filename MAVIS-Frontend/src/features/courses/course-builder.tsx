@@ -2085,7 +2085,7 @@ export function CourseBuilder({
       : null;
 
   const isDrawerVisible = Boolean(
-    (isDraft && canCreateModules && showAddModule) ||
+    (canAuthorDraft && showAddModule) ||
       (isDraft && editingModule) ||
       (drawerOpen && inspectedItem),
   );
@@ -2387,7 +2387,7 @@ export function CourseBuilder({
                     {t("No modules yet", "Chưa có chương nào")}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {isDraft
+                    {!data || isDraft
                       ? t(
                           "Create your first module to organize Labs and readings.",
                           "Tạo chương đầu tiên để sắp xếp các bài Lab và tài liệu học.",
