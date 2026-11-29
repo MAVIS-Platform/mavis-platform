@@ -1251,6 +1251,12 @@ export class MockAdapter implements ApiAdapter {
         room.status = "ARCHIVED";
         return this.classroomView(room);
       }
+      case "deleteWorkspace": {
+        const p = contracts.deleteWorkspace.input.parse(raw);
+        this.classroom(p.workspaceId, true);
+        this.classrooms = this.classrooms.filter((w) => w.id !== p.workspaceId);
+        return null;
+      }
       case "addWorkspaceMember": {
         const p = contracts.addWorkspaceMember.input.parse(raw),
           room = this.classroom(p.workspaceId, true);
