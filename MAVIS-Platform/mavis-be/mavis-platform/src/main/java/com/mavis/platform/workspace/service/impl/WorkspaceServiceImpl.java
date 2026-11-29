@@ -41,6 +41,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private jakarta.persistence.EntityManager entityManager;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WorkspaceResponseDTO createWorkspace(WorkspaceCreateRequest request) {
@@ -273,6 +276,11 @@ public class WorkspaceServiceImpl implements WorkspaceService {
 
         validateLecturerOrCreatorPermission(workspace, currentUserId);
 
+        if (entityManager != null) {
+            entityManager.flush();
+            entityManager.clear();
+        }
+
         if (jdbc != null) {
             jdbc.update("UPDATE course_modules SET prerequisite_module_id = NULL WHERE course_id IN (SELECT id FROM course_definitions WHERE workspace_id = ?)", workspaceId);
             jdbc.update("UPDATE model_versions SET base_model_version_id = NULL WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
@@ -286,6 +294,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             jdbc.update("DELETE FROM evaluation_runs WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM source_snapshots WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM course_items WHERE module_id IN (SELECT id FROM course_modules WHERE course_id IN (SELECT id FROM course_definitions WHERE workspace_id = ?))", workspaceId);
             jdbc.update("DELETE FROM workspaces WHERE id = ?", workspaceId);
         } else {
             workspaceRepository.delete(workspace);

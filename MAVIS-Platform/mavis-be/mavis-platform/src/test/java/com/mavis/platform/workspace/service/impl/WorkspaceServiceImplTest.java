@@ -666,6 +666,7 @@ class WorkspaceServiceImplTest {
         inOrder.verify(jdbcMock).update(contains("DELETE FROM evaluation_runs"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM model_versions"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM source_snapshots"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM course_items"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM workspaces"), eq(wsId));
         org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", null);
     }

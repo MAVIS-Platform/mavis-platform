@@ -806,6 +806,15 @@ public class CourseAuthoringService {
     }
 
     private void requireDraft(CourseDefinition course) {
+        if ("PUBLISHED".equals(course.getStatus())) {
+            Workspace workspace = course.getWorkspace();
+            if (workspace != null && "INACTIVE".equalsIgnoreCase(workspace.getStatus())) {
+                course.setStatus("DRAFT");
+                course.setDraftRevision(course.getDraftRevision() + 1);
+                courses.save(course);
+            }
+            return;
+        }
         if ("ARCHIVED".equals(course.getStatus())) {
             throw new BusinessException(ErrorCode.CONFLICT, "Archived Course cannot be edited");
         }
