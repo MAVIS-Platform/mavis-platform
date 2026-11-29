@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   BookOpen,
@@ -50,7 +50,8 @@ import {
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { api } from "@/lib/mainflow-api";
-import { useCourseAuthoring } from "@/features/workspaces/course-access";
+import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
+import { useCourseAuthoring, useCourseSetup } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
@@ -1093,8 +1094,12 @@ export function CourseBuilder({
   const params = useSearchParams();
   const intent = params?.get("intent") ?? null;
   const isPublishStep = params?.get("flowStep") === "publish";
+  const cache = useQueryClient();
   const course = useCourseAuthoring(workspaceId);
+  const setup = useCourseSetup(workspaceId);
+  const publishReference = useApiMutation("publishReference");
   const activateCourse = useApiMutation("updateWorkspace");
+  const [repoModalOpen, setRepoModalOpen] = useState(false);
   const assignments = useApiQuery(
     "assignments",
     { workspaceId },
@@ -1132,21 +1137,21 @@ export function CourseBuilder({
   const referenceVersions = useApiQuery(
     "referenceVersions",
     { workspaceId },
-    { enabled: Boolean(workspaceId && (addingItemModuleId || editingItem)) },
+    { enabled: Boolean(workspaceId) },
   );
 
   const theoryAssets = useQuery({
     queryKey: ["api", "theory-assets", workspaceId],
     queryFn: ({ signal }) =>
       api<TheoryAssetRow[]>(`workspaces/${workspaceId}/theory-assets`, { signal }),
-    enabled: Boolean(workspaceId && (addingItemModuleId || editingItem)),
+    enabled: Boolean(workspaceId),
     retry: false,
   });
   const quizAssets = useQuery({
     queryKey: ["api", "quiz-assets", workspaceId],
     queryFn: ({ signal }) =>
       api<QuizAssetRow[]>(`workspaces/${workspaceId}/quiz-assets`, { signal }),
-    enabled: Boolean(workspaceId && (addingItemModuleId || editingItem)),
+    enabled: Boolean(workspaceId),
     retry: false,
   });
 
@@ -1170,6 +1175,7 @@ export function CourseBuilder({
   }, [course.data?.draftRevision]);
 
   const isDraft = course.data?.status === "DRAFT";
+  const canAuthorDraft = canCreateModules && (!course.data || isDraft);
 
   useEffect(() => {
     if (data && !isDraft) {
@@ -1707,7 +1713,7 @@ export function CourseBuilder({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {isDraft && (
+          {canAuthorDraft && (
             <Button
               type="button"
               size="sm"
@@ -1725,9 +1731,9 @@ export function CourseBuilder({
               {t("Active · published", "Đang hoạt động · đã xuất bản")}
             </Badge>
           )}
-          {isDraft &&
+          {canAuthorDraft &&
             workspaceName &&
-            data?.modules.some((module) => module.items.length > 0) && (
+            modules.some((module) => module.items.length > 0) && (
             <Button
               type="button"
               size="sm"
@@ -1743,8 +1749,53 @@ export function CourseBuilder({
         </div>
       </div>
 
-      {/* Collapsible Course Metadata Strip (always visible when creating a new course) */}
-      {(!data || showCourseInfo) && (
+      {/* Compact Reference Repository Strip */}
+      {canAuthorDraft && (() => {
+        const latestRef = (referenceVersions.data ?? [])[0] as ReferenceVersionRow | undefined;
+        const hasRepo = Boolean(setup.data?.reference?.modelId || latestRef);
+        const repoLabel = latestRef?.model?.label ?? (setup.data?.reference as { label?: string } | undefined)?.label;
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-muted/25 px-5 py-2.5 text-xs dark:border-border">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <GitFork className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="font-semibold text-foreground">
+                {t("Reference Repository (C1–C3 & MAVIS Studio):", "Repository tham chiếu cho C1–C3 & MAVIS Studio:")}
+              </span>
+              {hasRepo ? (
+                <>
+                  <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                    {t("Repository analyzed", "Đã phân tích Repo")}
+                  </Badge>
+                  {repoLabel && (
+                    <span className="truncate font-medium text-muted-foreground">
+                      {repoLabel}{latestRef?.model?.revision ? ` · r${latestRef.model.revision}` : ""}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-muted-foreground">
+                  {t(
+                    "Attach a sample Repository (Java/C# with docker-compose.yml) to generate C1–C3 diagrams and run MAVIS Studio.",
+                    "Gắn Repository mẫu (Java/C# có docker-compose.yml) để sinh sơ đồ C1–C3 và chạy MAVIS Studio.",
+                  )}
+                </span>
+              )}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-7 shrink-0 text-xs font-semibold"
+              onClick={() => setRepoModalOpen(true)}
+            >
+              {hasRepo ? t("Change / Add Repo", "Đổi / Thêm Repo") : t("Import Sample Repo", "Import Repo mẫu")}
+            </Button>
+          </div>
+        );
+      })()}
+
+      {/* Collapsible Course Metadata Strip (when Course Info toggled) */}
+      {showCourseInfo && (
         <div className="border-b bg-muted/20 px-4 py-3">
           <form
             onSubmit={saveCourse}
@@ -2746,6 +2797,53 @@ export function CourseBuilder({
         onSubmit={saveItem}
         t={t}
       />
+
+      <Dialog open={repoModalOpen} onOpenChange={setRepoModalOpen}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle>
+              {t("Reference Repository for C1–C3 & MAVIS Studio", "Repository tham chiếu cho C1–C3 & MAVIS Studio")}
+            </DialogTitle>
+            <DialogDescription>
+              {t(
+                "Import or select a sample repository for this class. Once analyzed, it attaches automatically without leaving this page.",
+                "Import hoặc chọn repository mẫu cho lớp. Sau khi phân tích xong, hệ thống tự động gắn vào lớp mà không rời trang.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[70svh] overflow-y-auto pr-1">
+            <AssignmentSourcePicker
+              workspaceId={workspaceId}
+              usageContext="repository"
+              onAnalysisComplete={({ projectId, snapshotId }) => {
+                publishReference.mutate(
+                  { workspaceId, projectId, snapshotId },
+                  {
+                    onSuccess: () => {
+                      void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+                      void cache.invalidateQueries({ queryKey: ["api", "referenceVersions"] });
+                      toast.success(
+                        t(
+                          "Repository analyzed and attached to this class!",
+                          "Đã phân tích & gắn Repository vào lớp!",
+                        ),
+                      );
+                      setRepoModalOpen(false);
+                    },
+                    onError: (cause) => {
+                      toast.error(
+                        cause instanceof Error
+                          ? cause.message
+                          : t("Could not attach repository.", "Không thể gắn Repository."),
+                      );
+                    },
+                  },
+                );
+              }}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Compact Immutable Version History Footer */}
       {data && (
