@@ -13,6 +13,7 @@
 //   CONCURRENCY=10  ROUNDS=3  TARGET_SERVICE=<service-name>
 //   BOOT_TIMEOUT_MS=180000  ACTION_TIMEOUT_MS=60000  FINISH_TIMEOUT_MS=90000  POLL_INTERVAL_MS=2000
 
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT"]);
@@ -146,7 +147,7 @@ function createClient(baseUrl, auth, controlLatencies) {
       getState: (sessionId) =>
         request("GET", `/api/mavis/studioState?input=${encodeURIComponent(JSON.stringify({ sessionId }))}`),
       submitAction: (sessionId, action, service) =>
-        request("POST", "/api/mavis/studioAction", { sessionId, action, service }),
+        request("POST", "/api/mavis/studioAction", { sessionId, actionId: randomUUID(), action, service }),
       captureSnapshot: (sessionId, explanation) =>
         request("POST", "/api/mavis/studioCapture", { sessionId, explanation }),
       finishSession: (sessionId) => request("POST", "/api/mavis/studioFinish", { sessionId }),
@@ -158,7 +159,11 @@ function createClient(baseUrl, auth, controlLatencies) {
       request("POST", `/api/v1/workspaces/${workspaceId}/course-labs/${assignmentId}/studio-sessions`, {}),
     getState: (sessionId) => request("GET", `/api/v1/analyzer/runtime/sessions/${sessionId}/studio`),
     submitAction: (sessionId, action, service) =>
-      request("POST", `/api/v1/analyzer/runtime/sessions/${sessionId}/studio/actions`, { action, service }),
+      request("POST", `/api/v1/analyzer/runtime/sessions/${sessionId}/studio/actions`, {
+        actionId: randomUUID(),
+        action,
+        service,
+      }),
     captureSnapshot: (sessionId, explanation) =>
       request("POST", `/api/v1/analyzer/runtime/sessions/${sessionId}/studio/snapshots`, { explanation }),
     finishSession: (sessionId) =>

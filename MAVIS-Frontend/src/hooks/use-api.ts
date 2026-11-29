@@ -26,6 +26,51 @@ export function useSelection() {
   if (!state) throw new Error("AppProvider is required");
   return state;
 }
+export function resolvePollInterval(data: unknown, error: unknown): number | false {
+  const active = (value: unknown) => {
+    if (!value || typeof value !== "object") return false;
+    if ("executionStatus" in value) {
+      const statusStr = String(value.executionStatus);
+      if (
+        statusStr === "COMPLETED" &&
+        "interactive" in value &&
+        Boolean((value as { interactive?: unknown }).interactive) &&
+        !("receiptDigest" in value && Boolean((value as { receiptDigest?: unknown }).receiptDigest))
+      ) {
+        return true;
+      }
+      return [
+        "NOT_STARTED",
+        "PENDING",
+        "QUEUED",
+        "READY_FOR_DISPATCH",
+        "APPROVED",
+        "ALLOCATED",
+        "RUNNING",
+        "CANCELLING",
+      ].includes(statusStr);
+    }
+    return (
+      "status" in value &&
+      [
+        "queued",
+        "processing",
+        "cancelling",
+        "running",
+        "ready-for-dispatch",
+        "allocated",
+      ].includes(String(value.status))
+    );
+  };
+  const anyActive = Array.isArray(data) ? data.some(active) : active(data);
+  if (error) {
+    const normalized = normalizeError(error);
+    if (["unauthorized", "forbidden", "not-found"].includes(normalized.kind)) return false;
+    // Keep polling across offline drops or transient 502 bursts even before the first state loads.
+    return data === undefined || anyActive ? 5000 : false;
+  }
+  return data === undefined || anyActive ? 1500 : false;
+}
 export function useApiQuery<K extends Operation>(
   operation: K,
   input: Request<K>,
@@ -43,48 +88,7 @@ export function useApiQuery<K extends Operation>(
     refetchInterval: options.refreshMs
       ? Math.max(10000, options.refreshMs)
       : options.poll
-        ? (query) => {
-            const data: unknown = query.state.data;
-            const active = (value: unknown) => {
-              if (!value || typeof value !== "object") return false;
-              if ("executionStatus" in value) {
-                const statusStr = String(value.executionStatus);
-                if (
-                  statusStr === "COMPLETED" &&
-                  "interactive" in value &&
-                  Boolean((value as { interactive?: unknown }).interactive) &&
-                  !("receiptDigest" in value && Boolean((value as { receiptDigest?: unknown }).receiptDigest))
-                ) {
-                  return true;
-                }
-                return [
-                  "NOT_STARTED",
-                  "PENDING",
-                  "QUEUED",
-                  "READY_FOR_DISPATCH",
-                  "APPROVED",
-                  "ALLOCATED",
-                  "RUNNING",
-                  "CANCELLING",
-                ].includes(statusStr);
-              }
-              return (
-                "status" in value &&
-                [
-                  "queued",
-                  "processing",
-                  "cancelling",
-                  "running",
-                  "ready-for-dispatch",
-                  "allocated",
-                ].includes(String(value.status))
-              );
-            };
-            const anyActive = Array.isArray(data) ? data.some(active) : active(data);
-            // A transient error (redeploy, 502 burst) must not freeze a live session: keep polling with backoff.
-            if (query.state.error) return data !== undefined && anyActive ? 5000 : false;
-            return data === undefined || anyActive ? 1500 : false;
-          }
+        ? (query) => resolvePollInterval(query.state.data, query.state.error)
         : false,
   });
   const terminal = terminalSignature(operation, query.data);

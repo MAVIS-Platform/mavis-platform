@@ -17,9 +17,17 @@ if [ "$1" = exec ]; then
   if [ -f /tmp/fail-tag ] && [ "$(cat /tmp/current-tag)" = "$(cat /tmp/fail-tag)" ]; then exit 1; fi
   exit 0
 fi
+if [ "$1" = inspect ]; then
+  if [ -f /tmp/runner-fail-tag ] && [ "$(cat /tmp/runner-current-tag)" = "$(cat /tmp/runner-fail-tag)" ]; then echo "false"; exit 0; fi
+  echo "true"
+  exit 0
+fi
 if [ "$1" = compose ]; then
   printf '%s %s %s\n' "${IMAGE_PREFIX:-}" "${IMAGE_TAG:-}" "$*" >> /tmp/compose-calls
-  case " $* " in *" up "*) printf '%s' "$IMAGE_TAG" > /tmp/current-tag;; esac
+  case " $* " in
+    *" mavis-runner-worker "*" up "*) printf '%s' "$IMAGE_TAG" > /tmp/runner-current-tag;;
+    *" up "*) printf '%s' "$IMAGE_TAG" > /tmp/current-tag;;
+  esac
 fi
 STUB
 printf '#!/bin/sh\nexit 0\n' > /tmp/stubs/curl
@@ -62,4 +70,22 @@ if grep "^.* $tag3 " /tmp/compose-calls | grep -q ' up '; then
   echo 'Stack replaced despite schema preparation failure'; exit 1
 fi
 test -z "$(find /opt/mavis -maxdepth 1 -name '.registry.*' -print)"
-echo 'PASS: success, failed-health rollback, schema failure preserves running stack, env preservation, secret-directory cleanup.'
+# Verify deploy-runner-worker.sh auto-migrates legacy MAVIS_WORKER_CONCURRENCY=3 -> 0 and rolls back on health failure
+mkdir -p /opt/mavis-runner
+printf 'MAVIS_JAVA_URL=https://maviss.site\nMAVIS_RUNNER_SERVICE_KEY=secret\nMAVIS_WORKER_CONCURRENCY=3\n' > /opt/mavis-runner/.env
+echo 'name: mavis-runner-worker' > /opt/mavis-runner/compose.runner-worker.yml
+touch /tmp/active-studio-once
+printf 'test-token\n' | bash /source/deploy-runner-worker.sh "$tag1" ghcr.io/mavis-platform/mavis-platform test-user | tee /tmp/deploy-runner-tag1.log
+grep -q 'Waiting for active Studio sessions to finish...' /tmp/deploy-runner-tag1.log
+grep -q '^MAVIS_WORKER_CONCURRENCY=0$' /opt/mavis-runner/.env
+grep -q '^MAVIS_RUNNER_SERVICE_KEY=secret$' /opt/mavis-runner/.env
+grep -q "IMAGE_TAG=$tag1" /opt/mavis-runner/.release.env
+test "$(stat -c %a /opt/mavis-runner/.env)" = 600
+echo "$tag2" > /tmp/runner-fail-tag
+if printf 'test-token\n' | bash /source/deploy-runner-worker.sh "$tag2" ghcr.io/mavis-platform/mavis-platform test-user; then
+  echo 'Expected failed runner-worker deployment'; exit 1
+fi
+test "$(cat /tmp/runner-current-tag)" = "$tag1"
+grep -q "IMAGE_TAG=$tag1" /opt/mavis-runner/.release.env
+test -z "$(find /opt/mavis-runner -maxdepth 1 -name '.registry.*' -print)"
+echo 'PASS: success, failed-health rollback, schema failure preserves running stack, env preservation, runner-worker concurrency migration, secret-directory cleanup.'

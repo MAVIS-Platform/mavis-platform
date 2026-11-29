@@ -206,6 +206,15 @@ export function useStudioSession(sessionId: string) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [sessionId, activeHeartbeatStatus, refetchState]);
+  // Reconcile state immediately when connectivity returns after an offline drop.
+  useEffect(() => {
+    if (!sessionId || isTerminalCached || typeof window === "undefined") return;
+    const onOnline = () => {
+      void refetchState();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, [sessionId, isTerminalCached, refetchState]);
   const streamEnabled =
     Boolean(sessionId) &&
     /^[a-f0-9-]{36}$/i.test(sessionId) &&
@@ -235,6 +244,8 @@ export function useStudioSession(sessionId: string) {
     };
     const onError = () => {
       setSseConnected(false);
+      // Pause retries while offline so the retry budget stays intact until connectivity returns.
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       // Bounded exponential backoff when proxy/network closes EventSource permanently (CLOSED).
       if (
         source.readyState === EventSource.CLOSED &&
@@ -333,10 +344,26 @@ export function useStudioSession(sessionId: string) {
     if (typeof document !== "undefined") {
       document.addEventListener("visibilitychange", onVisibilityResume);
     }
+    const onNetworkOnline = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      sseRetryAttemptRef.current = 0;
+      if (source.readyState !== EventSource.OPEN) {
+        setSseRetryNonce((n) => n + 1);
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", onNetworkOnline);
+    }
     return () => {
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityResume);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("online", onNetworkOnline);
       }
       source.removeEventListener("open", onOpen);
       source.removeEventListener("error", onError);

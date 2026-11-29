@@ -13,7 +13,7 @@ name: mavis-runner-worker
 
 services:
   sandbox-runner:
-    image: ${IMAGE_PREFIX:-mavis}-runner-worker:${IMAGE_TAG:-local}
+    image: ${IMAGE_PREFIX:-ghcr.io/mavis-platform/mavis-platform}-runner-worker:${IMAGE_TAG:-latest}
     build:
       context: ..
       dockerfile: MAVIS.Worker/Dockerfile.runner

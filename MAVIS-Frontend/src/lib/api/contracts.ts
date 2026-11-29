@@ -929,7 +929,7 @@ export const contracts = {
       executionStatus: z.string(),
       queuePosition: z.number().int().positive().nullable().optional(),
       activeSlots: z.number().int().nonnegative().nullable().optional(),
-      maxSlots: z.number().int().positive().nullable().optional(),
+      maxSlots: z.number().int().nonnegative().nullable().optional(),
       cleanupStatus: z.string(),
       actionsUsed: z.number().int().nonnegative().optional(),
       maxActions: z.number().int().positive().nullable().optional(),

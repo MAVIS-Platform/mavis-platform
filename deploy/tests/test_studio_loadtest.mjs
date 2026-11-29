@@ -78,6 +78,7 @@ function startStubServer() {
     if (url.pathname === "/api/mavis/studioAction") {
       const s = sessions.get(body.sessionId);
       assert.match(cookies.mavis_refresh, /-rotated$/);
+      assert.match(String(body.actionId || ""), /^[0-9a-f-]{36}$/i);
       s.actions.push({ action: body.action, service: body.service, status: "CONFIRMED" });
       return send(200, { ok: true });
     }

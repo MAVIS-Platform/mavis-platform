@@ -3188,3 +3188,75 @@ test("Unified Composable Level Editor (Easy -> Hard Exam): blind SRE prompt reda
   assert.ok(panelSrc.includes('t("Root Cause Diagnosis", "Chẩn đoán nguyên nhân gốc")'));
   assert.ok(apiErrorSrc.includes("STUDIO_ACTION_BUDGET_EXCEEDED"));
 });
+
+test("STRESS-W6-02: studioState contract accepts QUEUED elastic payload with maxSlots=0 without 502 ZodError", () => {
+  const { validateResponse } = require("../src/lib/api/validate-response.ts");
+  const sessionId = "550e8400-e29b-41d4-a716-446655440000";
+  const parsed = validateResponse("studioState", { sessionId }, {
+    sessionId,
+    interactive: true,
+    services: ["orders", "payment"],
+    finishRequested: false,
+    executionStatus: "QUEUED",
+    queuePosition: 1,
+    activeSlots: 3,
+    maxSlots: 0,
+    cleanupStatus: "NOT_APPLICABLE",
+    actions: [],
+  });
+  assert.equal(parsed.executionStatus, "QUEUED");
+  assert.equal(parsed.queuePosition, 1);
+  assert.equal(parsed.activeSlots, 3);
+  assert.equal(parsed.maxSlots, 0);
+});
+
+test("Offline/502 recovery: resolvePollInterval keeps retrying transient errors and useStudioSession reconnects on online event", () => {
+  const originalLoad = Module._load;
+  let resolvePollInterval;
+  let ApiError;
+  try {
+    Module._load = function (id, ...args) {
+      if (
+        id === "@tanstack/react-query" ||
+        id === "sonner" ||
+        id.endsWith("read-cache") ||
+        id.endsWith("app-context") ||
+        id.endsWith("permissions") ||
+        id.endsWith("cache-policy")
+      ) {
+        return {};
+      }
+      return originalLoad.call(this, id, ...args);
+    };
+    ({ resolvePollInterval } = require("../src/hooks/use-api.ts"));
+    ({ ApiError } = require("../src/lib/errors/api-error.ts"));
+  } finally {
+    Module._load = originalLoad;
+  }
+
+  // Initial boot transient 502 / offline error must NOT permanently freeze polling
+  assert.equal(resolvePollInterval(undefined, new ApiError("server", 502)), 5000);
+  assert.equal(resolvePollInterval(undefined, new ApiError("network")), 5000);
+  // Active session mid-flight network drop keeps polling with 5s backoff
+  assert.equal(resolvePollInterval({ executionStatus: "RUNNING" }, new ApiError("network")), 5000);
+  assert.equal(resolvePollInterval({ executionStatus: "QUEUED" }, new ApiError("server", 502)), 5000);
+  // Permanent auth/not-found errors or sealed sessions stop polling cleanly
+  assert.equal(resolvePollInterval(undefined, new ApiError("unauthorized", 401)), false);
+  assert.equal(resolvePollInterval(undefined, new ApiError("forbidden", 403)), false);
+  assert.equal(resolvePollInterval(undefined, new ApiError("not-found", 404)), false);
+  assert.equal(
+    resolvePollInterval(
+      { executionStatus: "COMPLETED", interactive: true, receiptDigest: "sha256:abc" },
+      new ApiError("network"),
+    ),
+    false,
+  );
+
+  const sessionSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/use-studio-session.ts"),
+    "utf8",
+  );
+  assert.ok(sessionSrc.includes('window.addEventListener("online", onOnline)'));
+  assert.ok(sessionSrc.includes('window.addEventListener("online", onNetworkOnline)'));
+  assert.ok(sessionSrc.includes("navigator.onLine === false"));
+});
