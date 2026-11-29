@@ -229,7 +229,6 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
                           ),
                         );
                         setImportOpen(false);
-                        router.push(nextStepHref);
                       },
                       onError: () => {
                         toast.error(
