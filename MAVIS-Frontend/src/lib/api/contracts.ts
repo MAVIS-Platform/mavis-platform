@@ -1179,6 +1179,7 @@ export const contracts = {
     true,
   ),
   archiveWorkspace: contract(z.object({ workspaceId: id }), d.workspaceSchema, true),
+  deleteWorkspace: contract(z.object({ workspaceId: id }), z.null(), true),
   addWorkspaceMember: contract(
     z.object({
       workspaceId: id,

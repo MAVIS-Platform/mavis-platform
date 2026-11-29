@@ -1200,6 +1200,12 @@ export async function executeJava(
           signal,
         }),
       );
+    case "deleteWorkspace":
+      await javaRequest(`workspaces/${id(input, "workspaceId")}`, token, {
+        method: "DELETE",
+        signal,
+      });
+      return null;
     case "addWorkspaceMember":
     case "removeWorkspaceMember": {
       const w = id(input, "workspaceId");
