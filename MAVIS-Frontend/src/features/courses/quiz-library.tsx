@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { FileQuestion, Library, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -247,7 +248,14 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
         required: true,
         content: { quizAssetId: asset.id, passPercent: asset.passPercent, questions: asset.questions },
       },
-      { onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)) },
+      {
+        onSuccess: () => toast.success(t("Quiz added to Module.", "Đã thêm Quiz vào Module.")),
+        onError: (cause) => {
+          const msg = cause instanceof Error ? cause.message : String(cause);
+          setError(msg);
+          toast.error(msg);
+        },
+      },
     );
   };
 
@@ -478,7 +486,7 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
                 </option>
               ))}
             </select>
-            <Button size="sm" variant="outline" onClick={() => assign(asset)}>
+            <Button size="sm" variant="outline" disabled={course.addItem.isPending} onClick={() => assign(asset)}>
               {t("Add to Module", "Thêm vào Module")}
             </Button>
             <Button
@@ -493,7 +501,12 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
               size="icon"
               variant="ghost"
               aria-label={t("Delete Quiz", "Xóa Quiz")}
-              onClick={() => remove.mutate(asset.id)}
+              disabled={remove.isPending}
+              onClick={() => {
+                if (window.confirm(t("Delete this Quiz from the library?", "Xóa bộ Quiz này khỏi thư viện?"))) {
+                  remove.mutate(asset.id);
+                }
+              }}
             >
               <Trash2 className="size-4" />
             </Button>

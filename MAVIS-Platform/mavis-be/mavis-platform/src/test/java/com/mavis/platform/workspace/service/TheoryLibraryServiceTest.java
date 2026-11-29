@@ -51,6 +51,21 @@ class TheoryLibraryServiceTest {
     private final TheoryLibraryService service = new TheoryLibraryService(assets, links, assignments,
             workspaces, courses, evidence, access, authoring, generator, jdbc);
 
+    {
+        when(jdbc.query(contains("SELECT status FROM workspaces"), any(RowMapper.class), eq(workspaceId)))
+                .thenReturn(List.of("INACTIVE"));
+    }
+
+    @Test
+    void blocksCreateWhenWorkspaceIsActive() {
+        when(jdbc.query(contains("SELECT status FROM workspaces"), any(RowMapper.class), eq(workspaceId)))
+                .thenReturn(List.of("ACTIVE"));
+        BusinessException ex = assertThrows(BusinessException.class,
+                () -> service.create(workspaceId,
+                        new TheoryLibraryService.Upsert("Title", "Body", "vi", "CONCEPT", "LECTURER", null, null)));
+        assertEquals(ErrorCode.CONFLICT, ex.getErrorCode());
+    }
+
     @Test
     void rejectsInvalidAssets() {
         BusinessException blankBody = assertThrows(BusinessException.class,
@@ -102,6 +117,7 @@ class TheoryLibraryServiceTest {
         when(links.save(any(LabTheoryAsset.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(jdbc.query(anyString(), any(RowMapper.class), any())).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
+            if (sql.contains("SELECT status FROM workspaces")) return List.of("INACTIVE");
             if (sql.contains("SELECT cm.id")) return List.of(moduleId);
             return List.of();
         });
@@ -158,7 +174,11 @@ class TheoryLibraryServiceTest {
                 CourseDefinition.builder().id(UUID.randomUUID()).status("DRAFT").build()));
         when(links.findByAssignmentIdOrderByPositionAsc(labId)).thenReturn(List.of());
         when(links.save(any(LabTheoryAsset.class))).thenAnswer(invocation -> invocation.getArgument(0));
-        when(jdbc.query(anyString(), any(RowMapper.class), any())).thenReturn(List.of());
+        when(jdbc.query(anyString(), any(RowMapper.class), any())).thenAnswer(invocation -> {
+            String sql = invocation.getArgument(0);
+            if (sql.contains("SELECT status FROM workspaces")) return List.of("INACTIVE");
+            return List.of();
+        });
         when(jdbc.query(anyString(), any(RowMapper.class), any(), any())).thenAnswer(invocation -> {
             String sql = invocation.getArgument(0);
             if (sql.contains("SELECT id FROM course_items")) return List.of(itemId);
