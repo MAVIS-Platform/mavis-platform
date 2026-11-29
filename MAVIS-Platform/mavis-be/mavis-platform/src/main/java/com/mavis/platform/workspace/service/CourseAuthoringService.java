@@ -494,7 +494,20 @@ public class CourseAuthoringService {
 
     public CourseView addModule(UUID workspaceId, ModuleRequest request) {
         access.requireWorkspaceLecturer(workspaceId);
-        CourseDefinition course = requireCourse(workspaceId);
+        CourseDefinition course = courses.findByWorkspaceId(workspaceId).orElseGet(() -> {
+            Workspace workspace = workspaces.findLockedById(workspaceId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
+            String initialTitle = workspace.getName() == null || workspace.getName().isBlank()
+                    ? "Untitled Course"
+                    : workspace.getName().trim();
+            workspace.setCourseMode(true);
+            return courses.save(CourseDefinition.builder()
+                    .workspace(workspace)
+                    .title(initialTitle)
+                    .description(workspace.getDescription())
+                    .draftRevision(1)
+                    .build());
+        });
         requireDraft(course);
         if (request == null || request.title() == null || request.title().isBlank() || request.title().trim().length() > 255) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Module title is required and must be at most 255 characters");
