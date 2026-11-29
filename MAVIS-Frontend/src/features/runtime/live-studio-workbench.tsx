@@ -2813,7 +2813,7 @@ export function LiveStudioWorkbench({
           className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
           <div ref={graphRef} data-tour="studio-canvas" className="relative min-h-[240px] min-w-0 flex-1 overflow-hidden">
-            {state.isError && state.data && !isTerminalExecution && !data.finishRequested && (
+            {(state.isError || studio.browserOffline) && state.data && !isTerminalExecution && !data.finishRequested && (
               <div
                 role="status"
                 className={`absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/70 px-4 py-1.5 text-xs font-medium shadow-lg ${

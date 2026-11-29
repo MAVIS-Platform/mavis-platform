@@ -3256,7 +3256,13 @@ test("Offline/502 recovery: resolvePollInterval keeps retrying transient errors 
     path.join(__dirname, "../src/features/runtime/use-studio-session.ts"),
     "utf8",
   );
+  assert.ok(sessionSrc.includes('window.addEventListener("offline", onOffline)'));
   assert.ok(sessionSrc.includes('window.addEventListener("online", onOnline)'));
   assert.ok(sessionSrc.includes('window.addEventListener("online", onNetworkOnline)'));
   assert.ok(sessionSrc.includes("navigator.onLine === false"));
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  assert.ok(workbenchSrc.includes("(state.isError || studio.browserOffline)"));
 });

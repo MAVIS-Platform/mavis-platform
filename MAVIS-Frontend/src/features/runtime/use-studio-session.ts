@@ -83,6 +83,9 @@ export function useStudioSession(sessionId: string) {
   const api = useApi();
   const queryClient = useQueryClient();
   const [sseConnected, setSseConnected] = useState(false);
+  const [browserOffline, setBrowserOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false,
+  );
   const [cachedStatus, setCachedStatus] = useState("");
   const [hasSealedReceipt, setHasSealedReceipt] = useState(false);
   const isTerminalCached =
@@ -206,14 +209,25 @@ export function useStudioSession(sessionId: string) {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [sessionId, activeHeartbeatStatus, refetchState]);
-  // Reconcile state immediately when connectivity returns after an offline drop.
+  // Track real browser offline/online transitions so UI warns immediately even when React Query pauses refetches.
   useEffect(() => {
-    if (!sessionId || isTerminalCached || typeof window === "undefined") return;
-    const onOnline = () => {
-      void refetchState();
+    if (typeof window === "undefined") return;
+    const onOffline = () => {
+      setBrowserOffline(true);
+      setSseConnected(false);
     };
+    const onOnline = () => {
+      setBrowserOffline(false);
+      if (sessionId && !isTerminalCached) {
+        void refetchState();
+      }
+    };
+    window.addEventListener("offline", onOffline);
     window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
   }, [sessionId, isTerminalCached, refetchState]);
   const streamEnabled =
     Boolean(sessionId) &&
@@ -383,6 +397,7 @@ export function useStudioSession(sessionId: string) {
   const canScaleTarget = data?.topology ? selectedBlock?.canScale === true : Boolean(target);
   const busy =
     !data ||
+    browserOffline ||
     state.isError ||
     action.isPending ||
     finish.isPending ||
@@ -632,6 +647,7 @@ export function useStudioSession(sessionId: string) {
   return {
     state,
     sseConnected,
+    browserOffline,
     cancelledWhileQueued,
     data,
     services,
