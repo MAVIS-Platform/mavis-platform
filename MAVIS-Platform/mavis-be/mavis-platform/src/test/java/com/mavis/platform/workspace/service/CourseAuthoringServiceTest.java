@@ -195,6 +195,19 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
+    void inactiveWorkspacePublishedCourseAutoSyncsToDraftOnEdit() {
+        workspace.setStatus("INACTIVE");
+        course.setStatus("PUBLISHED");
+        when(modules.save(any(CourseModule.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var result = service.addModule(workspaceId, new CourseAuthoringService.ModuleRequest("New Module", null, null));
+
+        assertEquals("DRAFT", result.status());
+        assertEquals("DRAFT", course.getStatus());
+        verify(courses, atLeastOnce()).save(course);
+    }
+
+    @Test
     void updateModuleWritesEditableFieldsAndBumpsDraft() {
         var result = service.updateModule(workspaceId, moduleId,
                 new CourseAuthoringService.ModuleRequest("  Advanced  ", "Deep dive", null));

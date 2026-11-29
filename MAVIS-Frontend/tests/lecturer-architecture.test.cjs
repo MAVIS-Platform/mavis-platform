@@ -129,7 +129,7 @@ test("Add content uses a modal for Lesson, Quiz and Runtime Practice with event 
   assert.match(courseBuilder, /C1–C3 Architecture Theory/);
   assert.match(courseBuilder, /referenceVersions/);
   assert.match(courseBuilder, /Select Quiz/);
-  assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
+  assert.match(courseBuilder, /selectedLab\.requireRuntimeTrace/);
   assert.doesNotMatch(courseBuilder, /Require a student explanation|Assignment requirements/);
   assert.match(courseBuilder, /managed in MAVIS Studio/);
   assert.match(courseBuilder, /Due date \(optional\)/);

@@ -694,6 +694,9 @@ export function WorkspaceOverview() {
                 active={workspace.status === "ACTIVE"}
               />
             )}
+            {activeTab === "outline" && canManage && canEdit && workspace.status === "ACTIVE" && (
+              <CoursePasskey workspaceId={workspace.id} />
+            )}
             {activeTab === "outline" && canManage && canEdit && (
               <CourseBuilder
                 workspaceId={workspace.id}
