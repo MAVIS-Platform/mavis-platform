@@ -628,9 +628,9 @@ function AddContentDialog({
               <legend className="text-sm font-semibold">{t("Content type", "Loại nội dung")}</legend>
               <div className="grid gap-2 sm:grid-cols-3">
                 {([
-                  ["LESSON", BookOpen, t("Lesson", "Lesson")],
-                  ["QUIZ", HelpCircle, t("Quiz", "Quiz")],
-                  ["PRACTICE", Play, t("Practice · Studio Lab", "Practice · Studio Lab")],
+                  ["LESSON", BookOpen, t("Lesson", "Bài học")],
+                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
+                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
                 ] as const).map(([kind, Icon, label]) => (
                   <button
                     key={kind}
@@ -699,7 +699,7 @@ function AddContentDialog({
               <div className="space-y-4">
                 <div className="grid gap-2 sm:grid-cols-2">
                   {([
-                    ["THEORY", t("Theory", "Theory")],
+                    ["THEORY", t("Theory", "Lý thuyết")],
                     ["ARCHITECTURE", t("C1–C3 Architecture Theory", "Lý thuyết sơ đồ C1–C3")],
                   ] as const).map(([kind, label]) => (
                     <button

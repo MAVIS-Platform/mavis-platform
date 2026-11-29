@@ -282,19 +282,27 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         }
 
         if (jdbc != null) {
+            Integer activeSessions = jdbc.queryForObject(
+                    "SELECT count(*) FROM runtime_sessions WHERE (project_id IN (SELECT id FROM projects WHERE workspace_id = ?) OR assignment_id IN (SELECT id FROM assignments WHERE workspace_id = ?)) AND UPPER(COALESCE(execution_status, '')) IN ('QUEUED', 'ALLOCATED', 'RUNNING', 'READY_FOR_DISPATCH', 'FINISHING')",
+                    Integer.class, workspaceId, workspaceId);
+            if (activeSessions != null && activeSessions > 0) {
+                throw new BusinessException(ErrorCode.CONFLICT, "DELETE_BUSY",
+                        "Cannot delete class while Studio Live runtime sessions are active. Stop active sessions first.");
+            }
             jdbc.update("UPDATE course_modules SET prerequisite_module_id = NULL WHERE course_id IN (SELECT id FROM course_definitions WHERE workspace_id = ?)", workspaceId);
             jdbc.update("UPDATE model_versions SET base_model_version_id = NULL WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM submission_snapshots WHERE assignment_id IN (SELECT id FROM assignments WHERE workspace_id = ?) OR project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId, workspaceId);
             jdbc.update("DELETE FROM course_quizzes WHERE assignment_id IN (SELECT id FROM assignments WHERE workspace_id = ?) OR reference_model_id IN (SELECT id FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?))", workspaceId, workspaceId);
             jdbc.update("UPDATE assignments SET reference_model_id = NULL WHERE workspace_id = ? OR reference_model_id IN (SELECT id FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?))", workspaceId, workspaceId);
+            jdbc.update("DELETE FROM evaluation_runs WHERE model_version_id IN (SELECT id FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)) OR runtime_session_id IN (SELECT id FROM runtime_sessions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?))", workspaceId, workspaceId);
+            jdbc.update("DELETE FROM diagram_versions WHERE model_version_id IN (SELECT id FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?))", workspaceId);
             jdbc.update("DELETE FROM runtime_sessions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
-            jdbc.update("DELETE FROM runtime_configurations WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM runtime_configurations WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?) OR model_version_id IN (SELECT id FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)) OR source_snapshot_id IN (SELECT id FROM source_snapshots WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?))", workspaceId, workspaceId, workspaceId);
             jdbc.update("DELETE FROM runtime_scenarios WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
-            jdbc.update("DELETE FROM diagram_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
-            jdbc.update("DELETE FROM evaluation_runs WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM source_snapshots WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM course_items WHERE module_id IN (SELECT id FROM course_modules WHERE course_id IN (SELECT id FROM course_definitions WHERE workspace_id = ?))", workspaceId);
+            jdbc.update("DELETE FROM user_notifications WHERE workspace_id = ?", workspaceId);
             jdbc.update("DELETE FROM workspaces WHERE id = ?", workspaceId);
         } else {
             workspaceRepository.delete(workspace);

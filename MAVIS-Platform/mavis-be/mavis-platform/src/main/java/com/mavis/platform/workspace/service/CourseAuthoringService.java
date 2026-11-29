@@ -255,9 +255,9 @@ public class CourseAuthoringService {
 
     private Set<UUID> passedInlineQuizItemIds(UUID workspaceId, int courseVersion, UUID userId) {
         List<UUID> passed = jdbc.query("""
-                SELECT item_id
+                SELECT DISTINCT item_id
                 FROM course_inline_quiz_progress
-                WHERE user_id = ? AND workspace_id = ? AND course_version = ? AND passed = TRUE
+                WHERE user_id = ? AND workspace_id = ? AND course_version <= ? AND passed = TRUE
                 """, (rs, rowNum) -> rs.getObject("item_id", UUID.class), userId, workspaceId, courseVersion);
         return passed == null ? Set.of() : Set.copyOf(passed);
     }

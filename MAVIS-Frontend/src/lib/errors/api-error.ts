@@ -64,7 +64,7 @@ export const publicErrors = {
     "This published snapshot has no matching model version. Ask the lecturer to finish the reference analysis.",
   GITHUB_URL: "Invalid GitHub URL. Use https://github.com/owner/repository.",
   GITHUB_REPOSITORY:
-    "Public GitHub repository not found. Check the URL; private repositories require uploading a ZIP archive.",
+    "Public GitHub repository not found. Check that the repository URL is correct and publicly accessible.",
   GITHUB_BRANCH:
     "The selected branch does not exist or has been deleted. Reload the branch list and select again.",
   GITHUB_LIMIT: "GitHub rate limit reached. Please try again later.",
@@ -75,7 +75,9 @@ export const publicErrors = {
     "Commit not found in this public repository. Verify the repository URL and Commit SHA.",
   GITHUB_COMMIT: "Commit SHA must be a full 40-character hexadecimal string.",
   GITHUB_IMPORT:
-    "Unable to download or process the GitHub archive. Verify the commit SHA, archive size limits, and Java/C# source files, or upload a ZIP instead.",
+    "Unable to download or process the GitHub repository archive. Verify the URL, branch, commit SHA, and Java/C# source files.",
+  WORKSPACE_INACTIVE:
+    "This class is currently inactive. Wait for your lecturer to publish or reactivate it.",
   STUDIO_VALIDATION_REQUIRED:
     "Run a verified Studio Playtest session (with at least one Stop/Start/Scale action) before freezing this Lab's topology.",
   STUDIO_PUBLISH_FIRST: "Publish the Lab to the class before freezing its Studio topology.",

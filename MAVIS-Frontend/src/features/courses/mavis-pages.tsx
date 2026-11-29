@@ -76,6 +76,8 @@ function workspaceStatusLabel(status: string | null | undefined, t: Translate) {
   switch (status) {
     case "ACTIVE":
       return t("Active", "Đang hoạt động");
+    case "INACTIVE":
+      return t("Inactive", "Chưa hoạt động");
     case "ARCHIVED":
       return t("Archived", "Đã lưu trữ");
     default:

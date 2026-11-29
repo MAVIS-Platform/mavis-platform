@@ -649,26 +649,54 @@ class WorkspaceServiceImplTest {
                 .build();
         when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(ws));
         var jdbcMock = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(jdbcMock.queryForObject(contains("FROM runtime_sessions"), eq(Integer.class), eq(wsId), eq(wsId))).thenReturn(0);
         org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", jdbcMock);
 
         workspaceService.deleteWorkspace(wsId);
 
         var inOrder = inOrder(jdbcMock);
+        inOrder.verify(jdbcMock).queryForObject(contains("FROM runtime_sessions"), eq(Integer.class), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("UPDATE course_modules"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("UPDATE model_versions"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM submission_snapshots"), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM course_quizzes"), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("UPDATE assignments SET reference_model_id = NULL"), eq(wsId), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM evaluation_runs WHERE model_version_id IN"), eq(wsId), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM diagram_versions WHERE model_version_id IN"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_sessions"), eq(wsId));
-        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_configurations"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_configurations"), eq(wsId), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_scenarios"), eq(wsId));
-        inOrder.verify(jdbcMock).update(contains("DELETE FROM diagram_versions"), eq(wsId));
-        inOrder.verify(jdbcMock).update(contains("DELETE FROM evaluation_runs"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM model_versions"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM source_snapshots"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM course_items"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM user_notifications"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM workspaces"), eq(wsId));
         org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", null);
+    }
+
+    @Test
+    @DisplayName("Should reject hard delete with DELETE_BUSY when active runtime sessions exist")
+    void shouldRejectHardDeleteWhenRuntimeSessionsAreActive() {
+        UUID wsId = UUID.randomUUID();
+        Workspace ws = Workspace.builder()
+                .id(wsId)
+                .code("SWP391")
+                .createdBy(currentUser)
+                .build();
+        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(ws));
+        var jdbcMock = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        when(jdbcMock.queryForObject(contains("FROM runtime_sessions"), eq(Integer.class), eq(wsId), eq(wsId))).thenReturn(1);
+        org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", jdbcMock);
+
+        try {
+            assertThatThrownBy(() -> workspaceService.deleteWorkspace(wsId))
+                    .isInstanceOf(BusinessException.class)
+                    .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                            && "DELETE_BUSY".equals(((BusinessException) ex).getStableCode()));
+            verify(jdbcMock, never()).update(anyString(), any(Object[].class));
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", null);
+        }
     }
 
     @Test

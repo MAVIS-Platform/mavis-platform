@@ -536,4 +536,48 @@ class CourseLabStudentServiceTest {
                 .doesNotContainIgnoringCase("inventory-service")
                 .contains("Bước 1:");
     }
+
+    @Test
+    void startLabStudioSessionDetectsRealPortsAndDotnetRuntimeForInlineLabWithoutRuntimeConfiguration() {
+        lab.setStudioTopologySnapshot(null);
+        when(courseLabs.hasPassedCurrentQuiz(lab, student.getId())).thenReturn(true);
+        when(runtimeSessions.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(labId, student.getId())).thenReturn(List.of());
+        when(runtimeSessions.findByProject_Workspace_IdAndTriggeredBy_IdOrderByCreatedAtDesc(workspaceId, student.getId())).thenReturn(List.of());
+        when(projects.findByOwnerIdOrderByCreatedAtDesc(student.getId())).thenReturn(List.of());
+        when(projects.saveAndFlush(any())).thenAnswer(inv -> { Project p = inv.getArgument(0); p.setId(UUID.randomUUID()); return p; });
+        when(snapshots.saveAndFlush(any())).thenAnswer(inv -> { SourceSnapshot s = inv.getArgument(0); s.setId(UUID.randomUUID()); return s; });
+        when(models.saveAndFlush(any())).thenAnswer(inv -> { ModelVersion m = inv.getArgument(0); m.setId(UUID.randomUUID()); return m; });
+        when(runtimeConfigurations.findById(refProject.getId())).thenReturn(Optional.empty());
+
+        ModelElement orders = ModelElement.builder().id(UUID.randomUUID()).elementType("SERVICE_CONTAINER").name("orders").status("CONFIRMED").build();
+        ModelElement payment = ModelElement.builder().id(UUID.randomUUID()).elementType("SERVICE_CONTAINER").name("payment").status("CONFIRMED").build();
+        ModelElement route = ModelElement.builder().id(UUID.randomUUID()).elementType("SERVICE_CONTAINER").name("orders-payment-route").status("CONFIRMED").build();
+        when(elements.findByModelVersionId(any())).thenReturn(List.of(orders, payment, route));
+        when(elements.save(any())).thenAnswer(inv -> { ModelElement el = inv.getArgument(0); el.setId(UUID.randomUUID()); return el; });
+
+        var preflight = com.mavis.analyzer.runtime.dto.PreflightCheckResponseDTO.builder()
+                .servicePorts(java.util.Map.of("orders", 8080, "payment", 8080, "orders-payment-route", 8080))
+                .serviceStacks(java.util.Map.of("orders", "dotnet", "payment", "dotnet", "orders-payment-route", "dotnet"))
+                .serviceHealthPaths(java.util.Map.of("orders", "/health", "payment", "/health", "orders-payment-route", "/health"))
+                .build();
+        when(runtimeSessionService.runComposePreflight(refSnapshot.getId())).thenReturn(preflight);
+
+        UUID createdId = UUID.randomUUID();
+        when(runtimeSessionService.createRuntimeSession(any())).thenReturn(RuntimeSessionResponseDTO.builder().id(createdId).build());
+        when(runtimeSessionService.approveAndStartSession(createdId)).thenReturn(
+                RuntimeSessionResponseDTO.builder().id(createdId).executionStatus("READY_FOR_DISPATCH").assignmentId(labId).build());
+
+        service.startLabStudioSession(workspaceId, labId);
+
+        ArgumentCaptor<RuntimeSessionCreateRequest> reqCaptor = ArgumentCaptor.forClass(RuntimeSessionCreateRequest.class);
+        verify(runtimeSessionService).createRuntimeSession(reqCaptor.capture());
+        var apps = reqCaptor.getValue().getScenarioConfig().path("profile").path("applications");
+        for (String svc : List.of("orders", "payment", "orders-payment-route")) {
+            assertThat(apps.path(svc).path("containerPort").asInt()).isEqualTo(8080);
+            assertThat(apps.path(svc).path("runtime").asText()).isEqualTo("dotnet8-linux-x64-glibc");
+            assertThat(apps.path(svc).path("readinessPath").asText()).isEqualTo("/health");
+        }
+        verify(jdbc).queryForObject(org.mockito.ArgumentMatchers.contains("progress.course_version <= v.version"),
+                eq(Boolean.class), eq(workspaceId), eq(labId.toString()), eq(student.getId()), eq(workspaceId));
+    }
 }

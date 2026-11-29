@@ -164,8 +164,8 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
         </span>
         <span className="mt-1.5 max-w-md text-xs leading-5 text-muted-foreground">
           {t(
-            "Connect a GitHub repo, upload a ZIP archive, or copy from another class to analyze C1–C3 architecture models.",
-            "Kết nối repo GitHub, tải file ZIP hoặc dùng lại từ lớp khác để phân tích mô hình kiến trúc C1–C3.",
+            "Connect a GitHub repo or copy from another class to analyze C1–C3 architecture models.",
+            "Kết nối repo GitHub hoặc dùng lại từ lớp khác để phân tích mô hình kiến trúc C1–C3.",
           )}
         </span>
         {selectedModelId && !sourcePending ? (

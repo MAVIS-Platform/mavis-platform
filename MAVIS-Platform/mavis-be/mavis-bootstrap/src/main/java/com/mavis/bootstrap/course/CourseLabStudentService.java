@@ -463,7 +463,7 @@ public class CourseLabStudentService {
                                 SELECT 1 FROM course_inline_quiz_progress progress
                                 WHERE progress.user_id = ?
                                   AND progress.workspace_id = ?
-                                  AND progress.course_version = v.version
+                                  AND progress.course_version <= v.version
                                   AND progress.item_id = (quiz_item.quiz ->> 'id')::uuid
                                   AND progress.passed = TRUE
                             )
@@ -1178,24 +1178,82 @@ public class CourseLabStudentService {
             return (ObjectNode) config.getProfile().path("applications").deepCopy();
         }
         ObjectNode apps = json.createObjectNode();
+        List<ModelElement> modelElements = elements.findByModelVersionId(refModel.getId());
+        Map<String, ModelElement> elementByName = new LinkedHashMap<>();
+        for (ModelElement el : modelElements) {
+            if ("SERVICE_CONTAINER".equalsIgnoreCase(el.getElementType()) && el.getName() != null && !el.getName().isBlank()) {
+                elementByName.putIfAbsent(el.getName().trim(), el);
+            }
+        }
         Set<String> serviceNames = new LinkedHashSet<>();
         if (topology != null && topology.path("blocks").isArray()) {
             for (JsonNode block : topology.path("blocks")) {
-                String svc = block.path("service").asText("");
+                String svc = block.path("service").asText("").trim();
                 if (!svc.isBlank()) serviceNames.add(svc);
             }
         }
         if (serviceNames.isEmpty()) {
-            elements.findByModelVersionId(refModel.getId()).stream()
-                    .filter(el -> "SERVICE_CONTAINER".equalsIgnoreCase(el.getElementType()) && el.getName() != null)
-                    .map(ModelElement::getName)
-                    .forEach(serviceNames::add);
+            serviceNames.addAll(elementByName.keySet());
         }
-        int port = 8080;
+        com.mavis.analyzer.runtime.dto.PreflightCheckResponseDTO preflight = null;
+        if (runtimeSessionService != null && refModel.getSourceSnapshot() != null && refModel.getSourceSnapshot().getId() != null) {
+            try {
+                preflight = runtimeSessionService.runComposePreflight(refModel.getSourceSnapshot().getId());
+            } catch (Exception ignored) {}
+        }
+        // Detect real per-service container ports, runtime stacks, and health paths instead of fabricating sequential 8080/8081/8082 java ports.
+        Map<String, Integer> preflightPorts = preflight != null && preflight.getServicePorts() != null ? preflight.getServicePorts() : Map.of();
+        Map<String, String> preflightStacks = preflight != null && preflight.getServiceStacks() != null ? preflight.getServiceStacks() : Map.of();
+        Map<String, String> preflightHealthPaths = preflight != null && preflight.getServiceHealthPaths() != null ? preflight.getServiceHealthPaths() : Map.of();
         for (String svc : serviceNames) {
-            apps.putObject(svc).put("runtime", "java").put("containerPort", port++);
+            ModelElement el = elementByName.get(svc);
+            Integer detectedPort = preflightPorts.get(svc);
+            int port = (detectedPort != null && detectedPort >= 1 && detectedPort <= 65535)
+                    ? detectedPort
+                    : parseElementContainerPort(el);
+            String detectedStack = preflightStacks.get(svc);
+            if (detectedStack == null || detectedStack.isBlank()) {
+                detectedStack = el != null ? el.getLanguageStack() : null;
+            }
+            String runnerRuntime = resolveRunnerRuntime(detectedStack);
+            String healthPath = preflightHealthPaths.get(svc);
+            ObjectNode appNode = apps.putObject(svc)
+                    .put("runtime", runnerRuntime)
+                    .put("containerPort", port)
+                    .put("readinessPath", (healthPath != null && healthPath.startsWith("/")) ? healthPath : "/health")
+                    .put("allowClientErrorReadiness", true);
         }
         return apps;
+    }
+
+    private static int parseElementContainerPort(ModelElement element) {
+        JsonNode ports = element != null && element.getProperties() != null ? element.getProperties().path("ports") : null;
+        if (ports != null && ports.isArray()) {
+            for (JsonNode item : ports) {
+                String raw = item.asText("").trim();
+                if (raw.isEmpty()) continue;
+                String withoutProto = raw.split("/")[0];
+                String last = withoutProto.substring(withoutProto.lastIndexOf(':') + 1);
+                try {
+                    int parsed = Integer.parseInt(last);
+                    if (parsed >= 1 && parsed <= 65535) return parsed;
+                } catch (NumberFormatException ignored) {}
+            }
+        }
+        return 8080;
+    }
+
+    private static String resolveRunnerRuntime(String stack) {
+        if (stack == null || stack.isBlank()) return "java";
+        String lower = stack.trim().toLowerCase(Locale.ROOT);
+        if (lower.contains("dotnet") || lower.contains(".net") || lower.contains("csharp") || lower.contains("c#")
+                || lower.contains("aspnet") || lower.contains("net8")) {
+            return lower.contains("musl") ? "dotnet8-linux-x64-musl" : "dotnet8-linux-x64-glibc";
+        }
+        if (lower.contains("java") || lower.contains("spring") || lower.contains("kotlin")) {
+            return "java";
+        }
+        return "passthrough";
     }
 
     private Map<String, String> buildServiceMappings(ModelVersion studentModel, ObjectNode appsNode) {

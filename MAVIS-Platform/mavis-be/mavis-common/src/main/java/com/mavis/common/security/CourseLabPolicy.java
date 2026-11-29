@@ -163,6 +163,9 @@ public class CourseLabPolicy {
     }
 
     public void requireOpen(Assignment lab, User student) {
+        if (lab != null && lab.getWorkspace() != null && !"ACTIVE".equals(lab.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "WORKSPACE_INACTIVE", "This class is currently inactive");
+        }
         if (!canOpen(lab, student)) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "PREREQUISITE_LOCKED", "Complete the preceding Lab to access this Lab");
         }
