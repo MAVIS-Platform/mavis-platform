@@ -746,7 +746,7 @@ test("Course builder delegates publishing to lifecycle activation and keeps stru
   assert.ok(builder.includes("STATIC_LAB"));
   assert.ok(builder.includes("RUNTIME_LAB"));
   assert.ok(builder.includes("prerequisiteModuleId"));
-  assert.ok(builder.includes('t("Theory content", "Nội dung lý thuyết")'));
+  assert.ok(builder.includes('t("Lesson content (Markdown)", "Nội dung bài học (Markdown)")'));
   const module = "22222222-2222-2222-2222-222222222222";
   const item = "33333333-3333-3333-3333-333333333333";
   for (const path of [

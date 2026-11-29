@@ -1377,6 +1377,19 @@ export function CourseBuilder({
   }, [modules]);
 
   const normalizedQuery = outlineQuery.trim().toLowerCase();
+  const builderStats = useMemo(() => {
+    let lessons = 0;
+    let quizzes = 0;
+    let labs = 0;
+    for (const mod of modules) {
+      for (const item of mod.items) {
+        if (item.type === "THEORY") lessons += 1;
+        else if (item.type === "QUIZ") quizzes += 1;
+        else if (["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type)) labs += 1;
+      }
+    }
+    return { lessons, quizzes, labs };
+  }, [modules]);
   const filteredModules = useMemo(() => {
     if (!normalizedQuery) {
       return modules.map((mod) => ({
@@ -2106,7 +2119,12 @@ export function CourseBuilder({
           <h2 id="course-builder-title" className="text-base font-bold text-foreground">
             {t("Modules", "Học phần")}
           </h2>
-
+          <span className="text-xs font-medium text-muted-foreground">
+            {t(
+              `${modules.length} modules · ${builderStats.lessons} lessons · ${builderStats.quizzes} quizzes · ${builderStats.labs} labs`,
+              `${modules.length} chương · ${builderStats.lessons} bài học · ${builderStats.quizzes} quiz · ${builderStats.labs} lab`,
+            )}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2122,6 +2140,19 @@ export function CourseBuilder({
               {t("Course info", "Thông tin khóa")}
             </Button>
           )}
+          {canAuthorDraft && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="border-primary/40 font-semibold text-primary hover:bg-primary/5"
+              disabled={busy}
+              onClick={openAddModule}
+            >
+              <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+              {t("Add module", "Thêm chương")}
+            </Button>
+          )}
           {data?.status === "PUBLISHED" && (
             <Badge variant="outline" className="font-medium">
               <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -2135,6 +2166,7 @@ export function CourseBuilder({
             <Button
               type="button"
               size="sm"
+              className="bg-emerald-600 text-white hover:bg-emerald-700"
               disabled={busy || activateCourse.isPending}
               onClick={publishChanges}
             >
@@ -2356,10 +2388,22 @@ export function CourseBuilder({
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {t(
-                      "Create your first module below to add Lessons, Quizzes, and Labs.",
-                      "Bấm Thêm chương bên dưới để bắt đầu tạo Bài học, Quiz và Lab.",
+                      "Create your first module to add Lessons, Quizzes, and Labs.",
+                      "Tạo chương đầu tiên để bắt đầu thêm Bài học, Quiz và Lab.",
                     )}
                   </p>
+                  {canCreateModules && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="mt-4"
+                      disabled={busy}
+                      onClick={openAddModule}
+                    >
+                      <Plus className="mr-1.5 size-4" aria-hidden="true" />
+                      {t("Create first module", "Tạo chương đầu tiên")}
+                    </Button>
+                  )}
                 </div>
               ) : filteredModules.length === 0 ? (
                 <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">
@@ -2513,6 +2557,36 @@ export function CourseBuilder({
                               <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
                                 {visibleItems.map((item) => {
                                   const mins = itemEstimatedMinutes(item);
+                                  const isArchitecture =
+                                    item.type === "THEORY" &&
+                                    item.content?.["lessonKind"] === "ARCHITECTURE";
+                                  const resolvedType = resolveBuilderItemType(item);
+                                  const TypeIcon =
+                                    item.type === "THEORY"
+                                      ? isArchitecture
+                                        ? GitFork
+                                        : BookOpen
+                                      : item.type === "QUIZ"
+                                        ? HelpCircle
+                                        : Play;
+                                  const badgeTone =
+                                    item.type === "THEORY"
+                                      ? isArchitecture
+                                        ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
+                                        : "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+                                      : item.type === "QUIZ"
+                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
+                                  const badgeLabel =
+                                    item.type === "THEORY"
+                                      ? isArchitecture
+                                        ? t("C1–C3 Diagram", "Sơ đồ C1–C3")
+                                        : t("Lesson", "Lý thuyết")
+                                      : item.type === "QUIZ"
+                                        ? "Quiz"
+                                        : resolvedType === "RUNTIME_LAB"
+                                          ? "Studio Lab"
+                                          : "Lab";
                                   const isInspected =
                                     drawerOpen &&
                                     !showAddModule &&
@@ -2535,14 +2609,22 @@ export function CourseBuilder({
                                           onClick={() => selectItem(module.id, item.id)}
                                           className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                                         >
-                                          <span
-                                            className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${
-                                              isInspected
-                                                ? "text-primary"
-                                                : "text-foreground group-hover:text-primary"
-                                            }`}
-                                          >
-                                            {item.title}
+                                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                                            <span
+                                              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badgeTone}`}
+                                            >
+                                              <TypeIcon className="size-3" aria-hidden="true" />
+                                              {badgeLabel}
+                                            </span>
+                                            <span
+                                              className={`min-w-0 truncate text-sm font-semibold leading-snug ${
+                                                isInspected
+                                                  ? "text-primary"
+                                                  : "text-foreground group-hover:text-primary"
+                                              }`}
+                                            >
+                                              {item.title}
+                                            </span>
                                           </span>
                                           {mins && (
                                             <span className="shrink-0 text-xs text-muted-foreground">
