@@ -1851,7 +1851,19 @@ export function CourseBuilder({
     } = { moduleId: editingModule.id, title: editModuleTitle.trim() };
     if (editModuleDescription.trim()) body.description = editModuleDescription.trim();
     if (editModulePrerequisite) body.prerequisiteModuleId = editModulePrerequisite;
-    course.updateModule.mutate(body, { onSuccess: () => closeDrawer() });
+    course.updateModule.mutate(body, {
+      onSuccess: () => {
+        closeDrawer();
+        toast.success(t("Module updated.", "Đã cập nhật chương."));
+      },
+      onError: (cause) => {
+        toast.error(
+          cause instanceof Error
+            ? cause.message
+            : t("Could not update the module.", "Không cập nhật được chương."),
+        );
+      },
+    });
   };
 
   const addItem = async (moduleId: string, event: React.FormEvent) => {
@@ -2698,7 +2710,19 @@ export function CourseBuilder({
                                       ),
                                     )
                                   ) {
-                                    course.deleteModule.mutate({ moduleId: module.id });
+                                    course.deleteModule.mutate(
+                                      { moduleId: module.id },
+                                      {
+                                        onSuccess: () =>
+                                          toast.success(t("Module deleted.", "Đã xóa chương.")),
+                                        onError: (cause) =>
+                                          toast.error(
+                                            cause instanceof Error
+                                              ? cause.message
+                                              : t("Could not delete the module.", "Không xóa được chương."),
+                                          ),
+                                      },
+                                    );
                                   }
                                 }}
                                 title={t("Delete module", "Xóa chương")}
@@ -2816,18 +2840,31 @@ export function CourseBuilder({
                                               type="button"
                                               disabled={busy}
                                               onClick={() => {
-                                                if (
-                                                  window.confirm(
-                                                    t(
-                                                      "Remove this Lab from the module?",
-                                                      "Xóa bài Lab này khỏi chương?",
-                                                    ),
-                                                  )
-                                                ) {
-                                                  course.deleteItem.mutate({
-                                                    moduleId: module.id,
-                                                    itemId: item.id,
-                                                  });
+                                                const confirmText =
+                                                  item.type === "THEORY"
+                                                    ? t("Remove this Lesson from the module?", "Xóa bài học này khỏi chương?")
+                                                    : item.type === "QUIZ"
+                                                      ? t("Remove this Quiz from the module?", "Xóa bộ Quiz này khỏi chương?")
+                                                      : t("Remove this Lab from the module?", "Xóa bài Lab này khỏi chương?");
+                                                if (window.confirm(confirmText)) {
+                                                  course.deleteItem.mutate(
+                                                    {
+                                                      moduleId: module.id,
+                                                      itemId: item.id,
+                                                    },
+                                                    {
+                                                      onSuccess: () =>
+                                                        toast.success(
+                                                          t("Item removed from module.", "Đã xóa nội dung khỏi chương."),
+                                                        ),
+                                                      onError: (cause) =>
+                                                        toast.error(
+                                                          cause instanceof Error
+                                                            ? cause.message
+                                                            : t("Could not delete this item.", "Không xóa được nội dung."),
+                                                        ),
+                                                    },
+                                                  );
                                                 }
                                               }}
                                               title={t("Delete", "Xóa")}
@@ -2847,8 +2884,8 @@ export function CourseBuilder({
                               <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
                                 <span>
                                   {t(
-                                    "No Labs assigned to this milestone yet.",
-                                    "Chương (Mốc) này chưa được gắn bài Lab nào.",
+                                    "No content in this module yet. Click Add content below to create a Lesson, Quiz, or Lab.",
+                                    "Chương này chưa có nội dung nào. Bấm Thêm nội dung bên dưới để tạo Bài học, Quiz hoặc Lab.",
                                   )}
                                 </span>
                                 {isDraft && assignmentRows.length > 0 && (
