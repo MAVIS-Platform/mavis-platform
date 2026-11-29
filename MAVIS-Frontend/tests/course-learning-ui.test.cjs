@@ -1694,6 +1694,7 @@ test("Step 2 Reference Architecture and C1-C3 native SVG preview eliminate Draw.
   assert.match(svgViewer, /preserveAspectRatio="xMidYMid meet"/);
   assert.match(svgViewer, /translate3d\(\$\{view\.pan\.x\}px, \$\{view\.pan\.y\}px, 0\) scale\(\$\{view\.zoom\}\)/);
   assert.match(svgViewer, /<DiagramViewportToolbar/);
+  assert.match(svgViewer, /No elements in this diagram scope\./);
   assert.doesNotMatch(svgViewer, /<iframe|diagrams\.net|127\.0\.0\.1:8090/);
   assert.doesNotMatch(
     drawioEditor,

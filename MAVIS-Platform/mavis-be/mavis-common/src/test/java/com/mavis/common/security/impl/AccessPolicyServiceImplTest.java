@@ -401,4 +401,34 @@ class AccessPolicyServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
     }
+
+    @Test
+    @DisplayName("FIN-P3-01: Detached lazy Workspace proxy does not throw LazyInitializationException during project read")
+    void detachedLazyWorkspaceProxyResolvesWithoutLazyInitializationException() {
+        UUID workspaceId = UUID.randomUUID();
+        currentUser.setRole(lecturerRole);
+        Workspace detachedProxy = mock(Workspace.class);
+        when(detachedProxy.getId()).thenReturn(workspaceId);
+        when(detachedProxy.isCourseMode()).thenThrow(new org.hibernate.LazyInitializationException("no session"));
+        when(detachedProxy.getCreatedBy()).thenThrow(new org.hibernate.LazyInitializationException("no session"));
+
+        Workspace hydrated = Workspace.builder()
+                .id(workspaceId)
+                .courseMode(true)
+                .createdBy(currentUser)
+                .build();
+        Project project = Project.builder()
+                .id(UUID.randomUUID())
+                .name("Detached Project")
+                .owner(User.builder().id(UUID.randomUUID()).build())
+                .workspace(detachedProxy)
+                .build();
+
+        when(userRepository.findWithRoleById(currentUserId)).thenReturn(Optional.of(currentUser));
+        when(workspaceMemberRepository.findByWorkspaceIdAndUserId(workspaceId, currentUserId))
+                .thenReturn(Optional.empty());
+        when(workspaceRepository.findById(workspaceId)).thenReturn(Optional.of(hydrated));
+
+        assertThat(accessPolicyService.canReadProject(project)).isTrue();
+    }
 }

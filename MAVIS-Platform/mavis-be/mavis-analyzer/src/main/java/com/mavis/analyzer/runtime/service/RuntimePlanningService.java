@@ -498,6 +498,7 @@ public class RuntimePlanningService {
   try{UUID.fromString(value);return true;}catch(IllegalArgumentException ex){return false;}
  }
 
+ @Transactional(readOnly=true)
  public GeneratedScenarioDraftView generateScenario(UUID id,GenerateScenarioRequest r){
   project(id,false);
   var cfg=configurations.findById(id).orElse(null);

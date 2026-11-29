@@ -980,9 +980,15 @@ export function ArchitectureSvgViewer({
   }, []);
 
   if (!parsed) {
+    const hasXml = Boolean(xml?.trim());
     return (
       <div className="flex h-[320px] items-center justify-center bg-muted/15 p-6 text-sm text-muted-foreground">
-        {t("Preparing architecture diagram…", "Đang dựng sơ đồ kiến trúc…")}
+        {hasXml
+          ? t(
+              "No elements in this diagram scope.",
+              "Không có thành phần nào trong phạm vi sơ đồ này.",
+            )
+          : t("Preparing architecture diagram…", "Đang dựng sơ đồ kiến trúc…")}
       </div>
     );
   }

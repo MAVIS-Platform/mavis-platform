@@ -161,8 +161,9 @@ public class AccessPolicyServiceImpl implements AccessPolicyService {
             }
 
             // Nếu user là Giảng viên tạo Workspace -> được xem
-            Workspace workspace = project.getWorkspace();
-            boolean isCreatorLecturer = workspace.getCreatedBy() != null
+            Workspace workspace = workspace(workspaceId).orElse(project.getWorkspace());
+            boolean isCreatorLecturer = workspace != null
+                    && workspace.getCreatedBy() != null
                     && workspace.getCreatedBy().getId().equals(user.getId())
                     && user.getRole() != null
                     && "LECTURER".equalsIgnoreCase(user.getRole().getCode());
@@ -177,8 +178,12 @@ public class AccessPolicyServiceImpl implements AccessPolicyService {
     }
 
     private boolean canAccessCourseProject(Project project, User user, boolean readOnly) {
-        if (project.getWorkspace() == null || !project.getWorkspace().isCourseMode()
-                || !CourseLabPolicy.isStudent(user)) {
+        if (project.getWorkspace() == null || !CourseLabPolicy.isStudent(user)) {
+            return true;
+        }
+        // Resolve via repository cache so detached lazy Workspace proxies never throw LazyInitializationException.
+        Workspace workspace = workspace(project.getWorkspace().getId()).orElse(project.getWorkspace());
+        if (workspace == null || !workspace.isCourseMode()) {
             return true;
         }
         if (readOnly && (Boolean.TRUE.equals(project.getIsReferenceTemplate())

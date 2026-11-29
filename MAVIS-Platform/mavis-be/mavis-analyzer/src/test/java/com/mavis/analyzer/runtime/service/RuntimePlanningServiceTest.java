@@ -1931,4 +1931,13 @@ class RuntimePlanningServiceTest {
         ));
         assertThat(picked).isEqualTo("/api/v1/checkout/live-flow");
     }
+
+    @Test
+    @DisplayName("FIN-P3-01: generateScenario executes inside a read-only transaction so lazy project/workspace associations never fail")
+    void generateScenarioIsReadOnlyTransactional() throws NoSuchMethodException {
+        var method = RuntimePlanningService.class.getMethod("generateScenario", UUID.class, GenerateScenarioRequest.class);
+        var tx = method.getAnnotation(org.springframework.transaction.annotation.Transactional.class);
+        assertThat(tx).isNotNull();
+        assertThat(tx.readOnly()).isTrue();
+    }
 }
