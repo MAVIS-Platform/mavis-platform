@@ -17,7 +17,20 @@ public class RuntimeWorkerController {
     private final RunnerServiceAuthGuard runnerServiceAuthGuard;
     private final RuntimeQueueCoordinator runtimeQueueCoordinator;
 
-    public record WorkerClaimRequest(String workerId, String isolationRuntime) {}
+    public record WorkerClaimRequest(
+            String workerId,
+            String isolationRuntime,
+            Integer hostCpuCores,
+            Long hostRamTotalMiB,
+            Long hostRamAvailableMiB,
+            Long hostDiskTotalMiB,
+            Long hostDiskFreeMiB,
+            Integer activeSessionsOnWorker,
+            Integer workerConcurrency) {
+        public WorkerClaimRequest(String workerId, String isolationRuntime) {
+            this(workerId, isolationRuntime, null, null, null, null, null, null, null);
+        }
+    }
 
     @PostMapping("/claim")
     public ApiResponse<RuntimeQueueCoordinator.WorkerClaimResult> claimNextJob(
@@ -25,6 +38,18 @@ public class RuntimeWorkerController {
         runnerServiceAuthGuard.requireRunnerService();
         String workerId = request != null ? request.workerId() : null;
         String runtime = request != null ? request.isolationRuntime() : null;
+        if (request != null) {
+            runtimeQueueCoordinator.recordWorkerTelemetry(
+                    workerId,
+                    runtime,
+                    request.hostCpuCores(),
+                    request.hostRamTotalMiB(),
+                    request.hostRamAvailableMiB(),
+                    request.hostDiskTotalMiB(),
+                    request.hostDiskFreeMiB(),
+                    request.activeSessionsOnWorker(),
+                    request.workerConcurrency());
+        }
         RuntimeQueueCoordinator.WorkerClaimResult claimed =
                 runtimeQueueCoordinator.claimNextQueuedForRemoteWorker(workerId, runtime);
         return ApiResponse.success("Worker claim processed", claimed);

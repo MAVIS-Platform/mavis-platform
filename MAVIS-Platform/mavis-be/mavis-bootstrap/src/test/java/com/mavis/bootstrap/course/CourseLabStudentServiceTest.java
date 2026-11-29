@@ -484,6 +484,8 @@ class CourseLabStudentServiceTest {
         verify(runtimeSessionService, never()).createRuntimeSession(any());
 
         when(runtimeSessions.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(labId, student.getId())).thenReturn(List.of());
+        // Default uncapped mode (0) does NOT enforce an artificial queue wall; explicit positive cap still rejects.
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "maxQueuedStudioSessions", 30);
         when(runtimeSessions.countByExecutionStatusIn(java.util.Set.of("QUEUED"))).thenReturn(30L);
 
         assertThatThrownBy(() -> service.startLabStudioSession(workspaceId, labId))

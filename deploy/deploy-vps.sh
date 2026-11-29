@@ -45,10 +45,13 @@ if meminfo.exists():
             if len(parts) >= 2 and parts[1].isdigit():
                 mem_kb = int(parts[1])
             break
-# Allow 2 concurrent Studio stacks on hosts with >=3.5 GiB RAM (measured ~680 MiB/stack).
-if mem_kb >= 3_500_000 and keys.get('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS', '') in ('', '1'):
+# Elastic uncapped mode (0): auto-slices host CPU/RAM across active users instead of hard-locking to 1/2/3 slots.
+if keys.get('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS', '') in ('', '1', '2', '3'):
     lines = [l for l in lines if not l.startswith('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=')]
-    lines.append('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=2')
+    lines.append('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=0')
+if keys.get('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS', '') in ('', '30'):
+    lines = [l for l in lines if not l.startswith('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=')]
+    lines.append('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=0')
 p.write_text('\n'.join(lines) + '\n')
 p.chmod(0o600)
 PY

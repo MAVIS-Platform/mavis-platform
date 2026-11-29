@@ -1507,8 +1507,8 @@ export class MockAdapter implements ApiAdapter {
           sandboxRegistryConfigured: false,
           activeSessions: 0,
           queuedSessions: 0,
-          maxActiveSessions: 2,
-          maxQueuedSessions: 30,
+          maxActiveSessions: 0,
+          maxQueuedSessions: 0,
           diskFreeMiB: 20480,
           diskTotalMiB: 40960,
           diskLowWarning: false,
@@ -1518,6 +1518,15 @@ export class MockAdapter implements ApiAdapter {
           oldestQueuedWaitSeconds: 0,
           alertsConfigured: false,
           warnings: [],
+          allocationMode: "ELASTIC_UNCAPPED",
+          workerNodeCount: 1,
+          hostCpuCores: 4,
+          hostRamTotalMiB: 8192,
+          hostRamAvailableMiB: 5800,
+          estimatedSmoothUsers: 4,
+          estimatedMaxUsers: 28,
+          perUserCpuCores: 3.6,
+          perUserRamMiB: 7209,
         };
       case "adminSweepOrphans":
         return { orphansRemoved: 0, diskPruned: false };

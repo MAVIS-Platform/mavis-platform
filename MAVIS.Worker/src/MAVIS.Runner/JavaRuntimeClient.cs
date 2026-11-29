@@ -12,12 +12,30 @@ public sealed class JavaRuntimeClient : IRuntimeLifecycleObserver, IDisposable
     public sealed record StudioPoll(bool FinishRequested, StudioCommand? Command, bool CancelRequested = false);
     public sealed record WorkerClaim(bool Claimed, string? SessionId, string? ResourceProject);
 
-    public async Task<WorkerClaim?> ClaimWorkerJobAsync(string workerId, string isolationRuntime, CancellationToken ct)
+    public async Task<WorkerClaim?> ClaimWorkerJobAsync(
+        string workerId,
+        string isolationRuntime,
+        CancellationToken ct,
+        HostHardwareSnapshot? host = null,
+        int activeSessionsOnWorker = 0,
+        int workerConcurrency = 0)
     {
         if (string.IsNullOrWhiteSpace(workerId) || workerId.Length > 128)
             throw new ArgumentException("Invalid worker identifier.");
+        var payload = new
+        {
+            workerId,
+            isolationRuntime,
+            hostCpuCores = host?.CpuCores,
+            hostRamTotalMiB = host?.RamTotalMiB,
+            hostRamAvailableMiB = host?.RamAvailableMiB,
+            hostDiskTotalMiB = host?.DiskTotalMiB,
+            hostDiskFreeMiB = host?.DiskFreeMiB,
+            activeSessionsOnWorker,
+            workerConcurrency
+        };
         var json = await SendAsync(HttpMethod.Post, "api/v1/analyzer/runtime/workers/claim",
-            JsonSerializer.Serialize(new { workerId, isolationRuntime }, RuntimeLifecycleJournal.Json), ct);
+            JsonSerializer.Serialize(payload, RuntimeLifecycleJournal.Json), ct);
         using var doc = JsonDocument.Parse(json);
         var data = Data(doc.RootElement);
         var claim = data.Deserialize<WorkerClaim>(RuntimeLifecycleJournal.Json);

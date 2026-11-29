@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -175,8 +176,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (config.ExitCode != 0) throw new RuntimeStageException("SANDBOX_ENFORCEMENT_UNCONFIRMED");
             using var host = JsonDocument.Parse(config.StandardOutput);
             var settings = host.RootElement;
-            var memory = service == "mavis-collector" ? 256 : definition.Profile.MemoryMiB;
-            var cpus = service == "mavis-collector" ? 1 : definition.Profile.Cpus;
+            var memory = service == "mavis-collector" ? Math.Clamp(definition.Profile.CollectorMemoryMiB, 64, 512) : definition.Profile.MemoryMiB;
+            var cpus = service == "mavis-collector" ? Math.Clamp(double.IsFinite(definition.Profile.CollectorCpus) ? definition.Profile.CollectorCpus : 1.0, 0.1, 2.0) : definition.Profile.Cpus;
             var pids = service == "mavis-collector" ? 64 : 256;
             var workloadUsesKernelSandbox = service != "mavis-collector" && ComposeOverrideBuilder.IsKernelSandboxedRuntime(IsolationRuntime);
             var expectReadonlyRootfs = service == "mavis-collector" || !(workloadUsesKernelSandbox && writableRootfsUnderKernelSandbox);
@@ -185,7 +186,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 (workloadUsesKernelSandbox && (!settings.TryGetProperty("Runtime", out var actualRuntime) ||
                     !StringComparer.Ordinal.Equals(actualRuntime.GetString(), IsolationRuntime))) ||
                 settings.GetProperty("Memory").GetInt64() != memory * 1024L * 1024L ||
-                settings.GetProperty("NanoCpus").GetInt64() != (long)(cpus * 1_000_000_000) ||
+                settings.GetProperty("NanoCpus").GetInt64() != (long)Math.Round(cpus * 1_000_000_000.0) ||
                 settings.GetProperty("PidsLimit").GetInt64() != pids ||
                 !settings.GetProperty("CapDrop").EnumerateArray().Any(c => c.GetString() == "ALL") ||
                 !settings.GetProperty("SecurityOpt").EnumerateArray().Any(c => c.GetString()?.StartsWith("no-new-privileges", StringComparison.Ordinal) == true))
@@ -250,7 +251,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                             if (pct is < 10 or >= 100 || !definition.Profile.Applications.ContainsKey(svc)) continue;
                             var state = await ReadServiceState(svc, effectiveCt);
                             if (state.runningIds.Length == 0) continue;
-                            var applied = Math.Min(definition.Profile.Cpus, Math.Max(0.05, Math.Round(definition.Profile.Cpus * pct / 100.0, 2)));
+                            var baseCpus = Volatile.Read(ref _currentBaseCpus);
+                            var applied = Math.Min(baseCpus, Math.Max(0.05, Math.Round(baseCpus * pct / 100.0, 2)));
                             var cpuArg = applied.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
                             var updated = await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(state.runningIds).ToArray(), _directory!, 15, effectiveCt);
                             if (updated.ExitCode == 0) _activeCpuLimits[svc] = pct;
@@ -472,12 +474,13 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             else if (action == "THROTTLE_CPU")
             {
                 if (before.runningIds.Length == 0) throw new RuntimeStageException("INFRASTRUCTURE_ACTION_UNCONFIRMED");
-                appliedCpus = Math.Min(definition.Profile.Cpus, Math.Max(0.05, Math.Round(definition.Profile.Cpus * item.CpuPercent!.Value / 100.0, 2)));
+                var baseCpus = Volatile.Read(ref _currentBaseCpus);
+                appliedCpus = Math.Min(baseCpus, Math.Max(0.05, Math.Round(baseCpus * item.CpuPercent!.Value / 100.0, 2)));
                 var cpuArg = appliedCpus.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
                 var updated = await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(before.runningIds).ToArray(), _directory!, 15, ct);
                 if (updated.ExitCode != 0) throw new RuntimeStageException("DOCKER_UPDATE_FAILED");
                 if (item.CpuPercent!.Value < 100) _activeCpuLimits[service] = item.CpuPercent.Value;
-                else _activeCpuLimits.Remove(service);
+                else _activeCpuLimits.TryRemove(service, out _);
             }
             else if (action == "SET_LOAD")
             {
@@ -566,7 +569,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (expected && action == "SCALE" && after.runningIds.Length > 0
                 && _activeCpuLimits.TryGetValue(service, out var persistedPct) && persistedPct < 100)
             {
-                var reapplied = Math.Min(definition.Profile.Cpus, Math.Max(0.05, Math.Round(definition.Profile.Cpus * persistedPct / 100.0, 2)));
+                var scaleBaseCpus = Volatile.Read(ref _currentBaseCpus);
+                var reapplied = Math.Min(scaleBaseCpus, Math.Max(0.05, Math.Round(scaleBaseCpus * persistedPct / 100.0, 2)));
                 var cpuArg = reapplied.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
                 await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(after.runningIds).ToArray(), _directory!, 15, ct);
             }
@@ -734,7 +738,46 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private static readonly TimeSpan TelemetryInterval = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _telemetryGate = new(1, 1);
     private readonly object _probeLock = new();
-    private readonly Dictionary<string, int> _activeCpuLimits = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, int> _activeCpuLimits = new(StringComparer.Ordinal);
+    private double _currentBaseCpus = Math.Clamp(double.IsFinite(definition.Profile.Cpus) ? definition.Profile.Cpus : 1.0, 0.05, 4.0);
+    private readonly SemaphoreSlim _rebalanceGate = new(1, 1);
+
+    /// <summary>Live elastic CPU rebalance when other users join or leave, preserving active Lab CPU throttles.</summary>
+    public async Task RebalanceCpuAsync(double newBaseCpus, int newCpuShares, CancellationToken ct)
+    {
+        if (!SandboxEnforcementConfirmed || _directory is null || _composeServices.Count == 0) return;
+        var clampedBase = Math.Clamp(Math.Round(newBaseCpus, 2, MidpointRounding.AwayFromZero), 0.05, 4.0);
+        var clampedShares = Math.Clamp(newCpuShares, 16, 1024);
+        if (!await _rebalanceGate.WaitAsync(0, ct)) return;
+        try
+        {
+            Volatile.Write(ref _currentBaseCpus, clampedBase);
+            var sharesArg = clampedShares.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var service in _composeServices)
+            {
+                ct.ThrowIfCancellationRequested();
+                var ps = await docker.RunAsync(["compose", "--project-name", ResourceProject, "ps", "--quiet", service], _directory, 10, ct);
+                if (ps.ExitCode != 0) continue;
+                var ids = ps.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (ids.Length == 0) continue;
+                var effectiveCpu = _activeCpuLimits.TryGetValue(service, out var pct) && pct is >= 10 and < 100
+                    ? Math.Max(0.05, Math.Round(clampedBase * pct / 100.0, 2))
+                    : clampedBase;
+                var cpuArg = effectiveCpu.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+                await docker.RunAsync(new[] { "update", "--cpus", cpuArg, "--cpu-shares", sharesArg }.Concat(ids).ToArray(), _directory, 10, ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch { /* Best-effort elastic rebalance; never disrupt an active student session or teardown. */ }
+        finally
+        {
+            _rebalanceGate.Release();
+        }
+    }
+
+    public int WorkloadApplicationCount => Math.Max(1, definition.Profile.Applications.Count);
+    public int WorkloadInfraCount => Math.Max(0, _composeServices.Count - definition.Profile.Applications.Count);
+    public RunnerExecutionProfile BaseProfile => definition.Profile;
     private ILineStreamHandle? _probeStream;
     private int _currentProbeRps = 1;
     private JsonNode? _latestProbeNode;

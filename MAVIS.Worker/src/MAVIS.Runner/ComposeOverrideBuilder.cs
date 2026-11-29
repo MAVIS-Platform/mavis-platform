@@ -15,7 +15,11 @@ public sealed record RunnerExecutionProfile(string CollectorImage, string Instru
     StudioTopology? StudioTopology = null, int ProbeRps = 1, SeedHookProfile? SeedHook = null,
     IReadOnlyDictionary<string, IReadOnlyList<string>>? AllowedEnvKeys = null,
     IReadOnlyDictionary<string, string>? AlternateImages = null,
-    IReadOnlyDictionary<string, int>? InitialCpuLimits = null);
+    IReadOnlyDictionary<string, int>? InitialCpuLimits = null,
+    int? MemoryReservationMiB = null,
+    int? CpuShares = null,
+    int CollectorMemoryMiB = 256,
+    double CollectorCpus = 1);
 
 /// <summary>Generates only an override; it does not claim compatibility or launch workloads.</summary>
 public static class ComposeOverrideBuilder
@@ -59,6 +63,10 @@ public static class ComposeOverrideBuilder
                 ["tmpfs"] = new[] { "/tmp:rw,noexec,nosuid,size=64m" }, ["restart"] = "no",
                 ["networks"] = new[] { "default" }
             };
+            if (profile.MemoryReservationMiB is int reservation && reservation >= 16 && reservation <= profile.MemoryMiB)
+                config["mem_reservation"] = reservation + "m";
+            if (profile.CpuShares is int shares && shares >= 16 && shares <= 1024)
+                config["cpu_shares"] = shares;
             if (useKernelSandbox) config["runtime"] = normalizedRuntime;
             // Only extend an explicitly declared probe; a partial healthcheck without a test is invalid.
             if (preflight.HealthcheckServices?.Contains(service) == true)
@@ -127,11 +135,13 @@ public static class ComposeOverrideBuilder
             services[service] = config;
         }
         if (profile.Applications.Keys.Any(k => !preflight.Services.Contains(k, StringComparer.Ordinal))) throw new ArgumentException("Application mapping is not present in Compose.");
+        var collectorMem = Math.Clamp(profile.CollectorMemoryMiB, 64, 512);
+        var collectorCpus = Math.Clamp(double.IsFinite(profile.CollectorCpus) ? profile.CollectorCpus : 1.0, 0.1, 2.0);
         services["mavis-collector"] = new
         {
             image = profile.CollectorImage, command = new[] { "--config=/etc/mavis-collector.yaml" },
             cap_drop = new[] { "ALL" }, security_opt = new[] { "no-new-privileges:true" }, read_only = true,
-            mem_limit = "256m", cpus = 1, pids_limit = 64, networks = new[] { "default" },
+            mem_limit = collectorMem + "m", cpus = collectorCpus, pids_limit = 64, networks = new[] { "default" },
             user = "0:0",
             volumes = new object[] {
                 new { type = "bind", source = collectorConfigPath, target = "/etc/mavis-collector.yaml", read_only = true },

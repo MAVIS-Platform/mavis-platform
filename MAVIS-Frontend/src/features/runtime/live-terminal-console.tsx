@@ -456,7 +456,9 @@ export function LiveTerminalConsole({
       const posLabel = data.queuePosition ? `#${data.queuePosition} in line` : "waiting in FIFO queue";
       const slotInfo =
         data.activeSlots != null && data.maxSlots != null
-          ? ` (${data.activeSlots}/${data.maxSlots} Runner slots active)`
+          ? data.maxSlots > 0
+            ? ` (${data.activeSlots}/${data.maxSlots} Runner slots active)`
+            : ` (${data.activeSlots} active · elastic allocation)`
           : "";
       message = `Queued (${posLabel})${slotInfo} — containers will boot automatically as soon as a Runner slot frees up…`;
     } else if (isBooting) {

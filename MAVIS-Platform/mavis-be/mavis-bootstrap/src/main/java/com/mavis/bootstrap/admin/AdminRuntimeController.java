@@ -77,9 +77,13 @@ public class AdminRuntimeController {
     var health = queueCoordinator.getRuntimeHealth();
     reachable = !"UNAVAILABLE".equalsIgnoreCase(health.surveyReadiness());
     status = health.surveyReadiness();
-    message = "Runner " + health.runnerMode() + " (" + health.effectiveOciRuntime()
-            + ") · slots " + health.activeSessions() + "/" + health.maxActiveSessions()
-            + " · queue " + health.queuedSessions() + "/" + health.maxQueuedSessions();
+    message = health.maxActiveSessions() <= 0
+            ? "Runner " + health.runnerMode() + " (" + health.effectiveOciRuntime()
+                + ") · active " + health.activeSessions()
+                + " (elastic · est. ~" + health.estimatedSmoothUsers() + "-" + health.estimatedMaxUsers() + " users)"
+            : "Runner " + health.runnerMode() + " (" + health.effectiveOciRuntime()
+                + ") · slots " + health.activeSessions() + "/" + health.maxActiveSessions()
+                + " · queue " + health.queuedSessions() + "/" + health.maxQueuedSessions();
    } else {
     reachable = false;
     status = "UNAVAILABLE";

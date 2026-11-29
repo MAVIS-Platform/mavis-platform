@@ -575,15 +575,40 @@ export function AdminStudioSetup() {
           <p className="text-xs text-muted-foreground">
             {runtimeHealth.data ? (
               <>
-                {t("Active slots:", "Slot đang chạy:")}{" "}
-                <strong className="mavis-tabular text-foreground">
-                  {runtimeHealth.data.activeSessions}/{runtimeHealth.data.maxActiveSessions}
-                </strong>{" "}
-                · {t("Queue:", "Hàng chờ:")}{" "}
-                <strong className="mavis-tabular text-foreground">
-                  {runtimeHealth.data.queuedSessions}/{runtimeHealth.data.maxQueuedSessions}
-                </strong>{" "}
-                · OCI:{" "}
+                {runtimeHealth.data.maxActiveSessions <= 0 ? (
+                  <>
+                    {t("Active:", "Đang chạy:")}{" "}
+                    <strong className="mavis-tabular text-foreground">
+                      {runtimeHealth.data.activeSessions}
+                    </strong>{" "}
+                    ({t("Elastic", "Co giãn")}
+                    {runtimeHealth.data.estimatedSmoothUsers
+                      ? ` · ~${runtimeHealth.data.estimatedSmoothUsers}–${runtimeHealth.data.estimatedMaxUsers ?? runtimeHealth.data.estimatedSmoothUsers} ${t("users", "người")}`
+                      : ""}
+                    ){" "}
+                    {runtimeHealth.data.hostRamTotalMiB && runtimeHealth.data.hostRamTotalMiB > 0 ? (
+                      <>
+                        · RAM:{" "}
+                        <strong className="mavis-tabular text-foreground">
+                          {(runtimeHealth.data.hostRamTotalMiB / 1024).toFixed(1)} GB
+                        </strong>{" "}
+                      </>
+                    ) : null}
+                    · OCI:{" "}
+                  </>
+                ) : (
+                  <>
+                    {t("Active slots:", "Slot đang chạy:")}{" "}
+                    <strong className="mavis-tabular text-foreground">
+                      {runtimeHealth.data.activeSessions}/{runtimeHealth.data.maxActiveSessions}
+                    </strong>{" "}
+                    · {t("Queue:", "Hàng chờ:")}{" "}
+                    <strong className="mavis-tabular text-foreground">
+                      {runtimeHealth.data.queuedSessions}/{runtimeHealth.data.maxQueuedSessions}
+                    </strong>{" "}
+                    · OCI:{" "}
+                  </>
+                )}
                 <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                   {runtimeHealth.data.effectiveOciRuntime}
                 </code>
@@ -694,8 +719,9 @@ export function RuntimeProfiles() {
               <>
                 {" · "}
                 <strong className="mavis-tabular text-foreground">
-                  {runtimeHealth.data.activeSessions}/{runtimeHealth.data.maxActiveSessions}{" "}
-                  {t("active slots", "slot đang chạy")}
+                  {runtimeHealth.data.maxActiveSessions <= 0
+                    ? `${runtimeHealth.data.activeSessions} ${t("active (elastic)", "đang chạy (co giãn)")}`
+                    : `${runtimeHealth.data.activeSessions}/${runtimeHealth.data.maxActiveSessions} ${t("active slots", "slot đang chạy")}`}
                 </strong>
               </>
             )}

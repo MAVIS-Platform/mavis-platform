@@ -551,4 +551,65 @@ class RuntimeQueueCoordinatorTest {
         assertThat(dockerDown.surveyReadiness()).isEqualTo("DEGRADED");
         assertThat(dockerDown.warnings()).anyMatch(w -> w.contains("Control-plane Docker unreachable: lab image builds unavailable."));
     }
+
+    @Test
+    void uncappedElasticModeDrainsWithoutArtificialCapAndAutoScalesCapacityForecastWithHostHardware() {
+        ReflectionTestUtils.setField(coordinator, "maxActiveStudioSessions", 0);
+        ReflectionTestUtils.setField(coordinator, "maxQueuedStudioSessions", 0);
+        assertThat(coordinator.isUncappedElasticMode()).isTrue();
+        assertThat(coordinator.hasLocalDispatchCapacity()).isTrue();
+
+        UUID s1 = UUID.randomUUID();
+        UUID s2 = UUID.randomUUID();
+        UUID s3 = UUID.randomUUID();
+        RuntimeSession q1 = RuntimeSession.builder().id(s1).executionStatus("QUEUED").resourceProject("mavisrun-" + "1".repeat(32)).build();
+        RuntimeSession q2 = RuntimeSession.builder().id(s2).executionStatus("QUEUED").resourceProject("mavisrun-" + "2".repeat(32)).build();
+        RuntimeSession q3 = RuntimeSession.builder().id(s3).executionStatus("QUEUED").resourceProject("mavisrun-" + "3".repeat(32)).build();
+        when(dispatcher.isAutoDispatchEnabled()).thenReturn(true);
+        when(repository.lockOldestQueued()).thenReturn(Optional.of(q1), Optional.of(q2), Optional.of(q3), Optional.empty());
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(coordinator.drainQueueIfCapacityAvailable()).isEqualTo(3);
+        verify(dispatcher).dispatchSessionAsync(s1);
+        verify(dispatcher).dispatchSessionAsync(s2);
+        verify(dispatcher).dispatchSessionAsync(s3);
+
+        // Verify hardware-driven capacity forecast scales automatically from 4c/8GB -> 16c/32GB with zero config edits.
+        RuntimeQueueCoordinator stub = new RuntimeQueueCoordinator(repository, dispatcher, mapper) {
+            @Override
+            protected CommandOutput runHostCommand(List<String> command, long timeoutSeconds) {
+                return new CommandOutput(0, "{\"runc\":{}}");
+            }
+            @Override
+            protected long usableDiskMiB() { return 10_000L; }
+            @Override
+            protected long totalDiskMiB() { return 30_000L; }
+        };
+        ReflectionTestUtils.setField(stub, "runnerMode", "REMOTE_WORKER");
+        ReflectionTestUtils.setField(stub, "maxActiveStudioSessions", 0);
+        Instant t0 = Instant.now();
+
+        // 4 vCPU / 8 GB RAM worker
+        stub.recordWorkerTelemetry("worker-1", "runc", 4, 8192L, 5800L, 30_000L, 12_000L, 3, 0, t0);
+        when(repository.countActiveNonSimulated(RuntimeQueueCoordinator.IN_FLIGHT_STATUSES)).thenReturn(3L);
+        var small = stub.getRuntimeHealth(t0.plusSeconds(5));
+        assertThat(small.allocationMode()).isEqualTo("ELASTIC_UNCAPPED");
+        assertThat(small.workerNodeCount()).isEqualTo(1);
+        assertThat(small.hostCpuCores()).isEqualTo(4);
+        assertThat(small.hostRamTotalMiB()).isEqualTo(8192L);
+        assertThat(small.diskFreeMiB()).isEqualTo(12_000L);
+        assertThat(small.estimatedSmoothUsers()).isBetween(3, 6);
+        assertThat(small.estimatedMaxUsers()).isBetween(20, 35);
+        assertThat(small.perUserCpuCores()).isEqualTo(1.2);
+
+        // Server upgraded to 16 vCPU / 32 GB RAM -> capacity jumps ~4x immediately on next heartbeat.
+        stub.recordWorkerTelemetry("worker-1", "runc", 16, 32768L, 27000L, 120_000L, 90_000L, 10, 0, t0.plusSeconds(10));
+        when(repository.countActiveNonSimulated(RuntimeQueueCoordinator.IN_FLIGHT_STATUSES)).thenReturn(10L);
+        var upgraded = stub.getRuntimeHealth(t0.plusSeconds(15));
+        assertThat(upgraded.hostCpuCores()).isEqualTo(16);
+        assertThat(upgraded.hostRamTotalMiB()).isEqualTo(32768L);
+        assertThat(upgraded.estimatedSmoothUsers()).isGreaterThan(small.estimatedSmoothUsers() * 3);
+        assertThat(upgraded.estimatedMaxUsers()).isGreaterThan(small.estimatedMaxUsers() * 3);
+        assertThat(upgraded.perUserRamMiB()).isGreaterThan(2000L);
+    }
 }

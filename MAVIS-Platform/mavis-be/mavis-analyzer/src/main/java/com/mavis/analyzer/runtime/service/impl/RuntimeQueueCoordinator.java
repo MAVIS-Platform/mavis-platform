@@ -57,11 +57,11 @@ public class RuntimeQueueCoordinator {
     @Autowired(required = false)
     private TransactionTemplate transactionTemplate;
 
-    @Value("${mavis.runtime.max-active-studio-sessions:2}")
-    private int maxActiveStudioSessions = 2;
+    @Value("${mavis.runtime.max-active-studio-sessions:0}")
+    private int maxActiveStudioSessions = 0;
 
-    @Value("${mavis.runtime.max-queued-studio-sessions:30}")
-    private int maxQueuedStudioSessions = 30;
+    @Value("${mavis.runtime.max-queued-studio-sessions:0}")
+    private int maxQueuedStudioSessions = 0;
 
     @Value("${mavis.runtime.studio-abandoned-seconds:180}")
     private long abandonedIdleSeconds = 180;
@@ -103,6 +103,7 @@ public class RuntimeQueueCoordinator {
     private final ConcurrentHashMap<UUID, Instant> runnerHeartbeats = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Instant> dispatchTimestamps = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Instant> lastAlerts = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, WorkerNodeTelemetry> workerNodes = new ConcurrentHashMap<>();
     private final AtomicLong orphansReapedTotal = new AtomicLong();
     private final AtomicLong abandonedReapedTotal = new AtomicLong();
     private final AtomicLong staleDispatchesReapedTotal = new AtomicLong();
@@ -112,6 +113,18 @@ public class RuntimeQueueCoordinator {
     private volatile Instant lastWorkerPollAt = null;
 
     public record CommandOutput(int exitCode, String stdout) {}
+
+    public record WorkerNodeTelemetry(
+            String workerId,
+            String isolationRuntime,
+            int hostCpuCores,
+            long hostRamTotalMiB,
+            long hostRamAvailableMiB,
+            long hostDiskTotalMiB,
+            long hostDiskFreeMiB,
+            int activeSessionsOnWorker,
+            int workerConcurrency,
+            Instant lastSeenAt) {}
 
     public record RuntimeHealthSnapshot(
             String surveyReadiness,
@@ -133,7 +146,32 @@ public class RuntimeQueueCoordinator {
             long staleDispatchesReapedTotal,
             long oldestQueuedWaitSeconds,
             boolean alertsConfigured,
-            List<String> warnings) {
+            List<String> warnings,
+            String allocationMode,
+            int workerNodeCount,
+            int hostCpuCores,
+            long hostRamTotalMiB,
+            long hostRamAvailableMiB,
+            int estimatedSmoothUsers,
+            int estimatedMaxUsers,
+            double perUserCpuCores,
+            long perUserRamMiB) {
+        public RuntimeHealthSnapshot(
+                String surveyReadiness, String runnerMode, String configuredOciRuntime, String effectiveOciRuntime,
+                boolean dockerReachable, boolean gvisorAvailable, boolean sandboxRegistryConfigured,
+                long activeSessions, long queuedSessions, int maxActiveSessions, int maxQueuedSessions,
+                long diskFreeMiB, long diskTotalMiB, boolean diskLowWarning,
+                long orphansReapedTotal, long abandonedReapedTotal, long staleDispatchesReapedTotal,
+                long oldestQueuedWaitSeconds, boolean alertsConfigured, List<String> warnings) {
+            this(surveyReadiness, runnerMode, configuredOciRuntime, effectiveOciRuntime,
+                    dockerReachable, gvisorAvailable, sandboxRegistryConfigured,
+                    activeSessions, queuedSessions, maxActiveSessions, maxQueuedSessions,
+                    diskFreeMiB, diskTotalMiB, diskLowWarning,
+                    orphansReapedTotal, abandonedReapedTotal, staleDispatchesReapedTotal,
+                    oldestQueuedWaitSeconds, alertsConfigured, warnings,
+                    maxActiveSessions <= 0 ? "ELASTIC_UNCAPPED" : "CAPPED",
+                    0, 0, -1L, -1L, 0, 0, 0.0, 0L);
+        }
         public RuntimeHealthSnapshot(
                 String surveyReadiness, String runnerMode, String configuredOciRuntime, String effectiveOciRuntime,
                 boolean dockerReachable, boolean gvisorAvailable, boolean sandboxRegistryConfigured,
@@ -165,11 +203,15 @@ public class RuntimeQueueCoordinator {
     }
 
     public int getMaxActiveStudioSessions() {
-        return Math.max(1, maxActiveStudioSessions);
+        return Math.max(0, maxActiveStudioSessions);
     }
 
     public int getMaxQueuedStudioSessions() {
-        return Math.max(1, maxQueuedStudioSessions);
+        return Math.max(0, maxQueuedStudioSessions);
+    }
+
+    public boolean isUncappedElasticMode() {
+        return maxActiveStudioSessions <= 0;
     }
 
     public long countActiveSessions() {
@@ -184,7 +226,7 @@ public class RuntimeQueueCoordinator {
         if (isRemoteWorkerMode()) {
             return false;
         }
-        return countActiveSessions() < getMaxActiveStudioSessions();
+        return maxActiveStudioSessions <= 0 || countActiveSessions() < maxActiveStudioSessions;
     }
 
     public Integer queuePosition(RuntimeSession session) {
@@ -232,6 +274,53 @@ public class RuntimeQueueCoordinator {
         lastWorkerPollAt = Instant.now();
     }
 
+    public void recordWorkerTelemetry(
+            String workerId,
+            String isolationRuntime,
+            Integer hostCpuCores,
+            Long hostRamTotalMiB,
+            Long hostRamAvailableMiB,
+            Long hostDiskTotalMiB,
+            Long hostDiskFreeMiB,
+            Integer activeSessionsOnWorker,
+            Integer workerConcurrency) {
+        recordWorkerTelemetry(workerId, isolationRuntime, hostCpuCores, hostRamTotalMiB, hostRamAvailableMiB,
+                hostDiskTotalMiB, hostDiskFreeMiB, activeSessionsOnWorker, workerConcurrency, Instant.now());
+    }
+
+    void recordWorkerTelemetry(
+            String workerId,
+            String isolationRuntime,
+            Integer hostCpuCores,
+            Long hostRamTotalMiB,
+            Long hostRamAvailableMiB,
+            Long hostDiskTotalMiB,
+            Long hostDiskFreeMiB,
+            Integer activeSessionsOnWorker,
+            Integer workerConcurrency,
+            Instant observedAt) {
+        String safeId = (workerId == null || workerId.isBlank()) ? "remote-worker" : workerId.trim();
+        if ("local-dispatcher".equals(safeId)) {
+            return;
+        }
+        Instant now = observedAt != null ? observedAt : Instant.now();
+        lastWorkerPollAt = now;
+        if (hostCpuCores == null && hostRamTotalMiB == null && hostDiskTotalMiB == null) {
+            return;
+        }
+        workerNodes.put(safeId, new WorkerNodeTelemetry(
+                safeId,
+                isolationRuntime == null || isolationRuntime.isBlank() ? "runc" : isolationRuntime.trim(),
+                hostCpuCores != null && hostCpuCores > 0 ? hostCpuCores : 0,
+                hostRamTotalMiB != null && hostRamTotalMiB > 0 ? hostRamTotalMiB : -1L,
+                hostRamAvailableMiB != null && hostRamAvailableMiB >= 0 ? hostRamAvailableMiB : -1L,
+                hostDiskTotalMiB != null && hostDiskTotalMiB > 0 ? hostDiskTotalMiB : -1L,
+                hostDiskFreeMiB != null && hostDiskFreeMiB >= 0 ? hostDiskFreeMiB : -1L,
+                activeSessionsOnWorker != null && activeSessionsOnWorker >= 0 ? activeSessionsOnWorker : 0,
+                workerConcurrency != null && workerConcurrency >= 0 ? workerConcurrency : 0,
+                now));
+    }
+
     public Instant getLastWorkerPollAt() {
         return lastWorkerPollAt;
     }
@@ -269,8 +358,9 @@ public class RuntimeQueueCoordinator {
         // shortcut: JVM-level lock assumes one backend instance; use pg_advisory_xact_lock before running several.
         synchronized (drainLock) {
             int dispatched = 0;
-            int limit = getMaxActiveStudioSessions();
-            while (dispatched < limit && countActiveSessions() < limit) {
+            int limit = maxActiveStudioSessions;
+            // <= 0 means uncapped elastic mode: drain all queued sessions (bounded per tick to avoid infinite loop on mocks).
+            while (limit <= 0 ? dispatched < 64 : (dispatched < limit && countActiveSessions() < limit)) {
                 WorkerClaimResult claimed = claimNextQueuedForRemoteWorker("local-dispatcher", "auto");
                 if (!claimed.claimed() || claimed.sessionId() == null) {
                     break;
@@ -772,8 +862,48 @@ public class RuntimeQueueCoordinator {
         refreshDockerAndRuntimeProbe();
         long active = countActiveSessions();
         long queued = countQueuedSessions();
-        long freeMiB = usableDiskMiB();
-        long totalMiB = totalDiskMiB();
+        List<WorkerNodeTelemetry> activeWorkers = workerNodes.values().stream()
+                .filter(w -> w.lastSeenAt() != null && Math.max(0L, Duration.between(w.lastSeenAt(), now).getSeconds()) < 60L)
+                .toList();
+        workerNodes.entrySet().removeIf(e ->
+                e.getValue().lastSeenAt() == null || Duration.between(e.getValue().lastSeenAt(), now).getSeconds() >= 120L);
+
+        int hostCpuCores;
+        long hostRamTotalMiB;
+        long hostRamAvailableMiB;
+        long freeMiB;
+        long totalMiB;
+        int workerNodeCount;
+
+        if (!activeWorkers.isEmpty()) {
+            workerNodeCount = activeWorkers.size();
+            hostCpuCores = activeWorkers.stream().mapToInt(w -> Math.max(0, w.hostCpuCores())).sum();
+            hostRamTotalMiB = activeWorkers.stream().filter(w -> w.hostRamTotalMiB() > 0).mapToLong(WorkerNodeTelemetry::hostRamTotalMiB).sum();
+            if (hostRamTotalMiB <= 0) hostRamTotalMiB = -1L;
+            boolean hasAvailRam = activeWorkers.stream().anyMatch(w -> w.hostRamAvailableMiB() >= 0);
+            hostRamAvailableMiB = hasAvailRam
+                    ? activeWorkers.stream().filter(w -> w.hostRamAvailableMiB() >= 0).mapToLong(WorkerNodeTelemetry::hostRamAvailableMiB).sum()
+                    : -1L;
+            boolean hasWorkerDisk = activeWorkers.stream().anyMatch(w -> w.hostDiskTotalMiB() > 0);
+            if (hasWorkerDisk) {
+                totalMiB = activeWorkers.stream().filter(w -> w.hostDiskTotalMiB() > 0).mapToLong(WorkerNodeTelemetry::hostDiskTotalMiB).sum();
+                freeMiB = activeWorkers.stream().filter(w -> w.hostDiskFreeMiB() >= 0).mapToLong(WorkerNodeTelemetry::hostDiskFreeMiB).sum();
+            } else {
+                freeMiB = usableDiskMiB();
+                totalMiB = totalDiskMiB();
+            }
+        } else {
+            boolean legacyWorkerAlive = isRemoteWorkerMode()
+                    && lastWorkerPollAt != null
+                    && Math.max(0L, Duration.between(lastWorkerPollAt, now).getSeconds()) < 60L;
+            workerNodeCount = isRemoteWorkerMode() ? (legacyWorkerAlive ? 1 : 0) : 1;
+            hostCpuCores = probeLocalHostCpuCores();
+            long[] localRam = probeLocalHostRamMiB();
+            hostRamTotalMiB = localRam[0];
+            hostRamAvailableMiB = localRam[1];
+            freeMiB = usableDiskMiB();
+            totalMiB = totalDiskMiB();
+        }
         boolean diskLow = freeMiB >= 0 && freeMiB < Math.max(256L, lowDiskThresholdMiB);
         String configured = configuredOciRuntime == null || configuredOciRuntime.isBlank() ? "auto" : configuredOciRuntime.trim();
         String effective = "runc";
@@ -827,6 +957,22 @@ public class RuntimeQueueCoordinator {
             if ("READY".equals(readiness)) readiness = "DEGRADED";
             warnings.add("Oldest queued Studio session has waited " + oldestWaitSec + "s (threshold " + alertQueueWaitSeconds + "s).");
         }
+
+        // Dynamic capacity estimation strictly from detected host hardware (zero hardcoded server tiers).
+        double usableCpu = hostCpuCores > 0 ? Math.max(0.5, hostCpuCores * 0.90) : 0.0;
+        long osReserveMiB = hostRamTotalMiB > 0 ? Math.max(512L, Math.min(4096L, (long) (hostRamTotalMiB * 0.12))) : 0L;
+        long usableRamMiB = hostRamTotalMiB > 0 ? Math.max(0L, hostRamTotalMiB - osReserveMiB) : 0L;
+        int estimatedSmoothUsers = (hostCpuCores > 0 && usableRamMiB > 0)
+                ? Math.max(1, (int) Math.min(usableRamMiB / 1024L, (long) Math.floor(usableCpu / 0.75)))
+                : 0;
+        int estimatedMaxUsers = (hostCpuCores > 0 && usableRamMiB > 0)
+                ? Math.max(estimatedSmoothUsers, (int) Math.min(usableRamMiB / 256L, (long) Math.floor(usableCpu / 0.12)))
+                : 0;
+        long shareDivisor = Math.max(1L, active);
+        double perUserCpuCores = usableCpu > 0 ? Math.round((usableCpu / shareDivisor) * 100.0) / 100.0 : 0.0;
+        long perUserRamMiB = usableRamMiB > 0 ? usableRamMiB / shareDivisor : 0L;
+        String allocationMode = maxActiveStudioSessions <= 0 ? "ELASTIC_UNCAPPED" : "CAPPED";
+
         return new RuntimeHealthSnapshot(
                 readiness,
                 runnerMode,
@@ -847,7 +993,16 @@ public class RuntimeQueueCoordinator {
                 staleDispatchesReapedTotal.get(),
                 oldestWaitSec,
                 isWebhookConfigured(),
-                warnings);
+                warnings,
+                allocationMode,
+                workerNodeCount,
+                hostCpuCores,
+                hostRamTotalMiB,
+                hostRamAvailableMiB,
+                estimatedSmoothUsers,
+                estimatedMaxUsers,
+                perUserCpuCores,
+                perUserRamMiB);
     }
 
     /** Phase E4: evaluates low disk, queue wait, and boot failure rate; dispatches rate-limited webhook alerts when configured. */
@@ -967,6 +1122,53 @@ public class RuntimeQueueCoordinator {
         cachedDockerReachable = reachable;
         cachedGvisorAvailable = hasRunsc;
         lastRuntimeProbeMillis = now;
+    }
+
+    protected int probeLocalHostCpuCores() {
+        return Math.max(1, Runtime.getRuntime().availableProcessors());
+    }
+
+    protected long[] probeLocalHostRamMiB() {
+        Path meminfo = Path.of("/proc/meminfo");
+        if (Files.isRegularFile(meminfo)) {
+            try {
+                long totalKiB = -1L;
+                long availKiB = -1L;
+                long freeKiB = -1L;
+                for (String line : Files.readAllLines(meminfo, StandardCharsets.UTF_8)) {
+                    if (line.startsWith("MemTotal:")) totalKiB = parseProcMemKiB(line);
+                    else if (line.startsWith("MemAvailable:")) availKiB = parseProcMemKiB(line);
+                    else if (line.startsWith("MemFree:")) freeKiB = parseProcMemKiB(line);
+                }
+                if (totalKiB > 0) {
+                    long effAvail = availKiB >= 0 ? availKiB : freeKiB;
+                    return new long[] { totalKiB / 1024L, effAvail >= 0 ? effAvail / 1024L : -1L };
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            var bean = java.lang.management.ManagementFactory.getOperatingSystemMXBean();
+            if (bean instanceof com.sun.management.OperatingSystemMXBean sunOs) {
+                long total = sunOs.getTotalMemorySize();
+                long free = sunOs.getFreeMemorySize();
+                if (total > 0) {
+                    return new long[] { total / (1024L * 1024L), free >= 0 ? free / (1024L * 1024L) : -1L };
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return new long[] { -1L, -1L };
+    }
+
+    private static long parseProcMemKiB(String line) {
+        String[] parts = line.trim().split("\\s+");
+        if (parts.length < 2) return -1L;
+        try {
+            return Long.parseLong(parts[1]);
+        } catch (NumberFormatException ignored) {
+            return -1L;
+        }
     }
 
     protected long usableDiskMiB() {

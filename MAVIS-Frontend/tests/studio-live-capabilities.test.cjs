@@ -445,6 +445,40 @@ test("Phase E5 adminRuntimeHealth and adminSweepOrphans contracts enforce admin-
   assert.equal(health.effectiveOciRuntime, "runsc");
   assert.equal(health.oldestQueuedWaitSeconds, 12);
 
+  const elasticHealth = validateResponse("adminRuntimeHealth", {}, {
+    surveyReadiness: "READY",
+    runnerMode: "REMOTE_WORKER",
+    configuredOciRuntime: "auto",
+    effectiveOciRuntime: "runc",
+    dockerReachable: true,
+    gvisorAvailable: false,
+    sandboxRegistryConfigured: false,
+    activeSessions: 10,
+    queuedSessions: 0,
+    maxActiveSessions: 0,
+    maxQueuedSessions: 0,
+    diskFreeMiB: 12000,
+    diskTotalMiB: 30000,
+    diskLowWarning: false,
+    orphansReapedTotal: 0,
+    abandonedReapedTotal: 0,
+    staleDispatchesReapedTotal: 0,
+    warnings: [],
+    allocationMode: "ELASTIC_UNCAPPED",
+    workerNodeCount: 1,
+    hostCpuCores: 4,
+    hostRamTotalMiB: 8192,
+    hostRamAvailableMiB: 3200,
+    estimatedSmoothUsers: 4,
+    estimatedMaxUsers: 28,
+    perUserCpuCores: 0.36,
+    perUserRamMiB: 720,
+  });
+  assert.equal(elasticHealth.allocationMode, "ELASTIC_UNCAPPED");
+  assert.equal(elasticHealth.estimatedSmoothUsers, 4);
+  assert.equal(elasticHealth.estimatedMaxUsers, 28);
+  assert.equal(elasticHealth.hostRamTotalMiB, 8192);
+
   const sweep = validateResponse("adminSweepOrphans", {}, {
     orphansRemoved: 2,
     diskPruned: true,

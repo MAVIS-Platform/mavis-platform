@@ -92,11 +92,11 @@ public class CourseLabStudentService {
     private final ObjectMapper json;
     private final JdbcTemplate jdbc;
 
-    @org.springframework.beans.factory.annotation.Value("${mavis.runtime.max-active-studio-sessions:2}")
-    private int maxActiveStudioSessions = 2;
+    @org.springframework.beans.factory.annotation.Value("${mavis.runtime.max-active-studio-sessions:0}")
+    private int maxActiveStudioSessions = 0;
 
-    @org.springframework.beans.factory.annotation.Value("${mavis.runtime.max-queued-studio-sessions:30}")
-    private int maxQueuedStudioSessions = 30;
+    @org.springframework.beans.factory.annotation.Value("${mavis.runtime.max-queued-studio-sessions:0}")
+    private int maxQueuedStudioSessions = 0;
 
     @org.springframework.beans.factory.annotation.Value("${mavis.runtime.user-start-cooldown-seconds:15}")
     private long userStartCooldownSeconds = 15;
@@ -510,11 +510,13 @@ public class CourseLabStudentService {
                 }
             }
         }
-        long queuedSessions = runtimeSessions.countByExecutionStatusIn(Set.of("QUEUED"));
-        if (queuedSessions >= Math.max(1, maxQueuedStudioSessions)) {
-            throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
-                    "The Studio Live queue is full (" + queuedSessions
-                            + " sessions waiting). Please retry in a few moments.");
+        if (maxQueuedStudioSessions > 0) {
+            long queuedSessions = runtimeSessions.countByExecutionStatusIn(Set.of("QUEUED"));
+            if (queuedSessions >= maxQueuedStudioSessions) {
+                throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
+                        "The Studio Live queue is full (" + queuedSessions
+                                + " sessions waiting). Please retry in a few moments.");
+            }
         }
 
         StudentWorkspaceBundle working = ensureStudentWorkingProject(lab, actor, runtimeModel);

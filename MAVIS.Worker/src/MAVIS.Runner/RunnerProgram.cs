@@ -24,7 +24,7 @@ public static class RunnerProgram
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => shutdown.Cancel();
                 using var java = new JavaRuntimeClient(new Uri(args[1]), Environment.GetEnvironmentVariable("MAVIS_RUNNER_SERVICE_KEY") ?? "");
                 var concurrencyRaw = args.Length >= 5 ? args[4] : Environment.GetEnvironmentVariable("MAVIS_WORKER_CONCURRENCY");
-                var concurrency = int.TryParse(concurrencyRaw, out var parsed) ? parsed : 2;
+                var concurrency = ParseWorkerConcurrency(concurrencyRaw);
                 var workerId = Environment.GetEnvironmentVariable("MAVIS_WORKER_ID");
                 if (string.IsNullOrWhiteSpace(workerId)) workerId = Environment.MachineName + "-" + Environment.ProcessId;
                 var ociRuntime = Environment.GetEnvironmentVariable("MAVIS_RUNNER_OCI_RUNTIME") ?? "auto";
@@ -82,7 +82,21 @@ public static class RunnerProgram
                     throw new ArgumentException("Invalid secret allowlist.");
                 var secrets = allowlist.Distinct(StringComparer.Ordinal).ToDictionary(name => name,
                     name => Environment.GetEnvironmentVariable(name) ?? throw new ArgumentException("Protected reference unavailable."), StringComparer.Ordinal);
-                var outcome = await new ManagedRuntimeAdapter(java, new DockerCommands()).RunAsync(args[2], args[3], args[4], secrets, cancellation.Token);
+                var activeHintRaw = Environment.GetEnvironmentVariable("MAVIS_ACTIVE_SESSIONS_HINT");
+                Func<RuntimeRunDefinition, CancellationToken, Task<RuntimeRunDefinition>>? elasticPrepare = null;
+                if (int.TryParse(activeHintRaw, out var activeHint) && activeHint >= 1)
+                {
+                    elasticPrepare = (definition, _) =>
+                    {
+                        var preflight = ComposePreflight.Check(definition.ComposeYaml);
+                        var appCount = Math.Max(1, definition.Profile.Applications.Count);
+                        var infraCount = preflight.Compatible ? Math.Max(0, preflight.Services.Count - appCount) : 0;
+                        var hostNow = ElasticResourceAllocator.ProbeHost(args[4]);
+                        var slice = ElasticResourceAllocator.ComputeSlice(hostNow, definition.Profile, appCount, infraCount, activeHint);
+                        return Task.FromResult(definition with { Profile = ElasticResourceAllocator.ApplySlice(definition.Profile, slice) });
+                    };
+                }
+                var outcome = await new ManagedRuntimeAdapter(java, new DockerCommands(), prepareDefinition: elasticPrepare).RunAsync(args[2], args[3], args[4], secrets, cancellation.Token);
                 Console.WriteLine(JsonSerializer.Serialize(outcome, jsonOptions));
                 return outcome.ExecutionStatus == "Completed" && outcome.ScenarioStatus == "Passed" && outcome.CleanupStatus == "Confirmed" ? 0 : 1;
             }
@@ -176,6 +190,17 @@ public static class RunnerProgram
             Console.Error.WriteLine("Input could not be processed; check the supported profile and input references.");
             return 2;
         }
+    }
+
+    public static int ParseWorkerConcurrency(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return 0; // 0 = uncapped elastic mode
+        var trimmed = raw.Trim();
+        if (string.Equals(trimmed, "auto", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "unlimited", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "elastic", StringComparison.OrdinalIgnoreCase))
+            return 0;
+        return int.TryParse(trimmed, out var parsed) ? parsed : 0;
     }
 
     private static async Task<string> Read(string path, int limit)

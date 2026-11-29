@@ -5,7 +5,8 @@ namespace MAVIS.Runner;
 /// <summary>Shared-root managed execution. Java endpoint support and cross-language digest fixtures are deployment gates.</summary>
 public sealed class ManagedRuntimeAdapter(JavaRuntimeClient java, IDockerCommands docker,
     string? ociRuntime = null, bool? writableRootfsUnderKernelSandbox = null,
-    Func<RuntimeRunDefinition, CancellationToken, Task<RuntimeRunDefinition>>? prepareDefinition = null)
+    Func<RuntimeRunDefinition, CancellationToken, Task<RuntimeRunDefinition>>? prepareDefinition = null,
+    Action<DockerComposeSession>? onSessionCreated = null)
 {
     public async Task<RuntimeSessionOutcome> RunAsync(string sessionId, string collectorConfigPath, string stateRoot,
         IReadOnlyDictionary<string, string>? secrets = null, CancellationToken ct = default)
@@ -31,6 +32,7 @@ public sealed class ManagedRuntimeAdapter(JavaRuntimeClient java, IDockerCommand
               string.Equals(envWritable, "false", StringComparison.OrdinalIgnoreCase));
         var backend = new DockerComposeSession(definition, stateRoot, await File.ReadAllTextAsync(collector.FullName, ct), docker, secrets, java, java,
             effectiveOciRuntime, effectiveWritable, () => cancellation.Cancel());
+        onSessionCreated?.Invoke(backend);
         using var stopWatcher = new CancellationTokenSource();
         var watcher = WatchAsync(Path.Combine(stateRoot, backend.ResourceProject, "cancel.request"), cancellation, stopWatcher.Token);
         RuntimeSessionOutcome outcome;

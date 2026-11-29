@@ -42,9 +42,8 @@ grep -q -- '--filter label!=com.docker.compose.project' /tmp/prune-calls
 grep -q "IMAGE_TAG=$tag1" /opt/mavis/.release.env
 grep -q 'INITIAL_ENV=preserved' /opt/mavis/.env.production
 grep -q '^MAVIS_RUNTIME_ENVIRONMENT_KEY=.\+' /opt/mavis/.env.production
-if [ -r /proc/meminfo ] && [ "$(awk '/^MemTotal:/{print $2}' /proc/meminfo)" -ge 3500000 ]; then
-  grep -q '^MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=2$' /opt/mavis/.env.production
-fi
+grep -q '^MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=0$' /opt/mavis/.env.production
+grep -q '^MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=0$' /opt/mavis/.env.production
 test "$(stat -c %a /opt/mavis/.env.production)" = 600
 echo "$tag2" > /tmp/fail-tag
 if printf 'test-token\n' | bash /source/deploy-vps.sh "$tag2" ghcr.io/mavis-platform/mavis-platform test-user; then

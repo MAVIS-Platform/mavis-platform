@@ -19,11 +19,14 @@ public static class WorkerPoolLoop
 
     public sealed record MaintenanceReport(int DeliveredReceipts, int OrphansReaped, int SandboxImagesRemoved, int StateEntriesRemoved, long HostStateFreeMiB);
 
+    private sealed record ActiveSessionHandle(DockerComposeSession Session, RunnerExecutionProfile OriginalProfile);
+
     public static async Task RunAsync(JavaRuntimeClient java, IDockerCommands docker, string collectorConfigPath,
         string stateRoot, int concurrency, string workerId, string? ociRuntime, bool writableRootfsUnderKernelSandbox,
         CancellationToken ct, TimeSpan? idleDelay = null, TimeSpan? maintenanceInterval = null)
     {
-        if (concurrency is < 1 or > 16) throw new ArgumentException("Worker concurrency must be 1..16.");
+        // concurrency == 0 means uncapped elastic mode (scale naturally with real host hardware).
+        if (concurrency is < 0 or > 256) throw new ArgumentException("Worker concurrency must be 0 (uncapped elastic) or 1..256.");
         if (!Path.IsPathFullyQualified(stateRoot)) throw new ArgumentException("Absolute state root required.");
         if (!File.Exists(collectorConfigPath)) throw new ArgumentException("Collector config unavailable.");
         Directory.CreateDirectory(stateRoot);
@@ -46,15 +49,42 @@ public static class WorkerPoolLoop
             Console.Error.WriteLine($"[worker:{workerId}] startup prerequisite warning={ex.GetType().Name}:{ex.Message}");
         }
 
+        var startupHost = ElasticResourceAllocator.ProbeHost(stateRoot);
+        var modeLabel = concurrency == 0 ? "elastic-uncapped" : concurrency.ToString(CultureInfo.InvariantCulture);
         Console.WriteLine(
-            $"[worker:{workerId}] ready concurrency={concurrency} isolationRuntime={effectiveRuntime} " +
+            $"[worker:{workerId}] ready concurrency={modeLabel} hostCpu={startupHost.CpuCores} hostRamMiB={startupHost.RamTotalMiB} " +
+            $"hostDiskFreeMiB={startupHost.DiskFreeMiB} isolationRuntime={effectiveRuntime} " +
             $"instrumentationVolume={localInstrumentationVolume ?? "unset"} scenarioRunnerImage={localScenarioRunnerImage ?? "unset"}");
 
-        using var slots = new SemaphoreSlim(concurrency, concurrency);
+        using var slots = concurrency > 0 ? new SemaphoreSlim(concurrency, concurrency) : null;
         var activeTasks = new ConcurrentDictionary<string, Task>(StringComparer.Ordinal);
         var activeProjects = new ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        var activeSessions = new ConcurrentDictionary<string, ActiveSessionHandle>(StringComparer.Ordinal);
         var baseDelay = idleDelay ?? TimeSpan.FromMilliseconds(1500);
+        var burstDelay = TimeSpan.FromMilliseconds(Math.Min(150, Math.Max(20, (int)baseDelay.TotalMilliseconds / 5)));
         var errorBackoffMs = 2000;
+
+        void TriggerElasticRebalance()
+        {
+            if (activeSessions.IsEmpty) return;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var snapshot = activeSessions.Values.ToArray();
+                    if (snapshot.Length == 0) return;
+                    var host = ElasticResourceAllocator.ProbeHost(stateRoot);
+                    var n = Math.Max(1, Math.Max(activeProjects.Count, snapshot.Length));
+                    foreach (var handle in snapshot)
+                    {
+                        var slice = ElasticResourceAllocator.ComputeSlice(
+                            host, handle.OriginalProfile, handle.Session.WorkloadApplicationCount, handle.Session.WorkloadInfraCount, n);
+                        await handle.Session.RebalanceCpuAsync(slice.Cpus, slice.CpuShares, ct);
+                    }
+                }
+                catch { /* Best-effort live CPU rebalance. */ }
+            }, CancellationToken.None);
+        }
 
         using var maintenanceCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var hygienePeriod = maintenanceInterval ?? TimeSpan.FromMinutes(5);
@@ -84,21 +114,23 @@ public static class WorkerPoolLoop
         {
             while (!ct.IsCancellationRequested)
             {
-                await slots.WaitAsync(ct);
+                if (slots is not null) await slots.WaitAsync(ct);
                 JavaRuntimeClient.WorkerClaim? claim = null;
                 try
                 {
-                    claim = await java.ClaimWorkerJobAsync(workerId, effectiveRuntime, ct);
+                    var hostTelemetry = ElasticResourceAllocator.ProbeHost(stateRoot);
+                    claim = await java.ClaimWorkerJobAsync(
+                        workerId, effectiveRuntime, ct, hostTelemetry, activeProjects.Count, concurrency);
                     errorBackoffMs = 2000;
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
-                    slots.Release();
+                    slots?.Release();
                     break;
                 }
                 catch (Exception ex)
                 {
-                    slots.Release();
+                    slots?.Release();
                     Console.Error.WriteLine($"[worker:{workerId}] claim error={ex.GetType().Name}");
                     await Task.Delay(errorBackoffMs, ct);
                     errorBackoffMs = Math.Min(15_000, errorBackoffMs * 2);
@@ -107,7 +139,7 @@ public static class WorkerPoolLoop
 
                 if (claim is null || string.IsNullOrWhiteSpace(claim.SessionId))
                 {
-                    slots.Release();
+                    slots?.Release();
                     await Task.Delay(baseDelay, ct);
                     continue;
                 }
@@ -120,6 +152,7 @@ public static class WorkerPoolLoop
 
                 var jobTask = Task.Run(async () =>
                 {
+                    RunnerExecutionProfile? originalProfile = null;
                     try
                     {
                         using var jobTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -127,8 +160,27 @@ public static class WorkerPoolLoop
                             RuntimeSessionLifecycle.ResolveInteractiveSessionMaxSeconds() + 300));
                         var adapter = new ManagedRuntimeAdapter(
                             java, docker, effectiveRuntime, writableRootfsUnderKernelSandbox,
-                            (definition, token) => NormalizeDefinitionForWorkerAsync(
-                                definition, docker, stateRoot, localScenarioRunnerImage, localInstrumentationVolume, token));
+                            async (definition, token) =>
+                            {
+                                var normalized = await NormalizeDefinitionForWorkerAsync(
+                                    definition, docker, stateRoot, localScenarioRunnerImage, localInstrumentationVolume, token);
+                                originalProfile = normalized.Profile;
+                                var preflight = ComposePreflight.Check(normalized.ComposeYaml);
+                                var appCount = Math.Max(1, normalized.Profile.Applications.Count);
+                                var infraCount = preflight.Compatible ? Math.Max(0, preflight.Services.Count - appCount) : 0;
+                                var hostNow = ElasticResourceAllocator.ProbeHost(stateRoot);
+                                var activeNow = Math.Max(1, activeProjects.Count);
+                                var slice = ElasticResourceAllocator.ComputeSlice(hostNow, normalized.Profile, appCount, infraCount, activeNow);
+                                Console.WriteLine(
+                                    $"[worker:{workerId}] elastic session={sessionId} active={activeNow} " +
+                                    $"mem={slice.MemoryMiB}m(res={slice.MemoryReservationMiB}m) cpus={slice.Cpus.ToString("0.##", CultureInfo.InvariantCulture)} shares={slice.CpuShares}");
+                                return normalized with { Profile = ElasticResourceAllocator.ApplySlice(normalized.Profile, slice) };
+                            },
+                            session =>
+                            {
+                                activeSessions[sessionId] = new ActiveSessionHandle(session, originalProfile ?? session.BaseProfile);
+                                TriggerElasticRebalance();
+                            });
                         var outcome = await adapter.RunAsync(sessionId, collectorConfigPath, stateRoot, null, jobTimeout.Token);
                         Console.WriteLine($"[worker:{workerId}] session={sessionId} status={outcome.ExecutionStatus} cleanup={outcome.CleanupStatus}");
                     }
@@ -142,12 +194,16 @@ public static class WorkerPoolLoop
                     }
                     finally
                     {
+                        activeSessions.TryRemove(sessionId, out _);
                         activeProjects.TryRemove(sessionId, out _);
                         activeTasks.TryRemove(sessionId, out _);
-                        slots.Release();
+                        slots?.Release();
+                        TriggerElasticRebalance();
                     }
                 }, CancellationToken.None);
                 activeTasks[sessionId] = jobTask;
+                // Brief pace when draining a burst in uncapped mode so claim polling doesn't spin tightly.
+                if (slots is null) await Task.Delay(burstDelay, ct);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

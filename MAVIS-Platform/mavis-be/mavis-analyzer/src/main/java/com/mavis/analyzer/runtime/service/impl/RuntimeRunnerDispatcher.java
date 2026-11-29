@@ -807,6 +807,10 @@ public class RuntimeRunnerDispatcher {
         pb.environment().put("MAVIS_RUNNER_GVISOR_WRITABLE_ROOTFS", gvisorWritableRootfs ? "1" : "0");
         pb.environment().put("MAVIS_STUDIO_MAX_SESSION_SECONDS",
                 String.valueOf(Math.max(300, Math.min(14400, studioMaxSessionSeconds))));
+        if (runtimeQueueCoordinator != null) {
+            pb.environment().put("MAVIS_ACTIVE_SESSIONS_HINT",
+                    String.valueOf(Math.max(1L, runtimeQueueCoordinator.countActiveSessions())));
+        }
         if (!allowlist.isEmpty()) {
             pb.environment().put("MAVIS_RUNNER_SECRET_ALLOWLIST", String.join(",", allowlist));
         }

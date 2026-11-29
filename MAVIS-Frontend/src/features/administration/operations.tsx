@@ -545,33 +545,100 @@ export function SystemHealth() {
               {sweepOrphans.error && <ErrorState error={sweepOrphans.error} />}
               <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <SummaryCard
-                  label={t("Active Sandbox Slots", "Slot Sandbox đang chạy")}
-                  value={`${rt.activeSessions} / ${rt.maxActiveSessions}`}
-                  description={`${t("Mode", "Chế độ")}: ${rt.runnerMode} · OCI: ${rt.effectiveOciRuntime}`}
-                />
-                <SummaryCard
-                  label={t("FIFO Queue Depth", "Độ sâu hàng chờ FIFO")}
-                  value={`${rt.queuedSessions} / ${rt.maxQueuedSessions}`}
+                  label={
+                    rt.maxActiveSessions <= 0
+                      ? t("Active Studio Sessions", "Phiên Studio đang chạy")
+                      : t("Active Sandbox Slots", "Slot Sandbox đang chạy")
+                  }
+                  value={
+                    rt.maxActiveSessions <= 0
+                      ? `${rt.activeSessions}`
+                      : `${rt.activeSessions} / ${rt.maxActiveSessions}`
+                  }
                   description={
-                    rt.oldestQueuedWaitSeconds
-                      ? `${t("Oldest wait", "Chờ lâu nhất")}: ${rt.oldestQueuedWaitSeconds}s`
-                      : t("No sessions waiting", "Không có phiên đang chờ")
+                    rt.maxActiveSessions <= 0
+                      ? rt.perUserCpuCores && rt.perUserRamMiB
+                        ? `${t("Elastic", "Co giãn")} · ~${rt.perUserCpuCores.toFixed(2)} vCPU · ${
+                            rt.perUserRamMiB >= 1024
+                              ? `${(rt.perUserRamMiB / 1024).toFixed(1)} GB`
+                              : `${rt.perUserRamMiB} MB`
+                          }/${t("user", "người")}`
+                        : `${t("Elastic (Uncapped)", "Co giãn (Không giới hạn)")} · ${rt.runnerMode}`
+                      : `${t("Mode", "Chế độ")}: ${rt.runnerMode} · OCI: ${rt.effectiveOciRuntime}`
                   }
                 />
                 <SummaryCard
-                  label={t("Runner Host Disk Free", "Ổ đĩa trống máy Runner")}
-                  value={rt.diskFreeMiB >= 0 ? `${(rt.diskFreeMiB / 1024).toFixed(1)} GB` : "—"}
+                  label={t("Estimated Capacity", "Dự kiến chịu tải")}
+                  value={
+                    rt.estimatedSmoothUsers && rt.estimatedSmoothUsers > 0
+                      ? t(`~${rt.estimatedSmoothUsers} smooth`, `~${rt.estimatedSmoothUsers} mượt`)
+                      : "—"
+                  }
+                  description={
+                    rt.estimatedMaxUsers && rt.estimatedMaxUsers > 0
+                      ? `${t("Max elastic", "Tối đa co giãn")}: ~${rt.estimatedMaxUsers} ${t("users", "người")} · ${rt.hostCpuCores ?? 0} vCPU`
+                      : `${rt.hostCpuCores ?? 0} vCPU`
+                  }
+                />
+                <SummaryCard
+                  label={t("Runner Host RAM", "RAM máy chủ Runner")}
+                  value={
+                    rt.hostRamTotalMiB && rt.hostRamTotalMiB > 0
+                      ? rt.hostRamAvailableMiB != null && rt.hostRamAvailableMiB >= 0
+                        ? `${((rt.hostRamTotalMiB - rt.hostRamAvailableMiB) / 1024).toFixed(1)} / ${(rt.hostRamTotalMiB / 1024).toFixed(1)} GB`
+                        : `${(rt.hostRamTotalMiB / 1024).toFixed(1)} GB`
+                      : "—"
+                  }
+                  description={
+                    rt.hostRamTotalMiB && rt.hostRamTotalMiB > 0
+                      ? rt.hostRamAvailableMiB != null && rt.hostRamAvailableMiB >= 0
+                        ? `${(rt.hostRamAvailableMiB / 1024).toFixed(1)} GB ${t("free", "trống")} · ${(rt.hostRamTotalMiB / 1024).toFixed(1)} GB ${t("total", "tổng")}`
+                        : `${(rt.hostRamTotalMiB / 1024).toFixed(1)} GB ${t("total RAM", "tổng RAM")}`
+                      : t("Awaiting host telemetry", "Đang chờ thông số máy chủ")
+                  }
+                />
+                <SummaryCard
+                  label={t("Runner Host Disk", "Dung lượng ổ đĩa Runner")}
+                  value={
+                    rt.diskFreeMiB >= 0
+                      ? rt.diskTotalMiB > 0
+                        ? `${(rt.diskFreeMiB / 1024).toFixed(1)} / ${(rt.diskTotalMiB / 1024).toFixed(1)} GB`
+                        : `${(rt.diskFreeMiB / 1024).toFixed(1)} GB`
+                      : "—"
+                  }
                   description={
                     rt.diskTotalMiB > 0
-                      ? `${(rt.diskTotalMiB / 1024).toFixed(1)} GB ${t("total", "tổng")}${rt.diskLowWarning ? ` · ${t("LOW DISK", "Ổ ĐĨA THẤP")}` : ""}`
+                      ? `${(rt.diskFreeMiB / 1024).toFixed(1)} GB ${t("free", "trống")} · ${(rt.diskTotalMiB / 1024).toFixed(1)} GB ${t("total", "tổng")}${rt.diskLowWarning ? ` · ${t("LOW DISK", "Ổ ĐĨA THẤP")}` : ""}`
                       : t("Host volume", "Ổ đĩa máy chủ")
                   }
                 />
-                <SummaryCard
-                  label={t("Watchdog Reaped", "Watchdog đã thu hồi")}
-                  value={rt.orphansReapedTotal + rt.abandonedReapedTotal + rt.staleDispatchesReapedTotal}
-                  description={`${rt.orphansReapedTotal} ${t("orphans", "mồ côi")} · ${rt.abandonedReapedTotal} ${t("idle", "nhàn rỗi")} · ${rt.staleDispatchesReapedTotal} ${t("stale", "quá hạn")}`}
-                />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                <span>
+                  {t("Mode", "Chế độ")}: <strong className="text-foreground">{rt.runnerMode}</strong> ({rt.effectiveOciRuntime})
+                </span>
+                {typeof rt.workerNodeCount === "number" && (
+                  <span>
+                    {t("Workers", "Node Worker")}: <strong className="mavis-tabular text-foreground">{rt.workerNodeCount}</strong>
+                  </span>
+                )}
+                <span>
+                  {t("Queue", "Hàng chờ")}:{" "}
+                  <strong className="mavis-tabular text-foreground">
+                    {rt.maxQueuedSessions <= 0
+                      ? `${rt.queuedSessions}`
+                      : `${rt.queuedSessions} / ${rt.maxQueuedSessions}`}
+                  </strong>
+                  {rt.oldestQueuedWaitSeconds ? ` (${rt.oldestQueuedWaitSeconds}s)` : ""}
+                </span>
+                <span>
+                  {t("Watchdog Reaped", "Watchdog thu hồi")}:{" "}
+                  <strong className="mavis-tabular text-foreground">
+                    {rt.orphansReapedTotal + rt.abandonedReapedTotal + rt.staleDispatchesReapedTotal}
+                  </strong>{" "}
+                  ({rt.orphansReapedTotal} {t("orphans", "mồ côi")} · {rt.abandonedReapedTotal} {t("idle", "nhàn rỗi")} ·{" "}
+                  {rt.staleDispatchesReapedTotal} {t("stale", "quá hạn")})
+                </span>
               </div>
               {rt.warnings.length > 0 && (
                 <ul className="space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-200">
