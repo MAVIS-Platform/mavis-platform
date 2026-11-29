@@ -91,7 +91,7 @@ class ResourceDeletionPostgresTest {
     sql.update("INSERT INTO assignments(id,workspace_id,title,created_by,reference_model_id,lab_order,require_runtime_trace) VALUES (?,?, 'Lab 1', ?, ?, 1, true)",wsAssign,wsId,uid,wsModel2);
     sql.update("INSERT INTO runtime_sessions(id,project_id,source_snapshot_id,model_version_id,assignment_id,triggered_by,execution_status,scenario_status,trace_status) VALUES (?,?,?,?,?,?,'RUNNING','RUNNING','NONE')",wsRun,wsProj,wsSnap,wsModel2,wsAssign,uid);
     sql.update("INSERT INTO evaluation_runs(id,model_version_id,runtime_session_id,rule_set_version,summary_metrics) VALUES (?,?,?,'v1','{}'::jsonb)",wsEval,wsModel2,wsRun);
-    sql.update("INSERT INTO submission_snapshots(id,assignment_id,project_id,submitted_by,source_snapshot_id,model_version_id,diagram_version_id,evaluation_run_id,runtime_session_id) VALUES (?,?,?,?,?,?,?,?,?)",wsSub,wsAssign,wsProj,uid,wsSnap,wsModel2,wsDiag,wsEval,wsRun);
+    sql.update("INSERT INTO submission_snapshots(id,assignment_id,project_id,submitted_by,source_snapshot_id,model_version_id,diagram_version_id,evaluation_run_id,runtime_session_id,evidence_package_digest) VALUES (?,?,?,?,?,?,?,?,?,?)",wsSub,wsAssign,wsProj,uid,wsSnap,wsModel2,wsDiag,wsEval,wsRun,"sha256:"+"0".repeat(64));
     sql.update("INSERT INTO course_definitions(id,workspace_id,title,status,draft_revision,published_version) VALUES (?,?,'Course','PUBLISHED',1,1)",wsCourse,wsId);
     sql.update("INSERT INTO course_modules(id,course_id,title,position) VALUES (?,?,'M1',1)",wsMod1,wsCourse);
     sql.update("INSERT INTO course_modules(id,course_id,title,position,prerequisite_module_id) VALUES (?,?,'M2',2,?)",wsMod2,wsCourse,wsMod1);
