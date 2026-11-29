@@ -1172,7 +1172,7 @@ export function CourseBuilder({
   const isDraft = course.data?.status === "DRAFT";
 
   useEffect(() => {
-    if (!isDraft) {
+    if (data && !isDraft) {
       setShowAddModule(false);
       setEditingModule(null);
       setAddingItemModuleId(null);
@@ -1795,8 +1795,8 @@ export function CourseBuilder({
           {!data && (
             <div className="mt-2.5 rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-900 dark:text-sky-200">
               {t(
-                "Click Save draft above to initialize the course outline, then add Chapters and attach lessons or labs.",
-                "Bấm Lưu bản nháp ở trên để khởi tạo khung chương trình học, sau đó thêm Chương và gắn bài học.",
+                "You can click Add Module below directly to start building your syllabus, or customize the course title above.",
+                "Bạn có thể bấm Thêm chương ngay bên dưới để bắt đầu soạn khung chương trình học, hoặc chỉnh sửa tên khóa học ở trên.",
               )}
             </div>
           )}
@@ -1844,7 +1844,7 @@ export function CourseBuilder({
         </DialogContent>
       </Dialog>
       {/* Single-Column 1-Scroll Curriculum Accordion + Slide-Over Inspector Drawer */}
-      {data && (
+      {(data || canCreateModules) && (
         <div className="min-w-0 bg-muted/10">
           <div className="flex min-w-0 flex-col">
             <div className="flex items-center gap-2 border-b bg-card/80 px-4 py-2.5">
@@ -2282,7 +2282,7 @@ export function CourseBuilder({
                   })}
                 </ol>
               )}
-              {isDraft && canCreateModules && !normalizedQuery && (
+              {(!data || isDraft) && canCreateModules && !normalizedQuery && (
                 <button
                   type="button"
                   disabled={busy}
@@ -2313,7 +2313,7 @@ export function CourseBuilder({
                 aria-label={t("Curriculum Inspector", "Trình xem & sửa học liệu")}
                 className="flex max-h-[min(90svh,56rem)] min-h-0 w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl"
               >
-                {isDraft && canCreateModules && showAddModule ? (
+                {(!data || isDraft) && canCreateModules && showAddModule ? (
                   <form onSubmit={addModule} className="flex min-h-0 flex-1 flex-col">
                     <div className="flex items-center justify-between gap-2 border-b bg-card/60 px-5 py-3">
                       <div>
