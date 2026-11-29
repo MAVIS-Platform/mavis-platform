@@ -1490,17 +1490,18 @@ export function CourseBuilder({
     setPublishErrorOpen(false);
   }, [course.data?.draftRevision]);
 
-  const isDraft = course.data?.status === "DRAFT";
-  const canAuthorDraft = canCreateModules && (!course.data || isDraft);
+  const isPublished = course.data?.status === "PUBLISHED";
+  const canAuthorDraft = canCreateModules && !isPublished;
+  const isDraft = canAuthorDraft;
 
   useEffect(() => {
-    if (data && !isDraft) {
+    if (isPublished) {
       setShowAddModule(false);
       setEditingModule(null);
       setAddingItemModuleId(null);
       setEditingItem(null);
     }
-  }, [isDraft]);
+  }, [isPublished]);
 
   const anyDrawerStateOpen = Boolean(
     drawerOpen || showAddModule || editingModule || addingItemModuleId || editingItem,
@@ -1800,6 +1801,14 @@ export function CourseBuilder({
         setModuleDescription("");
         setModulePrerequisite("");
         closeDrawer();
+        toast.success(t("Module created.", "Đã tạo chương mới."));
+      },
+      onError: (cause) => {
+        toast.error(
+          cause instanceof Error
+            ? cause.message
+            : t("Could not add the module.", "Không thêm được chương."),
+        );
       },
     });
   };
@@ -2135,11 +2144,7 @@ export function CourseBuilder({
           <h2 id="course-builder-title" className="text-base font-bold text-foreground">
             {t("Modules", "Học phần")}
           </h2>
-          {data?.status === "DRAFT" && (
-            <Badge variant="secondary" className="px-2.5 py-0.5 text-xs font-semibold">
-              {t("Draft", "Bản nháp")}
-            </Badge>
-          )}
+
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2250,7 +2255,7 @@ export function CourseBuilder({
             <div className="flex items-center gap-1.5">
               <Button size="sm" disabled={busy || data?.status === "PUBLISHED"}>
                 <Save className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("Save draft", "Lưu bản nháp")}
+                {t("Save info", "Lưu thông tin")}
               </Button>
               {data && (
                 <Button
@@ -2268,8 +2273,8 @@ export function CourseBuilder({
           {data?.status === "PUBLISHED" && (
             <p className="mt-2 text-xs text-muted-foreground">
               {t(
-                "Published versions are immutable. Start a separate draft to continue editing.",
-                "Phiên bản đã publish là bất biến. Tạo bản nháp riêng để tiếp tục chỉnh sửa.",
+                "This course is published (read-only). Switch the class to Inactive to edit.",
+                "Khóa học đã công bố (chỉ đọc). Chuyển lớp về Chưa hoạt động nếu muốn chỉnh sửa.",
               )}
             </p>
           )}
@@ -2387,15 +2392,10 @@ export function CourseBuilder({
                     {t("No modules yet", "Chưa có chương nào")}
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
-                    {!data || isDraft
-                      ? t(
-                          "Create your first module to organize Labs and readings.",
-                          "Tạo chương đầu tiên để sắp xếp các bài Lab và tài liệu học.",
-                        )
-                      : t(
-                          "Start a new draft to add modules to this curriculum.",
-                          "Tạo bản nháp mới để thêm chương vào giáo trình này.",
-                        )}
+                    {t(
+                      "Create your first module below to add Lessons, Quizzes, and Labs.",
+                      "Bấm Thêm chương bên dưới để bắt đầu tạo Bài học, Quiz và Lab.",
+                    )}
                   </p>
                 </div>
               ) : filteredModules.length === 0 ? (
