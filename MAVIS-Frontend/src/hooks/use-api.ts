@@ -232,6 +232,13 @@ export function useApiMutation<K extends Operation>(operation: K) {
         void client.invalidateQueries({ queryKey: ["api", "course-roadmap"] });
         void client.invalidateQueries({ queryKey: ["api", "course-setup"] });
       }
+      if (operation === "deleteWorkspace" && scope["workspaceId"]) {
+        client.setQueryData<unknown[]>(["api", "workspaces", {}], (rows) =>
+          Array.isArray(rows)
+            ? rows.filter((row) => (row as { id?: string })?.id !== scope["workspaceId"])
+            : rows,
+        );
+      }
       if (
         [
           "createWorkspace",
