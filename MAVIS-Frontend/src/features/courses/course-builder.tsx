@@ -1419,8 +1419,10 @@ export function CourseBuilder({
   const setup = useCourseSetup(workspaceId);
   const publishReference = useApiMutation("publishReference");
   const createAssignment = useApiMutation("createAssignment");
+  const updateAssignment = useApiMutation("updateAssignment");
   const activateCourse = useApiMutation("updateWorkspace");
   const [creatingInline, setCreatingInline] = useState(false);
+  const [savingInlineEdit, setSavingInlineEdit] = useState(false);
   const [repoModalOpen, setRepoModalOpen] = useState(false);
   const assignments = useApiQuery(
     "assignments",
@@ -1733,7 +1735,26 @@ export function CourseBuilder({
     setEditContentError(null);
     course.updateItem.reset();
     setSelectedItem({ moduleId, itemId: item.id });
-    setEditingItem({ moduleId, itemId: item.id, draft: draftFromItem(item) });
+    const baseDraft = draftFromItem(item);
+    const linkedAssignment = item.assignmentId
+      ? assignmentRows.find((entry) => entry.id === item.assignmentId)
+      : undefined;
+    const isArch = baseDraft.type === "THEORY" && baseDraft.lessonKind === "ARCHITECTURE";
+    const nextDraft: ItemDraft = {
+      ...baseDraft,
+      sourceMode: isArch ? "existing" : "create",
+      quizQuestions:
+        baseDraft.type === "QUIZ" && baseDraft.quizQuestions.length === 0
+          ? [defaultInlineQuestion()]
+          : baseDraft.quizQuestions,
+      labInstructions: linkedAssignment?.instructions ?? baseDraft.description ?? "",
+      labKind: linkedAssignment
+        ? linkedAssignment.requireRuntimeTrace
+          ? "STUDIO"
+          : "STATIC"
+        : baseDraft.labKind,
+    };
+    setEditingItem({ moduleId, itemId: item.id, draft: nextDraft });
     setDrawerOpen(false);
   };
 
@@ -2017,7 +2038,7 @@ export function CourseBuilder({
     });
   };
 
-  const saveItem = (event: React.FormEvent) => {
+  const saveItem = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!editingItem) return;
     const draft = editingItem.draft;
@@ -2026,6 +2047,158 @@ export function CourseBuilder({
       setEditContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
       return;
     }
+
+    const isInlineEdit =
+      draft.sourceMode === "create" &&
+      !(draft.type === "THEORY" && draft.lessonKind === "ARCHITECTURE");
+
+    if (isInlineEdit) {
+      try {
+        setSavingInlineEdit(true);
+        let effectiveDraft: ItemDraft = { ...draft };
+        if (draft.type === "THEORY") {
+          if (!draft.body.trim()) {
+            setEditContentError(t("Enter lesson Markdown content.", "Hãy nhập nội dung bài học Markdown."));
+            return;
+          }
+          const savedAsset = draft.theoryAssetId
+            ? await api<TheoryAssetRow>(`workspaces/${workspaceId}/theory-assets/${draft.theoryAssetId}`, {
+                method: "PUT",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  body: draft.body.trim(),
+                  language: "vi",
+                  style: "CONCEPT",
+                  source: "LECTURER",
+                }),
+              })
+            : await api<TheoryAssetRow>(`workspaces/${workspaceId}/theory-assets`, {
+                method: "POST",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  body: draft.body.trim(),
+                  language: "vi",
+                  style: "CONCEPT",
+                  source: "LECTURER",
+                }),
+              });
+          void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
+          effectiveDraft.theoryAssetId = savedAsset.id;
+        } else if (draft.type === "QUIZ") {
+          if (
+            draft.quizQuestions.length < 1 ||
+            draft.quizQuestions.some(
+              (q) => !q.prompt.trim() || q.options.filter((opt) => opt.trim()).length < 2,
+            )
+          ) {
+            setEditContentError(
+              t(
+                "Add at least 1 question with prompt and 2 non-empty options.",
+                "Hãy nhập ít nhất 1 câu hỏi có nội dung và tối thiểu 2 đáp án.",
+              ),
+            );
+            return;
+          }
+          const savedQuiz = draft.quizAssetId
+            ? await api<QuizAssetRow>(`workspaces/${workspaceId}/quiz-assets/${draft.quizAssetId}`, {
+                method: "PUT",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  description: draft.description.trim(),
+                  passPercent: draft.passPercent,
+                  questions: draft.quizQuestions,
+                }),
+              })
+            : await api<QuizAssetRow>(`workspaces/${workspaceId}/quiz-assets`, {
+                method: "POST",
+                body: JSON.stringify({
+                  title: draft.title.trim(),
+                  description: draft.description.trim(),
+                  passPercent: draft.passPercent,
+                  questions: draft.quizQuestions,
+                }),
+              });
+          void cache.invalidateQueries({ queryKey: ["api", "quiz-assets", workspaceId] });
+          effectiveDraft.quizAssetId = savedQuiz.id;
+          effectiveDraft.quizQuestions = savedQuiz.questions ?? draft.quizQuestions;
+          effectiveDraft.passPercent = savedQuiz.passPercent ?? draft.passPercent;
+        } else {
+          const isStudio = draft.labKind === "STUDIO";
+          const referenceModelId = setup.data?.reference?.modelId;
+          const savedLab = (draft.assignmentId
+            ? await updateAssignment.mutateAsync({
+                workspaceId,
+                assignmentId: draft.assignmentId,
+                title: draft.title.trim(),
+                description: draft.labInstructions.trim() || draft.description.trim() || draft.title.trim(),
+                dueAt: null,
+                requireRuntimeTrace: isStudio,
+                labMode: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                aiPolicy: {
+                  labTier: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                  skipQuiz: false,
+                },
+                requiredDiagramTypes: [],
+                clearReferenceSource: false,
+                ...(referenceModelId ? { referenceModelId } : {}),
+              } as Parameters<typeof updateAssignment.mutateAsync>[0])
+            : await createAssignment.mutateAsync({
+                workspaceId,
+                title: draft.title.trim(),
+                description: draft.labInstructions.trim() || draft.description.trim() || draft.title.trim(),
+                dueAt: null,
+                requireRuntimeTrace: isStudio,
+                labMode: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                aiPolicy: {
+                  labTier: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
+                  skipQuiz: false,
+                },
+                requiredDiagramTypes: [],
+                clearReferenceSource: false,
+                ...(referenceModelId ? { referenceModelId } : {}),
+              } as Parameters<typeof createAssignment.mutateAsync>[0])) as AssignmentRow;
+          void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
+          void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+          effectiveDraft.assignmentId = savedLab.id;
+          effectiveDraft.type = itemTypeForAssignment(savedLab);
+        }
+
+        const body: {
+          moduleId: string;
+          itemId: string;
+          type: ItemType;
+          title: string;
+          description?: string;
+          required: boolean;
+          content: Record<string, unknown>;
+          assignmentId?: string;
+        } = {
+          moduleId: editingItem.moduleId,
+          itemId: editingItem.itemId,
+          type: effectiveDraft.type,
+          title: effectiveDraft.title.trim(),
+          required: effectiveDraft.required,
+          content: contentFromDraft(effectiveDraft),
+        };
+        if (effectiveDraft.description.trim()) body.description = effectiveDraft.description.trim();
+        if (effectiveDraft.assignmentId) body.assignmentId = effectiveDraft.assignmentId;
+        await course.updateItem.mutateAsync(body);
+        setEditingItem(null);
+        setEditContentError(null);
+        toast.success(t("Learning content updated.", "Đã cập nhật nội dung học."));
+      } catch (cause) {
+        const message =
+          cause instanceof Error
+            ? cause.message
+            : t("Could not update this content. Try again.", "Không thể cập nhật nội dung. Hãy thử lại.");
+        setEditContentError(message);
+        toast.error(message);
+      } finally {
+        setSavingInlineEdit(false);
+      }
+      return;
+    }
+
     if (
       draft.type === "THEORY" &&
       (draft.lessonKind === "THEORY" ? !draft.theoryAssetId : !draft.referenceModelId)
@@ -3240,8 +3413,10 @@ export function CourseBuilder({
         }
         loadError={contentLibraryError}
         submitError={editContentError}
-        saving={course.updateItem.isPending}
-        onSubmit={saveItem}
+        saving={course.updateItem.isPending || savingInlineEdit}
+        hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
+        onOpenRepoModal={() => setRepoModalOpen(true)}
+        onSubmit={(event) => void saveItem(event)}
         t={t}
       />
 
