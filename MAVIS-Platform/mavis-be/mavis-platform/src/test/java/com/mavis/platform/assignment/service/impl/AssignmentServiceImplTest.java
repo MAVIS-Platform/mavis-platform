@@ -38,13 +38,13 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AssignmentServiceImplTest {
-    @Test void blocksCreateWhenWorkspaceIsActive() {
-        workspace.setStatus("ACTIVE");
+    @Test void blocksCreateWhenWorkspaceIsArchived() {
+        workspace.setStatus("ARCHIVED");
         when(workspaceRepository.findWithCreatorById(workspaceId)).thenReturn(Optional.of(workspace));
         assertThatThrownBy(() -> assignmentService.createAssignment(workspaceId,
                 AssignmentCreateRequest.builder().title("Locked Lab").build()))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("Deactivate the Course");
+                .hasMessageContaining("Restore the archived Course");
     }
 
     @Test void defaultsToLegacyAndAcceptsTheoryLabModes() {

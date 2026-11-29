@@ -480,16 +480,13 @@ public class CourseAuthoringService {
             workspace.setCourseMode(true);
             return CourseDefinition.builder().workspace(workspace).title(title).description(request.description()).draftRevision(0).build();
         });
-        if (course.getStatus().equals("PUBLISHED")) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Start a new draft from the published version before editing");
-        }
         if (course.getStatus().equals("ARCHIVED")) {
             throw new BusinessException(ErrorCode.CONFLICT, "Archived Course cannot be edited");
         }
         course.setTitle(title);
         course.setDescription(request.description());
-        course.setDraftRevision(course.getDraftRevision() + 1);
-        return view(courses.save(course));
+        bump(course);
+        return view(course);
     }
 
     public CourseView addModule(UUID workspaceId, ModuleRequest request) {
@@ -612,10 +609,11 @@ public class CourseAuthoringService {
             }
         }
 
-        List<CourseItem> moduleItems = items.findByModuleIdOrderByPositionAsc(moduleId);
+        List<CourseItem> moduleItems = new java.util.ArrayList<>(items.findByModuleIdOrderByPositionAsc(moduleId));
         if (!moduleItems.isEmpty()) {
             items.deleteAll(moduleItems);
             items.flush();
+            cleanupOrphanedItemResources(workspaceId, moduleItems);
         }
 
         modules.delete(target);
@@ -694,6 +692,7 @@ public class CourseAuthoringService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Course item not found"));
         items.delete(item);
         items.flush();
+        cleanupOrphanedItemResources(workspaceId, List.of(item));
         List<CourseItem> remaining = items.findByModuleIdOrderByPositionAsc(moduleId);
         int position = 1;
         for (CourseItem current : remaining) {
@@ -807,14 +806,77 @@ public class CourseAuthoringService {
     }
 
     private void requireDraft(CourseDefinition course) {
-        if (!"DRAFT".equals(course.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Published Course content is immutable; create a new draft revision");
+        if ("ARCHIVED".equals(course.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Archived Course cannot be edited");
         }
     }
 
     private void bump(CourseDefinition course) {
         course.setDraftRevision(course.getDraftRevision() + 1);
         courses.save(course);
+        if ("PUBLISHED".equals(course.getStatus()) && course.getPublishedVersion() > 0) {
+            versions.findByCourseIdAndVersion(course.getId(), course.getPublishedVersion()).ifPresent(currentVersion -> {
+                CourseView currentView = view(course);
+                JsonNode snapshot = mapper.valueToTree(new CourseSnapshot(
+                        course.getId(), course.getWorkspace().getId(),
+                        course.getTitle(), course.getDescription(), currentView.modules()));
+                currentVersion.setSnapshot(snapshot);
+                currentVersion.setSnapshotDigest(digest(snapshot));
+                currentVersion.setDraftRevision(course.getDraftRevision());
+                versions.save(currentVersion);
+            });
+        }
+    }
+
+    private void cleanupOrphanedItemResources(UUID workspaceId, List<CourseItem> deletedItems) {
+        if (jdbc == null || deletedItems == null || deletedItems.isEmpty()) return;
+        java.util.Set<UUID> theoryAssetIds = new java.util.LinkedHashSet<>();
+        java.util.Set<UUID> quizAssetIds = new java.util.LinkedHashSet<>();
+        java.util.Set<UUID> assignmentIds = new java.util.LinkedHashSet<>();
+        for (CourseItem deleted : deletedItems) {
+            if (deleted.getAssignmentId() != null) {
+                assignmentIds.add(deleted.getAssignmentId());
+            }
+            JsonNode c = deleted.getContent();
+            if (c != null) {
+                String tid = c.path("theoryAssetId").asText("");
+                if (!tid.isBlank()) {
+                    try { theoryAssetIds.add(UUID.fromString(tid)); } catch (IllegalArgumentException ignored) {}
+                }
+                String qid = c.path("quizAssetId").asText("");
+                if (!qid.isBlank()) {
+                    try { quizAssetIds.add(UUID.fromString(qid)); } catch (IllegalArgumentException ignored) {}
+                }
+            }
+        }
+        for (UUID theoryId : theoryAssetIds) {
+            Integer refs = jdbc.queryForObject(
+                    "SELECT count(*) FROM course_items ci JOIN course_modules cm ON cm.id = ci.module_id JOIN course_definitions cd ON cd.id = cm.course_id WHERE cd.workspace_id = ? AND ci.content->>'theoryAssetId' = ?",
+                    Integer.class, workspaceId, theoryId.toString());
+            if (refs == null || refs == 0) {
+                jdbc.update("DELETE FROM lab_theory_assets WHERE asset_id = ?", theoryId);
+                jdbc.update("DELETE FROM theory_assets WHERE id = ? AND workspace_id = ?", theoryId, workspaceId);
+            }
+        }
+        for (UUID quizId : quizAssetIds) {
+            Integer refs = jdbc.queryForObject(
+                    "SELECT count(*) FROM course_items ci JOIN course_modules cm ON cm.id = ci.module_id JOIN course_definitions cd ON cd.id = cm.course_id WHERE cd.workspace_id = ? AND ci.content->>'quizAssetId' = ?",
+                    Integer.class, workspaceId, quizId.toString());
+            if (refs == null || refs == 0) {
+                jdbc.update("DELETE FROM course_quiz_assets WHERE id = ? AND workspace_id = ?", quizId, workspaceId);
+            }
+        }
+        for (UUID assignmentId : assignmentIds) {
+            Integer refs = jdbc.queryForObject(
+                    "SELECT count(*) FROM course_items ci JOIN course_modules cm ON cm.id = ci.module_id JOIN course_definitions cd ON cd.id = cm.course_id WHERE cd.workspace_id = ? AND ci.assignment_id = ?",
+                    Integer.class, workspaceId, assignmentId);
+            if (refs == null || refs == 0) {
+                jdbc.update("DELETE FROM submission_snapshots WHERE assignment_id = ?", assignmentId);
+                jdbc.update("DELETE FROM course_quizzes WHERE assignment_id = ?", assignmentId);
+                jdbc.update("DELETE FROM lab_theory_assets WHERE assignment_id = ?", assignmentId);
+                jdbc.update("DELETE FROM assignments WHERE id = ? AND workspace_id = ?", assignmentId, workspaceId);
+            }
+        }
     }
 
     private CourseView view(CourseDefinition course) {

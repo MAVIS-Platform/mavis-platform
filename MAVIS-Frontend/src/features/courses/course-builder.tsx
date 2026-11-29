@@ -1498,18 +1498,18 @@ export function CourseBuilder({
     setPublishErrorOpen(false);
   }, [course.data?.draftRevision]);
 
-  const isPublished = course.data?.status === "PUBLISHED";
-  const canAuthorDraft = canCreateModules && !isPublished;
+  const isArchivedCourse = course.data?.status === "ARCHIVED";
+  const canAuthorDraft = canCreateModules && !isArchivedCourse;
   const isDraft = canAuthorDraft;
 
   useEffect(() => {
-    if (isPublished) {
+    if (isArchivedCourse) {
       setShowAddModule(false);
       setEditingModule(null);
       setAddingItemModuleId(null);
       setEditingItem(null);
     }
-  }, [isPublished]);
+  }, [isArchivedCourse]);
 
   const anyDrawerStateOpen = Boolean(
     drawerOpen || showAddModule || editingModule || addingItemModuleId || editingItem,
@@ -2359,6 +2359,7 @@ export function CourseBuilder({
           )}
           {canAuthorDraft &&
             workspaceName &&
+            course.data?.status !== "PUBLISHED" &&
             modules.some((module) => module.items.length > 0) && (
             <Button
               type="button"
@@ -2705,8 +2706,8 @@ export function CourseBuilder({
                                   if (
                                     window.confirm(
                                       t(
-                                        `Delete module "${module.title}" and all its items?`,
-                                        `Xóa chương "${module.title}" và toàn bộ nội dung bên trong?`,
+                                        `Delete module "${module.title}" along with its linked lessons, Quizzes, and Labs?`,
+                                        `Xóa chương "${module.title}" cùng toàn bộ bài học, Quiz và Lab gắn với chương này?`,
                                       ),
                                     )
                                   ) {
