@@ -3255,7 +3255,9 @@ export function CourseBuilder({
           <div className="max-h-[70svh] overflow-y-auto pr-1">
             <AssignmentSourcePicker
               workspaceId={workspaceId}
+              title={t("Course repository", "Repository khóa học")}
               usageContext="repository"
+              onChange={() => {}}
               onAnalysisComplete={({ projectId, snapshotId }) => {
                 publishReference.mutate(
                   { workspaceId, projectId, snapshotId },
