@@ -821,7 +821,7 @@ function AddContentDialog({
         : t("Add Practice to milestone", "Thêm Practice vào mốc");
 
   const selectKind = (kind: "LESSON" | "QUIZ" | "PRACTICE") => {
-    const nextSourceMode = mode === "edit" ? "existing" : draft.sourceMode;
+    const nextSourceMode = draft.sourceMode;
     if (kind === "LESSON") {
       onChange({ ...emptyDraft(), sourceMode: nextSourceMode, type: "THEORY" });
     } else if (kind === "QUIZ") {
@@ -874,34 +874,40 @@ function AddContentDialog({
               </div>
             </fieldset>
 
-            {mode === "create" && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
-                <span className="text-xs font-semibold text-muted-foreground">
-                  {t("Creation mode", "Hình thức thêm bài")}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={draft.sourceMode === "create" ? "default" : "ghost"}
-                    className="h-7 text-xs"
-                    onClick={() => onChange({ sourceMode: "create" })}
-                  >
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
+              <span className="text-xs font-semibold text-muted-foreground">
+                {mode === "edit" ? t("Editing mode", "Chế độ chỉnh sửa") : t("Creation mode", "Hình thức thêm bài")}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={draft.sourceMode === "create" ? "default" : "ghost"}
+                  className="h-7 text-xs"
+                  onClick={() => onChange({ sourceMode: "create" })}
+                >
+                  {mode === "edit" ? (
+                    <Pencil className="mr-1 size-3.5" aria-hidden="true" />
+                  ) : (
                     <Plus className="mr-1 size-3.5" aria-hidden="true" />
-                    {t("Create new here", "Tạo mới ngay tại đây")}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={draft.sourceMode === "existing" ? "default" : "ghost"}
-                    className="h-7 text-xs"
-                    onClick={() => onChange({ sourceMode: "existing" })}
-                  >
-                    {t("Choose from library", "Chọn từ thư viện có sẵn")}
-                  </Button>
-                </div>
+                  )}
+                  {mode === "edit"
+                    ? t("Edit content directly", "Chỉnh sửa trực tiếp")
+                    : t("Create new here", "Tạo mới ngay tại đây")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={draft.sourceMode === "existing" ? "default" : "ghost"}
+                  className="h-7 text-xs"
+                  onClick={() => onChange({ sourceMode: "existing" })}
+                >
+                  {mode === "edit"
+                    ? t("Switch from library", "Đổi bài từ thư viện")
+                    : t("Choose from library", "Chọn từ thư viện có sẵn")}
+                </Button>
               </div>
-            )}
+            </div>
 
             {loading && (
               <div role="status" className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
@@ -943,7 +949,7 @@ function AddContentDialog({
                     </button>
                   ))}
                 </div>
-                {draft.lessonKind === "THEORY" && draft.sourceMode === "create" && mode === "create" ? (
+                {draft.lessonKind === "THEORY" && draft.sourceMode === "create" ? (
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-sm font-medium">
@@ -1078,7 +1084,7 @@ function AddContentDialog({
 
             {contentKind === "QUIZ" && (
               <div className="space-y-4">
-                {draft.sourceMode === "create" && mode === "create" ? (
+                {draft.sourceMode === "create" ? (
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="flex items-center gap-2 text-sm font-medium">
@@ -1238,7 +1244,7 @@ function AddContentDialog({
 
             {contentKind === "PRACTICE" && (
               <div className="space-y-4">
-                {draft.sourceMode === "create" && mode === "create" ? (
+                {draft.sourceMode === "create" ? (
                   <div className="space-y-3.5">
                     <div className="space-y-1.5">
                       <span className="text-sm font-medium">{t("Lab type", "Loại bài Lab")}</span>
