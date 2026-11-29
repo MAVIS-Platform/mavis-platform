@@ -1590,8 +1590,8 @@ export function CourseBuilder({
       setEditContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
       return;
     }
-    if (draft.type === "RUNTIME_LAB" && !draft.assignmentId) {
-      setEditContentError(t("Select a Runtime/Studio Lab.", "Hãy chọn Lab có Runtime/Studio."));
+    if (["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(draft.type) && !draft.assignmentId) {
+      setEditContentError(t("Select a Lab.", "Hãy chọn bài Lab."));
       return;
     }
     if (!draftValid(draft)) {
