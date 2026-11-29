@@ -38,6 +38,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     private final CourseAccessService courseAccessService;
     private final CourseLifecycleService courseLifecycleService;
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WorkspaceResponseDTO createWorkspace(WorkspaceCreateRequest request) {
@@ -259,6 +262,32 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdAt(createdAt)
                 .updatedAt(updatedAt)
                 .build();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteWorkspace(UUID workspaceId) {
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        Workspace workspace = workspaceRepository.findWithCreatorById(workspaceId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học"));
+
+        validateLecturerOrCreatorPermission(workspace, currentUserId);
+
+        if (jdbc != null) {
+            jdbc.update("UPDATE course_modules SET prerequisite_module_id = NULL WHERE course_id IN (SELECT id FROM course_definitions WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("UPDATE model_versions SET base_model_version_id = NULL WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM submission_snapshots WHERE assignment_id IN (SELECT id FROM assignments WHERE workspace_id = ?) OR project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId, workspaceId);
+            jdbc.update("DELETE FROM course_quizzes WHERE assignment_id IN (SELECT id FROM assignments WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("UPDATE assignments SET reference_model_id = NULL WHERE workspace_id = ?", workspaceId);
+            jdbc.update("DELETE FROM runtime_sessions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM runtime_configurations WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM diagram_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM evaluation_runs WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
+            jdbc.update("DELETE FROM workspaces WHERE id = ?", workspaceId);
+        } else {
+            workspaceRepository.delete(workspace);
+        }
+        log.info("Hard-deleted workspace {} by user {}", workspaceId, currentUserId);
     }
 
     @Override
