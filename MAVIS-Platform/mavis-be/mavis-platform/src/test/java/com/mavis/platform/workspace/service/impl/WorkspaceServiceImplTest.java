@@ -639,6 +639,38 @@ class WorkspaceServiceImplTest {
     }
 
     @Test
+    @DisplayName("Should execute FK-safe SQL cascade order via JdbcTemplate when hard deleting workspace")
+    void shouldExecuteFkSafeCascadeOrderViaJdbcTemplate() {
+        UUID wsId = UUID.randomUUID();
+        Workspace ws = Workspace.builder()
+                .id(wsId)
+                .code("SWP391")
+                .createdBy(currentUser)
+                .build();
+        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(ws));
+        var jdbcMock = mock(org.springframework.jdbc.core.JdbcTemplate.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", jdbcMock);
+
+        workspaceService.deleteWorkspace(wsId);
+
+        var inOrder = inOrder(jdbcMock);
+        inOrder.verify(jdbcMock).update(contains("UPDATE course_modules"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("UPDATE model_versions"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM submission_snapshots"), eq(wsId), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM course_quizzes"), eq(wsId), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("UPDATE assignments SET reference_model_id = NULL"), eq(wsId), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_sessions"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_configurations"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_scenarios"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM diagram_versions"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM evaluation_runs"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM model_versions"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM source_snapshots"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM workspaces"), eq(wsId));
+        org.springframework.test.util.ReflectionTestUtils.setField(workspaceService, "jdbc", null);
+    }
+
+    @Test
     @DisplayName("Should throw NOT_FOUND when hard deleting non-existing workspace")
     void shouldThrowNotFoundWhenHardDeletingMissingWorkspace() {
         UUID wsId = UUID.randomUUID();
