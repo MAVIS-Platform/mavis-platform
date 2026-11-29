@@ -188,8 +188,8 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
-    void publishedCourseCannotBeModifiedThroughAddModule() {
-        course.setStatus("PUBLISHED");
+    void archivedCourseCannotBeModifiedThroughAddModule() {
+        course.setStatus("ARCHIVED");
         assertThrows(BusinessException.class, () -> service.addModule(workspaceId,
                 new CourseAuthoringService.ModuleRequest("New", null, null)));
     }
@@ -297,8 +297,8 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
-    void publishedCourseRejectsItemUpdate() {
-        course.setStatus("PUBLISHED");
+    void archivedCourseRejectsItemUpdate() {
+        course.setStatus("ARCHIVED");
         CourseItem item = CourseItem.builder().id(UUID.randomUUID()).module(module).itemType("THEORY")
                 .title("Old").position(1).content(JsonNodeFactory.instance.objectNode()).required(true).build();
         when(items.findById(item.getId())).thenReturn(Optional.of(item));

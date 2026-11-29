@@ -813,17 +813,16 @@ public class CourseAuthoringService {
 
     private void bump(CourseDefinition course) {
         course.setDraftRevision(course.getDraftRevision() + 1);
-        course = courses.save(course);
+        courses.save(course);
         if ("PUBLISHED".equals(course.getStatus()) && course.getPublishedVersion() > 0) {
-            final CourseDefinition publishedCourse = course;
             versions.findByCourseIdAndVersion(course.getId(), course.getPublishedVersion()).ifPresent(currentVersion -> {
-                CourseView currentView = view(publishedCourse);
+                CourseView currentView = view(course);
                 JsonNode snapshot = mapper.valueToTree(new CourseSnapshot(
-                        publishedCourse.getId(), publishedCourse.getWorkspace().getId(),
-                        publishedCourse.getTitle(), publishedCourse.getDescription(), currentView.modules()));
+                        course.getId(), course.getWorkspace().getId(),
+                        course.getTitle(), course.getDescription(), currentView.modules()));
                 currentVersion.setSnapshot(snapshot);
                 currentVersion.setSnapshotDigest(digest(snapshot));
-                currentVersion.setDraftRevision(publishedCourse.getDraftRevision());
+                currentVersion.setDraftRevision(course.getDraftRevision());
                 versions.save(currentVersion);
             });
         }
