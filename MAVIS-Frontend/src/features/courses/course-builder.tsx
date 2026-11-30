@@ -52,20 +52,6 @@ import { api } from "@/lib/mainflow-api";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { useCourseAuthoring, useCourseSetup } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
-import {
-  ArchitectureItemDialog,
-  LabItemDialog,
-  QuizItemDialog,
-  TheoryItemDialog,
-  defaultInlineQuestion,
-  type AssignmentRow,
-  type ContentDialogKind,
-  type InlineQuizQuestion,
-  type ItemDraft,
-  type QuizAssetRow,
-  type ReferenceVersionRow,
-  type TheoryAssetRow,
-} from "./dialogs/course-item-dialogs";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
@@ -144,26 +130,128 @@ type Module = {
   items: Item[];
 };
 
-function emptyDraftForKind(kind: ContentDialogKind): ItemDraft {
-  if (kind === "lesson-arch") {
-    return { ...emptyDraft(), sourceMode: "existing", type: "THEORY", lessonKind: "ARCHITECTURE" };
-  }
-  if (kind === "quiz") {
-    return { ...emptyDraft(), sourceMode: "create", type: "QUIZ" };
-  }
-  if (kind === "lab") {
-    return { ...emptyDraft(), sourceMode: "create", type: "RUNTIME_LAB", labKind: "STUDIO" };
-  }
-  return { ...emptyDraft(), sourceMode: "create", type: "THEORY", lessonKind: "THEORY" };
-}
+type AssignmentRow = {
+  id: string;
+  title: string;
+  labOrder?: number | null | undefined;
+  dueAt?: string | null;
+  referenceSource?: { modelId?: string | null } | null;
+  instructions?: string;
+  labMode?: string | null;
+  requireRuntimeTrace?: boolean;
+  aiPolicy?: unknown;
+};
 
-function resolveDialogKindForDraft(draft: ItemDraft): ContentDialogKind {
-  if (draft.type === "THEORY") {
-    return draft.lessonKind === "ARCHITECTURE" ? "lesson-arch" : "lesson-theory";
-  }
-  if (draft.type === "QUIZ") return "quiz";
-  return "lab";
-}
+type TheoryAssetRow = {
+  id: string;
+  title: string;
+  body: string;
+  source: string;
+  version: number;
+};
+
+type QuizAssetRow = {
+  id: string;
+  title: string;
+  description: string | null;
+  passPercent: number;
+  questions: InlineQuizQuestion[];
+};
+
+type ReferenceVersionRow = {
+  id: string;
+  snapshot: {
+    id: string;
+    name: string;
+    branchName?: string | null;
+    commitSha?: string | null;
+  };
+  model: {
+    id: string;
+    label: string;
+    revision: number;
+    elements: Array<{ id: string; name: string; description: string }>;
+    edges: Array<{ id: string; from: string; to: string; protocol: string }>;
+  };
+};
+
+type InlineQuizQuestion = {
+  prompt: string;
+  options: string[];
+  correctOption: number;
+  explanation: string;
+  points: number;
+};
+
+type ItemDraft = {
+  sourceMode: "create" | "existing";
+  type: ItemType;
+  title: string;
+  description: string;
+  body: string;
+  prompt: string;
+  rubric: string;
+  quizQuestions: InlineQuizQuestion[];
+  passPercent: number;
+  assignmentId: string;
+  labInstructions: string;
+  labKind: "STUDIO" | "STATIC";
+  estimatedMinutes: string;
+  required: boolean;
+  lessonKind: "THEORY" | "ARCHITECTURE";
+  theoryAssetId: string;
+  referenceVersionId: string;
+  referenceModelId: string;
+  quizAssetId: string;
+  dueAt: string;
+};
+
+const defaultInlineQuestion = (): InlineQuizQuestion => ({
+  prompt: "",
+  options: ["", "", "", ""],
+  correctOption: 0,
+  explanation: "",
+  points: 1,
+});
+
+const SAMPLE_C1_C3_QUESTIONS: InlineQuizQuestion[] = [
+  {
+    prompt: "Cấp độ C1 (System Context) trong mô hình C4 tập trung mô tả nội dung nào?",
+    options: [
+      "Hệ thống phần mềm ở trung tâm cùng các tác nhân (Actor) và hệ thống bên ngoài tương tác với nó",
+      "Chi tiết từng class và interface bên trong một microservice",
+      "Cấu trúc bảng và khóa ngoại trong PostgreSQL",
+      "Luồng gọi hàm nội bộ giữa các controller",
+    ],
+    correctOption: 0,
+    explanation: "C1 System Context giúp nhìn toàn cảnh ranh giới hệ thống với người dùng và các hệ thống ngoại vi.",
+    points: 1,
+  },
+  {
+    prompt: "Ở cấp độ C2 (Container), nguyên tắc Database-per-Service trong Microservices có ý nghĩa gì?",
+    options: [
+      "Mỗi service sở hữu cơ sở dữ liệu riêng, giao tiếp qua API hoặc sự kiện thay vì đọc chéo bảng của service khác",
+      "Tất cả microservice dùng chung 1 schema để query JOIN cho nhanh",
+      "Không cần API Gateway vì service tự kết nối DB chung",
+      "Chỉ lưu dữ liệu tạm trong RAM",
+    ],
+    correctOption: 0,
+    explanation: "Tách dữ liệu giúp các service độc lập triển khai, mở rộng và không bị khóa chéo schema.",
+    points: 1,
+  },
+  {
+    prompt: "Cấp độ C3 (Component) dùng để phân rã thành phần nào trong kiến trúc?",
+    options: [
+      "Các module/controller/service/repository bên trong một Container (microservice)",
+      "Danh sách máy chủ vật lý trên Cloud",
+      "Chỉ giao diện người dùng (UI)",
+      "Cấu hình mạng VPC và DNS",
+    ],
+    correctOption: 0,
+    explanation: "C3 đi sâu vào cấu trúc các thành phần trách nhiệm bên trong từng Container.",
+    points: 1,
+  },
+];
 
 const emptyDraft = (): ItemDraft => ({
   sourceMode: "create",
@@ -508,6 +596,650 @@ function sanitizeInlineQuestions(
   return { sanitized, error: null };
 }
 
+function AddContentDialog({
+  mode = "create",
+  open,
+  onOpenChange,
+  module,
+  draft,
+  onChange,
+  theoryAssets,
+  quizAssets,
+  referenceVersions,
+  assignments,
+  loading,
+  loadError,
+  submitError,
+  saving,
+  hasRepo,
+  onOpenRepoModal,
+  onSubmit,
+  t,
+}: {
+  mode?: "create" | "edit";
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  module: Module | null;
+  draft: ItemDraft;
+  onChange: (patch: Partial<ItemDraft>) => void;
+  theoryAssets: TheoryAssetRow[];
+  quizAssets: QuizAssetRow[];
+  referenceVersions: ReferenceVersionRow[];
+  assignments: AssignmentRow[];
+  loading: boolean;
+  loadError: string | null;
+  submitError: string | null;
+  saving: boolean;
+  hasRepo?: boolean;
+  onOpenRepoModal?: () => void;
+  onSubmit: (event: React.FormEvent) => void;
+  t: (en: string, vi: string) => string;
+}) {
+  const contentKind = draft.type === "THEORY" ? "LESSON" : draft.type === "QUIZ" ? "QUIZ" : "PRACTICE";
+  const availableLabs = assignments;
+  const selectedTheory = theoryAssets.find((asset) => asset.id === draft.theoryAssetId);
+  const selectedReference = referenceVersions.find(
+    (version) => version.id === draft.referenceVersionId,
+  );
+  const selectedQuiz = quizAssets.find((asset) => asset.id === draft.quizAssetId);
+  const selectedLab = availableLabs.find((assignment) => assignment.id === draft.assignmentId);
+  const submitLabel =
+    mode === "edit"
+      ? t("Save changes", "Lưu thay đổi")
+      : contentKind === "LESSON"
+      ? t("Add Lesson to milestone", "Thêm Lesson vào mốc")
+      : contentKind === "QUIZ"
+        ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
+        : t("Add Practice to milestone", "Thêm Practice vào mốc");
+
+  const selectKind = (kind: "LESSON" | "QUIZ" | "PRACTICE") => {
+    const nextSourceMode = draft.sourceMode;
+    if (kind === "LESSON") {
+      onChange({ ...emptyDraft(), sourceMode: nextSourceMode, type: "THEORY" });
+    } else if (kind === "QUIZ") {
+      onChange({ ...emptyDraft(), sourceMode: nextSourceMode, type: "QUIZ" });
+    } else {
+      onChange({ ...emptyDraft(), sourceMode: nextSourceMode, type: "RUNTIME_LAB" });
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+      <DialogContent className="flex max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden p-0">
+        <form onSubmit={onSubmit} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
+            <DialogTitle>
+              {mode === "edit"
+                ? t("Update learning content", "Cập nhật nội dung học")
+                : t("Add content to this milestone", "Thêm nội dung vào mốc")}
+            </DialogTitle>
+            <DialogDescription>
+              {module
+                ? `${t("Module", "Chương")} ${module.position} · ${module.title}`
+                : t("Select content for this Module.", "Chọn nội dung cho Chương này.")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-6 py-5">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground">
+                {t("Content type", "Loại nội dung")}
+              </p>
+              <div
+                role="group"
+                aria-label={t("Content type", "Loại nội dung")}
+                className="grid w-full grid-cols-1 gap-1 rounded-lg border border-border bg-[#F0F4F3] p-1 sm:grid-cols-3 dark:bg-muted/30"
+              >
+                {([
+                  ["LESSON", BookOpen, t("Lesson", "Bài học")],
+                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm")],
+                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành Lab")],
+                ] as const).map(([kind, Icon, label]) => (
+                  <button
+                    key={kind}
+                    type="button"
+                    aria-pressed={contentKind === kind}
+                    onClick={() => selectKind(kind)}
+                    className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-semibold transition-all ${
+                      contentKind === kind
+                        ? "bg-background text-[#0F5C54] shadow-xs dark:text-primary"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
+              <span className="text-xs font-semibold text-muted-foreground">
+                {mode === "edit" ? t("Editing mode", "Chế độ chỉnh sửa") : t("Creation mode", "Hình thức thêm bài")}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={draft.sourceMode === "create" ? "default" : "ghost"}
+                  className="h-7 text-xs"
+                  onClick={() => onChange({ sourceMode: "create" })}
+                >
+                  {mode === "edit" ? (
+                    <Pencil className="mr-1 size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Plus className="mr-1 size-3.5" aria-hidden="true" />
+                  )}
+                  {mode === "edit"
+                    ? t("Edit content directly", "Chỉnh sửa trực tiếp")
+                    : t("Create new here", "Tạo mới ngay tại đây")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={draft.sourceMode === "existing" ? "default" : "ghost"}
+                  className="h-7 text-xs"
+                  onClick={() => onChange({ sourceMode: "existing" })}
+                >
+                  {mode === "edit"
+                    ? t("Switch from library", "Đổi bài từ thư viện")
+                    : t("Choose from library", "Chọn từ thư viện có sẵn")}
+                </Button>
+              </div>
+            </div>
+
+            {loading && (
+              <div role="status" className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
+                {t("Loading available content…", "Đang tải nội dung có sẵn…")}
+              </div>
+            )}
+            {loadError && (
+              <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                {loadError}
+              </div>
+            )}
+
+            {contentKind === "LESSON" && (
+              <div className="space-y-4">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {([
+                    ["THEORY", t("Theory", "Lý thuyết")],
+                    ["ARCHITECTURE", t("C1–C3 Architecture Theory", "Lý thuyết sơ đồ C1–C3")],
+                  ] as const).map(([kind, label]) => (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() =>
+                        onChange({
+                          lessonKind: kind,
+                          theoryAssetId: "",
+                          referenceVersionId: "",
+                          referenceModelId: "",
+                          title: "",
+                          body: "",
+                          description: "",
+                        })
+                      }
+                      className={`rounded-lg border px-3 py-2 text-sm font-medium ${
+                        draft.lessonKind === kind ? "border-primary bg-primary/10 text-primary" : ""
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {draft.lessonKind === "THEORY" && draft.sourceMode === "create" ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium">
+                        {t("Lesson content (Markdown)", "Nội dung bài học (Markdown)")}
+                      </span>
+                      <label className="cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-muted">
+                        {t("Load .md file", "Nạp file .md")}
+                        <input
+                          type="file"
+                          accept=".md,.txt,text/markdown,text/plain"
+                          className="sr-only"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (!file) return;
+                            void file.text().then((text) => {
+                              const baseName = file.name.replace(/\.(md|txt)$/i, "");
+                              onChange({
+                                body: text,
+                                title: draft.title.trim() ? draft.title : baseName,
+                              });
+                            });
+                          }}
+                        />
+                      </label>
+                    </div>
+                    <Textarea
+                      rows={8}
+                      placeholder={t(
+                        "# Lesson title\n\nWrite or paste Markdown content here…",
+                        "# Tiêu đề bài học\n\nNhập hoặc dán nội dung Markdown tại đây…",
+                      )}
+                      value={draft.body}
+                      onChange={(event) => onChange({ body: event.target.value })}
+                    />
+                  </div>
+                ) : (
+                <label className="block space-y-1.5 text-sm font-medium">
+                  <span>
+                    {draft.lessonKind === "ARCHITECTURE"
+                      ? t("Select analyzed Repository version", "Chọn phiên bản Repository đã phân tích")
+                      : t("Select Lesson", "Chọn Lesson")}
+                  </span>
+                  {draft.lessonKind === "ARCHITECTURE" ? (
+                    <select
+                      className="w-full rounded-md border bg-background px-3 py-2.5"
+                      value={draft.referenceVersionId}
+                      onChange={(event) => {
+                        const version = referenceVersions.find((entry) => entry.id === event.target.value);
+                        const model = version?.model;
+                        const body = model
+                          ? [
+                              `# ${model.label}`,
+                              "",
+                              `## C1–C3 Architecture Model`,
+                              `${model.elements.length} elements · ${model.edges.length} dependencies · Revision ${model.revision}`,
+                              "",
+                              "## Components",
+                              ...model.elements.slice(0, 50).map((element) => `- **${element.name}** — ${element.description || "Architecture element"}`),
+                              "",
+                              "## Dependency Graph",
+                              ...model.edges.slice(0, 80).map((edge) => `- ${edge.from} → ${edge.to}${edge.protocol ? ` (${edge.protocol})` : ""}`),
+                            ].join("\n")
+                          : "";
+                        onChange({
+                          referenceVersionId: event.target.value,
+                          referenceModelId: model?.id ?? "",
+                          theoryAssetId: "",
+                          title: model?.label ?? "",
+                          body,
+                          description: model
+                            ? t(
+                                `C1–C3 architecture and dependency graph · revision ${model.revision}`,
+                                `Kiến trúc C1–C3 và dependency graph · phiên bản ${model.revision}`,
+                              )
+                            : "",
+                        });
+                      }}
+                    >
+                      <option value="">{t("Choose an analyzed version…", "Chọn phiên bản đã phân tích…")}</option>
+                      {referenceVersions.map((version) => (
+                        <option key={version.id} value={version.id}>
+                          {version.model.label} · r{version.model.revision} · {version.snapshot.branchName || version.snapshot.name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <select
+                      className="w-full rounded-md border bg-background px-3 py-2.5"
+                      value={draft.theoryAssetId}
+                      onChange={(event) => {
+                        const asset = theoryAssets.find((entry) => entry.id === event.target.value);
+                        onChange({
+                          theoryAssetId: event.target.value,
+                          referenceVersionId: "",
+                          referenceModelId: "",
+                          title: asset?.title ?? "",
+                          body: asset?.body ?? "",
+                          description: asset ? asset.body.replace(/[#*_`>\n]/g, " ").trim().slice(0, 160) : "",
+                        });
+                      }}
+                    >
+                      <option value="">{t("Choose a Lesson…", "Chọn một Lesson…")}</option>
+                      {theoryAssets.map((asset) => (
+                        <option key={asset.id} value={asset.id}>{asset.title} · v{asset.version}</option>
+                      ))}
+                    </select>
+                  )}
+                </label>
+                )}
+                {draft.lessonKind === "ARCHITECTURE" && !loading && referenceVersions.length === 0 && (
+                  <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+                    <span>
+                      {t(
+                        "No generated C1–C3 theory is available. Analyze a Repository first.",
+                        "Chưa có lý thuyết C1–C3 được sinh. Hãy phân tích Repository trước.",
+                      )}
+                    </span>
+                    {onOpenRepoModal && (
+                      <Button type="button" size="sm" variant="outline" onClick={onOpenRepoModal}>
+                        {t("Import Sample Repo", "Import Repo mẫu")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+                {(selectedTheory || selectedReference) && (
+                  <div className="max-h-48 min-w-0 overflow-x-auto overflow-y-auto break-words rounded-xl border bg-muted/20 p-4 [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                    <MarkdownPreview markdown={draft.body} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {contentKind === "QUIZ" && (
+              <div className="space-y-4">
+                {draft.sourceMode === "create" ? (
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="flex items-center gap-2 text-sm font-medium">
+                        <span>{t("Pass percent (%)", "Điểm đạt (%)")}</span>
+                        <Input
+                          type="number"
+                          min={1}
+                          max={100}
+                          className="w-24"
+                          value={draft.passPercent}
+                          onChange={(event) =>
+                            onChange({
+                              passPercent: Math.min(100, Math.max(1, Number(event.target.value) || 70)),
+                            })
+                          }
+                        />
+                      </label>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          onChange({
+                            quizQuestions: SAMPLE_C1_C3_QUESTIONS.map((q) => ({
+                              ...q,
+                              options: [...q.options],
+                            })),
+                            title: draft.title.trim()
+                              ? draft.title
+                              : t("C1–C3 Architecture Checkpoint Quiz", "Quiz Kiểm tra Kiến trúc C1–C3"),
+                          })
+                        }
+                      >
+                        <Zap className="mr-1.5 size-3.5" aria-hidden="true" />
+                        {t("Quick-fill 3 C1–C3 questions", "Điền nhanh 3 câu mẫu C1–C3")}
+                      </Button>
+                    </div>
+                    <div className="space-y-3">
+                      {draft.quizQuestions.map((q, qIdx) => (
+                        <div key={qIdx} className="space-y-2.5 rounded-xl border bg-muted/20 p-3.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-primary">
+                              {t(`Question ${qIdx + 1}`, `Câu hỏi ${qIdx + 1}`)}
+                            </span>
+                            {draft.quizQuestions.length > 1 && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 text-xs text-destructive"
+                                onClick={() =>
+                                  onChange({
+                                    quizQuestions: draft.quizQuestions.filter((_, idx) => idx !== qIdx),
+                                  })
+                                }
+                              >
+                                <Trash2 className="mr-1 size-3.5" aria-hidden="true" />
+                                {t("Remove", "Xóa")}
+                              </Button>
+                            )}
+                          </div>
+                          <Input
+                            placeholder={t("Question prompt…", "Nội dung câu hỏi…")}
+                            value={q.prompt}
+                            onChange={(event) => {
+                              const next = [...draft.quizQuestions];
+                              next[qIdx] = { ...q, prompt: event.target.value };
+                              onChange({ quizQuestions: next });
+                            }}
+                          />
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {q.options.map((opt, optIdx) => (
+                              <div key={optIdx} className="flex items-center gap-2">
+                                <input
+                                  type="radio"
+                                  name={`inline-quiz-correct-${qIdx}`}
+                                  checked={q.correctOption === optIdx}
+                                  onChange={() => {
+                                    const next = [...draft.quizQuestions];
+                                    next[qIdx] = { ...q, correctOption: optIdx };
+                                    onChange({ quizQuestions: next });
+                                  }}
+                                  aria-label={t(`Correct answer ${optIdx + 1}`, `Đáp án đúng ${optIdx + 1}`)}
+                                />
+                                <Input
+                                  placeholder={`${String.fromCharCode(65 + optIdx)}. ...`}
+                                  value={opt}
+                                  onChange={(event) => {
+                                    const nextOpts = [...q.options];
+                                    nextOpts[optIdx] = event.target.value;
+                                    const next = [...draft.quizQuestions];
+                                    next[qIdx] = { ...q, options: nextOpts };
+                                    onChange({ quizQuestions: next });
+                                  }}
+                                />
+                              </div>
+                            ))}
+                          </div>
+                          <Input
+                            placeholder={t("Short explanation (optional)", "Giải thích ngắn (tùy chọn)")}
+                            value={q.explanation}
+                            onChange={(event) => {
+                              const next = [...draft.quizQuestions];
+                              next[qIdx] = { ...q, explanation: event.target.value };
+                              onChange({ quizQuestions: next });
+                            }}
+                          />
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          onChange({ quizQuestions: [...draft.quizQuestions, defaultInlineQuestion()] })
+                        }
+                      >
+                        <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+                        {t("Add question", "Thêm câu hỏi")}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                <>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  <span>{t("Select Quiz", "Chọn Quiz")}</span>
+                  <select
+                    className="w-full rounded-md border bg-background px-3 py-2.5"
+                    value={draft.quizAssetId}
+                    onChange={(event) => {
+                      const asset = quizAssets.find((entry) => entry.id === event.target.value);
+                      onChange({
+                        quizAssetId: event.target.value,
+                        title: asset?.title ?? "",
+                        description: asset?.description ?? "",
+                        passPercent: asset?.passPercent ?? 70,
+                        quizQuestions: asset?.questions ?? [],
+                      });
+                    }}
+                  >
+                    <option value="">{t("Choose a Quiz…", "Chọn một Quiz…")}</option>
+                    {quizAssets.map((asset) => (
+                      <option key={asset.id} value={asset.id}>{asset.title}</option>
+                    ))}
+                  </select>
+                </label>
+                {selectedQuiz && (
+                  <div className="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
+                    <p className="text-sm"><strong>{t("Questions", "Số câu hỏi")}:</strong> {selectedQuiz.questions.length}</p>
+                    <p className="text-sm"><strong>{t("Pass percentage", "Điểm đạt")}:</strong> {selectedQuiz.passPercent}%</p>
+                  </div>
+                )}
+                </>
+                )}
+              </div>
+            )}
+
+            {contentKind === "PRACTICE" && (
+              <div className="space-y-4">
+                {draft.sourceMode === "create" ? (
+                  <div className="space-y-3.5">
+                    <div className="space-y-1.5">
+                      <span className="text-sm font-medium">{t("Lab type", "Loại bài Lab")}</span>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {([
+                          ["STUDIO", t("Studio Live (Docker 3D with Repo)", "Studio Live (Docker 3D gắn Repo mẫu)")],
+                          ["STATIC", t("Theory / Static Lab (no Docker)", "Lab Lý thuyết / Phân tích tĩnh (không cần Docker)")],
+                        ] as const).map(([kind, label]) => (
+                          <button
+                            key={kind}
+                            type="button"
+                            onClick={() =>
+                              onChange({
+                                labKind: kind,
+                                type: kind === "STUDIO" ? "RUNTIME_LAB" : "IMPACT_LAB",
+                              })
+                            }
+                            className={`rounded-lg border px-3 py-2 text-left text-xs font-medium ${
+                              draft.labKind === kind ? "border-primary bg-primary/10 text-primary" : "hover:bg-muted/40"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      {draft.labKind === "STUDIO" && !hasRepo && (
+                        <p className="text-xs text-amber-700 dark:text-amber-300">
+                          {t(
+                            "Tip: Attach a Reference Repository on the top strip first so Studio Live can run Docker scenarios.",
+                            "Gợi ý: Hãy gắn Repository mẫu ở thanh trên đầu để Studio Live chạy được kịch bản Docker.",
+                          )}
+                        </p>
+                      )}
+                    </div>
+                    <label className="block space-y-1.5 text-sm font-medium">
+                      <span>{t("Lab instructions / requirements", "Mô tả / Yêu cầu thực hành")}</span>
+                      <Textarea
+                        rows={4}
+                        placeholder={t(
+                          "Describe the scenario, expected behavior, and grading criteria…",
+                          "Mô tả kịch bản, hành vi kỳ vọng và yêu cầu thực hành cho sinh viên…",
+                        )}
+                        value={draft.labInstructions}
+                        onChange={(event) => onChange({ labInstructions: event.target.value })}
+                      />
+                    </label>
+                  </div>
+                ) : (
+                <>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  <span>{t("Select Lab", "Chọn bài Lab")}</span>
+                  <select
+                    className="w-full rounded-md border bg-background px-3 py-2.5"
+                    value={draft.assignmentId}
+                    onChange={(event) => {
+                      const lab = availableLabs.find((entry) => entry.id === event.target.value);
+                      onChange({
+                        assignmentId: event.target.value,
+                        type: lab ? itemTypeForAssignment(lab) : "RUNTIME_LAB",
+                        title: lab?.title ?? "",
+                        description: lab?.instructions?.split("\n")[0]?.replace(/^#+\s*/, "").slice(0, 160) ?? "",
+                      });
+                    }}
+                  >
+                    <option value="">{t("Choose a Lab…", "Chọn bài Lab…")}</option>
+                    {availableLabs.map((lab) => {
+                      const tier = resolveLabTier(lab);
+                      const tierLabel =
+                        tier === "THEORY_QUIZ_STUDIO"
+                          ? "Studio Live"
+                          : tier === "THEORY_QUIZ"
+                            ? "Theory + Quiz"
+                            : "Theory/Static";
+                      return (
+                        <option key={lab.id} value={lab.id}>
+                          {`${lab.title} [${tierLabel}]`}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+                {!loading && availableLabs.length === 0 && (
+                  <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+                    {t("No Lab has been created in this class yet. Create a Lab first.", "Chưa có bài Lab nào trong lớp này. Hãy tạo bài Lab trước.")}
+                  </p>
+                )}
+                {selectedLab && (
+                  <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
+                    {selectedLab.requireRuntimeTrace
+                      ? t(
+                          "The student mission and completion criteria are managed in MAVIS Studio.",
+                          "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
+                        )
+                      : t(
+                          "This Lab uses static analysis / theory & quiz assessment without Runtime Studio.",
+                          "Bài Lab này đánh giá theo phân tích tĩnh / lý thuyết & trắc nghiệm (chưa bật Runtime Studio).",
+                        )}
+                  </p>
+                )}
+                </>
+                )}
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
+              <label className="block space-y-1 text-sm font-medium">
+                <span>{t("Display title", "Tên hiển thị")}</span>
+                <Input required maxLength={255} value={draft.title} onChange={(event) => onChange({ title: event.target.value })} />
+              </label>
+              <label className="block space-y-1 text-sm font-medium">
+                <span>{t("Estimated duration (min)", "Thời gian dự kiến (phút)")}</span>
+                <Input type="number" min={5} max={600} step={5} placeholder="45" value={draft.estimatedMinutes} onChange={(event) => onChange({ estimatedMinutes: event.target.value })} />
+              </label>
+            </div>
+            {contentKind === "PRACTICE" && (
+              <label className="block space-y-1 text-sm font-medium">
+                <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
+                <Input
+                  type="datetime-local"
+                  value={draft.dueAt}
+                  onChange={(event) => onChange({ dueAt: event.target.value })}
+                />
+              </label>
+            )}
+            <label className="block space-y-1 text-sm font-medium">
+              <span>{t("Short description", "Mô tả ngắn")}</span>
+              <Input value={draft.description} onChange={(event) => onChange({ description: event.target.value })} />
+            </label>
+            <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" className="size-4 accent-primary" checked={draft.required} onChange={(event) => onChange({ required: event.target.checked })} />
+              {t("Required learning item", "Nội dung học bắt buộc")}
+            </label>
+
+            {submitError && (
+              <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+                {submitError}
+              </div>
+            )}
+          </div>
+
+          <DialogFooter className="shrink-0 border-t px-6 py-4">
+            <Button type="button" variant="ghost" disabled={saving} onClick={() => onOpenChange(false)}>{t("Cancel", "Hủy")}</Button>
+            <Button disabled={saving || loading}>
+              {saving
+                ? mode === "edit"
+                  ? t("Saving…", "Đang lưu…")
+                  : t("Adding…", "Đang thêm…")
+                : submitLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function CourseBuilder({
   workspaceId,
   workspaceName,
@@ -555,8 +1287,7 @@ export function CourseBuilder({
   const [editModulePrerequisite, setEditModulePrerequisite] = useState("");
   const [returnModuleId, setReturnModuleId] = useState<string | null>(null);
 
-  const [addingItem, setAddingItem] = useState<{ moduleId: string; kind: ContentDialogKind } | null>(null);
-  const addingItemModuleId = addingItem?.moduleId ?? null;
+  const [addingItemModuleId, setAddingItemModuleId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
   const [addContentError, setAddContentError] = useState<string | null>(null);
   const [editContentError, setEditContentError] = useState<string | null>(null);
@@ -615,7 +1346,7 @@ export function CourseBuilder({
     if (isArchivedCourse) {
       setShowAddModule(false);
       setEditingModule(null);
-      setAddingItem(null);
+      setAddingItemModuleId(null);
       setEditingItem(null);
     }
   }, [isArchivedCourse]);
@@ -630,7 +1361,7 @@ export function CourseBuilder({
         event.preventDefault();
         setShowAddModule(false);
         setEditingModule(null);
-        setAddingItem(null);
+        setAddingItemModuleId(null);
         setEditingItem(null);
         setDrawerOpen(false);
       }
@@ -680,7 +1411,7 @@ export function CourseBuilder({
         ...current,
         [moduleId]: { ...emptyDraft(), type: "QUIZ", title: t("New Quiz", "Quiz mới") },
       }));
-      setAddingItem({ moduleId, kind: "quiz" });
+      setAddingItemModuleId(moduleId);
       setCollapsedModules((current) => ({ ...current, [moduleId]: false }));
       setDrawerOpen(true);
       intentHandledRef.current = true;
@@ -811,7 +1542,7 @@ export function CourseBuilder({
   const clearRightEditors = () => {
     setShowAddModule(false);
     setEditingModule(null);
-    setAddingItem(null);
+    setAddingItemModuleId(null);
     setEditingItem(null);
   };
 
@@ -878,17 +1609,13 @@ export function CourseBuilder({
     );
   };
 
-  const openAddItem = (
-    moduleId: string,
-    kind: ContentDialogKind = "lesson-theory",
-    returnToModuleId?: string,
-  ) => {
+  const openAddItem = (moduleId: string, returnToModuleId?: string) => {
     clearRightEditors();
     setReturnModuleId(returnToModuleId ?? null);
-    setDrafts((current) => ({ ...current, [moduleId]: emptyDraftForKind(kind) }));
+    setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
     setAddContentError(null);
     course.addItem.reset();
-    setAddingItem({ moduleId, kind });
+    setAddingItemModuleId(moduleId);
     setCollapsedModules((prev) => ({ ...prev, [moduleId]: false }));
     setDrawerOpen(false);
   };
@@ -1130,7 +1857,7 @@ export function CourseBuilder({
         if (effectiveDraft.assignmentId) body.assignmentId = effectiveDraft.assignmentId;
         await course.addItem.mutateAsync(body);
         setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
-        setAddingItem(null);
+        setAddingItemModuleId(null);
         setAddContentError(null);
         const label = effectiveDraft.type === "THEORY" ? "Lesson" : effectiveDraft.type === "QUIZ" ? "Quiz" : "Practice";
         toast.success(t(`${label} created and added to module.`, `Đã tạo và thêm ${label} vào chương.`));
@@ -1194,7 +1921,7 @@ export function CourseBuilder({
     course.addItem.mutate(body, {
       onSuccess: () => {
         setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
-        setAddingItem(null);
+        setAddingItemModuleId(null);
         setAddContentError(null);
         const label = draft.type === "THEORY" ? "Lesson" : draft.type === "QUIZ" ? "Quiz" : "Practice";
         toast.success(t(`${label} added to the milestone.`, `Đã thêm ${label} vào mốc.`));
@@ -2387,7 +3114,7 @@ export function CourseBuilder({
                                 variant="outline"
                                 className="h-8 border-primary/40 text-xs font-semibold text-primary hover:bg-primary/5"
                                 disabled={busy}
-                                onClick={() => openAddItem(liveModule.id, "lesson-theory", liveModule.id)}
+                                onClick={() => openAddItem(liveModule.id, liveModule.id)}
                               >
                                 <Plus className="mr-1 size-3.5" aria-hidden="true" />
                                 {t("Add content", "Thêm nội dung")}
@@ -2808,102 +3535,91 @@ export function CourseBuilder({
         </div>
       )}
 
-      {(() => {
-        const dialogMode: "create" | "edit" = editingItem ? "edit" : "create";
-        const dialogOpen = Boolean(isDraft && (editingItem || addingItemModule));
-        const dialogKind: ContentDialogKind | null = editingItem
-          ? resolveDialogKindForDraft(editingItem.draft)
-          : addingItem?.kind ?? null;
-        const dialogModule = editingItem ? editingItemModule : addingItemModule;
-        const dialogDraft = editingItem
-          ? editingItem.draft
-          : addingItemModule
-            ? draftFor(addingItemModule.id)
-            : emptyDraft();
-        const handleOpenChange = (open: boolean) => {
-          if (open) return;
-          if (editingItem) {
-            setEditingItem(null);
-            setEditContentError(null);
-            course.updateItem.reset();
-          } else {
-            setAddingItem(null);
+      <AddContentDialog
+        open={Boolean(isDraft && addingItemModule)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAddingItemModuleId(null);
             setAddContentError(null);
             course.addItem.reset();
+            reopenReturnModule(returnModuleId);
           }
-          reopenReturnModule(returnModuleId);
-        };
-        const handleChange = (patch: Partial<ItemDraft>) => {
-          if (editingItem) {
-            setEditingItem((current) =>
-              current ? { ...current, draft: { ...current.draft, ...patch } } : current,
-            );
-            setEditContentError(null);
-          } else if (addingItemModule) {
+        }}
+        module={addingItemModule}
+        draft={addingItemModule ? draftFor(addingItemModule.id) : emptyDraft()}
+        onChange={(patch) => {
+          if (addingItemModule) {
             updateDraft(addingItemModule.id, patch);
             setAddContentError(null);
           }
-        };
-        const handleOpenRepo = () => {
+        }}
+        theoryAssets={theoryAssets.data ?? []}
+        quizAssets={quizAssets.data ?? []}
+        referenceVersions={(referenceVersions.data ?? []) as ReferenceVersionRow[]}
+        assignments={assignmentRows}
+        loading={
+          theoryAssets.isPending ||
+          quizAssets.isPending ||
+          assignments.isPending ||
+          referenceVersions.isPending
+        }
+        loadError={contentLibraryError}
+        submitError={addContentError}
+        saving={course.addItem.isPending || creatingInline}
+        hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
+        onOpenRepoModal={() => {
           setReturnModuleId(null);
-          if (editingItem) setEditingItem(null);
-          else setAddingItem(null);
+          setAddingItemModuleId(null);
           setRepoModalOpen(true);
-        };
-        const handleSubmit = (event: React.FormEvent) => {
-          if (editingItem) void saveItem(event);
-          else if (addingItemModule) void addItem(addingItemModule.id, event);
+        }}
+        onSubmit={(event) => {
+          if (addingItemModule) void addItem(addingItemModule.id, event);
           else event.preventDefault();
-        };
-        const sharedDialogProps = {
-          mode: dialogMode,
-          onOpenChange: handleOpenChange,
-          module: dialogModule,
-          draft: dialogDraft,
-          onChange: handleChange,
-          loading:
-            theoryAssets.isPending ||
-            quizAssets.isPending ||
-            assignments.isPending ||
-            referenceVersions.isPending,
-          loadError: contentLibraryError,
-          submitError: editingItem ? editContentError : addContentError,
-          saving: editingItem
-            ? course.updateItem.isPending || savingInlineEdit
-            : course.addItem.isPending || creatingInline,
-          onSubmit: handleSubmit,
-          t,
-        };
-        const hasRepoFlag = Boolean(
-          setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0,
-        );
-        return (
-          <>
-            <TheoryItemDialog
-              {...sharedDialogProps}
-              open={dialogOpen && dialogKind === "lesson-theory"}
-              theoryAssets={theoryAssets.data ?? []}
-            />
-            <ArchitectureItemDialog
-              {...sharedDialogProps}
-              open={dialogOpen && dialogKind === "lesson-arch"}
-              referenceVersions={(referenceVersions.data ?? []) as ReferenceVersionRow[]}
-              onOpenRepoModal={handleOpenRepo}
-            />
-            <QuizItemDialog
-              {...sharedDialogProps}
-              open={dialogOpen && dialogKind === "quiz"}
-              quizAssets={quizAssets.data ?? []}
-            />
-            <LabItemDialog
-              {...sharedDialogProps}
-              open={dialogOpen && dialogKind === "lab"}
-              assignments={assignmentRows}
-              hasRepo={hasRepoFlag}
-            />
-          </>
-        );
-      })()}
+        }}
+        t={t}
+      />
+
+      <AddContentDialog
+        mode="edit"
+        open={Boolean(isDraft && editingItem)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingItem(null);
+            setEditContentError(null);
+            course.updateItem.reset();
+            reopenReturnModule(returnModuleId);
+          }
+        }}
+        module={editingItemModule}
+        draft={editingItem?.draft ?? emptyDraft()}
+        onChange={(patch) => {
+          setEditingItem((current) =>
+            current ? { ...current, draft: { ...current.draft, ...patch } } : current,
+          );
+          setEditContentError(null);
+        }}
+        theoryAssets={theoryAssets.data ?? []}
+        quizAssets={quizAssets.data ?? []}
+        referenceVersions={(referenceVersions.data ?? []) as ReferenceVersionRow[]}
+        assignments={assignmentRows}
+        loading={
+          theoryAssets.isPending ||
+          quizAssets.isPending ||
+          assignments.isPending ||
+          referenceVersions.isPending
+        }
+        loadError={contentLibraryError}
+        submitError={editContentError}
+        saving={course.updateItem.isPending || savingInlineEdit}
+        hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
+        onOpenRepoModal={() => {
+          setReturnModuleId(null);
+          setEditingItem(null);
+          setRepoModalOpen(true);
+        }}
+        onSubmit={(event) => void saveItem(event)}
+        t={t}
+      />
 
       <Dialog open={repoModalOpen} onOpenChange={setRepoModalOpen}>
         <DialogContent className="max-w-3xl">

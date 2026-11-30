@@ -121,25 +121,20 @@ test("Active Lecturer Overview uses nested view-only previews without student le
   assert.doesNotMatch(preview, /ChapterQuizRunner|CourseEssayItemPanel|href=|useMutation/);
 });
 
-test("Add content uses dedicated modals for Lesson, Architecture, Quiz and Lab with event errors", () => {
+test("Add content uses a modal for Lesson, Quiz and Runtime Practice with event errors", () => {
   const courseBuilder = read("src/features/courses/course-builder.tsx");
-  const dialogs = read("src/features/courses/dialogs/course-item-dialogs.tsx");
-  assert.match(dialogs, /export function TheoryItemDialog/);
-  assert.match(dialogs, /export function ArchitectureItemDialog/);
-  assert.match(dialogs, /export function QuizItemDialog/);
-  assert.match(dialogs, /export function LabItemDialog/);
-  assert.match(courseBuilder, /<TheoryItemDialog/);
-  assert.match(courseBuilder, /<ArchitectureItemDialog/);
-  assert.match(courseBuilder, /<QuizItemDialog/);
-  assert.match(courseBuilder, /<LabItemDialog/);
-  assert.match(dialogs, /referenceVersions/);
-  assert.match(dialogs, /Select Quiz/);
-  assert.match(dialogs, /selectedLab\.requireRuntimeTrace/);
-  assert.doesNotMatch(dialogs, /Require a student explanation|Assignment requirements/);
-  assert.match(dialogs, /managed in MAVIS Studio/);
-  assert.match(dialogs, /Due date \(optional\)/);
-  assert.match(dialogs, /Estimated duration \(min\)/);
-  assert.match(dialogs, /role="alert"/);
+  assert.match(courseBuilder, /function AddContentDialog/);
+  assert.match(courseBuilder, /Add content to this milestone/);
+  assert.match(courseBuilder, /Practice · Studio Lab/);
+  assert.match(courseBuilder, /C1–C3 Architecture Theory/);
+  assert.match(courseBuilder, /referenceVersions/);
+  assert.match(courseBuilder, /Select Quiz/);
+  assert.match(courseBuilder, /selectedLab\.requireRuntimeTrace/);
+  assert.doesNotMatch(courseBuilder, /Require a student explanation|Assignment requirements/);
+  assert.match(courseBuilder, /managed in MAVIS Studio/);
+  assert.match(courseBuilder, /Due date \(optional\)/);
+  assert.match(courseBuilder, /Estimated duration \(min\)/);
+  assert.match(courseBuilder, /role="alert"/);
   assert.match(courseBuilder, /toast\.success/);
   assert.match(courseBuilder, /toast\.error/);
   assert.doesNotMatch(courseBuilder, /isDraft && addingItemModule \? \(/);
