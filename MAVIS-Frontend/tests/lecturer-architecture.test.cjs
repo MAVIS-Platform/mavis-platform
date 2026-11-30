@@ -81,6 +81,9 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(lesson, /Smart Format/);
   assert.match(workspace, /currentStep=\{requestedFlowStep\}/);
   assert.match(workspace, /contentStep=\{contentStep\}/);
+  assert.match(workspaceOverview, /const isQuizSetupFlow = activeTab === "quiz-library" && params\.get\("flow"\) === "setup"/);
+  assert.match(workspaceOverview, /showHeader=\{!isQuizSetupFlow\}/);
+  assert.match(shell, /showHeader = true/);
   assert.doesNotMatch(workspace, /CourseFirstSetupFlow/);
   assert.doesNotMatch(workspaceOverview, /Start course setup|Bắt đầu thiết lập khóa học/);
   assert.match(
@@ -280,7 +283,9 @@ test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz
   assert.doesNotMatch(theoryLib, /Import Markdown/);
   assert.match(theoryLib, /Smart Format/);
   assert.match(quizLib, /quiz-assets\/catalog/);
-  assert.match(quizLib, /staticDiagramQuizTemplate/);
+  assert.match(quizLib, /Quiz Library/);
+  assert.match(quizLib, /Import Quiz/);
+  assert.doesNotMatch(quizLib, /staticDiagramQuizTemplate|Add to Module/);
   assert.match(quizLib, /<QuizBuilder/);
   assert.doesNotMatch(labAuthoring, /LabQuizSection|id: "quiz"|LabTheorySection/);
   assert.doesNotMatch(labInfo, /essayPrompts|Essay & Rubric Prompts|Due date/);

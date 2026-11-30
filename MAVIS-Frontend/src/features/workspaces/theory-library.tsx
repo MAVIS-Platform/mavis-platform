@@ -278,8 +278,8 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const content = (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold tracking-tight">
-          {t("Lesson List", "Danh sách bài học")}
+        <h2 className="text-2xl font-bold">
+          {t("Lessons", "Bài học")}
         </h2>
       </div>
 
@@ -552,7 +552,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
 
       <div className="overflow-hidden rounded-lg border bg-card">
         <div className="hidden items-center gap-4 border-b bg-muted/30 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_8rem_8rem]">
-          <span>{t("Lesson", "Bài học")}</span>
+          <span>{t("Lesson List", "Danh sách bài học")}</span>
           <span>{t("Updated", "Cập nhật")}</span>
           <span className="text-right">{t("Actions", "Thao tác")}</span>
         </div>

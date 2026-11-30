@@ -732,6 +732,7 @@ export function WorkspaceOverview() {
           : canManage && requestedView === "course-setup"
             ? "setup"
             : "outline";
+  const isQuizSetupFlow = activeTab === "quiz-library" && params.get("flow") === "setup";
 
   if (session.data?.user?.role === "student" && !query.isPending && !canManage) {
     return (
@@ -757,6 +758,7 @@ export function WorkspaceOverview() {
         <CourseWorkspaceShell
           workspace={workspace}
           active={activeTab === "authoring" ? "authoring" : "content"}
+          showHeader={!isQuizSetupFlow}
         >
           <div className="space-y-5">
             {activeTab === "outline" && !canManage && (

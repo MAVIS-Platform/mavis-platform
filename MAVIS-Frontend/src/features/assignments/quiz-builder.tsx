@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Download,
   Eye,
   History,
   Library,
@@ -14,48 +13,39 @@ import {
   Save,
   Sparkles,
   Trash2,
-  Upload,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { formatLocalizedDateTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { api, ApiError } from "@/lib/mainflow-api";
-import { useCurriculum } from "@/features/courses/curriculum";
 import {
   DEFAULT_PASS_PERCENT,
   emptyQuestion,
-  parseNotebookLmQuiz,
-  parseQuizCsv,
-  parseQuizJson,
   quizErrors,
-  quizToCsv,
-  quizToJson,
   type QuizDraft,
   type QuizQuestion,
   type QuizQuestionType,
 } from "./quiz-types";
 
 type Version = { version: number; lesson: string; passPercent: number; publishedAt: string };
-type BankQuestion = { id: string; moduleId: string | null; question: QuizQuestion; createdAt: string };
-type Tab = "questions" | "preview" | "import" | "bank" | "versions";
+type Tab = "questions" | "preview" | "versions";
 
 const TYPE_LABELS: Record<QuizQuestionType, { en: string; vi: string }> = {
   SINGLE_CHOICE: { en: "Single choice", vi: "Một đáp án" },
   MULTI_CHOICE: { en: "Multiple choice", vi: "Nhiều đáp án" },
   TRUE_FALSE: { en: "True / False", vi: "Đúng / Sai" },
 };
-
-function download(name: string, content: string, type: string) {
-  const url = URL.createObjectURL(new Blob([content], { type }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = name;
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
 
 function localizeQuizGenerationError(
   message: string,
@@ -90,6 +80,7 @@ export function QuizBuilder({
   asset,
   onSaveAsset,
   onCancel,
+  onImportQuiz,
 }: {
   workspaceId: string;
   assignmentId?: string | undefined;
@@ -98,13 +89,13 @@ export function QuizBuilder({
   asset?: { id?: string; title: string; passPercent: number; questions: QuizQuestion[] } | undefined;
   onSaveAsset?: ((draft: QuizDraft) => Promise<unknown>) | undefined;
   onCancel?: (() => void) | undefined;
+  onImportQuiz?: (() => void) | undefined;
 }) {
   const { t, locale } = useLocale();
   const cache = useQueryClient();
   const assetMode = Boolean(onSaveAsset);
   const draftPath = `workspaces/${workspaceId}/course-labs/${assignmentId ?? "asset"}/quiz/draft`;
   const publishPath = `workspaces/${workspaceId}/course-labs/${assignmentId ?? "asset"}/quiz/publish`;
-  const bankPath = `workspaces/${workspaceId}/quiz-bank/questions`;
   const draft = useQuery({
     queryKey: ["api", "quiz-draft", workspaceId, assignmentId],
     queryFn: ({ signal }) => api<QuizDraft>(draftPath, { signal }),
@@ -117,12 +108,6 @@ export function QuizBuilder({
     enabled: !assetMode && Boolean(assignmentId),
     retry: false,
   });
-  const bank = useQuery({
-    queryKey: ["api", "quiz-bank", workspaceId],
-    queryFn: ({ signal }) => api<BankQuestion[]>(bankPath, { signal }),
-    retry: false,
-  });
-  const curriculum = useCurriculum();
 
   const [lesson, setLesson] = useState(defaultTitle ?? "");
   const [passPercent, setPassPercent] = useState(DEFAULT_PASS_PERCENT);
@@ -131,14 +116,11 @@ export function QuizBuilder({
   const [tab, setTab] = useState<Tab>("questions");
   const [message, setMessage] = useState("");
   const [showValidation, setShowValidation] = useState(false);
-  const [importText, setImportText] = useState("");
-  const [importErrors, setImportErrors] = useState<string[]>([]);
-  const [chapterId, setChapterId] = useState("");
   const [aiCount, setAiCount] = useState(5);
   const [includeTheory, setIncludeTheory] = useState(true);
   const [includeStaticDiagrams, setIncludeStaticDiagrams] = useState(true);
+  const [generationOpen, setGenerationOpen] = useState(false);
   const [showAnswerKey, setShowAnswerKey] = useState(false);
-  const [copiedJson, setCopiedJson] = useState(false);
   const hydrated = useRef(false);
 
   useEffect(() => {
@@ -188,34 +170,6 @@ export function QuizBuilder({
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
     },
   });
-  const importCurriculum = useMutation({
-    mutationFn: () =>
-      api<QuizDraft>(`${draftPath}/curriculum`, {
-        method: "POST",
-        body: JSON.stringify({ chapterId }),
-      }),
-    onSuccess: (result) => {
-      setLesson(result.lesson ?? "");
-      setPassPercent(result.passPercent ?? DEFAULT_PASS_PERCENT);
-      setQuestions(result.questions ?? []);
-      setSelected(0);
-      setTab("questions");
-      setShowValidation(false);
-      void cache.invalidateQueries({ queryKey: ["api", "quiz-draft", workspaceId, assignmentId] });
-      setMessage(t("Curriculum chapter loaded into the draft.", "Đã nạp bài giáo trình vào bản nháp."));
-    },
-  });
-  const saveToBank = useMutation({
-    mutationFn: (question: QuizQuestion) =>
-      api<BankQuestion>(bankPath, {
-        method: "POST",
-        body: JSON.stringify({ ...question, moduleId: null }),
-      }),
-    onSuccess: () => {
-      setMessage(t("Question saved to the bank.", "Đã lưu câu hỏi vào ngân hàng."));
-      void cache.invalidateQueries({ queryKey: ["api", "quiz-bank", workspaceId] });
-    },
-  });
   const generateFromTheory = useMutation({
     mutationFn: () =>
       api<{
@@ -245,6 +199,7 @@ export function QuizBuilder({
       setSelected(kept.length);
       setTab("questions");
       setShowValidation(false);
+      setGenerationOpen(false);
       const diagramCount = result.sourceDiagramElements ?? 0;
       setMessage(
         t(
@@ -253,10 +208,6 @@ export function QuizBuilder({
         ),
       );
     },
-  });
-  const deleteBank = useMutation({
-    mutationFn: (id: string) => api<null>(`${bankPath}/${id}`, { method: "DELETE" }),
-    onSuccess: () => void cache.invalidateQueries({ queryKey: ["api", "quiz-bank", workspaceId] }),
   });
 
   const effectiveLesson = lesson.trim() || defaultTitle?.trim() || "Quiz";
@@ -369,29 +320,6 @@ export function QuizBuilder({
       update(selected, { correctOption: optionIndex });
     }
   };
-  const parseImport = (format: "json" | "csv" | "notebooklm") => {
-    setImportErrors([]);
-    try {
-      const parsed =
-        format === "json"
-          ? parseQuizJson(importText)
-          : format === "csv"
-            ? parseQuizCsv(importText)
-            : parseNotebookLmQuiz(importText);
-      if (parsed.errors.length) {
-        setImportErrors(parsed.errors);
-        return;
-      }
-      setLesson(parsed.draft.lesson || lesson);
-      setPassPercent(parsed.draft.passPercent || passPercent);
-      setQuestions(parsed.draft.questions);
-      setSelected(0);
-      setTab("questions");
-      setMessage(t(`Imported ${parsed.draft.questions.length} questions.`, `Đã nhập ${parsed.draft.questions.length} câu hỏi.`));
-    } catch (error) {
-      setImportErrors([error instanceof Error ? error.message : String(error)]);
-    }
-  };
   if (!assetMode && draft.isPending) {
     return <p className="text-sm text-muted-foreground">{t("Loading Quiz…", "Đang tải Quiz…")}</p>;
   }
@@ -409,42 +337,17 @@ export function QuizBuilder({
           </Badge>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-muted/30 px-2.5 py-1 text-xs">
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={includeTheory}
-                onChange={(event) => setIncludeTheory(event.target.checked)}
-              />
-              <span>{t("Theory chapters", "Lý thuyết các Chương")}</span>
-            </label>
-            <label className="flex cursor-pointer items-center gap-1.5">
-              <input
-                type="checkbox"
-                checked={includeStaticDiagrams}
-                onChange={(event) => setIncludeStaticDiagrams(event.target.checked)}
-              />
-              <span>{t("Static C1–C3 & Sample Repo", "Sơ đồ tĩnh C1–C3 & Repo mẫu")}</span>
-            </label>
-          </div>
-          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span>{t("Questions", "Số câu")}</span>
-            <Input
-              aria-label={t("AI question count", "Số câu AI tạo")}
-              className="h-8 w-14 text-center text-xs"
-              type="number"
-              min={1}
-              max={20}
-              value={aiCount}
-              onChange={(event) => setAiCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))}
-            />
-          </label>
+          {onImportQuiz && (
+            <Button type="button" size="sm" variant="outline" onClick={onImportQuiz}>
+              {t("Import Quiz", "Nhập Quiz")}
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={generateFromTheory.isPending || (!includeTheory && !includeStaticDiagrams)}
-            onClick={() => generateFromTheory.mutate()}
+            disabled={generateFromTheory.isPending}
+            onClick={() => setGenerationOpen(true)}
           >
             <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
             {generateFromTheory.isPending
@@ -453,6 +356,70 @@ export function QuizBuilder({
           </Button>
         </div>
       </div>
+
+      <Dialog open={generationOpen} onOpenChange={setGenerationOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{t("Generate Quiz from materials", "Tạo Quiz từ học liệu")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Choose the learning materials used to ground the generated questions.",
+                "Chọn học liệu dùng làm căn cứ để tạo câu hỏi.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={includeTheory}
+                  onChange={(event) => setIncludeTheory(event.target.checked)}
+                />
+                <span>{t("Theory chapters", "Lý thuyết các Chương")}</span>
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={includeStaticDiagrams}
+                  onChange={(event) => setIncludeStaticDiagrams(event.target.checked)}
+                />
+                <span>{t("Static C1–C3 & Sample Repo", "Sơ đồ tĩnh C1–C3 & Repo mẫu")}</span>
+              </label>
+            </div>
+            <label className="flex items-center justify-between gap-3 text-sm font-medium">
+              <span>{t("Questions", "Số câu")}</span>
+              <Input
+                aria-label={t("AI question count", "Số câu AI tạo")}
+                className="w-20 text-center"
+                type="number"
+                min={1}
+                max={20}
+                value={aiCount}
+                onChange={(event) => setAiCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))}
+              />
+            </label>
+            {generateFromTheory.error && (
+              <p role="alert" className="text-xs text-destructive">
+                {localizeQuizGenerationError(generateFromTheory.error.message, t)}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setGenerationOpen(false)}>
+              {t("Cancel", "Hủy")}
+            </Button>
+            <Button
+              type="button"
+              disabled={generateFromTheory.isPending || (!includeTheory && !includeStaticDiagrams)}
+              onClick={() => generateFromTheory.mutate()}
+            >
+              <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
+              {generateFromTheory.isPending ? t("Generating…", "Đang tạo…") : t("Generate Quiz", "Tạo Quiz")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {generateFromTheory.error && (
         <p role="alert" className="text-xs text-destructive">
@@ -495,8 +462,6 @@ export function QuizBuilder({
         {([
           ["questions", t("Questions", "Câu hỏi")],
           ["preview", t("Preview", "Xem trước")],
-          ["import", t("Import / Export", "Nhập / Xuất")],
-          ["bank", t("Question bank", "Ngân hàng câu hỏi")],
           ...(!assetMode ? [["versions", t("Versions", "Phiên bản")]] : []),
         ] as Array<[Tab, string]>).map(([id, label]) => (
           <button
@@ -719,17 +684,6 @@ export function QuizBuilder({
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" size="sm" variant="outline" disabled={saveToBank.isPending} onClick={() => saveToBank.mutate(active)}>
-                  <Library className="mr-1 size-3.5" aria-hidden="true" />
-                  {t("Save to bank", "Lưu vào ngân hàng")}
-                </Button>
-                {saveToBank.error && (
-                  <span role="alert" className="text-xs text-destructive">
-                    {saveToBank.error.message}
-                  </span>
-                )}
-              </div>
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">{t("Add a question to start.", "Thêm câu hỏi để bắt đầu.")}</p>
@@ -780,171 +734,6 @@ export function QuizBuilder({
               </li>
             ))}
           </ol>
-        </div>
-      )}
-
-      {tab === "import" && (
-        <div className="space-y-4">
-          <div className="space-y-2">
-            <h3 className="font-semibold">{t("Import questions", "Nhập câu hỏi")}</h3>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "Paste JSON ({lesson, passPercent, questions[]}), CSV, or quiz Markdown/JSON exported from NotebookLM.",
-                "Dán JSON ({lesson, passPercent, questions[]}), CSV, hoặc bộ câu hỏi Markdown/JSON xuất từ NotebookLM.",
-              )}
-            </p>
-            <Textarea
-              rows={8}
-              value={importText}
-              onChange={(event) => setImportText(event.target.value)}
-              placeholder={'type,prompt,options,correct,explanation,points\nSINGLE_CHOICE,"What is a boundary?","API|Database",0,"A boundary owns one reason to change.",1'}
-            />
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => parseImport("notebooklm")}>
-                {t("Import from NotebookLM (Markdown / JSON)", "Nhập từ NotebookLM (Markdown / JSON)")}
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => parseImport("json")}>
-                {t("Parse JSON", "Nhập JSON")}
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => parseImport("csv")}>
-                {t("Parse CSV", "Nhập CSV")}
-              </Button>
-              <label className="inline-flex cursor-pointer items-center rounded-md border px-3 py-1.5 text-sm">
-                <Upload className="mr-1 size-4" aria-hidden="true" />
-                {t("Choose file", "Chọn tệp")}
-                <input
-                  className="sr-only"
-                  type="file"
-                  accept=".json,.csv,.md,.txt,application/json,text/csv,text/markdown,text/plain"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    void file.text().then(setImportText);
-                  }}
-                />
-              </label>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={questions.length === 0}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(quizToJson({ lesson, passPercent, questions }));
-                  setCopiedJson(true);
-                  setTimeout(() => setCopiedJson(false), 2000);
-                }}
-              >
-                <Download className="mr-1 size-4" aria-hidden="true" />
-                {copiedJson ? t("Copied!", "Đã chép!") : t("Copy JSON", "Sao chép JSON")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={questions.length === 0}
-                onClick={() => download("quiz-export.csv", quizToCsv(questions), "text/csv")}
-              >
-                <Download className="mr-1 size-4" aria-hidden="true" />
-                {t("Export CSV", "Xuất CSV")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={questions.length === 0}
-                onClick={() => download("quiz-export.json", quizToJson({ lesson, passPercent, questions }), "application/json")}
-              >
-                <Download className="mr-1 size-4" aria-hidden="true" />
-                {t("Export JSON", "Xuất JSON")}
-              </Button>
-            </div>
-            {importErrors.length > 0 && (
-              <ul role="alert" className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">
-                {importErrors.map((error) => <li key={error}>{error}</li>)}
-              </ul>
-            )}
-          </div>
-          {!assetMode && <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-            <h3 className="text-sm font-semibold">{t("Load a curriculum chapter", "Nạp bài giáo trình")}</h3>
-            <p className="text-xs text-muted-foreground">
-              {t(
-                "Load the chapter questions into this draft, then review and edit them before publishing.",
-                "Nạp câu hỏi của bài giáo trình vào bản nháp, sau đó kiểm tra và sửa trước khi công bố.",
-              )}
-            </p>
-            <div className="flex flex-wrap items-end gap-2">
-              <select
-                aria-label={t("Curriculum chapter", "Bài giáo trình")}
-                className="min-w-64 rounded-md border bg-background px-3 py-2 text-sm"
-                value={chapterId}
-                onChange={(event) => setChapterId(event.target.value)}
-                disabled={!curriculum.data}
-              >
-                <option value="">{t("Select a chapter", "Chọn bài")}</option>
-                {curriculum.data?.map((chapter) => (
-                  <option key={chapter.id} value={chapter.id}>{chapter.track} · {chapter.title}</option>
-                ))}
-              </select>
-              <Button
-                type="button"
-                size="sm"
-                disabled={!chapterId || importCurriculum.isPending}
-                onClick={() => importCurriculum.mutate()}
-              >
-                {importCurriculum.isPending ? t("Loading…", "Đang nạp…") : t("Load into draft", "Nạp vào bản nháp")}
-              </Button>
-            </div>
-            {importCurriculum.error && <p role="alert" className="text-xs text-destructive">{importCurriculum.error.message}</p>}
-          </div>}
-        </div>
-      )}
-
-      {tab === "bank" && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Library className="size-4 text-primary" aria-hidden="true" />
-            <h3 className="font-semibold">{t("Question bank", "Ngân hàng câu hỏi")}</h3>
-          </div>
-          {bank.isPending && <p className="text-sm text-muted-foreground">{t("Loading bank…", "Đang tải ngân hàng…")}</p>}
-          {bank.isError && <p role="alert" className="text-sm text-destructive">{bank.error.message}</p>}
-          {deleteBank.error && <p role="alert" className="text-sm text-destructive">{deleteBank.error.message}</p>}
-          {!bank.isPending && !bank.isError && !bank.data?.length && (
-            <p className="text-sm text-muted-foreground">{t("The bank is empty. Save a question from the editor.", "Ngân hàng trống. Lưu câu hỏi từ trình soạn.")}</p>
-          )}
-          <ul className="space-y-2">
-            {bank.data?.map((entry) => (
-              <li key={entry.id} className="flex flex-wrap items-center gap-2 rounded-lg border p-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{entry.question.prompt}</p>
-                  <p className="text-xs text-muted-foreground">
-                    {entry.question.type} · {entry.question.options?.length ?? 0} {t("options", "đáp án")}
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setQuestions((current) => [...current, entry.question]);
-                    setSelected(questions.length);
-                    setTab("questions");
-                  }}
-                >
-                  {t("Add to quiz", "Thêm vào Quiz")}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  aria-label={t("Delete from bank", "Xóa khỏi ngân hàng")}
-                  title={t("Delete from bank", "Xóa khỏi ngân hàng")}
-                  onClick={() => deleteBank.mutate(entry.id)}
-                >
-                  <Trash2 className="size-4 text-destructive" aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
-          </ul>
         </div>
       )}
 

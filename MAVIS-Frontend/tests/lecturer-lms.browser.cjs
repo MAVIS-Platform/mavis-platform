@@ -478,8 +478,7 @@ async function main() {
       waitUntil: "networkidle",
     });
     await page.getByText("Quiz builder", { exact: true }).waitFor();
-    await page.getByText("Import / Export", { exact: true }).waitFor();
-    await page.getByText("Question bank", { exact: true }).first().waitFor();
+    await page.getByText("Generate from materials", { exact: true }).waitFor();
     await page.getByText("Publish version", { exact: true }).waitFor();
     await page.getByText("Select the resilience controls.", { exact: false }).first().waitFor();
     await page.screenshot({

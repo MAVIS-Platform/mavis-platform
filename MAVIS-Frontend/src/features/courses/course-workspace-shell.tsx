@@ -138,12 +138,14 @@ export function CourseWorkspaceShell({
   active,
   actions,
   showTabs = true,
+  showHeader = true,
   children,
 }: {
   workspace: Response<"workspaces">[number];
   active: CourseWorkspaceTab;
   actions?: ReactNode;
   showTabs?: boolean;
+  showHeader?: boolean;
   children: ReactNode;
 }) {
   const { t } = useLocale();
@@ -183,7 +185,7 @@ export function CourseWorkspaceShell({
 
   return (
     <div className="min-w-0 max-w-full space-y-6">
-      <header
+      {showHeader && <header
         className="relative overflow-hidden rounded-2xl p-5 text-white shadow-lg sm:p-6"
         style={{ backgroundColor: coverTheme.color }}
       >
@@ -287,7 +289,7 @@ export function CourseWorkspaceShell({
             </div>
           </nav>
         )}
-      </header>
+      </header>}
       {children}
     </div>
   );

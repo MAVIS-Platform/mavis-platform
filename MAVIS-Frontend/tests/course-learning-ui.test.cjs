@@ -984,19 +984,18 @@ test("MarkdownPreview renders safe headings, emphasis and links without raw HTML
   assert.doesNotMatch(html, /<script>/);
 });
 
-test("Quiz builder supports manual types, import/export, bank, versions and 80 percent", () => {
+test("Quiz builder supports manual types, material generation settings, versions and 80 percent", () => {
   const builder = read("src/features/assignments/quiz-builder.tsx");
   const quiz = read("src/features/courses/course-quiz.tsx");
   const types = read("src/features/assignments/quiz-types.ts");
 
-  for (const label of ["Questions", "Preview", "Import / Export", "Question bank", "Versions"])
+  for (const label of ["Questions", "Preview", "Versions", "Generate from materials", "Theory chapters", "Static C1–C3 & Sample Repo"])
     assert.ok(builder.includes(label), label);
   assert.ok(builder.includes("SINGLE_CHOICE"));
   assert.ok(builder.includes("MULTI_CHOICE"));
   assert.ok(builder.includes("TRUE_FALSE"));
   assert.ok(builder.includes("Publish version"));
-  assert.ok(builder.includes("parseQuizJson"));
-  assert.ok(builder.includes("parseQuizCsv"));
+  assert.doesNotMatch(builder, /Import \/ Export|Question bank|Save to bank/);
   assert.ok(types.includes("DEFAULT_PASS_PERCENT = 80"));
   assert.ok(quiz.includes("selections:"));
   assert.ok(quiz.includes("Select all that apply"));
@@ -2422,7 +2421,8 @@ test("Quiz Module owns the full Quiz Builder and Lab Creation no longer owns Qui
   assert.doesNotMatch(lab, /LabQuizSection|id: "quiz"|en: "Quiz"/);
   assert.match(library, /<QuizBuilder/);
   assert.match(library, /quiz-assets/);
-  assert.match(library, /quizAssetId/);
+  assert.doesNotMatch(library, /Add to Module|quizAssetId/);
+  assert.match(library, /Import Quiz/);
   assert.match(builder, /assetMode/);
   assert.match(builder, /quiz-assets\/generate/);
   assert.match(backendPath, /quiz-assets\\\/generate/);
