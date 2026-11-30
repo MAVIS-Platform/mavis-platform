@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { type ReactNode } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { readListReturnUrl, resolveBackHref } from "@/lib/navigation/list-state";
 import {
   ArrowLeft,
   ClipboardCheck,
@@ -147,6 +148,26 @@ export function CourseWorkspaceShell({
 }) {
   const { t } = useLocale();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const returnToParam = searchParams?.get("returnTo") ?? null;
+  const [backHref, setBackHref] = useState(() =>
+    resolveBackHref({
+      returnTo: returnToParam,
+      storedUrl: null,
+      fallback: "/workspaces",
+      allowedPrefixes: ["/workspaces"],
+    }),
+  );
+  useEffect(() => {
+    setBackHref(
+      resolveBackHref({
+        returnTo: returnToParam,
+        storedUrl: readListReturnUrl("workspaces"),
+        fallback: "/workspaces",
+        allowedPrefixes: ["/workspaces"],
+      }),
+    );
+  }, [returnToParam]);
   const members = workspace.members ?? [];
   const students = members.filter((member) => member.role.toUpperCase() === "STUDENT").length;
   const creatorMember =
@@ -176,7 +197,7 @@ export function CourseWorkspaceShell({
             {!isStudent && (
               <div>
                 <Link
-                  href="/workspaces"
+                  href={backHref}
                   className="inline-flex items-center gap-2 rounded-full border border-white/35 bg-white/15 px-3 py-1.5 text-sm font-semibold text-white shadow-sm backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-white/60 hover:bg-white/25 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-emerald-900"
                 >
                   <ArrowLeft className="size-4" aria-hidden="true" />

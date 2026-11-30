@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { AdminCommandHeader, AdminRuntimeSummary, AdminToolbar, PageResults, Notice } from "./operations";
 import { useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { buildUrlWithParams, parsePositiveIntParam } from "@/lib/navigation/list-state";
 import {
   Activity,
   ArrowUpRight,
@@ -99,17 +100,39 @@ export function Accounts() {
     }
   };
 
-  const [search, setSearch] = useState("");
-  const [role, setRole] = useState("all"),
-    [state, setState] = useState("all"),
-    [page, setPage] = useState(1);
+  const router = useRouter();
+  const pathname = usePathname() || "/administration/users";
+  const searchParams = useSearchParams();
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
+  const [role, setRole] = useState(() => searchParams.get("role") ?? "all"),
+    [state, setState] = useState(() => searchParams.get("status") ?? "all"),
+    [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1));
+  const syncAccountsUrl = (nextPage: number, nextSearch: string, nextRole: string, nextStatus: string) => {
+    router.replace(
+      buildUrlWithParams(
+        pathname,
+        searchParams,
+        { page: nextPage, q: nextSearch.trim(), role: nextRole, status: nextStatus },
+        { page: 1, q: "", role: "all", status: "all" },
+      ),
+      { scroll: false },
+    );
+  };
   const rows = (query.data ?? []).filter(
     (a) =>
       (a.name + " " + (a.email ?? "")).toLowerCase().includes(search.toLowerCase()) &&
       (role === "all" || a.role === role) &&
       (state === "all" || (a.status ?? (a.locked ? "LOCKED" : "ACTIVE")) === state),
   );
-  const activePage = Math.min(page, Math.max(1, Math.ceil(rows.length / 10)));
+  const pageCount = Math.max(1, Math.ceil(rows.length / 10));
+  const activePage = query.isSuccess ? Math.min(page, pageCount) : page;
+  useEffect(() => {
+    if (query.isSuccess && page > pageCount) {
+      setPage(pageCount);
+      syncAccountsUrl(pageCount, search, role, state);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.isSuccess, pageCount]);
   return (
     <div className="space-y-5">
       <AdminCommandHeader
@@ -218,6 +241,7 @@ export function Accounts() {
                 setRole(pill.r);
                 setState(pill.s);
                 setPage(1);
+                syncAccountsUrl(1, search, pill.r, pill.s);
               }}
             >
               {pill.label}
@@ -231,6 +255,7 @@ export function Accounts() {
           onChange={(v) => {
             setSearch(v);
             setPage(1);
+            syncAccountsUrl(1, v, role, state);
           }}
           label={t("Search name or email", "Tìm kiếm theo tên hoặc email")}
         />
@@ -240,6 +265,7 @@ export function Accounts() {
           onChange={(v) => {
             setRole(v);
             setPage(1);
+            syncAccountsUrl(1, search, v, state);
           }}
           options={[
             { value: "all", label: t("All roles", "Tất cả vai trò") },
@@ -254,6 +280,7 @@ export function Accounts() {
           onChange={(v) => {
             setState(v);
             setPage(1);
+            syncAccountsUrl(1, search, role, v);
           }}
           options={[
             { value: "all", label: t("All statuses", "Tất cả trạng thái") },
@@ -406,7 +433,14 @@ export function Accounts() {
           />
           {lock.isError && <ErrorState error={lock.error} />}
           {updateRole.isError && <ErrorState error={updateRole.error} />}
-          <PageResults count={rows.length} page={activePage} onPage={setPage} />
+          <PageResults
+            count={rows.length}
+            page={activePage}
+            onPage={(nextPage) => {
+              setPage(nextPage);
+              syncAccountsUrl(nextPage, search, role, state);
+            }}
+          />
         </div>
       </RequestState>
     </div>
@@ -1560,11 +1594,23 @@ export function AdminAnalysisJobs() {
   const { locale, t } = useLocale();
   const q = useApiQuery("adminJobs", {}, { refreshMs: 30000 });
   const params = useSearchParams();
+  const pathname = usePathname() || "/administration/jobs";
   const router = useRouter();
   const [search, setSearch] = useState(params.get("search") ?? ""),
     [status, setStatus] = useState(params.get("status") ?? "all"),
     [page, setPage] = useState(Math.max(1, parseInt(params.get("page") ?? "1", 10) || 1));
   const selected = params.get("job") ?? "";
+  const syncJobsUrl = (nextPage: number, nextSearch: string, nextStatus: string) => {
+    router.replace(
+      buildUrlWithParams(
+        pathname,
+        params,
+        { page: nextPage, search: nextSearch.trim(), status: nextStatus },
+        { page: 1, search: "", status: "all" },
+      ),
+      { scroll: false },
+    );
+  };
   useEffect(() => {
     setSearch(params.get("search") ?? "");
     setStatus(params.get("status") ?? "all");
@@ -1622,6 +1668,7 @@ export function AdminAnalysisJobs() {
           onChange={(v) => {
             setSearch(v);
             setPage(1);
+            syncJobsUrl(1, v, status);
           }}
         />
         <SelectField
@@ -1630,6 +1677,7 @@ export function AdminAnalysisJobs() {
           onChange={(v) => {
             setStatus(v);
             setPage(1);
+            syncJobsUrl(1, search, v);
           }}
           options={[
             { value: "all", label: t("All statuses", "Tất cả trạng thái") },
@@ -1701,7 +1749,14 @@ export function AdminAnalysisJobs() {
               },
             ]}
           />
-          <PageResults count={rows.length} page={activePage} onPage={setPage} />
+          <PageResults
+            count={rows.length}
+            page={activePage}
+            onPage={(nextPage) => {
+              setPage(nextPage);
+              syncJobsUrl(nextPage, search, status);
+            }}
+          />
         </div>
       </RequestState>
     </div>
@@ -1763,11 +1818,36 @@ function formatAuditActionLabel(
 
 export function AuditRecords() {
   const { locale, t } = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const q = useApiQuery("audit", {});
-  const [tab, setTab] = useState<"audit" | "jobs">("audit");
-  const [search, setSearch] = useState(""),
-    [action, setAction] = useState("all"),
-    [page, setPage] = useState(1);
+  const [tab, setTab] = useState<"audit" | "jobs">(() =>
+    searchParams.get("tab") === "jobs" ? "jobs" : "audit",
+  );
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? ""),
+    [action, setAction] = useState(() => searchParams.get("action") ?? "all"),
+    [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1));
+  const syncAuditUrl = (
+    nextTab: "audit" | "jobs",
+    nextPage: number,
+    nextSearch: string,
+    nextAction: string,
+  ) => {
+    router.replace(
+      buildUrlWithParams(
+        "/administration/audit",
+        searchParams,
+        {
+          tab: nextTab,
+          page: nextTab === "jobs" ? 1 : nextPage,
+          q: nextSearch.trim(),
+          action: nextAction,
+        },
+        { tab: "audit", page: 1, q: "", action: "all" },
+      ),
+      { scroll: false },
+    );
+  };
   const rows = (q.data ?? []).filter(
     (a) =>
       [a.action, a.actorName, a.actorEmail, a.actorId, a.details, a.resourceId]
@@ -1776,7 +1856,7 @@ export function AuditRecords() {
         .toLowerCase()
         .includes(search.toLowerCase()) && (action === "all" || a.action === action),
   );
-  const activePage = Math.min(page, Math.max(1, Math.ceil(rows.length / 10)));
+  const activePage = q.isSuccess ? Math.min(page, Math.max(1, Math.ceil(rows.length / 10))) : page;
   return (
     <div className="space-y-5">
       <AdminCommandHeader
@@ -1791,7 +1871,10 @@ export function AuditRecords() {
           aria-selected={tab === "audit"}
           size="sm"
           variant={tab === "audit" ? "default" : "outline"}
-          onClick={() => setTab("audit")}
+          onClick={() => {
+            setTab("audit");
+            syncAuditUrl("audit", page, search, action);
+          }}
         >
           {t("Audit Trail", "Nhật ký hệ thống")}
         </Button>
@@ -1801,7 +1884,10 @@ export function AuditRecords() {
           aria-selected={tab === "jobs"}
           size="sm"
           variant={tab === "jobs" ? "default" : "outline"}
-          onClick={() => setTab("jobs")}
+          onClick={() => {
+            setTab("jobs");
+            syncAuditUrl("jobs", page, search, action);
+          }}
         >
           {t("Background Analysis Jobs", "Tác vụ phân tích nền")}
         </Button>
@@ -1827,6 +1913,7 @@ export function AuditRecords() {
               onChange={(v) => {
                 setSearch(v);
                 setPage(1);
+                syncAuditUrl(tab, 1, v, action);
               }}
             />
             <SelectField
@@ -1835,6 +1922,7 @@ export function AuditRecords() {
               onChange={(v) => {
                 setAction(v);
                 setPage(1);
+                syncAuditUrl(tab, 1, search, v);
               }}
               options={[
                 { value: "all", label: t("All actions", "Tất cả hành động") },
@@ -1904,7 +1992,14 @@ export function AuditRecords() {
                   },
                 ]}
               />
-              <PageResults count={rows.length} page={activePage} onPage={setPage} />
+              <PageResults
+                count={rows.length}
+                page={activePage}
+                onPage={(nextPage) => {
+                  setPage(nextPage);
+                  syncAuditUrl(tab, nextPage, search, action);
+                }}
+              />
             </div>
           </RequestState>
         </>

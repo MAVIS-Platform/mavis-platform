@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
+import { buildUrlWithParams, parsePositiveIntParam } from "@/lib/navigation/list-state";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -695,15 +697,33 @@ export function SystemHealth() {
 }
 export function AdminRuntimeSummary() {
   const { t } = useLocale();
+  const router = useRouter();
+  const pathname = usePathname() || "/administration/profiles";
+  const searchParams = useSearchParams();
   const q = useApiQuery("runtimeReadSessions", { projectId: "*" }, { refreshMs: 30000 });
   const forceStop = useApiMutation("forceStopRuntimeSession");
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1));
+  const syncRuntimeUrl = (nextPage: number) => {
+    router.replace(
+      buildUrlWithParams(pathname, searchParams, { page: nextPage }, { page: 1 }),
+      { scroll: false },
+    );
+  };
   const rows = q.data ?? [],
+    runtimePageCount = Math.max(1, Math.ceil(rows.length / 10)),
+    activePage = q.isSuccess ? Math.min(page, runtimePageCount) : page,
     active = rows.filter((r) =>
       ["QUEUED", "READY_FOR_DISPATCH", "RUNNING", "ALLOCATED", "CANCELLING"].includes(
         r.executionStatus,
       ),
     );
+  useEffect(() => {
+    if (q.isSuccess && page > runtimePageCount) {
+      setPage(runtimePageCount);
+      syncRuntimeUrl(runtimePageCount);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.isSuccess, runtimePageCount]);
   const stoppable = (status: string) =>
     [
       "NOT_STARTED",
@@ -820,7 +840,14 @@ export function AdminRuntimeSummary() {
                 },
               ]}
             />
-            <PageResults count={rows.length} page={page} onPage={setPage} />
+            <PageResults
+              count={rows.length}
+              page={activePage}
+              onPage={(nextPage) => {
+                setPage(nextPage);
+                syncRuntimeUrl(nextPage);
+              }}
+            />
           </DetailPanel>
           <Notice>
             {t(

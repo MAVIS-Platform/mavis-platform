@@ -1,7 +1,13 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  buildUrlWithParams,
+  parsePositiveIntParam,
+  rememberListReturnUrl,
+  replaceBrowserUrl,
+} from "@/lib/navigation/list-state";
 import { toast } from "sonner";
 import {
   Archive,
@@ -130,18 +136,40 @@ function PasskeyQuickCopyButton({
 
 export function Workspaces() {
   const { t } = useLocale();
+  const urlParams = useSearchParams();
   const query = useApiQuery("workspaces", {});
   const session = useSession();
   const { workspaceId } = useSelection();
   const [showCreate, setShowCreate] = useState(false);
-  const [search, setSearch] = useState("");
+  const rawUrlStatus = urlParams?.get("status");
+  const initialStatus: "all" | "active" | "inactive" | "archived" =
+    rawUrlStatus === "active" || rawUrlStatus === "inactive" || rawUrlStatus === "archived"
+      ? rawUrlStatus
+      : "all";
+  const [search, setSearch] = useState(urlParams?.get("q") ?? "");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive" | "archived">(
-    "all",
+    initialStatus,
   );
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(() => parsePositiveIntParam(urlParams?.get("page"), 1));
   const [changingStatusId, setChangingStatusId] = useState<string | null>(null);
   const [restoreWorkspaceId, setRestoreWorkspaceId] = useState<string | null>(null);
   const [activationIssueById, setActivationIssueById] = useState<Record<string, string>>({});
+
+  const syncWorkspacesUrl = (
+    nextPage: number,
+    nextStatus: "all" | "active" | "inactive" | "archived",
+    nextSearch: string,
+  ) => {
+    if (workspaceId) return;
+    const nextUrl = buildUrlWithParams(
+      "/workspaces",
+      urlParams,
+      { page: nextPage, status: nextStatus, q: nextSearch.trim() },
+      { page: 1, status: "all", q: "" },
+    );
+    rememberListReturnUrl("workspaces", nextUrl);
+    replaceBrowserUrl(nextUrl);
+  };
   const updateWorkspace = useApiMutation("updateWorkspace");
   const canCreate = ["lecturer", "admin"].includes(session.data?.user?.role ?? "");
   const isLecturerRole = session.data?.user?.role === "lecturer";
@@ -173,11 +201,29 @@ export function Workspaces() {
     return counts;
   }, [query.data]);
   const pageCount = Math.max(1, Math.ceil(visibleWorkspaces.length / WORKSPACES_PER_PAGE));
-  const currentPage = Math.min(page, pageCount);
+  const currentPage = query.isSuccess ? Math.min(page, pageCount) : page;
+  useEffect(() => {
+    if (query.isSuccess && page > pageCount) {
+      setPage(pageCount);
+      syncWorkspacesUrl(pageCount, statusFilter, search);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.isSuccess, pageCount]);
   const pagedWorkspaces = visibleWorkspaces.slice(
     (currentPage - 1) * WORKSPACES_PER_PAGE,
     currentPage * WORKSPACES_PER_PAGE,
   );
+  const currentListHref = buildUrlWithParams(
+    "/workspaces",
+    urlParams,
+    { page: currentPage, status: statusFilter, q: search.trim() },
+    { page: 1, status: "all", q: "" },
+  );
+  useEffect(() => {
+    if (!workspaceId) {
+      rememberListReturnUrl("workspaces", currentListHref);
+    }
+  }, [workspaceId, currentListHref]);
   const archivedWorkspaceIds = useMemo(
     () =>
       new Set(
@@ -299,8 +345,10 @@ export function Workspaces() {
                 placeholder={t("Search by class name or code", "Tìm theo tên hoặc mã lớp")}
                 aria-label={t("Search classes", "Tìm lớp")}
                 onChange={(event) => {
-                  setSearch(event.target.value);
+                  const nextSearch = event.target.value;
+                  setSearch(nextSearch);
                   setPage(1);
+                  syncWorkspacesUrl(1, statusFilter, nextSearch);
                 }}
               />
             </div>
@@ -324,6 +372,7 @@ export function Workspaces() {
                   onClick={() => {
                     setStatusFilter(id);
                     setPage(1);
+                    syncWorkspacesUrl(1, id, search);
                   }}
                   className={
                     statusFilter === id
@@ -378,7 +427,7 @@ export function Workspaces() {
                 const workspaceStatus = (workspace.status ?? "ACTIVE").toUpperCase();
                 const inactive = workspaceStatus !== "ACTIVE";
                 const archived = workspaceStatus === "ARCHIVED";
-                const workspaceUrl = `/workspace-overview?workspace=${encodeURIComponent(workspace.id)}`;
+                const workspaceUrl = `/workspace-overview?workspace=${encodeURIComponent(workspace.id)}${currentListHref !== "/workspaces" ? `&returnTo=${encodeURIComponent(currentListHref)}` : ""}`;
                 return (
                   <article
                     key={workspace.id}
@@ -586,7 +635,14 @@ export function Workspaces() {
             {updateWorkspace.error && <ErrorState error={updateWorkspace.error} />}
             {pageCount > 1 && (
               <div className="mt-6">
-                <Pagination page={currentPage} pageCount={pageCount} onPageChange={setPage} />
+                <Pagination
+                  page={currentPage}
+                  pageCount={pageCount}
+                  onPageChange={(nextPage) => {
+                    setPage(nextPage);
+                    syncWorkspacesUrl(nextPage, statusFilter, search);
+                  }}
+                />
               </div>
             )}
           </>

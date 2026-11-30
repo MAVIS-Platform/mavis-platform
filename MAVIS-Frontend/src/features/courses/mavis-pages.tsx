@@ -1,7 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import {
+  buildUrlWithParams,
+  parsePositiveIntParam,
+  readListReturnUrl,
+  rememberListReturnUrl,
+  resolveBackHref,
+} from "@/lib/navigation/list-state";
 import {
   ArrowLeft,
   ArrowRight,
@@ -382,13 +390,39 @@ export function MavisHomePage() {
 
 export function MavisCoursesPage() {
   const { t } = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const courses = useApiQuery("workspaces", {});
   const [passkeyOpen, setPasskeyOpen] = useState(false);
-  const [courseFilter, setCourseFilter] = useState<"active" | "archived">("active");
-  const [query, setQuery] = useState("");
+  const [courseFilter, setCourseFilter] = useState<"active" | "archived">(() =>
+    searchParams.get("filter") === "archived" ? "archived" : "active",
+  );
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
   const [view, setView] = useState<"card" | "list">("card");
-  const [sort, setSort] = useState<"ASC" | "DESC">("ASC");
-  const [page, setPage] = useState(0);
+  const [sort, setSort] = useState<"ASC" | "DESC">(() =>
+    searchParams.get("sort") === "DESC" ? "DESC" : "ASC",
+  );
+  const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1);
+  const syncCoursesUrl = (
+    nextPageZeroBased: number,
+    nextFilter: "active" | "archived",
+    nextQuery: string,
+    nextSort: "ASC" | "DESC",
+  ) => {
+    const nextHref = buildUrlWithParams(
+      "/courses",
+      searchParams,
+      {
+        page: nextPageZeroBased + 1,
+        filter: nextFilter,
+        q: nextQuery.trim(),
+        sort: nextSort,
+      },
+      { page: 1, filter: "active", q: "", sort: "ASC" },
+    );
+    rememberListReturnUrl("courses", nextHref);
+    router.replace(nextHref, { scroll: false });
+  };
   const allCourses = courses.data ?? [];
   const activeCount = useMemo(
     () => allCourses.filter((c) => !isArchivedOrQaCourse(c)).length,
@@ -414,8 +448,17 @@ export function MavisCoursesPage() {
         ),
     [allCourses, courseFilter, query, sort],
   );
-  const pagedCourses = sorted.slice(page * COURSES_PER_PAGE, (page + 1) * COURSES_PER_PAGE);
-  useEffect(() => setPage(0), [courseFilter, query, sort]);
+  const totalPages = Math.max(1, Math.ceil(sorted.length / COURSES_PER_PAGE));
+  const safePage = courses.isSuccess ? Math.min(page, totalPages - 1) : page;
+  useEffect(() => {
+    if (courses.isSuccess && page > totalPages - 1) {
+      const clamped = Math.max(0, totalPages - 1);
+      setPage(clamped);
+      syncCoursesUrl(clamped, courseFilter, query, sort);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courses.isSuccess, totalPages]);
+  const pagedCourses = sorted.slice(safePage * COURSES_PER_PAGE, (safePage + 1) * COURSES_PER_PAGE);
   return (
     <MavisShell>
       <div className="space-y-6">
@@ -451,7 +494,12 @@ export function MavisCoursesPage() {
               {t("Search Courses", "Tìm kiếm khóa học")}
               <Input
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(event) => {
+                  const nextQuery = event.target.value;
+                  setQuery(nextQuery);
+                  setPage(0);
+                  syncCoursesUrl(0, courseFilter, nextQuery, sort);
+                }}
                 placeholder={t("Search enrolled courses", "Tìm trong khóa học đã ghi danh")}
               />
             </label>
@@ -460,7 +508,12 @@ export function MavisCoursesPage() {
               <select
                 className="h-10 rounded-md border bg-card px-3 text-sm"
                 value={sort}
-                onChange={(event) => setSort(event.target.value as "ASC" | "DESC")}
+                onChange={(event) => {
+                  const nextSort = event.target.value as "ASC" | "DESC";
+                  setSort(nextSort);
+                  setPage(0);
+                  syncCoursesUrl(0, courseFilter, query, nextSort);
+                }}
               >
                 <option value="ASC">A–Z</option>
                 <option value="DESC">Z–A</option>
@@ -506,7 +559,11 @@ export function MavisCoursesPage() {
                   role="tab"
                   aria-selected={courseFilter === "active"}
                   variant={courseFilter === "active" ? "default" : "outline"}
-                  onClick={() => setCourseFilter("active")}
+                  onClick={() => {
+                    setCourseFilter("active");
+                    setPage(0);
+                    syncCoursesUrl(0, "active", query, sort);
+                  }}
                 >
                   {t("Active", "Đang học")} ({activeCount})
                 </Button>
@@ -516,7 +573,11 @@ export function MavisCoursesPage() {
                   role="tab"
                   aria-selected={courseFilter === "archived"}
                   variant={courseFilter === "archived" ? "default" : "outline"}
-                  onClick={() => setCourseFilter("archived")}
+                  onClick={() => {
+                    setCourseFilter("archived");
+                    setPage(0);
+                    syncCoursesUrl(0, "archived", query, sort);
+                  }}
                 >
                   {t("Archived", "Đã lưu trữ")} ({archivedCount})
                 </Button>
@@ -528,9 +589,12 @@ export function MavisCoursesPage() {
               <div className="space-y-4">
                 <CoursesGrid workspaces={pagedCourses} view={view} />
                 <CoursePagination
-                  page={page}
+                  page={safePage}
                   totalItems={sorted.length}
-                  onPageChange={setPage}
+                  onPageChange={(nextPage) => {
+                    setPage(nextPage);
+                    syncCoursesUrl(nextPage, courseFilter, query, sort);
+                  }}
                   t={t}
                 />
               </div>
@@ -551,15 +615,59 @@ export function MavisCoursesPage() {
 
 export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string }) {
   const { t } = useLocale();
-  const [query, setQuery] = useState(initialQuery);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get("q") ?? initialQuery);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
-  const [category, setCategory] = useState<string | undefined>();
+  const [category, setCategory] = useState<string | undefined>(
+    () => searchParams.get("category") || undefined,
+  );
+  const rawDifficulty = searchParams.get("difficulty");
   const [difficulty, setDifficulty] = useState<
     "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | undefined
-  >();
-  const [sort, setSort] = useState<"NAME" | "NEWEST">("NAME");
-  const [page, setPage] = useState(0);
-  useEffect(() => setPage(0), [query, category, difficulty, sort]);
+  >(
+    rawDifficulty === "BEGINNER" ||
+      rawDifficulty === "INTERMEDIATE" ||
+      rawDifficulty === "ADVANCED"
+      ? rawDifficulty
+      : undefined,
+  );
+  const [sort, setSort] = useState<"NAME" | "NEWEST">(() =>
+    searchParams.get("sort") === "NEWEST" ? "NEWEST" : "NAME",
+  );
+  const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1);
+  const [backToMyCoursesHref, setBackToMyCoursesHref] = useState("/courses");
+  useEffect(() => {
+    setBackToMyCoursesHref(
+      resolveBackHref({
+        returnTo: searchParams.get("returnTo"),
+        storedUrl: readListReturnUrl("courses"),
+        fallback: "/courses",
+        allowedPrefixes: ["/courses"],
+      }),
+    );
+  }, [searchParams]);
+  const syncAllCoursesUrl = (
+    nextPageZeroBased: number,
+    nextQuery: string,
+    nextCategory: string | undefined,
+    nextDifficulty: "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | undefined,
+    nextSort: "NAME" | "NEWEST",
+  ) => {
+    const nextHref = buildUrlWithParams(
+      "/all-courses",
+      searchParams,
+      {
+        page: nextPageZeroBased + 1,
+        q: nextQuery.trim(),
+        category: nextCategory ?? null,
+        difficulty: nextDifficulty ?? null,
+        sort: nextSort,
+      },
+      { page: 1, q: "", sort: "NAME" },
+    );
+    router.replace(nextHref, { scroll: false });
+  };
   const catalog = useApiQuery("catalogCourses", {
     q: query,
     category,
@@ -574,7 +682,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
         <PasskeyEnrollmentModal open={passkeyOpen} onClose={() => setPasskeyOpen(false)} />
         <div>
           <Button asChild variant="ghost" size="sm" className="-ml-2 h-8 gap-1.5 text-muted-foreground">
-            <Link href="/courses">
+            <Link href={backToMyCoursesHref}>
               <ArrowLeft className="size-4" aria-hidden="true" />
               {t("Back to My Courses", "Quay lại Khóa học của tôi")}
             </Link>
@@ -598,7 +706,12 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={query}
-                  onChange={(event) => setQuery(event.target.value)}
+                  onChange={(event) => {
+                    const nextQuery = event.target.value;
+                    setQuery(nextQuery);
+                    setPage(0);
+                    syncAllCoursesUrl(0, nextQuery, category, difficulty, sort);
+                  }}
                   className="pl-9"
                   placeholder={t("Search courses", "Tìm kiếm khóa học")}
                 />
@@ -609,9 +722,12 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
               <select
                 className="h-11 rounded-md border bg-card px-3 text-sm"
                 value={difficulty ?? ""}
-                onChange={(event) =>
-                  setDifficulty((event.target.value || undefined) as typeof difficulty)
-                }
+                onChange={(event) => {
+                  const nextDiff = (event.target.value || undefined) as typeof difficulty;
+                  setDifficulty(nextDiff);
+                  setPage(0);
+                  syncAllCoursesUrl(0, query, category, nextDiff, sort);
+                }}
               >
                 <option value="">{t("All levels", "Tất cả cấp độ")}</option>
                 <option value="BEGINNER">{t("Beginner", "Cơ bản")}</option>
@@ -627,7 +743,12 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
               <select
                 className="h-11 rounded-md border bg-card px-3 text-sm"
                 value={sort}
-                onChange={(event) => setSort(event.target.value as "NAME" | "NEWEST")}
+                onChange={(event) => {
+                  const nextSort = event.target.value as "NAME" | "NEWEST";
+                  setSort(nextSort);
+                  setPage(0);
+                  syncAllCoursesUrl(0, query, category, difficulty, nextSort);
+                }}
               >
                 <option value="NAME">{t("Course name", "Tên khóa học")}</option>
                 <option value="NEWEST">{t("Newest", "Mới nhất")}</option>
@@ -647,7 +768,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
               type="button"
               size="sm"
               variant={!category ? "default" : "outline"}
-              onClick={() => setCategory(undefined)}
+              onClick={() => {
+                setCategory(undefined);
+                setPage(0);
+                syncAllCoursesUrl(0, query, undefined, difficulty, sort);
+              }}
             >
               {t("All Categories", "Tất cả danh mục")}
             </Button>
@@ -666,7 +791,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                   type="button"
                   size="sm"
                   variant={category === item ? "default" : "outline"}
-                  onClick={() => setCategory(item)}
+                  onClick={() => {
+                    setCategory(item);
+                    setPage(0);
+                    syncAllCoursesUrl(0, query, item, difficulty, sort);
+                  }}
                 >
                   {item}
                 </Button>
@@ -745,7 +874,10 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                 <CoursePagination
                   page={page}
                   totalItems={catalog.data.total}
-                  onPageChange={setPage}
+                  onPageChange={(nextPage) => {
+                    setPage(nextPage);
+                    syncAllCoursesUrl(nextPage, query, category, difficulty, sort);
+                  }}
                   t={t}
                 />
               </div>

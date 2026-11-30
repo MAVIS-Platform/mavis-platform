@@ -58,6 +58,7 @@ import {
 } from "./module-steps";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import { CurriculumLibrary } from "./curriculum";
+import { buildUrlWithParams } from "@/lib/navigation/list-state";
 import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
 import {
   ArchitectureGraph,
@@ -534,6 +535,14 @@ export function StudentCourseSyllabus({
     if (item.assignmentId) {
       setSelectedLabId(item.assignmentId);
     }
+    router.replace(
+      buildUrlWithParams("/roadmap", searchParams, {
+        workspace: workspaceId,
+        module: owningModule?.id ?? null,
+        item: item.id,
+      }),
+      { scroll: false },
+    );
   };
 
   const lecturerNames = Array.from(

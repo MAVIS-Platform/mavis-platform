@@ -1,11 +1,18 @@
 "use client";
 import { FrozenArtifacts } from "./frozen-artifacts";
 import { StudioSubmissionEvidence } from "./studio-evidence";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Download } from "lucide-react";
 import { useApiQuery, usePermission, useSelection } from "@/hooks/use-api";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  buildUrlWithParams,
+  parsePositiveIntParam,
+  readListReturnUrl,
+  rememberListReturnUrl,
+  resolveBackHref,
+} from "@/lib/navigation/list-state";
 import { SelectField, SearchInput, Pagination } from "@/components/shared/forms";
 import { WorkspaceSelector } from "@/features/workspaces/components";
 import {
@@ -280,6 +287,8 @@ function TeachingSubmissions() {
   const { t } = useLocale();
   const { workspaceId } = useSelection();
   const params = useSearchParams();
+  const pathname = usePathname() || "/submissions";
+  const router = useRouter();
   const workspaces = useApiQuery("workspaces", {});
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const courseAccess = lecturerCourseAccess(workspace?.status);
@@ -292,7 +301,18 @@ function TeachingSubmissions() {
   const [reviewStatusFilter, setReviewStatusFilter] = useState(
     ["PENDING", "DRAFT", "GRADED"].includes(requestedStatus) ? requestedStatus : "ALL",
   );
-  const [outcomeFilter, setOutcomeFilter] = useState("ALL");
+  const [outcomeFilter, setOutcomeFilter] = useState(
+    params.get("outcome") === "NEEDS_REVISION" ? "NEEDS_REVISION" : "ALL",
+  );
+  const syncFilterUrl = (updates: Record<string, string | number | null | undefined>) => {
+    const nextUrl = buildUrlWithParams(
+      pathname,
+      params,
+      { ...updates, page: 1 },
+      { assignment: "ALL", view: "queue", status: "ALL", outcome: "ALL", page: 1 },
+    );
+    router.replace(nextUrl, { scroll: false });
+  };
   const assignments = useApiQuery("assignments", { workspaceId }, { enabled: !!workspaceId });
   const sortedAssignments = useMemo(() => {
     const raw = assignments.data ?? [];
@@ -341,13 +361,17 @@ function TeachingSubmissions() {
                   setViewMode("queue");
                   setReviewStatusFilter("ALL");
                   setOutcomeFilter("ALL");
+                  syncFilterUrl({ view: "queue", status: "ALL", outcome: "ALL" });
                 },
               },
               {
                 id: "gradebook",
                 label: t("Gradebook", "Bảng điểm"),
                 active: viewMode === "gradebook",
-                onClick: () => setViewMode("gradebook"),
+                onClick: () => {
+                  setViewMode("gradebook");
+                  syncFilterUrl({ view: "results" });
+                },
               },
             ] as const
           ).map((item) => (
@@ -372,8 +396,10 @@ function TeachingSubmissions() {
             type="button"
             aria-pressed={outcomeFilter === "NEEDS_REVISION"}
             onClick={() => {
+              const nextOutcome = outcomeFilter === "NEEDS_REVISION" ? "ALL" : "NEEDS_REVISION";
               setReviewStatusFilter("ALL");
-              setOutcomeFilter(outcomeFilter === "NEEDS_REVISION" ? "ALL" : "NEEDS_REVISION");
+              setOutcomeFilter(nextOutcome);
+              syncFilterUrl({ status: "ALL", outcome: nextOutcome });
             }}
             className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
               outcomeFilter === "NEEDS_REVISION"
@@ -412,7 +438,10 @@ function TeachingSubmissions() {
                 <SelectField
                   label={t("Assignment to review", "Lab cần chấm")}
                   value={selectedAssignmentId}
-                  onChange={setSelected}
+                  onChange={(value) => {
+                    setSelected(value);
+                    syncFilterUrl({ assignment: value });
+                  }}
                   options={[
                     { value: "ALL", label: t("All active Labs", "Tất cả Lab") },
                     ...sortedAssignments.map((a) => ({
@@ -424,7 +453,10 @@ function TeachingSubmissions() {
                 <SelectField
                   label={t("Review status", "Trạng thái chấm")}
                   value={reviewStatusFilter}
-                  onChange={setReviewStatusFilter}
+                  onChange={(value) => {
+                    setReviewStatusFilter(value);
+                    syncFilterUrl({ status: value });
+                  }}
                   options={[
                     { value: "ALL", label: t("All statuses", "Tất cả trạng thái") },
                     { value: "PENDING", label: t("Pending review", "Chờ chấm") },
@@ -701,21 +733,54 @@ function AssignmentSubmissionList({
             )
       }
     >
-      <SubmissionList rows={rows} />
+      <SubmissionList rows={rows} isSuccess={query.isSuccess} />
     </RequestState>
   );
 }
-function SubmissionList({ rows }: { rows: import("@/types/domain").Submission[] }) {
+function SubmissionList({
+  rows,
+  isSuccess,
+}: {
+  rows: import("@/types/domain").Submission[];
+  isSuccess: boolean;
+}) {
   const { locale, t } = useLocale();
-  const [search, setSearch] = useState(""),
-    [page, setPage] = useState(1);
+  const params = useSearchParams();
+  const pathname = usePathname() || "/submissions";
+  const router = useRouter();
+  const [search, setSearch] = useState(params.get("q") ?? ""),
+    [page, setPage] = useState(() => parsePositiveIntParam(params.get("page"), 1));
+  const syncListUrl = (nextPage: number, nextSearch: string) => {
+    const nextUrl = buildUrlWithParams(
+      pathname,
+      params,
+      { page: nextPage, q: nextSearch.trim() },
+      { page: 1, q: "" },
+    );
+    router.replace(nextUrl, { scroll: false });
+  };
   const filtered = rows.filter((s) =>
     [s.studentName, s.studentEmail, s.studentId, s.assignmentTitle, s.assignmentId, s.id].some(
       (value) => value?.toLowerCase().includes(search.trim().toLowerCase()),
     ),
   );
   const count = Math.max(1, Math.ceil(filtered.length / 10)),
-    current = Math.min(page, count);
+    current = isSuccess ? Math.min(page, count) : page;
+  useEffect(() => {
+    if (isSuccess && page > count) {
+      setPage(count);
+      syncListUrl(count, search);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isSuccess, count]);
+  const currentSubmissionsHref = buildUrlWithParams(
+    pathname,
+    params,
+    { page: current, q: search.trim() },
+    { page: 1, q: "" },
+  );
+  const reviewHrefFor = (submissionId: string) =>
+    `/submissions/${encodeURIComponent(submissionId)}?returnTo=${encodeURIComponent(currentSubmissionsHref)}`;
   return (
     <div className="min-w-0 space-y-4">
       <SearchInput
@@ -724,6 +789,7 @@ function SubmissionList({ rows }: { rows: import("@/types/domain").Submission[] 
         onChange={(value) => {
           setSearch(value);
           setPage(1);
+          syncListUrl(1, value);
         }}
       />
       <DataTable
@@ -737,7 +803,8 @@ function SubmissionList({ rows }: { rows: import("@/types/domain").Submission[] 
             render: (s) => (
               <Link
                 className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline"
-                href={`/submissions/${encodeURIComponent(s.id)}`}
+                href={reviewHrefFor(s.id)}
+                onClick={() => rememberListReturnUrl("submissions", currentSubmissionsHref)}
                 title={s.id}
               >
                 <span>#{s.id.slice(0, 8)}</span>
@@ -796,7 +863,10 @@ function SubmissionList({ rows }: { rows: import("@/types/domain").Submission[] 
                       : "whitespace-nowrap"
                   }
                 >
-                  <Link href={`/submissions/${encodeURIComponent(s.id)}`}>
+                  <Link
+                    href={reviewHrefFor(s.id)}
+                    onClick={() => rememberListReturnUrl("submissions", currentSubmissionsHref)}
+                  >
                     {isPending
                       ? t("Grade Now", "Chấm Điểm Ngay")
                       : t("Open review", "Xem & Sửa Điểm")}
@@ -807,7 +877,16 @@ function SubmissionList({ rows }: { rows: import("@/types/domain").Submission[] 
           },
         ]}
       />
-      {count > 1 && <Pagination page={current} pageCount={count} onPageChange={setPage} />}
+      {count > 1 && (
+        <Pagination
+          page={current}
+          pageCount={count}
+          onPageChange={(nextPage) => {
+            setPage(nextPage);
+            syncListUrl(nextPage, search);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1238,6 +1317,7 @@ function SubmissionReviewContent({
 
 export function SubmissionReview({ submissionId }: { submissionId: string }) {
   const selection = useSelection();
+  const searchParams = useSearchParams();
   const canReview = usePermission("submission:review");
   const query = useApiQuery(
     "submission",
@@ -1258,7 +1338,26 @@ export function SubmissionReview({ submissionId }: { submissionId: string }) {
     backParams.set("assignment", query.data.assignmentId);
   }
   const backQuery = backParams.toString();
-  const backHref = backQuery ? `/submissions?${backQuery}` : "/submissions";
+  const defaultBackHref = backQuery ? `/submissions?${backQuery}` : "/submissions";
+  const returnToParam = searchParams.get("returnTo");
+  const [backHref, setBackHref] = useState(() =>
+    resolveBackHref({
+      returnTo: returnToParam,
+      storedUrl: null,
+      fallback: defaultBackHref,
+      allowedPrefixes: ["/submissions", "/roadmap", "/workspace-overview"],
+    }),
+  );
+  useEffect(() => {
+    setBackHref(
+      resolveBackHref({
+        returnTo: returnToParam,
+        storedUrl: readListReturnUrl("submissions"),
+        fallback: defaultBackHref,
+        allowedPrefixes: ["/submissions", "/roadmap", "/workspace-overview"],
+      }),
+    );
+  }, [returnToParam, defaultBackHref]);
   return (
     <RequestState query={query}>
       {query.data && (

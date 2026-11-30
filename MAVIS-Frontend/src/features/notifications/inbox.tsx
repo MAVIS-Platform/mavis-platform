@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useState, useEffect, useContext } from "react";
+import { buildUrlWithParams, parsePositiveIntParam } from "@/lib/navigation/list-state";
 import { ApiContext } from "@/providers/app-context";
 import {
   Bell,
@@ -354,12 +356,31 @@ function ConnectedNotificationBell() {
 }
 export function NotificationCenter() {
   const { t } = useLocale();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const session = useSession();
   const lecturer = session.data?.user?.role === "lecturer";
   const roleCategories = visibleCategoriesForRole(session.data?.user?.role);
-  const [page, setPage] = useState(0),
-    [unreadOnly, setUnreadOnly] = useState(false),
-    [category, setCategory] = useState("");
+  const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1),
+    [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1"),
+    [category, setCategory] = useState(() => searchParams.get("category") ?? "");
+  const syncNotificationsUrl = (
+    nextPageZeroBased: number,
+    nextUnread: boolean,
+    nextCategory: string,
+  ) => {
+    const nextHref = buildUrlWithParams(
+      "/notifications",
+      searchParams,
+      {
+        page: nextPageZeroBased + 1,
+        unread: nextUnread ? "1" : null,
+        category: nextCategory || null,
+      },
+      { page: 1 },
+    );
+    router.replace(nextHref, { scroll: false });
+  };
   const q = useApiQuery(
     "notifications",
     {
@@ -374,9 +395,13 @@ export function NotificationCenter() {
   useEffect(() => {
     if (q.data) {
       const last = Math.max(0, Math.ceil(q.data.total / 20) - 1);
-      if (page > last) setPage(last);
+      if (page > last) {
+        setPage(last);
+        syncNotificationsUrl(last, unreadOnly, category);
+      }
     }
-  }, [q.data, page]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [q.data]);
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -416,6 +441,7 @@ export function NotificationCenter() {
                 onClick={() => {
                   setUnreadOnly(v);
                   setPage(0);
+                  syncNotificationsUrl(0, v, category);
                 }}
               >
                 {v ? t("Unread", "Chưa đọc") : t("All notifications", "Tất cả thông báo")}
@@ -431,6 +457,7 @@ export function NotificationCenter() {
               onChange={(v) => {
                 setCategory(v);
                 setPage(0);
+                syncNotificationsUrl(0, unreadOnly, v);
               }}
               options={roleCategories.map((item) => ({
                 value: item.value,
@@ -473,7 +500,11 @@ export function NotificationCenter() {
           <Pagination
             page={page + 1}
             pageCount={Math.max(1, Math.ceil(q.data.total / 20))}
-            onPageChange={(n) => setPage(n - 1)}
+            onPageChange={(n) => {
+              const nextZero = n - 1;
+              setPage(nextZero);
+              syncNotificationsUrl(nextZero, unreadOnly, category);
+            }}
           />
         </div>
       )}
