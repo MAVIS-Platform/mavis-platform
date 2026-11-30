@@ -665,9 +665,9 @@ function AddContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="max-w-3xl p-0">
-        <form onSubmit={onSubmit}>
-          <DialogHeader className="border-b px-6 py-5">
+      <DialogContent className="flex max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden p-0">
+        <form onSubmit={onSubmit} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <DialogHeader className="shrink-0 border-b px-6 py-4">
             <DialogTitle>
               {mode === "edit"
                 ? t("Update learning content", "Cập nhật nội dung học")
@@ -680,7 +680,7 @@ function AddContentDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="max-h-[70svh] space-y-5 overflow-y-auto px-6 py-5">
+          <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-6 py-5">
             <div className="space-y-2">
               <p className="text-xs font-semibold text-muted-foreground">
                 {t("Content type", "Loại nội dung")}
@@ -688,7 +688,7 @@ function AddContentDialog({
               <div
                 role="group"
                 aria-label={t("Content type", "Loại nội dung")}
-                className="inline-flex w-full rounded-lg border border-border bg-[#F0F4F3] p-1 dark:bg-muted/30"
+                className="grid w-full grid-cols-1 gap-1 rounded-lg border border-border bg-[#F0F4F3] p-1 sm:grid-cols-3 dark:bg-muted/30"
               >
                 {([
                   ["LESSON", BookOpen, t("Lesson", "Bài học")],
@@ -700,14 +700,14 @@ function AddContentDialog({
                     type="button"
                     aria-pressed={contentKind === kind}
                     onClick={() => selectKind(kind)}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-semibold transition-all ${
+                    className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-semibold transition-all ${
                       contentKind === kind
                         ? "bg-background text-[#0F5C54] shadow-xs dark:text-primary"
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    <Icon className="size-3.5" aria-hidden="true" />
-                    <span>{label}</span>
+                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
                   </button>
                 ))}
               </div>
@@ -717,7 +717,7 @@ function AddContentDialog({
               <span className="text-xs font-semibold text-muted-foreground">
                 {mode === "edit" ? t("Editing mode", "Chế độ chỉnh sửa") : t("Creation mode", "Hình thức thêm bài")}
               </span>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
@@ -914,7 +914,7 @@ function AddContentDialog({
                   </div>
                 )}
                 {(selectedTheory || selectedReference) && (
-                  <div className="max-h-48 overflow-y-auto rounded-xl border bg-muted/20 p-4">
+                  <div className="max-h-48 min-w-0 overflow-x-auto overflow-y-auto break-words rounded-xl border bg-muted/20 p-4 [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
                     <MarkdownPreview markdown={draft.body} />
                   </div>
                 )}
@@ -1224,7 +1224,7 @@ function AddContentDialog({
             )}
           </div>
 
-          <DialogFooter className="border-t px-6 py-4">
+          <DialogFooter className="shrink-0 border-t px-6 py-4">
             <Button type="button" variant="ghost" disabled={saving} onClick={() => onOpenChange(false)}>{t("Cancel", "Hủy")}</Button>
             <Button disabled={saving || loading}>
               {saving
@@ -2973,7 +2973,7 @@ export function CourseBuilder({
                     </div>
                     <div
                       ref={inspectorBodyRef}
-                      className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5"
+                      className="min-h-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-5"
                     >
                       <label className="block space-y-1 text-xs font-medium">
                         <span>{t("Module title", "Tên chương")}</span>
@@ -3057,7 +3057,7 @@ export function CourseBuilder({
                     </div>
                     <div
                       ref={inspectorBodyRef}
-                      className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5"
+                      className="min-h-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-5"
                     >
                       <label className="block space-y-1 text-xs font-medium">
                         <span>{t("Module title", "Tên chương")}</span>
@@ -3353,7 +3353,7 @@ export function CourseBuilder({
                     {/* Independently Scrollable Preview Body */}
                     <div
                       ref={inspectorBodyRef}
-                      className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5"
+                      className="min-h-[180px] flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-6 py-5"
                     >
                       {(inspectedLinkedAssignment || inspectedItem.item.description) && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-[#F4F8FF] px-4 py-2.5 text-[13px] dark:bg-primary/5">
@@ -3376,7 +3376,7 @@ export function CourseBuilder({
                       )}
 
                       {inspectedItem.item.type === "THEORY" && (
-                        <div className="overflow-x-auto rounded-lg border bg-background p-4 border-slate-300/90 shadow-2xs dark:border-border [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                        <div className="overflow-x-auto rounded-lg border bg-background p-4 break-words border-slate-300/90 shadow-2xs dark:border-border [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
                           {inspectedBodyMarkdown ? (
                             <MarkdownPreview markdown={inspectedBodyMarkdown} />
                           ) : (
@@ -3390,18 +3390,119 @@ export function CourseBuilder({
                         </div>
                       )}
 
-                      {inspectedItem.item.type !== "THEORY" &&
-                        inspectedItem.item.type !== "ESSAY" &&
-                        inspectedLinkedAssignment?.instructions?.trim() && (
-                          <div className="space-y-2">
-                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                              {t("Lab Overview & Instructions", "Tổng quan & Hướng dẫn bài Lab")}
-                            </p>
-                            <div className="overflow-x-auto rounded-lg border bg-background p-4 [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                      {inspectedItem.item.type === "QUIZ" && (() => {
+                        const quizQuestions = Array.isArray(inspectedItem.item.content?.["questions"])
+                          ? (inspectedItem.item.content["questions"] as Array<{
+                              prompt?: string;
+                              options?: string[];
+                              correctOption?: number;
+                              correctOptions?: number[];
+                              explanation?: string;
+                            }>)
+                          : [];
+                        const passPercent =
+                          typeof inspectedItem.item.content?.["passPercent"] === "number"
+                            ? Number(inspectedItem.item.content["passPercent"])
+                            : 70;
+                        return (
+                          <div className="space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-4 py-2.5 text-xs font-medium text-muted-foreground">
+                              <span>
+                                {t(
+                                  `${quizQuestions.length} multiple-choice questions`,
+                                  `${quizQuestions.length} câu hỏi trắc nghiệm`,
+                                )}
+                              </span>
+                              <span>
+                                {t(`Pass score: ${passPercent}%`, `Điểm đạt: ${passPercent}%`)}
+                              </span>
+                            </div>
+                            {quizQuestions.length === 0 ? (
+                              <p className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">
+                                {t(
+                                  "No quiz questions yet. Click Edit above to add questions.",
+                                  "Chưa có câu hỏi trắc nghiệm nào. Bấm Sửa ở góc trên để thêm câu hỏi.",
+                                )}
+                              </p>
+                            ) : (
+                              <ol className="space-y-3">
+                                {quizQuestions.map((question, qIndex) => {
+                                  const options = Array.isArray(question.options)
+                                    ? question.options
+                                    : [];
+                                  const correctSet = new Set<number>(
+                                    Array.isArray(question.correctOptions) &&
+                                      question.correctOptions.length > 0
+                                      ? question.correctOptions
+                                      : typeof question.correctOption === "number"
+                                        ? [question.correctOption]
+                                        : [],
+                                  );
+                                  return (
+                                    <li
+                                      key={qIndex}
+                                      className="space-y-2 rounded-xl border bg-background p-4 shadow-2xs"
+                                    >
+                                      <p className="text-sm font-semibold text-foreground">
+                                        {t(`Question ${qIndex + 1}`, `Câu ${qIndex + 1}`)}:{" "}
+                                        {question.prompt || "—"}
+                                      </p>
+                                      <ul className="grid gap-1.5 sm:grid-cols-2">
+                                        {options.map((opt, optIdx) => {
+                                          const isCorrect = correctSet.has(optIdx);
+                                          return (
+                                            <li
+                                              key={optIdx}
+                                              className={`rounded-lg border px-3 py-1.5 text-xs ${
+                                                isCorrect
+                                                  ? "border-emerald-500/40 bg-emerald-500/10 font-semibold text-emerald-800 dark:text-emerald-300"
+                                                  : "border-border bg-muted/15 text-muted-foreground"
+                                              }`}
+                                            >
+                                              {String.fromCharCode(65 + optIdx)}. {opt}
+                                              {isCorrect ? " ✓" : ""}
+                                            </li>
+                                          );
+                                        })}
+                                      </ul>
+                                      {question.explanation && (
+                                        <p className="text-xs text-muted-foreground">
+                                          <strong className="text-foreground">
+                                            {t("Explanation", "Giải thích")}:
+                                          </strong>{" "}
+                                          {question.explanation}
+                                        </p>
+                                      )}
+                                    </li>
+                                  );
+                                })}
+                              </ol>
+                            )}
+                          </div>
+                        );
+                      })()}
+
+                      {["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(
+                        inspectedItem.item.type,
+                      ) && (
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            {t("Lab Overview & Instructions", "Tổng quan & Hướng dẫn bài Lab")}
+                          </p>
+                          {inspectedLinkedAssignment?.instructions?.trim() ? (
+                            <div className="overflow-x-auto rounded-lg border bg-background p-4 break-words [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
                               <MarkdownPreview markdown={inspectedLinkedAssignment.instructions} />
                             </div>
-                          </div>
-                        )}
+                          ) : (
+                            <p className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
+                              {t(
+                                "No detailed instructions yet. Click Edit or Open in Lab Authoring Studio to add instructions.",
+                                "Bài Lab chưa có hướng dẫn chi tiết. Bấm Sửa hoặc Mở trong trình soạn Lab để bổ sung.",
+                              )}
+                            </p>
+                          )}
+                        </div>
+                      )}
 
                       {inspectedItem.item.type === "ESSAY" && (
                         <div className="space-y-2 rounded-lg border bg-background p-4 text-sm">
