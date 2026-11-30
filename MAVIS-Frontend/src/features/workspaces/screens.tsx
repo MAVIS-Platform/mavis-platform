@@ -44,6 +44,7 @@ import { LecturerCurriculumManager } from "@/features/courses/lecturer-curriculu
 import { Courses, CourseRoadmap as CourseRoadmapScreen } from "@/features/courses/screens";
 import { CourseOutline } from "@/features/courses/course-outline";
 import { CourseBuilder } from "@/features/courses/course-builder";
+import { LecturerSetupSidebar } from "@/features/courses/lecturer-setup-sidebar";
 import { CourseContentHub } from "@/features/courses/course-content-hub";
 import {
   CourseSetupFlowFrame,
@@ -640,6 +641,7 @@ export function WorkspaceOverview() {
   const canEdit = canEditLecturerCourse(workspace?.status, canManage);
   const courseAccess = lecturerCourseAccess(workspace?.status);
   const requestedView = params.get("view");
+  const [previewAsStudent, setPreviewAsStudent] = useState(false);
   const requestedFlowStep = params.get("flowStep") === "publish" ? "publish" : "arrange";
   const requestedContentStep = params.get("contentStep");
   const contentStep: CourseContentStep =
@@ -684,6 +686,40 @@ export function WorkspaceOverview() {
         <CourseWorkspaceShell
           workspace={workspace}
           active={activeTab === "authoring" ? "authoring" : "content"}
+          actions={
+            activeTab === "outline" ? (
+              <div
+                role="group"
+                aria-label={t("View mode", "Chế độ xem")}
+                className="inline-flex rounded-lg border border-white/25 bg-black/15 p-0.5 text-xs"
+              >
+                <button
+                  type="button"
+                  aria-pressed={!previewAsStudent}
+                  onClick={() => setPreviewAsStudent(false)}
+                  className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    !previewAsStudent
+                      ? "bg-white text-[#0F5C54] shadow-2xs"
+                      : "text-white/85 hover:text-white"
+                  }`}
+                >
+                  {t("Lecturer", "Giảng viên")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={previewAsStudent}
+                  onClick={() => setPreviewAsStudent(true)}
+                  className={`rounded-md px-3 py-1.5 font-semibold transition-colors ${
+                    previewAsStudent
+                      ? "bg-white text-[#0F5C54] shadow-2xs"
+                      : "text-white/85 hover:text-white"
+                  }`}
+                >
+                  {t("Preview as Student", "Xem như Sinh viên")}
+                </button>
+              </div>
+            ) : undefined
+          }
         >
           <div className="space-y-5">
             {activeTab === "outline" && !canManage && (
@@ -694,22 +730,57 @@ export function WorkspaceOverview() {
                 active={workspace.status === "ACTIVE"}
               />
             )}
-            {activeTab === "outline" && canManage && canEdit && workspace.status === "ACTIVE" && (
-              <CoursePasskey workspaceId={workspace.id} />
-            )}
-            {activeTab === "outline" && canManage && canEdit && (
-              <CourseBuilder
-                workspaceId={workspace.id}
-                workspaceName={workspace.name}
-                canCreateModules={courseAccess.canCreateModules}
-              />
-            )}
-            {activeTab === "outline" && canManage && !canEdit && (
-              <LecturerCurriculumManager
-                workspaceId={workspace.id}
-                active={workspace.status === "ACTIVE"}
-                editable={false}
-              />
+            {activeTab === "outline" && canManage && (
+              previewAsStudent ? (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-900 dark:border-blue-800/50 dark:bg-blue-950/30 dark:text-blue-200">
+                    <span>
+                      {t(
+                        "Previewing student syllabus view.",
+                        "Đang xem trước giao diện Sinh viên.",
+                      )}
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setPreviewAsStudent(false)}
+                    >
+                      {t("Back to Lecturer", "Quay lại Giảng viên")}
+                    </Button>
+                  </div>
+                  {workspace.status !== "ACTIVE" ? (
+                    <div className="rounded-xl border border-dashed bg-card p-8 text-center text-sm text-muted-foreground">
+                      {t(
+                        "This class is currently in Draft status so students cannot view lessons yet. Switch back to Lecturer mode and click Publish Changes.",
+                        "Lớp học này đang ở trạng thái Chưa hoạt động (Nháp) nên sinh viên chưa nhìn thấy khóa học. Hãy quay lại chế độ Giảng viên và bấm Công bố khóa học.",
+                      )}
+                    </div>
+                  ) : (
+                    <CourseOutline workspaceId={workspace.id} canManage={false} active />
+                  )}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_330px]">
+                  <div className="min-w-0 space-y-5">
+                    {workspace.status === "ACTIVE" && <CoursePasskey workspaceId={workspace.id} />}
+                    {canEdit ? (
+                      <CourseBuilder
+                        workspaceId={workspace.id}
+                        workspaceName={workspace.name}
+                        canCreateModules={courseAccess.canCreateModules}
+                      />
+                    ) : (
+                      <LecturerCurriculumManager
+                        workspaceId={workspace.id}
+                        active={workspace.status === "ACTIVE"}
+                        editable={false}
+                      />
+                    )}
+                  </div>
+                  <LecturerSetupSidebar workspace={workspace} canEdit={canEdit} />
+                </div>
+              )
             )}
             {activeTab === "outline" && !canManage && (
               <CourseOutline
