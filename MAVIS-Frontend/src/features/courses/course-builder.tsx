@@ -46,12 +46,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { api } from "@/lib/mainflow-api";
@@ -60,7 +54,6 @@ import { useCourseAuthoring, useCourseSetup } from "@/features/workspaces/course
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
 import {
   ArchitectureItemDialog,
-  CONTENT_MENU_OPTIONS,
   LabItemDialog,
   QuizItemDialog,
   TheoryItemDialog,
@@ -170,57 +163,6 @@ function resolveDialogKindForDraft(draft: ItemDraft): ContentDialogKind {
   }
   if (draft.type === "QUIZ") return "quiz";
   return "lab";
-}
-
-function AddContentMenu({
-  disabled,
-  onPick,
-  t,
-  triggerClassName,
-}: {
-  disabled?: boolean;
-  onPick: (kind: ContentDialogKind) => void;
-  t: (en: string, vi: string) => string;
-  triggerClassName?: string;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          disabled={disabled}
-          className={
-            triggerClassName ?? "h-8 bg-background text-[13px] font-semibold"
-          }
-        >
-          <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-          {t("Add content", "Thêm nội dung")}
-          <ChevronDown className="ml-1.5 size-3.5 opacity-70" aria-hidden="true" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-80 p-1.5">
-        {CONTENT_MENU_OPTIONS.map(({ kind, Icon, iconColor, enTitle, viTitle, enDesc, viDesc }) => (
-          <DropdownMenuItem
-            key={kind}
-            onSelect={() => onPick(kind)}
-            className="flex cursor-pointer items-start gap-2.5 rounded-lg px-2.5 py-2"
-          >
-            <Icon className={`mt-0.5 size-4 shrink-0 ${iconColor}`} aria-hidden="true" />
-            <div className="min-w-0">
-              <p className="text-[13px] font-semibold leading-tight text-foreground">
-                {t(enTitle, viTitle)}
-              </p>
-              <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
-                {t(enDesc, viDesc)}
-              </p>
-            </div>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }
 
 const emptyDraft = (): ItemDraft => ({
@@ -2213,11 +2155,19 @@ export function CourseBuilder({
 
                             {isDraft && canCreateModules && (
                               <div className="flex items-center justify-between gap-2 border-t border-border bg-[#F0F4F3] px-4 py-2.5 dark:bg-muted/25">
-                                <AddContentMenu
-                                  disabled={busy}
-                                  onPick={(kind) => openAddItem(module.id, kind)}
-                                  t={t}
-                                />
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 bg-background text-[13px] font-semibold"
+                                  onClick={() => openAddItem(module.id)}
+                                >
+                                  <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+                                  {t(
+                                    "Add content to this milestone",
+                                    "Thêm Bài học / Quiz / Lab vào chương này",
+                                  )}
+                                </Button>
                               </div>
                             )}
                           </>
@@ -2431,14 +2381,17 @@ export function CourseBuilder({
                                   )}
                                 </p>
                               </div>
-                              <AddContentMenu
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 border-primary/40 text-xs font-semibold text-primary hover:bg-primary/5"
                                 disabled={busy}
-                                triggerClassName="h-8 border-primary/40 text-xs font-semibold text-primary hover:bg-primary/5"
-                                onPick={(kind) =>
-                                  openAddItem(liveModule.id, kind, liveModule.id)
-                                }
-                                t={t}
-                              />
+                                onClick={() => openAddItem(liveModule.id, "lesson-theory", liveModule.id)}
+                              >
+                                <Plus className="mr-1 size-3.5" aria-hidden="true" />
+                                {t("Add content", "Thêm nội dung")}
+                              </Button>
                             </div>
 
                             {moduleItems.length === 0 ? (
