@@ -176,7 +176,7 @@ class TheoryLibraryServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void reusableListsLessonsFromLecturersOtherWorkspacesAfterAccessCheck() {
+    void reusableListsOnlyLessonsCreatedByTheCurrentLecturer() {
         var actor = User.builder().id(actorId).fullName("Lecturer").build();
         when(access.requireCurrentActiveUser()).thenReturn(actor);
         var otherWs = UUID.randomUUID();
@@ -184,7 +184,7 @@ class TheoryLibraryServiceTest {
                 UUID.randomUUID(), otherWs, "SWD392 · SE1807", "Boundary Driven Design",
                 "# Boundary\n\nContent", "vi", "CONCEPT", "LECTURER", java.time.OffsetDateTime.now());
         when(jdbc.query(contains("FROM theory_assets ta"), any(RowMapper.class),
-                eq(actorId), eq(workspaceId), eq(actorId), eq(actorId)))
+                eq(workspaceId), eq(actorId))
                 .thenReturn(List.of(item));
 
         var result = service.reusable(workspaceId);

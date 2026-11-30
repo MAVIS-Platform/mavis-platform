@@ -35,13 +35,35 @@ function ReferenceImportProgress({
   const publishedSnapshot = useRef("");
   const failureNotified = useRef(false);
   const [publicationFailed, setPublicationFailed] = useState(false);
+  const [displayProgress, setDisplayProgress] = useState(1);
+  const [completionVisible, setCompletionVisible] = useState(false);
   const completed = job.data?.status === "completed" || job.data?.status === "partial";
   const failed = ["failed", "cancelled", "timed-out"].includes(job.data?.status ?? "");
-  const progress = Math.max(0, Math.min(100, job.data?.progress ?? 0));
+  const progress = completed ? 100 : displayProgress;
+
+  useEffect(() => {
+    if (completed || failed) return;
+    const timer = window.setInterval(() => {
+      setDisplayProgress((current) => {
+        if (current >= 99) return 99;
+        const step = current < 55 ? 3 : current < 80 ? 2 : 1;
+        return Math.min(99, current + step);
+      });
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [completed, failed]);
+
+  useEffect(() => {
+    if (!completed) return;
+    setDisplayProgress(100);
+    const timer = window.setTimeout(() => setCompletionVisible(true), 700);
+    return () => window.clearTimeout(timer);
+  }, [completed]);
 
   useEffect(() => {
     if (
       !completed ||
+      !completionVisible ||
       !job.data?.modelId ||
       publicationFailed ||
       publishedSnapshot.current === pending.snapshotId
@@ -62,6 +84,7 @@ function ReferenceImportProgress({
     );
   }, [
     completed,
+    completionVisible,
     job.data?.modelId,
     pending,
     publicationFailed,
@@ -93,18 +116,25 @@ function ReferenceImportProgress({
           aria-valuemax={100}
           aria-valuenow={progress}
         >
-          <span className="grid size-9 place-items-center rounded-full bg-card text-xs font-semibold">
+          <span className="grid size-9 place-items-center rounded-full bg-card text-xs font-semibold tabular-nums">
             {progress}%
           </span>
         </div>
         <div className="min-w-0">
-          <p className="font-semibold">
+          <p className="flex items-center gap-1.5 font-semibold">
+            <LoaderCircle className="size-3.5 animate-spin text-primary" aria-hidden="true" />
             {t("Analyzing reference repository", "Đang phân tích repository tham chiếu")}
           </p>
           <p className="truncate text-xs text-muted-foreground">
             {job.data?.message ||
               t("Preparing C1–C3 architecture models…", "Đang chuẩn bị sơ đồ kiến trúc C1–C3…")}
           </p>
+          <div className="mt-2 h-1.5 w-52 max-w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            <div
+              className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out"
+              style={{ width: `${progress}%` }}
+            />
+          </div>
         </div>
       </div>
       {publicationFailed ? (

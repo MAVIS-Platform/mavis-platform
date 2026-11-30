@@ -769,22 +769,6 @@ export function WorkspaceOverview() {
             )}
             {activeTab === "outline" && canManage && (
               <>
-                {workspace.status !== "ARCHIVED" && workspace.activePasskey && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-xs">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t("Class join code", "Mã tham gia lớp")}:
-                      </span>
-                      <PasskeyQuickCopyButton code={workspace.activePasskey} />
-                    </div>
-                    <Link
-                      href={`/members?workspace=${encodeURIComponent(workspace.id)}&tab=settings`}
-                      className="text-xs font-medium text-primary hover:underline"
-                    >
-                      {t("Change / revoke Passkey →", "Đổi / thu hồi mã →")}
-                    </Link>
-                  </div>
-                )}
                 <LecturerCurriculumManager
                   workspaceId={workspace.id}
                   active={workspace.status === "ACTIVE"}

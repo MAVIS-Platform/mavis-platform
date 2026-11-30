@@ -62,6 +62,11 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.doesNotMatch(flowNavigation, /Course content flow|Add content and update your course/);
   assert.match(referenceManager, /onAnalysisStarted/);
   assert.match(referenceManager, /ReferenceImportProgress/);
+  assert.match(referenceManager, /setDisplayProgress/);
+  assert.match(referenceManager, /current >= 99\) return 99/);
+  assert.match(referenceManager, /setCompletionVisible\(true\)/);
+  assert.match(referenceManager, /transition-\[width\] duration-500 ease-out/);
+  assert.match(referenceManager, /animate-spin text-primary/);
   assert.match(referenceManager, /toast\.success/);
   assert.match(referenceManager, /currentStep="repository"/);
   assert.doesNotMatch(referenceManager, /window\.location\.assign/);
@@ -87,6 +92,15 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(courseBuilder, /isPublishStep/);
   assert.match(courseBuilder, /window\.location\.assign/);
   assert.match(courseBuilder, /workspace-overview\?workspace=/);
+});
+
+test("Lecturer Overview keeps passkey management in Settings instead of duplicating it above the curriculum", () => {
+  const workspace = read("src/features/workspaces/screens.tsx");
+  const overview = workspace.slice(
+    workspace.indexOf('activeTab === "outline" && canManage'),
+    workspace.indexOf("<LecturerCurriculumManager"),
+  );
+  assert.doesNotMatch(overview, /Class join code|Change \/ revoke Passkey|PasskeyQuickCopyButton/);
 });
 
 test("Active Lecturer courses lock Overview authoring but keep Grades, Students and Settings operational", () => {
@@ -257,8 +271,13 @@ test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz
   assert.match(refManage, /onAnalysisStarted=\{\(pending\) =>/);
   assert.match(refManage, /setPendingImport\(pending\)/);
   assert.match(refManage, /publishReference\.mutate/);
-  assert.match(theoryLib, /course-curriculum/);
   assert.match(theoryLib, /theory-assets\/reusable/);
+  assert.match(theoryLib, /Lesson Library/);
+  assert.match(theoryLib, /Add lesson/);
+  assert.match(theoryLib, /Search lessons/);
+  assert.doesNotMatch(theoryLib, /course-curriculum/);
+  assert.doesNotMatch(theoryLib, /Add to Module/);
+  assert.doesNotMatch(theoryLib, /Import Markdown/);
   assert.match(theoryLib, /Smart Format/);
   assert.match(quizLib, /quiz-assets\/catalog/);
   assert.match(quizLib, /staticDiagramQuizTemplate/);

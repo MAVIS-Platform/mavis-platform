@@ -1115,7 +1115,7 @@ test("Lab Creation omits Lab Theory while Lesson owns document, URL and smart-fo
   assert.ok(studioExercise.includes("no code editing"));
 });
 
-test("Theory Library edits the inactive draft and delegates publishing to Course activation", () => {
+test("Lesson List creates and reuses lessons without assigning them to a course module", () => {
   const screen = read("src/features/workspaces/theory-library.tsx");
   const page = read("app/[screen]/page.tsx");
   const navigation = read("src/lib/navigation.ts");
@@ -1125,11 +1125,16 @@ test("Theory Library edits the inactive draft and delegates publishing to Course
   assert.doesNotMatch(navigation, /id: "theory-library"/);
   assert.doesNotMatch(authoring, /TheoryLibrary/);
   assert.ok(screen.includes("theory-assets"));
-  assert.ok(screen.includes("New lesson"));
+  assert.ok(screen.includes("Lesson List"));
+  assert.ok(screen.includes("Lesson Library"));
+  assert.ok(screen.includes("Add lesson"));
+  assert.ok(screen.includes("Search lessons"));
+  assert.ok(!screen.includes("Add to Module"));
+  assert.ok(!screen.includes("Import Markdown"));
   assert.ok(screen.includes("Edit theory lesson"));
   assert.ok(screen.includes("Delete lesson"));
   assert.ok(!screen.includes("Publish course version"));
-  assert.ok(screen.includes("published automatically when the course is activated"));
+  assert.ok(!screen.includes("published automatically when the course is activated"));
   assert.ok(screen.includes("MarkdownPreview"));
 });
 
@@ -2778,7 +2783,7 @@ test("Commit #01: Lecturer login routes directly to /workspaces without JAVA-MS-
   assert.equal(await loginDestination(null, "admin", fakeApi), "/administration/health");
 });
 
-test("Commit #02: CreateWorkspace separates Class code and custom Passkey, CoursePasskey allows custom code & revoke, and CourseEnrollment distinguishes 409 capacity vs duplicate vs 429 rate-limit", () => {
+test("Commit #02: CreateWorkspace uses Passkey as the only instructor-facing code, CoursePasskey allows custom code & revoke, and CourseEnrollment distinguishes 409 capacity vs duplicate vs 429 rate-limit", () => {
   const manage = read("src/features/workspaces/manage.tsx");
   const access = read("src/features/workspaces/course-access.tsx");
   const screens = read("src/features/workspaces/screens.tsx");
@@ -2788,6 +2793,9 @@ test("Commit #02: CreateWorkspace separates Class code and custom Passkey, Cours
   assert.match(contracts, /passkey:\s*z\.string\(\)/);
   assert.match(manage, /Class join code \(Passkey\)/);
   assert.match(manage, /generateStructuredPasskey\(\)/);
+  assert.match(manage, /function createInternalWorkspaceCode/);
+  assert.match(manage, /code:\s*createInternalWorkspaceCode\(\)/);
+  assert.doesNotMatch(manage, /label=\{t\("Class code", "Mã lớp"\)\}/);
   assert.match(manage, /passkey:\s*trimmedPasskey/);
 
   assert.match(access, /useRevokeCoursePasskey/);

@@ -3,7 +3,7 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpenCheck, FileUp, Globe, Library, Pencil, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
+import { FileUp, Globe, Library, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,7 +18,6 @@ import {
 import { usePermission, useSelection } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { smartFormatTheoryMarkdown } from "./theory-markdown";
 
@@ -57,18 +56,6 @@ type ImportResponse = {
   warnings: string[];
 };
 
-type CurriculumPreview = {
-  id: string;
-  track: string;
-  phase: string;
-  title: string;
-  minutes: number;
-  objective: string;
-  lesson: string;
-  exercise: string;
-  sources: Array<{ publisher: string; title: string; url: string }>;
-};
-
 type ReusableTheoryAsset = {
   id: string;
   sourceWorkspaceId: string;
@@ -80,23 +67,6 @@ type ReusableTheoryAsset = {
   source: string;
   updatedAt: string;
 };
-
-function curriculumChapterMarkdown(chapter: CurriculumPreview) {
-  const refs = chapter.sources.map((s) => `- **${s.publisher}** · [${s.title}](${s.url})`).join("\n");
-  return [
-    `# ${chapter.title}`,
-    "",
-    `## Mục tiêu`,
-    chapter.objective,
-    "",
-    `## Nội dung lý thuyết`,
-    chapter.lesson,
-    chapter.exercise ? `\n## Bài tập liên hệ\n${chapter.exercise}` : "",
-    refs ? `\n## Tài liệu tham khảo\n${refs}` : "",
-  ]
-    .filter(Boolean)
-    .join("\n");
-}
 
 const EMPTY_DRAFT: Draft = {
   title: "",
@@ -122,12 +92,8 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const workspaceId = params?.get("workspace") || selection.workspaceId;
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const cache = useQueryClient();
-  const course = useCourseAuthoring(canManage ? workspaceId : "");
-  const [search, setSearch] = useState("");
   const [catalogOpen, setCatalogOpen] = useState(false);
-  const [catalogTrack, setCatalogTrack] = useState<"ALL" | "JAVA" | "CSHARP" | "OTHER">("ALL");
   const [catalogSearch, setCatalogSearch] = useState("");
-  const [moduleByAsset, setModuleByAsset] = useState<Record<string, string>>({});
   const [editorId, setEditorId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editTheme, setEditTheme] = useState<MarkdownTheme>("coursera");
@@ -142,13 +108,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     queryFn: ({ signal }) =>
       api<TheoryAsset[]>(`workspaces/${workspaceId}/theory-assets`, { signal }),
     enabled: canManage && Boolean(workspaceId),
-    retry: false,
-  });
-
-  const curriculumCatalog = useQuery({
-    queryKey: ["api", "course-curriculum"],
-    queryFn: ({ signal }) => api<CurriculumPreview[]>("course-curriculum", { signal }),
-    enabled: Boolean(workspaceId && catalogOpen),
     retry: false,
   });
 
@@ -184,16 +143,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     },
     onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
   });
-
-  const visible = useMemo(() => {
-    const term = search.trim().toLowerCase();
-    return (assets.data ?? []).filter(
-      (asset) =>
-        !term ||
-        asset.title.toLowerCase().includes(term) ||
-        asset.body.toLowerCase().includes(term),
-    );
-  }, [assets.data, search]);
 
   const invalidate = () => {
     void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
@@ -322,22 +271,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold tracking-tight">
-          {t("Theory Library", "Thư viện lý thuyết")}
+          {t("Lesson List", "Danh sách bài học")}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <Search
-              className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              className="h-9 w-full pl-8 sm:w-64"
-              value={search}
-              placeholder={t("Search lessons", "Tìm bài học")}
-              aria-label={t("Search lessons", "Tìm bài học")}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
           <Button
             type="button"
             size="sm"
@@ -345,15 +281,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
             onClick={() => setCatalogOpen((open) => !open)}
           >
             <Library className="mr-1 size-4" aria-hidden="true" />
-            {t("Browse curated & reusable lessons", "Kho bài giảng có sẵn")}
-          </Button>
-          <Button type="button" size="sm" onClick={startNew}>
-            <Plus className="mr-1 size-4" aria-hidden="true" />
-            {t("New lesson", "Bài mới")}
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen((open) => !open)}>
-            <FileUp className="mr-1 size-4" aria-hidden="true" />
-            {t("Import lesson", "Nhập tài liệu")}
+            {t("Lesson Library", "Thư viện bài học")}
           </Button>
         </div>
       </div>
@@ -362,107 +290,26 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         <section className="space-y-4 rounded-xl border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
             <div>
-              <h3 className="text-sm font-semibold">
-                {t(
-                  "Available lessons (Curriculum & Your Other Classes)",
-                  "Kho bài giảng có sẵn (Curriculum & Lớp khác)",
-                )}
-              </h3>
+              <h3 className="text-sm font-semibold">{t("Lesson Library", "Thư viện bài học")}</h3>
               <p className="text-xs text-muted-foreground">
                 {t(
-                  "Import official SWD lessons or reuse lessons you authored in previous classes with 1 click.",
-                  "Nhập nhanh bài giảng chuẩn SWD hoặc dùng lại bài bạn đã soạn từ lớp khác chỉ với 1 bấm.",
+                  "Reuse lessons you created in other classes.",
+                  "Dùng lại các bài học bạn đã tạo ở lớp khác.",
                 )}
               </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  ["ALL", t("All", "Tất cả")],
-                  ["JAVA", "Java"],
-                  ["CSHARP", "C# / .NET"],
-                  ["OTHER", t("Other classes", "Từ lớp khác")],
-                ] as const
-              ).map(([key, label]) => (
-                <Button
-                  key={key}
-                  type="button"
-                  size="sm"
-                  variant={catalogTrack === key ? "default" : "outline"}
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => setCatalogTrack(key)}
-                >
-                  {label}
-                </Button>
-              ))}
             </div>
           </div>
 
           <Input
             value={catalogSearch}
             onChange={(event) => setCatalogSearch(event.target.value)}
-            placeholder={t("Filter available lessons…", "Lọc theo tên hoặc nội dung bài giảng…")}
+            placeholder={t("Search lessons…", "Tìm bài học…")}
+            aria-label={t("Search lessons", "Tìm bài học")}
             className="h-9"
           />
 
           <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
-            {catalogTrack !== "OTHER" &&
-              (curriculumCatalog.data ?? [])
-                .filter((ch) => {
-                  const trackMatch =
-                    catalogTrack === "ALL" ||
-                    (catalogTrack === "JAVA" && ch.track.toLowerCase().includes("java")) ||
-                    (catalogTrack === "CSHARP" && ch.track.toLowerCase().includes("c#"));
-                  const term = catalogSearch.trim().toLowerCase();
-                  const searchMatch =
-                    !term ||
-                    ch.title.toLowerCase().includes(term) ||
-                    ch.objective.toLowerCase().includes(term);
-                  return trackMatch && searchMatch;
-                })
-                .map((ch) => {
-                  const alreadyAdded = existingTitles.has(ch.title.trim().toLowerCase());
-                  return (
-                    <div
-                      key={ch.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3 text-sm"
-                    >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="outline" className="text-[10px]">
-                            {ch.track}
-                          </Badge>
-                          <span className="truncate font-semibold">{ch.title}</span>
-                        </div>
-                        <p className="line-clamp-1 text-xs text-muted-foreground">
-                          {ch.objective}
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={alreadyAdded ? "secondary" : "outline"}
-                        disabled={importToLibrary.isPending || alreadyAdded}
-                        onClick={() =>
-                          importToLibrary.mutate({
-                            title: ch.title,
-                            body: applyMarkdownTheme(curriculumChapterMarkdown(ch), "coursera"),
-                            language: "vi",
-                            style: "CONCEPT",
-                            source: "SEED",
-                          })
-                        }
-                      >
-                        {alreadyAdded
-                          ? t("Added", "Đã có")
-                          : t("Import to library", "Nhập vào thư viện")}
-                      </Button>
-                    </div>
-                  );
-                })}
-
-            {(catalogTrack === "ALL" || catalogTrack === "OTHER") &&
-              (reusableCatalog.data ?? [])
+            {(reusableCatalog.data ?? [])
                 .filter((item) => {
                   const term = catalogSearch.trim().toLowerCase();
                   return (
@@ -509,7 +356,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                       >
                         {alreadyAdded
                           ? t("Added", "Đã có")
-                          : t("Reuse in library", "Dùng lại bài này")}
+                          : t("Add to lesson list", "Thêm vào danh sách")}
                       </Button>
                     </div>
                   );
@@ -567,17 +414,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         </section>
       )}
 
-      {course.data?.status === "DRAFT" && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-          <span>
-            {t(
-              "Draft changes will be published automatically when the course is activated.",
-              "Các thay đổi bản nháp sẽ tự động được xuất bản khi kích hoạt khóa học.",
-            )}
-          </span>
-        </div>
-      )}
-
       {editing && (
         <section className="space-y-4 rounded-xl border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
@@ -599,30 +435,16 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                   </option>
                 ))}
               </select>
-              <label className="inline-flex cursor-pointer items-center rounded-md border px-3 py-1.5 text-xs font-medium transition-colors hover:bg-muted">
-                <Upload className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("Import Markdown (.md)", "Nhập file Markdown (.md)")}
-                <input
-                  className="sr-only"
-                  type="file"
-                  accept=".md,.markdown,.txt,text/markdown,text/plain"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (!file) return;
-                    void file.text().then((text) => {
-                      const parsed = extractMarkdownTheme(text);
-                      setEditTheme(parsed.theme);
-                      setDraft((current) => ({
-                        ...current,
-                        body: parsed.body,
-                        source: "IMPORT",
-                        title: current.title || file.name.replace(/\.(md|markdown|txt)$/i, ""),
-                      }));
-                    });
-                    event.target.value = "";
-                  }}
-                />
-              </label>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 px-2.5 text-xs"
+                onClick={() => setImportOpen(true)}
+              >
+                <FileUp className="mr-1 size-3.5" aria-hidden="true" />
+                {t("Import lesson", "Nhập bài học")}
+              </Button>
               <Button
                 type="button"
                 size="sm"
@@ -700,6 +522,25 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         </section>
       )}
 
+      {!editing && (
+        <button
+          type="button"
+          onClick={startNew}
+          className="group flex min-h-36 w-full flex-col items-center justify-center rounded-xl border border-dashed border-primary/50 bg-primary/[0.045] px-6 py-5 text-center transition-colors hover:border-primary hover:bg-primary/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          <span className="mb-2 inline-flex size-9 items-center justify-center rounded-full border border-dashed border-primary/60 text-primary transition-transform group-hover:scale-105">
+            <Plus className="size-5" aria-hidden="true" />
+          </span>
+          <span className="text-sm font-semibold">{t("Add lesson", "Thêm bài học")}</span>
+          <span className="mt-1 max-w-md text-xs text-muted-foreground">
+            {t(
+              "Create a new lesson or import an existing document.",
+              "Tạo bài học mới hoặc nhập tài liệu có sẵn.",
+            )}
+          </span>
+        </button>
+      )}
+
       <div className="overflow-hidden rounded-lg border bg-card">
         <div className="hidden items-center gap-4 border-b bg-muted/30 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_8rem_8rem]">
           <span>{t("Lesson", "Bài học")}</span>
@@ -716,15 +557,13 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
               ? assets.error.message
               : t("Could not load theory library.", "Không tải được thư viện lý thuyết.")}
           </p>
-        ) : visible.length === 0 ? (
+        ) : (assets.data ?? []).length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">
-            {assets.data?.length
-              ? t("No lesson matches this search.", "Không có bài nào khớp tìm kiếm.")
-              : t("No lessons yet.", "Chưa có bài học nào.")}
+            {t("No lessons yet.", "Chưa có bài học nào.")}
           </p>
         ) : (
           <ul className="divide-y">
-            {visible.map((asset) => (
+            {(assets.data ?? []).map((asset) => (
               <li
                 key={asset.id}
                 className="grid gap-x-4 gap-y-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center"
@@ -743,52 +582,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                   v{asset.version} · {shortDate(asset.updatedAt, locale)}
                 </span>
                 <div className="flex flex-wrap items-center gap-1 md:justify-end">
-                  {!embedded && (course.data?.modules.length ?? 0) > 0 && (
-                    <>
-                      <select
-                        aria-label={t("Choose Module", "Chọn Module")}
-                        className="h-8 min-w-[140px] max-w-[200px] truncate rounded-md border bg-background px-2 text-xs"
-                        value={moduleByAsset[asset.id] ?? ""}
-                        onChange={(event) =>
-                          setModuleByAsset({ ...moduleByAsset, [asset.id]: event.target.value })
-                        }
-                      >
-                        <option value="">{t("Choose Module", "Chọn Module")}</option>
-                        {course.data?.modules.map((mod) => (
-                          <option key={mod.id} value={mod.id}>
-                            {mod.title}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={course.addItem.isPending}
-                        onClick={() => {
-                          const targetModuleId =
-                            moduleByAsset[asset.id] || course.data?.modules[0]?.id;
-                          if (!targetModuleId) return;
-                          course.addItem.mutate({
-                            moduleId: targetModuleId,
-                            type: "THEORY",
-                            title: asset.title,
-                            description: "Theory from the workspace library",
-                            required: true,
-                            content: {
-                              body: extractMarkdownTheme(asset.body).body,
-                              format: "markdown",
-                              theoryAssetId: asset.id,
-                              theoryAssetVersion: asset.version,
-                            },
-                          });
-                        }}
-                      >
-                        <BookOpenCheck className="mr-1 size-3.5" aria-hidden="true" />
-                        {t("Add to Module", "Thêm vào Module")}
-                      </Button>
-                    </>
-                  )}
                   <Button
                     type="button"
                     size="sm"

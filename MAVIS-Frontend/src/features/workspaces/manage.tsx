@@ -18,13 +18,16 @@ import { FormField, SelectField } from "@/components/shared/forms";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "@/lib/i18n/locale-context";
 
+function createInternalWorkspaceCode() {
+  const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `course-${id}`.slice(0, 50);
+}
+
 export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
   const session = useSession(),
     create = useApiMutation("createWorkspace");
   const { t } = useLocale();
-  const [code, setCode] = useState(""),
-    [passkey, setPasskey] = useState(""),
-    [passkeyEdited, setPasskeyEdited] = useState(false),
+  const [passkey, setPasskey] = useState(""),
     [name, setName] = useState(""),
     [description, setDescription] = useState("");
   if (!["lecturer", "admin"].includes(session.data?.user?.role ?? "")) return null;
@@ -53,16 +56,14 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
             if (passkeyInvalid) return;
             create.mutate(
               {
-                code: code.trim(),
+                code: createInternalWorkspaceCode(),
                 ...(trimmedPasskey ? { passkey: trimmedPasskey } : {}),
                 name: name.trim(),
                 ...(description.trim() ? { description: description.trim() } : {}),
               },
               {
                 onSuccess: () => {
-                  setCode("");
                   setPasskey("");
-                  setPasskeyEdited(false);
                   setName("");
                   setDescription("");
                   onClose?.();
@@ -71,33 +72,6 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
             );
           }}
         >
-          <FormField
-            label={t("Class code", "Mã lớp")}
-            hint={t("Short class identifier (e.g. SWD392-SE1801).", "Mã định danh lớp học (VD: SWD392-SE1801).")}
-          >
-            {(props) => (
-              <Input
-                {...props}
-                autoFocus
-                aria-label="Workspace code"
-                required
-                maxLength={50}
-                value={code}
-                onChange={(e) => {
-                  const nextCode = e.target.value;
-                  setCode(nextCode);
-                  if (!passkeyEdited) {
-                    const candidate = nextCode.trim();
-                    if (/^[A-Za-z0-9_-]{4,32}$/.test(candidate)) {
-                      setPasskey(candidate);
-                    } else if (!candidate) {
-                      setPasskey("");
-                    }
-                  }
-                }}
-              />
-            )}
-          </FormField>
           <FormField
             label={t("Class join code (Passkey)", "Mã tham gia lớp (Passkey)")}
             hint={t(
@@ -109,6 +83,7 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
               <div className="flex flex-wrap gap-2">
                 <Input
                   {...props}
+                  autoFocus
                   aria-label="Class passkey"
                   className="min-w-0 flex-1 font-mono tracking-wider"
                   placeholder={t("e.g. SWD392-SE1801", "VD: SWD392-SE1801")}
@@ -119,7 +94,6 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                   value={passkey}
                   onChange={(e) => {
                     setPasskey(e.target.value.replace(/\s+/g, "").slice(0, 32));
-                    setPasskeyEdited(true);
                   }}
                 />
                 <Button
@@ -127,7 +101,6 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                   variant="outline"
                   onClick={() => {
                     setPasskey(generateStructuredPasskey());
-                    setPasskeyEdited(true);
                   }}
                 >
                   <Dices className="mr-1.5 size-4" aria-hidden="true" />
@@ -174,7 +147,7 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                 {t("Cancel", "Hủy")}
               </Button>
             )}
-            <Button type="submit" disabled={create.isPending || !code.trim() || !name.trim() || passkeyInvalid}>
+            <Button type="submit" disabled={create.isPending || !name.trim() || passkeyInvalid}>
               {create.isPending
                 ? t("Creating class…", "Đang tạo lớp…")
                 : t("Create class", "Tạo lớp")}
