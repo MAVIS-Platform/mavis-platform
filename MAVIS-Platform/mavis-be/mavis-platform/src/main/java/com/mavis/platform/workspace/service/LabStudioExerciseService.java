@@ -167,13 +167,42 @@ public class LabStudioExerciseService {
         exercise.setInstructions(instructions);
         exercise.setRevision((exercise.getRevision() == null ? 0 : exercise.getRevision()) + 1);
         exercise.setUpdatedBy(actor);
+        LabStudioExercise saved = exercises.save(exercise);
+        boolean labDirty = false;
         if (lab.getReferenceModel() == null && request != null && request.runtimeModelId() != null) {
-            models.findById(request.runtimeModelId()).ifPresent(model -> {
+            ModelVersion model = models.findById(request.runtimeModelId()).orElse(null);
+            if (model != null) {
                 lab.setReferenceModel(model);
-                assignments.save(lab);
-            });
+                labDirty = true;
+            }
         }
-        return view(exercises.save(exercise));
+        // Keep any pre-seeded snapshot (e.g. from auto-configure-studio) in sync while still editable in Draft/Inactive.
+        if (lab.getStudioExerciseSnapshot() != null) {
+            lab.setStudioExerciseSnapshot(snapshotOf(saved));
+            lab.setStudioExerciseRevision(saved.getRevision());
+            labDirty = true;
+        }
+        if (labDirty) {
+            assignments.save(lab);
+        }
+        return view(saved);
+    }
+
+    private com.fasterxml.jackson.databind.node.ObjectNode snapshotOf(LabStudioExercise exercise) {
+        var snapshot = json.createObjectNode();
+        snapshot.put("runtimeProjectId",
+                exercise.getRuntimeProjectId() == null ? null : exercise.getRuntimeProjectId().toString());
+        snapshot.put("runtimeModelId",
+                exercise.getRuntimeModelId() == null ? null : exercise.getRuntimeModelId().toString());
+        snapshot.put("runtimeSnapshotId",
+                exercise.getRuntimeSnapshotId() == null ? null : exercise.getRuntimeSnapshotId().toString());
+        snapshot.set("baselineRequests", exercise.getBaselineRequests());
+        snapshot.set("initialState", exercise.getInitialState());
+        snapshot.set("allowedActions", exercise.getAllowedActions());
+        snapshot.set("successCriteria", exercise.getSuccessCriteria());
+        snapshot.put("instructions", exercise.getInstructions());
+        snapshot.put("revision", exercise.getRevision());
+        return snapshot;
     }
 
     private void validateSource(UUID workspaceId, ExerciseRequest request) {

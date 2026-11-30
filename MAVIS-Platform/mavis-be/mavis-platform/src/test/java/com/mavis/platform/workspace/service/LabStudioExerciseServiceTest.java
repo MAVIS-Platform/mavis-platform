@@ -290,4 +290,51 @@ class LabStudioExerciseServiceTest {
         assertThrows(BusinessException.class, () -> service.save(workspaceId, labId,
                 new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, badMaxActions, "bad")));
     }
+
+    @Test
+    void saveSyncsExistingPreSeededSnapshotOnDraftInactiveLab() throws Exception {
+        workspace.setCourseMode(true);
+        workspace.setStatus("INACTIVE");
+        lab.setLabOrder(1);
+        lab.setStudioExerciseRevision(1);
+        lab.setStudioExerciseSnapshot(json.readTree("""
+                {
+                  "initialState": { "stoppedServices": [], "stoppedControllers": [] },
+                  "allowedActions": ["START", "STOP", "SCALE"],
+                  "successCriteria": { "maxErrorRatePercent": 0, "exerciseType": null, "blindMode": null },
+                  "instructions": "Default auto-configured instructions",
+                  "revision": 1
+                }
+                """));
+        var existingDraft = LabStudioExercise.builder().assignment(lab).revision(1).build();
+        var actor = User.builder().id(UUID.randomUUID()).fullName("Lecturer").build();
+        when(assignments.findById(labId)).thenReturn(Optional.of(lab));
+        when(access.requireCurrentActiveUser()).thenReturn(actor);
+        when(exercises.findByAssignmentId(labId)).thenReturn(Optional.of(existingDraft));
+        when(exercises.save(any(LabStudioExercise.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var criteria = new LabStudioExerciseService.SuccessCriteria(
+                0, null, null, List.of(),
+                "CIRCUIT_BREAKER", true, 0.7,
+                new LabStudioExerciseService.ChangeAction("START", "payment", null, null, null),
+                List.of(), true, "ROOT_CAUSE", null);
+        var request = new LabStudioExerciseService.ExerciseRequest(
+                null, null, null,
+                List.of(new LabStudioExerciseService.BaselineRequest("GET", "/orders", 200)),
+                new LabStudioExerciseService.InitialState(List.of("payment"), List.of()),
+                List.of("START", "STOP"),
+                criteria,
+                "Diagnose and recover the stopped service.");
+
+        var view = service.save(workspaceId, labId, request);
+
+        assertEquals(2, view.revision());
+        assertEquals(Integer.valueOf(2), lab.getStudioExerciseRevision());
+        assertEquals(2, lab.getStudioExerciseSnapshot().path("revision").asInt());
+        assertEquals("CIRCUIT_BREAKER", lab.getStudioExerciseSnapshot().path("successCriteria").path("exerciseType").asText());
+        assertTrue(lab.getStudioExerciseSnapshot().path("successCriteria").path("blindMode").asBoolean());
+        assertEquals("payment", lab.getStudioExerciseSnapshot().path("initialState").path("stoppedServices").get(0).asText());
+        assertEquals(2, lab.getStudioExerciseSnapshot().path("allowedActions").size());
+        verify(assignments).save(lab);
+    }
 }

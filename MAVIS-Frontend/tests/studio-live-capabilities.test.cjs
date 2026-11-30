@@ -2894,7 +2894,7 @@ test("Post-Upgrade Deep Test Regressions: MULTI_CHOICE inline quiz, HyperMesh le
 });
 
 test("Studio Deep-Test Wave Fixes: anti-spoiler Outage Recovery, 120s finish timeout, per-Lab author topology, Smart Snapshot liveDownService & graph RPS, and 0 dark: bleed", () => {
-  const { buildStudentExerciseInstructions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const { buildStudentExerciseInstructions, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
   const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
 
   // 1. Outage Recovery (CIRCUIT_BREAKER) generated instructions never spoil stoppedServices
@@ -3130,7 +3130,7 @@ test("Branch 4 hardening: studio-recording stop() is idempotent with stream clea
 });
 
 test("Unified Composable Level Editor (Easy -> Hard Exam): blind SRE prompt redacts culprits, exposes 3D fault painter, rules/difficulty, composable criteria, and student action budget", () => {
-  const { buildStudentExerciseInstructions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const { buildStudentExerciseInstructions, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
 
   const blindVi = buildStudentExerciseInstructions({
     exerciseType: "CUSTOM",
@@ -3268,7 +3268,7 @@ test("Offline/502 recovery: resolvePollInterval keeps retrying transient errors 
 });
 
 test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 rows, pre-throttled CPU & blind 3D diagnosis mask", () => {
-  const { buildStudentExerciseInstructions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const { buildStudentExerciseInstructions, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
 
   // Outage Recovery with blind Root Cause asks student to inspect Logs/Traces & Lock Diagnosis without spoiling service name
   const recBlindVi = buildStudentExerciseInstructions({
@@ -3339,4 +3339,16 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('{isAllowed("SET_LOAD") && ('));
   assert.ok(workbenchSrc.includes('const rep = isBlindDiagnosisActive ? 1 : runningFor(data, svc);'));
   assert.ok(standaloneSrc.includes('allowedActions: ["START", "STOP"],'));
+
+  // Fault/failure routes like /failed-order must be excluded so healthy endpoints (/orders) are auto-picked
+  const opts = extractRepoEndpointOptions({
+    detectedEndpoints: [
+      { method: "GET", path: "/failed-order", service: "orders" },
+      { method: "GET", path: "/orders", service: "orders" },
+      { method: "GET", path: "/pay", service: "payment" },
+      { method: "GET", path: "/health", service: "orders" },
+    ],
+  });
+  assert.ok(!opts.some((o) => o.path === "/failed-order"), "/failed-order fault endpoint must be filtered out");
+  assert.equal(opts[0].path, "/orders");
 });

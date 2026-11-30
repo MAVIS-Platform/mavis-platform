@@ -850,7 +850,7 @@ public class CourseSetupService {
             return Integer.MIN_VALUE;
         }
         String lower = path.toLowerCase();
-        if (lower.matches(".*(?:^|[/-])(sim|chaos|fault|fail|boom)(?:$|[/-]).*")) {
+        if (lower.matches(".*(?:^|[/-])(sim|chaos|fault|fail(?:ed|ure)?|boom)(?:$|[/-]).*")) {
             return Integer.MIN_VALUE;
         }
         String svcLower = service == null ? "" : service.toLowerCase();

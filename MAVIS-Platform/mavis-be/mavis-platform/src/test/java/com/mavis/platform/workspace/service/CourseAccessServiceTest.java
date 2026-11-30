@@ -510,4 +510,61 @@ class CourseAccessServiceTest {
         assertEquals(Boolean.FALSE, assignment.getRequireRuntimeTrace());
     }
 
+    @Test
+    void republishInDraftWorkspaceRefreshesTopologyAndExerciseSnapshots() throws Exception {
+        var labStudioExercises = mock(com.mavis.common.repository.LabStudioExerciseRepository.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(courses, "labStudioExercises", labStudioExercises);
+        workspace.setStatus("INACTIVE");
+        assignment.setLabOrder(1);
+        var mapper = new ObjectMapper();
+        assignment.setStudioTopologySnapshot(mapper.createObjectNode().put("version", 1).put("marker", "stale-topo"));
+        assignment.setStudioTopologyRevision(1);
+        assignment.setStudioExerciseSnapshot(mapper.readTree("{\"revision\":1,\"allowedActions\":[\"START\",\"STOP\",\"SCALE\"]}"));
+        assignment.setStudioExerciseRevision(1);
+
+        var project = Project.builder().id(UUID.randomUUID()).workspace(workspace).status("ACTIVE")
+                .projectType("TEACHER_REFERENCE").isReferenceTemplate(true).build();
+        var source = SourceSnapshot.builder().id(UUID.randomUUID()).project(project).isPublished(true).build();
+        var model = ModelVersion.builder().id(UUID.randomUUID()).sourceSnapshot(source).build();
+        assignment.setReferenceModel(model);
+
+        var profile = mapper.createObjectNode();
+        profile.putObject("studioTopology").put("version", 1).put("marker", "updated-topo");
+        var configuration = new RuntimeConfiguration();
+        configuration.setProjectId(project.getId());
+        configuration.setSourceSnapshotId(source.getId());
+        configuration.setModelVersionId(model.getId());
+        configuration.setProfile(profile);
+        configuration.setRevision(7);
+
+        var editedExercise = com.mavis.common.entity.LabStudioExercise.builder()
+                .assignment(assignment)
+                .runtimeProjectId(project.getId())
+                .runtimeModelId(model.getId())
+                .runtimeSnapshotId(source.getId())
+                .baselineRequests(mapper.readTree("[{\"method\":\"GET\",\"path\":\"/orders\",\"expectedStatus\":200}]"))
+                .initialState(mapper.readTree("{\"stoppedServices\":[\"payment\"],\"stoppedControllers\":[]}"))
+                .allowedActions(mapper.readTree("[\"START\",\"STOP\"]"))
+                .successCriteria(mapper.readTree("{\"exerciseType\":\"CIRCUIT_BREAKER\",\"blindMode\":true,\"predictionMode\":\"ROOT_CAUSE\"}"))
+                .instructions("Diagnose payment outage via Logs and recover.")
+                .revision(3)
+                .build();
+
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(workspace));
+        when(assignments.findLockedById(assignmentId)).thenReturn(Optional.of(assignment));
+        when(configurations.findById(project.getId())).thenReturn(Optional.of(configuration));
+        when(labStudioExercises.findByAssignmentId(assignmentId)).thenReturn(Optional.of(editedExercise));
+
+        courses.publish(workspaceId, assignmentId);
+
+        assertEquals("updated-topo", assignment.getStudioTopologySnapshot().path("marker").asText());
+        assertEquals(Integer.valueOf(7), assignment.getStudioTopologyRevision());
+        assertEquals(3, assignment.getStudioExerciseSnapshot().path("revision").asInt());
+        assertEquals(Integer.valueOf(3), assignment.getStudioExerciseRevision());
+        assertTrue(assignment.getStudioExerciseSnapshot().path("successCriteria").path("blindMode").asBoolean());
+        assertEquals("payment", assignment.getStudioExerciseSnapshot().path("initialState").path("stoppedServices").get(0).asText());
+        assertEquals(2, assignment.getStudioExerciseSnapshot().path("allowedActions").size());
+        verify(assignments).save(assignment);
+    }
+
 }

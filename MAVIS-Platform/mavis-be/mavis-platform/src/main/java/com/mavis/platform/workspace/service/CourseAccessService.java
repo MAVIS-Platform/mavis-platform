@@ -113,7 +113,16 @@ public class CourseAccessService {
                 .filter(value -> workspaceId.equals(value.getWorkspace().getId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Lab not found"));
         if (assignment.getLabOrder() != null) {
-            if (assignment.getStudioTopologySnapshot() == null && copyTopologySnapshot(assignment)) {
+            // Refresh frozen topology & exercise snapshots when activating a Draft/Inactive course.
+            boolean draftWorkspace = !"ACTIVE".equalsIgnoreCase(workspace.getStatus());
+            boolean updated = false;
+            if ((draftWorkspace || assignment.getStudioTopologySnapshot() == null) && copyTopologySnapshot(assignment)) {
+                updated = true;
+            }
+            if ((draftWorkspace || assignment.getStudioExerciseSnapshot() == null) && copyExerciseSnapshot(assignment)) {
+                updated = true;
+            }
+            if (updated) {
                 assignments.save(assignment);
             }
             return new Lab(assignmentId, assignment.getLabOrder(), assignment.getTitle(), "UNLOCKED", null);
@@ -292,25 +301,27 @@ public class CourseAccessService {
         return new Lab(assignmentId, assignment.getLabOrder(), assignment.getTitle(), "UNLOCKED", null);
     }
 
-    private void copyExerciseSnapshot(Assignment assignment) {
-        if (labStudioExercises == null) return;
-        labStudioExercises.findByAssignmentId(assignment.getId()).ifPresent(exercise -> {
-            ObjectNode snapshot = JsonNodeFactory.instance.objectNode();
-            snapshot.put("runtimeProjectId",
-                    exercise.getRuntimeProjectId() == null ? null : exercise.getRuntimeProjectId().toString());
-            snapshot.put("runtimeModelId",
-                    exercise.getRuntimeModelId() == null ? null : exercise.getRuntimeModelId().toString());
-            snapshot.put("runtimeSnapshotId",
-                    exercise.getRuntimeSnapshotId() == null ? null : exercise.getRuntimeSnapshotId().toString());
-            snapshot.set("baselineRequests", exercise.getBaselineRequests());
-            snapshot.set("initialState", exercise.getInitialState());
-            snapshot.set("allowedActions", exercise.getAllowedActions());
-            snapshot.set("successCriteria", exercise.getSuccessCriteria());
-            snapshot.put("instructions", exercise.getInstructions());
-            snapshot.put("revision", exercise.getRevision());
-            assignment.setStudioExerciseSnapshot(snapshot);
-            assignment.setStudioExerciseRevision(exercise.getRevision());
-        });
+    private boolean copyExerciseSnapshot(Assignment assignment) {
+        if (labStudioExercises == null) return false;
+        var opt = labStudioExercises.findByAssignmentId(assignment.getId());
+        if (opt.isEmpty()) return false;
+        var exercise = opt.get();
+        ObjectNode snapshot = JsonNodeFactory.instance.objectNode();
+        snapshot.put("runtimeProjectId",
+                exercise.getRuntimeProjectId() == null ? null : exercise.getRuntimeProjectId().toString());
+        snapshot.put("runtimeModelId",
+                exercise.getRuntimeModelId() == null ? null : exercise.getRuntimeModelId().toString());
+        snapshot.put("runtimeSnapshotId",
+                exercise.getRuntimeSnapshotId() == null ? null : exercise.getRuntimeSnapshotId().toString());
+        snapshot.set("baselineRequests", exercise.getBaselineRequests());
+        snapshot.set("initialState", exercise.getInitialState());
+        snapshot.set("allowedActions", exercise.getAllowedActions());
+        snapshot.set("successCriteria", exercise.getSuccessCriteria());
+        snapshot.put("instructions", exercise.getInstructions());
+        snapshot.put("revision", exercise.getRevision());
+        assignment.setStudioExerciseSnapshot(snapshot);
+        assignment.setStudioExerciseRevision(exercise.getRevision());
+        return true;
     }
 
     private boolean copyTopologySnapshot(Assignment assignment) {

@@ -293,7 +293,7 @@ export function extractRepoEndpointOptions(
 
   if (profile && typeof profile === "object") {
     const isFaultOrSimPath = (raw: unknown): boolean =>
-      typeof raw === "string" && /(?:^|[/-])(sim|chaos|fault|fail|boom)(?:$|[/-])/i.test(raw);
+      typeof raw === "string" && /(?:^|[/-])(sim|chaos|fault|fail(?:ed|ure)?|boom)(?:$|[/-])/i.test(raw);
     const isGatewayName = (svc?: string): boolean =>
       Boolean(svc && /gateway|edge|proxy|bff/i.test(svc.toLowerCase()));
     const scenario = profile["scenario"];
