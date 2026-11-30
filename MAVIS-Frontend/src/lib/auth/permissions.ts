@@ -62,7 +62,6 @@ export function operationPermission(operation: Operation): Permission | undefine
       "createWorkspace",
       "updateWorkspace",
       "archiveWorkspace",
-      "deleteWorkspace",
       "addWorkspaceMember",
       "removeWorkspaceMember",
       "createAssignment",

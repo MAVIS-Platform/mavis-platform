@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   Settings2,
-  Trash2,
   Users,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -81,7 +80,6 @@ export function Workspaces() {
   const [restoreWorkspaceId, setRestoreWorkspaceId] = useState<string | null>(null);
   const [activationIssueById, setActivationIssueById] = useState<Record<string, string>>({});
   const updateWorkspace = useApiMutation("updateWorkspace");
-  const deleteWorkspace = useApiMutation("deleteWorkspace");
   const canCreate = ["lecturer", "admin"].includes(session.data?.user?.role ?? "");
   const isLecturerRole = session.data?.user?.role === "lecturer";
   const submissions = useApiQuery("submissions", {}, { enabled: isLecturerRole });
@@ -491,52 +489,21 @@ export function Workspaces() {
                           </span>
                         )}
                       </div>
-                      {(archived || canCreate) && (
-                        <div className="mt-auto flex items-center gap-2">
-                          {archived && (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="flex-1 border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
-                              disabled={changingStatusId === workspace.id}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                setRestoreWorkspaceId(workspace.id);
-                              }}
-                            >
-                              <ArchiveRestore className="mr-2 size-4" aria-hidden="true" />
-                              {t("Restore class", "Khôi phục lớp")}
-                            </Button>
-                          )}
-                          {canCreate && (
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              aria-label={t("Delete class", "Xóa lớp")}
-                              title={t("Delete class permanently", "Xóa vĩnh viễn lớp học")}
-                              className="ml-auto size-8 shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                              disabled={deleteWorkspace.isPending}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                if (
-                                  !window.confirm(
-                                    t(
-                                      `Permanently delete class "${workspace.name}" and all its data? This cannot be undone.`,
-                                      `Xóa vĩnh viễn lớp "${workspace.name}" và toàn bộ dữ liệu liên quan? Hành động này không thể hoàn tác.`,
-                                    ),
-                                  )
-                                ) {
-                                  return;
-                                }
-                                void deleteWorkspace.mutateAsync({ workspaceId: workspace.id });
-                              }}
-                            >
-                              <Trash2 className="size-4" aria-hidden="true" />
-                            </Button>
-                          )}
-                        </div>
+                      {archived && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="mt-auto w-full border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                          disabled={changingStatusId === workspace.id}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setRestoreWorkspaceId(workspace.id);
+                          }}
+                        >
+                          <ArchiveRestore className="mr-2 size-4" aria-hidden="true" />
+                          {t("Restore class", "Khôi phục lớp")}
+                        </Button>
                       )}
                     </div>
                   </article>
@@ -552,7 +519,6 @@ export function Workspaces() {
               )}
             </div>
             {updateWorkspace.error && <ErrorState error={updateWorkspace.error} />}
-            {deleteWorkspace.error && <ErrorState error={deleteWorkspace.error} />}
             {pageCount > 1 && (
               <div className="mt-6">
                 <Pagination page={currentPage} pageCount={pageCount} onPageChange={setPage} />

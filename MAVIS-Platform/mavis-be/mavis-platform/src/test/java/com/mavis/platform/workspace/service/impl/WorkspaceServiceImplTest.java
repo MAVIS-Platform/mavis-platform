@@ -621,31 +621,4 @@ class WorkspaceServiceImplTest {
 
         verify(workspaceMemberRepository, never()).delete(any());
     }
-
-    @Test
-    @DisplayName("Should hard delete workspace when requested by creator")
-    void shouldHardDeleteWorkspaceSuccessfully() {
-        UUID wsId = UUID.randomUUID();
-        Workspace ws = Workspace.builder()
-                .id(wsId)
-                .code("SWP391")
-                .createdBy(currentUser)
-                .build();
-        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(ws));
-
-        workspaceService.deleteWorkspace(wsId);
-
-        verify(workspaceRepository).delete(ws);
-    }
-
-    @Test
-    @DisplayName("Should throw NOT_FOUND when hard deleting non-existing workspace")
-    void shouldThrowNotFoundWhenHardDeletingMissingWorkspace() {
-        UUID wsId = UUID.randomUUID();
-        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.empty());
-
-        assertThatThrownBy(() -> workspaceService.deleteWorkspace(wsId))
-                .isInstanceOf(BusinessException.class)
-                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.NOT_FOUND);
-    }
 }

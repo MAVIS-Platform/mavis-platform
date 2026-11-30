@@ -543,23 +543,6 @@ test("E2E #06 i18n parity: Admin diagnostics, 24h VI timestamps, audit actions, 
   assert.doesNotMatch(syllabus, /Hãy vào Evidence & Submit trong Lab để nộp bài\./);
 });
 
-test("Workspace hard-delete operation is wired across API contracts, permissions, and UI controls", () => {
-  const contracts = read("src/lib/api/contracts.ts");
-  const javaOps = read("src/lib/api/java-operations.ts");
-  const mockAdapter = read("src/lib/api/mock-adapter.ts");
-  const cachePolicy = read("src/lib/api/cache-policy.ts");
-  const perms = read("src/lib/auth/permissions.ts");
-  const manage = read("src/features/workspaces/manage.tsx");
-  const screens = read("src/features/workspaces/screens.tsx");
-
-  assert.match(contracts, /deleteWorkspace:\s*contract\(/);
-  assert.match(javaOps, /case "deleteWorkspace":[\s\S]*method:\s*"DELETE"/);
-  assert.match(mockAdapter, /case "deleteWorkspace":/);
-  assert.match(cachePolicy, /deleteWorkspace:\s*\["workspaces"\]/);
-  assert.match(perms, /"deleteWorkspace"/);
-  assert.match(manage, /useApiMutation\("deleteWorkspace"\)/);
-  assert.match(screens, /useApiMutation\("deleteWorkspace"\)/);
-});
 test("Admin Studio Setup uses compact 1-line runner bar, unified profile settings rows, switch toggles, and quick presets", () => {
   const screens = read("src/features/administration/screens.tsx");
   assert.match(screens, /const PROFILE_METADATA:/);
@@ -570,4 +553,3 @@ test("Admin Studio Setup uses compact 1-line runner bar, unified profile setting
   assert.match(screens, /useApiMutation\("adminSweepOrphans"\)/);
   assert.doesNotMatch(screens, /<input type="checkbox" checked=\{enabled\}/);
 });
-

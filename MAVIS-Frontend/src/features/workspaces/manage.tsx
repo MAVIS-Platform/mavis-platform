@@ -1,7 +1,6 @@
 "use client";
-import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore } from "lucide-react";
 import { useApiMutation, useSession } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import {
@@ -127,12 +126,10 @@ export function WorkspaceControls({
   onSaved?: () => void;
 }) {
   const { t } = useLocale();
-  const router = useRouter();
   const session = useSession(),
     add = useApiMutation("addWorkspaceMember"),
     remove = useApiMutation("removeWorkspaceMember"),
     archive = useApiMutation("archiveWorkspace"),
-    removeWorkspace = useApiMutation("deleteWorkspace"),
     update = useApiMutation("updateWorkspace");
   const batch = useApiMutation("batchWorkspaceMembers");
   const [emails, setEmails] = useState("");
@@ -140,7 +137,7 @@ export function WorkspaceControls({
   const [email, setEmail] = useState(""),
     [name, setName] = useState(workspace.name),
     [memberRole, setMemberRole] = useState<"STUDENT" | "LECTURER">("STUDENT");
-  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "restore" | "deactivate" | "delete" | null>(null);
+  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "restore" | "deactivate" | null>(null);
   const archived = workspace.status === "ARCHIVED";
   const activeClass = workspace.status === "ACTIVE";
   useEffect(() => {
@@ -354,35 +351,7 @@ export function WorkspaceControls({
           </div>
         </section>
       )}
-      {showOverview && (
-        <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-4">
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 font-semibold text-destructive">
-                <Trash2 className="size-4" aria-hidden="true" />
-                {t("Delete class permanently", "Xóa vĩnh viễn lớp học")}
-              </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t(
-                  "Permanently delete this class along with all curriculum modules, lessons, Quizzes, Labs, repositories, and submissions. This action cannot be undone.",
-                  "Xóa hoàn toàn lớp này cùng toàn bộ chương trình học, bài giảng, Quiz, Lab, Repo và bài nộp. Hành động này không thể hoàn tác.",
-                )}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="destructive"
-              className="shrink-0"
-              disabled={removeWorkspace.isPending}
-              onClick={() => setLifecycleAction("delete")}
-            >
-              <Trash2 className="mr-2 size-4" aria-hidden="true" />
-              {t("Delete class", "Xóa lớp")}
-            </Button>
-          </div>
-        </section>
-      )}
-      {[add.error, remove.error, archive.error, update.error, removeWorkspace.error].filter(Boolean).map((e, i) => (
+      {[add.error, remove.error, archive.error, update.error].filter(Boolean).map((e, i) => (
         <ErrorState key={i} error={e} />
       ))}
       <Dialog
@@ -392,21 +361,14 @@ export function WorkspaceControls({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {lifecycleAction === "delete"
-                ? t("Delete this class permanently?", "Xóa vĩnh viễn lớp học này?")
-                : lifecycleAction === "archive"
-                  ? t("Archive this class?", "Lưu trữ lớp học này?")
-                  : lifecycleAction === "deactivate"
-                    ? t("Switch this class to Inactive?", "Chuyển lớp về Chưa hoạt động?")
-                    : t("Restore this class?", "Khôi phục lớp học này?")}
+              {lifecycleAction === "archive"
+                ? t("Archive this class?", "Lưu trữ lớp học này?")
+                : lifecycleAction === "deactivate"
+                  ? t("Switch this class to Inactive?", "Chuyển lớp về Chưa hoạt động?")
+                  : t("Restore this class?", "Khôi phục lớp học này?")}
             </DialogTitle>
             <DialogDescription>
-              {lifecycleAction === "delete"
-                ? t(
-                    "This class and all related curriculum, Labs, repositories, and student submissions will be permanently deleted and cannot be recovered.",
-                    "Lớp học này cùng toàn bộ chương trình, Lab, Repo và bài nộp của sinh viên sẽ bị xóa vĩnh viễn và không thể khôi phục.",
-                  )
-                : lifecycleAction === "archive"
+              {lifecycleAction === "archive"
                 ? t(
                     "Students will no longer be able to access this class. Course content, members, grades, and submission history will not be deleted.",
                     "Sinh viên sẽ không thể truy cập lớp học này. Nội dung, thành viên, điểm số và lịch sử bài nộp sẽ không bị xóa.",
@@ -428,21 +390,9 @@ export function WorkspaceControls({
             </Button>
             <Button
               type="button"
-              variant={lifecycleAction === "archive" || lifecycleAction === "delete" ? "destructive" : "default"}
-              disabled={archive.isPending || update.isPending || removeWorkspace.isPending}
+              variant={lifecycleAction === "archive" ? "destructive" : "default"}
+              disabled={archive.isPending || update.isPending}
               onClick={() => {
-                if (lifecycleAction === "delete") {
-                  removeWorkspace.mutate(
-                    { workspaceId: workspace.id },
-                    {
-                      onSuccess: () => {
-                        setLifecycleAction(null);
-                        router.push("/workspaces");
-                      },
-                    },
-                  );
-                  return;
-                }
                 if (lifecycleAction === "archive") {
                   archive.mutate(
                     { workspaceId: workspace.id },
@@ -466,11 +416,9 @@ export function WorkspaceControls({
                 );
               }}
             >
-              {archive.isPending || update.isPending || removeWorkspace.isPending
+              {archive.isPending || update.isPending
                 ? t("Updating…", "Đang cập nhật…")
-                : lifecycleAction === "delete"
-                  ? t("Delete class permanently", "Xóa vĩnh viễn lớp")
-                  : lifecycleAction === "archive"
+                : lifecycleAction === "archive"
                   ? t("Archive class", "Lưu trữ lớp")
                   : lifecycleAction === "deactivate"
                     ? t("Switch to Inactive", "Chuyển về Chưa hoạt động")

@@ -11,7 +11,6 @@ public interface WorkspaceService {
     WorkspaceResponseDTO getWorkspaceById(UUID workspaceId);
     WorkspaceResponseDTO updateWorkspace(UUID workspaceId, WorkspaceUpdateRequest request);
     WorkspaceResponseDTO archiveWorkspace(UUID workspaceId);
-    void deleteWorkspace(UUID workspaceId);
 
     WorkspaceMemberResponseDTO addMemberByEmail(UUID workspaceId, AddWorkspaceMemberRequest request);
     BatchAddMembersResponseDTO batchAddStudents(UUID workspaceId, BatchAddMembersRequest request);

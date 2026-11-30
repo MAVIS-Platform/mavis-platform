@@ -50,13 +50,6 @@ public class WorkspaceController {
         return ApiResponse.success(workspaceService.archiveWorkspace(id));
     }
 
-    @DeleteMapping("/{id}")
-    @Operation(summary = "Xóa vĩnh viễn lớp học (Hard Delete)", description = "Xóa cứng workspace và toàn bộ dữ liệu liên quan")
-    public ApiResponse<Void> deleteWorkspace(@PathVariable UUID id) {
-        workspaceService.deleteWorkspace(id);
-        return ApiResponse.success("Xóa lớp học thành công", null);
-    }
-
     @GetMapping("/{workspaceId}/members")
     @Operation(summary = "Lấy danh sách thành viên của lớp học", description = "Trả về danh sách tất cả thành viên trong workspace")
     public ApiResponse<List<WorkspaceMemberResponseDTO>> getWorkspaceMembers(@PathVariable UUID workspaceId) {
