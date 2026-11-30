@@ -1833,13 +1833,7 @@ export function LiveStudioWorkbench({
   const authoringRequiredEdge = authoring?.requiredTraceEdge ?? null;
   const authorHighlights = useMemo<StudioAuthorHighlights | undefined>(() => {
     if (!authoringStoppedServices || !authoringScalable) return undefined;
-    const showImpactBlast =
-      authoring?.exerciseType === "CHANGE_IMPACT" ||
-      authoring?.exerciseType === "CONFIG_REGRESSION" ||
-      authoring?.targetChangeAction?.action === "PAUSE" ||
-      authoring?.targetChangeAction?.action === "STOP" ||
-      authoringStoppedServices.length > 0 ||
-      Boolean(authoringCpuTarget);
+    const showImpactBlast = activeGoalId === "change-impact";
     return {
       authorStoppedServices: new Set(authoringStoppedServices),
       impactTarget: showImpactBlast ? authoringTargetService : null,
@@ -1849,10 +1843,8 @@ export function LiveStudioWorkbench({
       scalableServices: new Set(authoringScalable),
     };
   }, [
-    authoring?.exerciseType,
-    authoring?.targetChangeAction?.action,
+    activeGoalId,
     authoringStoppedServices,
-    authoringCpuTarget,
     authoringTargetService,
     authoringRequiredEdge,
     authoringScalable,
@@ -5759,7 +5751,9 @@ export function LiveStudioWorkbench({
                             ) : null}
                           </div>
                         </div>
+                        {(isAllowed("STOP") || isAllowed("START") || isAllowed("PAUSE") || isAllowed("RESUME")) && (
                         <div className="grid grid-cols-2 gap-2">
+                          {isAllowed("STOP") && (
                           <Button
                             type="button"
                             size="sm"
@@ -5776,6 +5770,8 @@ export function LiveStudioWorkbench({
                             <Square className="mr-1.5 size-3.5 fill-current" aria-hidden="true" />
                             {t("Stop", "Dừng")}
                           </Button>
+                          )}
+                          {isAllowed("START") && (
                           <Button
                             type="button"
                             size="sm"
@@ -5792,6 +5788,8 @@ export function LiveStudioWorkbench({
                             <Play className="mr-1.5 size-3.5 fill-current" aria-hidden="true" />
                             {t("Start", "Khởi động")}
                           </Button>
+                          )}
+                          {isAllowed("PAUSE") && (
                           <Button
                             type="button"
                             size="sm"
@@ -5807,6 +5805,8 @@ export function LiveStudioWorkbench({
                           >
                             {t("Pause", "Tạm dừng")}
                           </Button>
+                          )}
+                          {isAllowed("RESUME") && (
                           <Button
                             type="button"
                             size="sm"
@@ -5822,9 +5822,12 @@ export function LiveStudioWorkbench({
                           >
                             {t("Resume", "Tiếp tục")}
                           </Button>
+                          )}
                         </div>
+                        )}
 
-                        {/* Scale Replicas (1..3) — supports both scale-up and scale-down */}
+                        {/* Scale Replicas (1..3) — shown only when SCALE is allowed for this exercise */}
+                        {isAllowed("SCALE") && (
                         <div className="space-y-1">
                           <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
                             <span>{t("Scale Replicas (1–3)", "Nhân bản Replica (1–3)")}</span>
@@ -5861,8 +5864,10 @@ export function LiveStudioWorkbench({
                             ))}
                           </div>
                         </div>
+                        )}
 
-                        {/* CPU Throttle (cgroup) */}
+                        {/* CPU Throttle (cgroup) — shown only when THROTTLE_CPU is allowed for this exercise */}
+                        {isAllowed("THROTTLE_CPU") && (
                         <div className="space-y-1">
                           <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
                             <span>{t("CPU Throttle (cgroup)", "Giới hạn CPU (cgroup)")}</span>
@@ -5905,8 +5910,10 @@ export function LiveStudioWorkbench({
                             })}
                           </div>
                         </div>
+                        )}
 
-                        {/* Live Probe Load (RPS) */}
+                        {/* Live Probe Load (RPS) — shown only when SET_LOAD is allowed for this exercise */}
+                        {isAllowed("SET_LOAD") && (
                         <div className="space-y-1 border-t border-border/60 pt-2">
                           <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
                             <span>{t("Live Probe Load (RPS)", "Tải Probe trực tiếp (RPS)")}</span>
@@ -5940,6 +5947,7 @@ export function LiveStudioWorkbench({
                             })}
                           </div>
                         </div>
+                        )}
                       </div>
 
                       {/* Quick Service Switcher Chips */}
@@ -5950,8 +5958,8 @@ export function LiveStudioWorkbench({
                           </p>
                           <div className="flex flex-wrap gap-1.5">
                             {services.map((svc) => {
-                              const rep = runningFor(data, svc);
-                              const phase = servicePhase(data, svc);
+                              const rep = isBlindDiagnosisActive ? 1 : runningFor(data, svc);
+                              const phase = isBlindDiagnosisActive ? "running" : servicePhase(data, svc);
                               const active = svc === selSvc;
                               return (
                                 <button
@@ -6372,7 +6380,8 @@ export function LiveStudioWorkbench({
                         </div>
                       )}
 
-                      {/* Initial Load RPS on session start */}
+                      {/* Initial Load RPS on session start — only relevant for Scale-Out, CPU Degradation & Compound Exam */}
+                      {(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && (
                       <div data-testid="studio-initial-load-rps" className="space-y-1 pt-0.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className={`text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
@@ -6407,9 +6416,10 @@ export function LiveStudioWorkbench({
                           </p>
                         )}
                       </div>
+                      )}
                     </div>
 
-                    {/* 4 Composable Game Rules & Difficulty Controls */}
+                    {/* Goal-Scoped Rules & Difficulty Controls (zero cross-exercise mode leaks) */}
                     <div
                       data-testid="studio-difficulty-rules"
                       className={`space-y-2.5 p-2.5 ${styleCfg.subSurfaceClass}`}
@@ -6418,23 +6428,40 @@ export function LiveStudioWorkbench({
                         {t("Rules & Difficulty", "Luật chơi & Độ khó")}
                       </p>
 
+                      {activeGoalId !== "scale" && (
                       <div className="space-y-1.5">
                         <label className="flex cursor-pointer items-center justify-between gap-2">
                           <span className={`text-[11.5px] font-medium ${isLight ? "text-slate-800" : "text-slate-200"}`}>
-                            {t("Require prediction / diagnosis first", "Bắt dự đoán / chẩn đoán trước khi sửa")}
+                            {activeGoalId === "change-impact"
+                              ? t("Require Blast Radius prediction first", "Bắt dự đoán vùng ảnh hưởng trước khi chạy")
+                              : activeGoalId === "recovery" || activeGoalId === "cpu"
+                                ? t("Require Root Cause diagnosis first", "Bắt chẩn đoán nguyên nhân gốc trước khi sửa")
+                                : t("Require prediction / diagnosis first", "Bắt dự đoán / chẩn đoán trước khi sửa")}
                           </span>
                           <input
                             type="checkbox"
                             data-testid="toggle-prediction-required"
                             disabled={authoring.frozen}
                             checked={predictionRequiredDraft}
-                            onChange={(e) => setPredictionRequiredDraft(e.target.checked)}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setPredictionRequiredDraft(checked);
+                              if (checked) {
+                                if (activeGoalId === "change-impact") {
+                                  setPredictionModeDraft("BLAST_RADIUS");
+                                  setBlindModeDraft(false);
+                                } else if (activeGoalId === "recovery" || activeGoalId === "cpu") {
+                                  setPredictionModeDraft("ROOT_CAUSE");
+                                }
+                              }
+                            }}
                             className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
                           />
                         </label>
 
                         {predictionRequiredDraft && (
                           <div className="space-y-1.5 pl-1">
+                            {activeGoalId === null && (
                             <div className="grid grid-cols-2 gap-1">
                               {(
                                 [
@@ -6453,6 +6480,7 @@ export function LiveStudioWorkbench({
                                 </button>
                               ))}
                             </div>
+                            )}
                             <div className="grid grid-cols-4 gap-1">
                               {(["0.6", "0.7", "0.85", "1"] as const).map((f1) => (
                                 <button
@@ -6466,7 +6494,9 @@ export function LiveStudioWorkbench({
                                 </button>
                               ))}
                             </div>
-                            {predictionModeDraft === "ROOT_CAUSE" && (
+                            {(activeGoalId === "recovery" ||
+                              activeGoalId === "cpu" ||
+                              (activeGoalId === null && predictionModeDraft === "ROOT_CAUSE")) && (
                               <label className="flex cursor-pointer items-center justify-between gap-2 pt-0.5">
                                 <span className={`text-[11px] ${styleCfg.subtleTextClass}`}>
                                   {t(
@@ -6487,6 +6517,7 @@ export function LiveStudioWorkbench({
                           </div>
                         )}
                       </div>
+                      )}
 
                       <div data-testid="studio-max-actions" className="space-y-1">
                         <div className="flex items-center justify-between gap-2">
@@ -6746,7 +6777,8 @@ export function LiveStudioWorkbench({
                           </div>
                         )}
 
-                        {/* Unified Composable SLA Thresholds (single Max Error & single Max p95 — zero duplicates) */}
+                        {/* Goal-Scoped SLA Thresholds (Max Error hidden on Change Impact; Max p95 only on CPU/Scale/Compound) */}
+                        {activeGoalId !== "change-impact" && (
                         <div className="space-y-2">
                           <div
                             data-testid="advanced-recovery"
@@ -6788,6 +6820,7 @@ export function LiveStudioWorkbench({
                             </div>
                           </div>
 
+                          {(activeGoalId === "cpu" || activeGoalId === "scale" || activeGoalId === null) && (
                           <div data-testid="advanced-cpu" className="space-y-1">
                             <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
                               {t("Max p95 (ms)", "p95 tối đa (ms)")}
@@ -6824,7 +6857,9 @@ export function LiveStudioWorkbench({
                               />
                             </div>
                           </div>
+                          )}
                         </div>
+                        )}
 
                         {p95ValidationError && (
                           <p role="alert" className="text-[11px] font-medium text-rose-500">
@@ -6832,7 +6867,8 @@ export function LiveStudioWorkbench({
                           </p>
                         )}
 
-                        {/* Composable Extra Win Conditions (+ Add Rule) */}
+                        {/* Composable Extra Win Conditions (+ Add Rule) — shown in Compound/Custom or when custom rules exist */}
+                        {(activeGoalId === null || rulesDraft.length > 0) && (
                         <div
                           data-testid="studio-composable-rules"
                           className={`space-y-2 border-t pt-2.5 ${
@@ -6969,6 +7005,7 @@ export function LiveStudioWorkbench({
                             );
                           })}
                         </div>
+                        )}
 
                         {/* Shared Technical Controls (Required Trace Edge, Allowed Actions, Sync Docker) */}
                         <div
@@ -8029,8 +8066,19 @@ export function LiveStudioWorkbench({
                         </p>
                       )}
 
-                      {/* Live Docker Test Controls while Running so Lecturer can Author-by-Doing */}
-                      {isLiveDemoMode && svc && (
+                      {/* Goal-Scoped Live Docker Test Controls while Running so Lecturer only sees actions for this exercise */}
+                      {isLiveDemoMode && svc && (() => {
+                        const showLivePause = activeGoalId === "change-impact" || activeGoalId === null;
+                        const showLiveStop =
+                          activeGoalId === "change-impact" || activeGoalId === "recovery" || activeGoalId === null;
+                        const showLiveScale =
+                          activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null;
+                        const showLiveCpu = activeGoalId === "cpu" || activeGoalId === null;
+                        const showLiveLoad =
+                          activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null;
+                        const liveActionCount =
+                          Number(showLivePause) + Number(showLiveStop) + Number(showLiveScale) + Number(showLiveCpu);
+                        return (
                         <div className="space-y-1.5 border-t border-border/60 pt-2.5">
                           <p
                             style={{ fontSize: 11 }}
@@ -8038,7 +8086,8 @@ export function LiveStudioWorkbench({
                           >
                             {t("Live Test (Author by Doing)", "Thao tác thử trực tiếp trên Docker")}
                           </p>
-                          <div className="grid grid-cols-2 gap-1.5">
+                          <div className={`grid gap-1.5 ${liveActionCount === 1 ? "grid-cols-1" : "grid-cols-2"}`}>
+                            {showLivePause && (
                             <Button
                               type="button"
                               size="sm"
@@ -8055,6 +8104,8 @@ export function LiveStudioWorkbench({
                             >
                               {liveSvcPhase === "paused" ? "Resume" : "Pause"}
                             </Button>
+                            )}
+                            {showLiveStop && (
                             <Button
                               type="button"
                               size="sm"
@@ -8071,6 +8122,8 @@ export function LiveStudioWorkbench({
                             >
                               {liveSvcPhase === "stopped" ? "Start" : "Stop"}
                             </Button>
+                            )}
+                            {showLiveScale && (
                             <Button
                               type="button"
                               size="sm"
@@ -8082,6 +8135,8 @@ export function LiveStudioWorkbench({
                             >
                               Scale 2x
                             </Button>
+                            )}
+                            {showLiveCpu && (
                             <Button
                               type="button"
                               size="sm"
@@ -8093,8 +8148,10 @@ export function LiveStudioWorkbench({
                             >
                               CPU 25%
                             </Button>
+                            )}
                           </div>
-                          {/* Live Probe Load (RPS) in Author mode so lecturers can test Scale-Out & CPU under load */}
+                          {/* Live Probe Load (RPS) — only shown for Scale-Out, CPU Degradation & Compound Exam */}
+                          {showLiveLoad && (
                           <div className="space-y-1 pt-1">
                             <div
                               style={{ fontSize: 10.5 }}
@@ -8131,15 +8188,14 @@ export function LiveStudioWorkbench({
                               })}
                             </div>
                           </div>
+                          )}
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
 
-                    {/* Static Reverse BFS Blast Radius Preview (Theme-Synchronized) */}
-                    {staticBlastRadius.target &&
-                      (activeGoalId === "change-impact" ||
-                        activeGoalId === "recovery" ||
-                        activeGoalId === "cpu") && (
+                    {/* Static Reverse BFS Blast Radius Preview — strictly scoped to Change Impact */}
+                    {staticBlastRadius.target && activeGoalId === "change-impact" && (
                       <div className={`space-y-1 p-2.5 ${themeBox}`}>
                         <p
                           style={{ fontSize: 11 }}

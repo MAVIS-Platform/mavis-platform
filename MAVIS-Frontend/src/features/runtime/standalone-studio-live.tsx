@@ -1494,7 +1494,7 @@ function StandaloneStudioContent() {
                 maxP95Ms: "",
                 baselinePath: smartPath,
                 baselinePaths: [smartPath],
-                allowedActions: ["PAUSE", "RESUME", "STOP", "START", "SET_LOAD"],
+                allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
                   targetAction: { action: "PAUSE", service: faultTarget },
@@ -1532,7 +1532,7 @@ function StandaloneStudioContent() {
                 maxP95Ms: "",
                 baselinePath: smartPath,
                 baselinePaths: [smartPath],
-                allowedActions: ["SCALE", "SET_LOAD", "START", "STOP"],
+                allowedActions: ["SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
                   targetAction: { action: "SCALE", service: primaryScale, replicas: 2 },
@@ -1570,7 +1570,7 @@ function StandaloneStudioContent() {
                 maxP95Ms: "",
                 baselinePath: smartPath,
                 baselinePaths: [smartPath],
-                allowedActions: ["START", "STOP", "PAUSE", "RESUME", "CONNECT", "DISCONNECT"],
+                allowedActions: ["START", "STOP"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CIRCUIT_BREAKER",
                   targetAction: { action: "START", service: faultTarget },
@@ -1612,7 +1612,7 @@ function StandaloneStudioContent() {
               maxP95Ms: "1500",
               baselinePath: smartCpuPath,
               baselinePaths: [smartCpuPath],
-              allowedActions: ["THROTTLE_CPU", "SET_LOAD", "SCALE", "START", "STOP"],
+              allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CONFIG_REGRESSION",
                 initialCpuLimits: nextCpuLimits,
@@ -1700,7 +1700,7 @@ function StandaloneStudioContent() {
                 maxErrorRatePercent: "",
                 maxP95Ms: "",
                 baselinePath: pickSmartPath(service),
-                allowedActions: ["PAUSE", "RESUME", "STOP", "START", "SET_LOAD"],
+                allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
                   targetAction: { action: act, service },
@@ -1730,7 +1730,7 @@ function StandaloneStudioContent() {
                 minReplicas: [{ service, count: 2 }],
                 maxErrorRatePercent: "5",
                 baselinePath: pickSmartPath(service),
-                allowedActions: ["SCALE", "SET_LOAD", "START", "STOP"],
+                allowedActions: ["SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
                   targetAction: { action: "SCALE", service, replicas: 2 },
@@ -1772,7 +1772,7 @@ function StandaloneStudioContent() {
                 maxErrorRatePercent: "0",
                 maxP95Ms: String(exercise.data?.successCriteria?.maxP95Ms ?? 1500),
                 baselinePath: pickSmartPath(service),
-                allowedActions: ["THROTTLE_CPU", "SET_LOAD", "SCALE", "START", "STOP"],
+                allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CONFIG_REGRESSION",
                   initialCpuLimits: nextCpuLimits,

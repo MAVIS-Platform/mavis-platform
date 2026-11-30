@@ -3326,4 +3326,17 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="recovery-blind-toggle"'));
   assert.ok(workbenchSrc.includes('data-testid="cpu-blind-toggle"'));
   assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };"));
+
+  // Strict per-goal scoping: zero cross-exercise control leaks across Author & Student views
+  assert.ok(workbenchSrc.includes('const showImpactBlast = activeGoalId === "change-impact";'));
+  assert.ok(workbenchSrc.includes('{staticBlastRadius.target && activeGoalId === "change-impact" && ('));
+  assert.ok(workbenchSrc.includes('{(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && ('));
+  assert.ok(workbenchSrc.includes('{activeGoalId !== "scale" && ('));
+  assert.ok(workbenchSrc.includes('{activeGoalId === null && ('));
+  assert.ok(workbenchSrc.includes('const showLivePause = activeGoalId === "change-impact" || activeGoalId === null;'));
+  assert.ok(workbenchSrc.includes('{isAllowed("SCALE") && ('));
+  assert.ok(workbenchSrc.includes('{isAllowed("THROTTLE_CPU") && ('));
+  assert.ok(workbenchSrc.includes('{isAllowed("SET_LOAD") && ('));
+  assert.ok(workbenchSrc.includes('const rep = isBlindDiagnosisActive ? 1 : runningFor(data, svc);'));
+  assert.ok(standaloneSrc.includes('allowedActions: ["START", "STOP"],'));
 });
