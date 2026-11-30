@@ -661,9 +661,9 @@ class WorkspaceServiceImplTest {
         inOrder.verify(jdbcMock).update(contains("DELETE FROM submission_snapshots"), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM course_quizzes"), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("UPDATE assignments SET reference_model_id = NULL"), eq(wsId), eq(wsId));
-        inOrder.verify(jdbcMock).update(contains("DELETE FROM evaluation_runs WHERE model_version_id IN"), eq(wsId), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM evaluation_runs WHERE model_version_id IN"), eq(wsId), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM diagram_versions WHERE model_version_id IN"), eq(wsId));
-        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_sessions"), eq(wsId));
+        inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_sessions"), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_configurations"), eq(wsId), eq(wsId), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM runtime_scenarios"), eq(wsId));
         inOrder.verify(jdbcMock).update(contains("DELETE FROM model_versions"), eq(wsId));

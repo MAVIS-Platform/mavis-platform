@@ -21,6 +21,7 @@ import com.mavis.common.repository.WorkspaceRepository;
 import com.mavis.common.security.AccessPolicyService;
 import com.mavis.common.utils.SecurityUtils;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -37,6 +38,7 @@ import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 @Transactional(rollbackFor = Exception.class)
 public class CourseAuthoringService {
     private static final Set<String> ITEM_TYPES = Set.of("THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB");
@@ -819,6 +821,7 @@ public class CourseAuthoringService {
                 course.setStatus("DRAFT");
                 course.setDraftRevision(course.getDraftRevision() + 1);
                 courses.save(course);
+                log.info("Auto-synced PUBLISHED course {} to DRAFT for INACTIVE workspace {}", course.getId(), workspace.getId());
             }
             return;
         }
