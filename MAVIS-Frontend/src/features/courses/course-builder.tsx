@@ -135,8 +135,6 @@ type AssignmentRow = {
   id: string;
   title: string;
   labOrder?: number | null | undefined;
-  dueAt?: string | null;
-  referenceSource?: { modelId?: string | null } | null;
   instructions?: string;
   labMode?: string | null;
   requireRuntimeTrace?: boolean;
@@ -496,47 +494,274 @@ function collectPublishIssues(
   return issues;
 }
 
-function sanitizeInlineQuestions(
-  questions: InlineQuizQuestion[],
-): { sanitized: InlineQuizQuestion[]; error: string | null } {
-  const sanitized: InlineQuizQuestion[] = [];
-  for (let i = 0; i < questions.length; i += 1) {
-    const q = questions[i]!;
-    const prompt = q.prompt.trim();
-    if (!prompt) {
-      return { sanitized: [], error: `Câu ${i + 1} chưa nhập nội dung câu hỏi.` };
-    }
-    const indexMap = new Map<number, number>();
-    const cleanedOptions: string[] = [];
-    q.options.forEach((opt, origIdx) => {
-      const trimmed = opt.trim();
-      if (trimmed) {
-        indexMap.set(origIdx, cleanedOptions.length);
-        cleanedOptions.push(trimmed);
-      }
-    });
-    if (cleanedOptions.length < 2) {
-      return {
-        sanitized: [],
-        error: `Câu ${i + 1} cần tối thiểu 2 đáp án không trống.`,
-      };
-    }
-    const mappedCorrect = indexMap.get(q.correctOption);
-    if (mappedCorrect === undefined) {
-      return {
-        sanitized: [],
-        error: `Câu ${i + 1}: Đáp án được chọn đang bị bỏ trống.`,
-      };
-    }
-    sanitized.push({
-      prompt,
-      options: cleanedOptions,
-      correctOption: mappedCorrect,
-      explanation: (q.explanation ?? "").trim(),
-      points: typeof q.points === "number" && q.points > 0 ? q.points : 1,
-    });
-  }
-  return { sanitized, error: null };
+function ItemFields({
+  draft,
+  onChange,
+  assignments,
+  t,
+}: {
+  draft: ItemDraft;
+  onChange: (patch: Partial<ItemDraft>) => void;
+  assignments: AssignmentRow[];
+  t: (en: string, vi: string) => string;
+}) {
+  const isStandaloneContent = ["THEORY", "QUIZ", "ESSAY"].includes(draft.type);
+  const labs =
+    draft.type === "RUNTIME_LAB"
+      ? assignments.filter((assignment) => assignment.requireRuntimeTrace)
+      : assignments;
+  const needsAssignment = !isStandaloneContent;
+  return (
+    <div className="space-y-3.5">
+      {needsAssignment && (
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Select created Lab", "Chọn bài Lab đã tạo (từ tab Tạo Lab)")}</span>
+          <select
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            value={draft.assignmentId}
+            onChange={(event) => {
+              const nextId = event.target.value;
+              const picked = assignments.find((a) => a.id === nextId);
+              if (picked) {
+                onChange({
+                  assignmentId: nextId,
+                  type: itemTypeForAssignment(picked),
+                  title: draft.title.trim() ? draft.title : picked.title,
+                  description: draft.description.trim()
+                    ? draft.description
+                    : (picked.instructions
+                        ?.split("\n")[0]
+                        ?.replace(/^#+\s*/, "")
+                        .slice(0, 160) ?? ""),
+                });
+              } else {
+                onChange({ assignmentId: "" });
+              }
+            }}
+          >
+            <option value="">
+              {t("Choose a Lab in this class…", "Chọn bài Lab trong lớp này…")}
+            </option>
+            {(labs.length > 0 ? labs : assignments).map((assignment) => {
+              const tier = resolveLabTier(assignment);
+              const meta = labTierMeta(tier);
+              return (
+                <option key={assignment.id} value={assignment.id}>
+                  [{t(meta.shortEn, meta.shortVi)}] {assignment.title}
+                </option>
+              );
+            })}
+          </select>
+        </label>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Learning item type", "Loại nội dung học")}</span>
+          <select
+            className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            value={draft.type}
+            onChange={(event) => {
+              const nextType = event.target.value as ItemType;
+              onChange({
+                type: nextType,
+                ...(isStandaloneContent || ["THEORY", "QUIZ", "ESSAY"].includes(nextType)
+                  ? { assignmentId: "" }
+                  : {}),
+              });
+            }}
+          >
+            {(["THEORY", "QUIZ", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const).map((type) => (
+              <option key={type} value={type}>
+                {t(TYPE_META[type].en, TYPE_META[type].vi)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Display title in chapter", "Tên hiển thị trong chương")}</span>
+          <Input
+            required
+            maxLength={255}
+            value={draft.title}
+            placeholder={t("Auto-filled when you pick a Lab", "Tự động điền khi chọn bài Lab")}
+            onChange={(event) => onChange({ title: event.target.value })}
+          />
+        </label>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Short description", "Mô tả ngắn")}</span>
+          <Input
+            value={draft.description}
+            onChange={(event) => onChange({ description: event.target.value })}
+          />
+        </label>
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Estimated duration (min)", "Thời gian dự kiến (phút)")}</span>
+          <Input
+            type="number"
+            min={5}
+            max={600}
+            step={5}
+            placeholder="45"
+            value={draft.estimatedMinutes}
+            onChange={(event) => onChange({ estimatedMinutes: event.target.value })}
+          />
+        </label>
+      </div>
+      {needsAssignment && (
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
+          <Input
+            type="datetime-local"
+            value={draft.dueAt}
+            onChange={(event) => onChange({ dueAt: event.target.value })}
+          />
+        </label>
+      )}
+      {draft.type === "THEORY" && (
+        <label className="block space-y-1 text-xs font-medium">
+          <span>{t("Theory content", "Nội dung lý thuyết")}</span>
+          <Textarea
+            rows={9}
+            value={draft.body}
+            onChange={(event) => onChange({ body: event.target.value })}
+          />
+        </label>
+      )}
+      {draft.type === "QUIZ" && (
+        <div className="space-y-3 rounded-xl border bg-muted/20 p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              {t("Quiz questions", "Câu hỏi Quiz")}
+            </p>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              {t("Pass", "Điểm đạt")}
+              <Input
+                className="h-8 w-20"
+                type="number"
+                min={1}
+                max={100}
+                value={draft.passPercent}
+                onChange={(event) => onChange({ passPercent: Number(event.target.value) })}
+              />
+              %
+            </label>
+          </div>
+          {draft.quizQuestions.map((question, questionIndex) => (
+            <div key={questionIndex} className="space-y-2 rounded-lg border bg-background p-3">
+              <div className="flex items-center gap-2">
+                <Input
+                  aria-label={t(`Question ${questionIndex + 1}`, `Câu ${questionIndex + 1}`)}
+                  placeholder={t("Question prompt", "Nội dung câu hỏi")}
+                  value={question.prompt}
+                  onChange={(event) =>
+                    onChange({
+                      quizQuestions: draft.quizQuestions.map((entry, index) =>
+                        index === questionIndex ? { ...entry, prompt: event.target.value } : entry,
+                      ),
+                    })
+                  }
+                />
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t("Remove question", "Xóa câu hỏi")}
+                  onClick={() =>
+                    onChange({
+                      quizQuestions: draft.quizQuestions.filter((_, index) => index !== questionIndex),
+                    })
+                  }
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+              <Textarea
+                rows={3}
+                aria-label={t("Answer options", "Các phương án")}
+                placeholder={t("One answer option per line", "Mỗi dòng là một phương án")}
+                value={question.options.join("\n")}
+                onChange={(event) =>
+                  onChange({
+                    quizQuestions: draft.quizQuestions.map((entry, index) =>
+                      index === questionIndex
+                        ? { ...entry, options: event.target.value.split("\n") }
+                        : entry,
+                    ),
+                  })
+                }
+              />
+              <div className="grid gap-2 sm:grid-cols-[180px_minmax(0,1fr)]">
+                <label className="space-y-1 text-xs font-medium">
+                  <span>{t("Correct option", "Đáp án đúng")}</span>
+                  <select
+                    className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                    value={question.correctOption}
+                    onChange={(event) =>
+                      onChange({
+                        quizQuestions: draft.quizQuestions.map((entry, index) =>
+                          index === questionIndex
+                            ? { ...entry, correctOption: Number(event.target.value) }
+                            : entry,
+                        ),
+                      })
+                    }
+                  >
+                    {question.options.map((option, optionIndex) => (
+                      <option key={optionIndex} value={optionIndex}>
+                        {optionIndex + 1}. {option || t("Option", "Phương án")}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="space-y-1 text-xs font-medium">
+                  <span>{t("Explanation", "Giải thích")}</span>
+                  <Input
+                    value={question.explanation}
+                    onChange={(event) =>
+                      onChange({
+                        quizQuestions: draft.quizQuestions.map((entry, index) =>
+                          index === questionIndex
+                            ? { ...entry, explanation: event.target.value }
+                            : entry,
+                        ),
+                      })
+                    }
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              onChange({
+                quizQuestions: [
+                  ...draft.quizQuestions,
+                  { prompt: "", options: ["", ""], correctOption: 0, explanation: "", points: 1 },
+                ],
+              })
+            }
+          >
+            <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+            {t("Add question", "Thêm câu hỏi")}
+          </Button>
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-xs font-medium">
+        <input
+          type="checkbox"
+          className="size-4 accent-primary"
+          checked={draft.required}
+          onChange={(event) => onChange({ required: event.target.checked })}
+        />
+        {t("Required learning item", "Nội dung học bắt buộc")}
+      </label>
+    </div>
+  );
 }
 
 function AddContentDialog({
@@ -1377,19 +1602,6 @@ export function CourseBuilder({
   }, [modules]);
 
   const normalizedQuery = outlineQuery.trim().toLowerCase();
-  const builderStats = useMemo(() => {
-    let lessons = 0;
-    let quizzes = 0;
-    let labs = 0;
-    for (const mod of modules) {
-      for (const item of mod.items) {
-        if (item.type === "THEORY") lessons += 1;
-        else if (item.type === "QUIZ") quizzes += 1;
-        else if (["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type)) labs += 1;
-      }
-    }
-    return { lessons, quizzes, labs };
-  }, [modules]);
   const filteredModules = useMemo(() => {
     if (!normalizedQuery) {
       return modules.map((mod) => ({
@@ -1689,13 +1901,18 @@ export function CourseBuilder({
           void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
           effectiveDraft.theoryAssetId = asset.id;
         } else if (draft.type === "QUIZ") {
-          if (draft.quizQuestions.length < 1) {
-            setAddContentError(t("Add at least 1 question.", "Hãy nhập ít nhất 1 câu hỏi."));
-            return;
-          }
-          const { sanitized, error: quizError } = sanitizeInlineQuestions(draft.quizQuestions);
-          if (quizError) {
-            setAddContentError(quizError);
+          if (
+            draft.quizQuestions.length < 1 ||
+            draft.quizQuestions.some(
+              (q) => !q.prompt.trim() || q.options.filter((opt) => opt.trim()).length < 2,
+            )
+          ) {
+            setAddContentError(
+              t(
+                "Add at least 1 question with prompt and 2 non-empty options.",
+                "Hãy nhập ít nhất 1 câu hỏi có nội dung và tối thiểu 2 đáp án.",
+              ),
+            );
             return;
           }
           const savedQuiz = await api<QuizAssetRow>(`workspaces/${workspaceId}/quiz-assets`, {
@@ -1704,12 +1921,12 @@ export function CourseBuilder({
               title: draft.title.trim(),
               description: draft.description.trim(),
               passPercent: draft.passPercent,
-              questions: sanitized,
+              questions: draft.quizQuestions,
             }),
           });
           void cache.invalidateQueries({ queryKey: ["api", "quiz-assets", workspaceId] });
           effectiveDraft.quizAssetId = savedQuiz.id;
-          effectiveDraft.quizQuestions = savedQuiz.questions ?? sanitized;
+          effectiveDraft.quizQuestions = savedQuiz.questions ?? draft.quizQuestions;
           effectiveDraft.passPercent = savedQuiz.passPercent ?? draft.passPercent;
         } else {
           const isStudio = draft.labKind === "STUDIO";
@@ -1880,13 +2097,18 @@ export function CourseBuilder({
           void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
           effectiveDraft.theoryAssetId = savedAsset.id;
         } else if (draft.type === "QUIZ") {
-          if (draft.quizQuestions.length < 1) {
-            setEditContentError(t("Add at least 1 question.", "Hãy nhập ít nhất 1 câu hỏi."));
-            return;
-          }
-          const { sanitized, error: quizError } = sanitizeInlineQuestions(draft.quizQuestions);
-          if (quizError) {
-            setEditContentError(quizError);
+          if (
+            draft.quizQuestions.length < 1 ||
+            draft.quizQuestions.some(
+              (q) => !q.prompt.trim() || q.options.filter((opt) => opt.trim()).length < 2,
+            )
+          ) {
+            setEditContentError(
+              t(
+                "Add at least 1 question with prompt and 2 non-empty options.",
+                "Hãy nhập ít nhất 1 câu hỏi có nội dung và tối thiểu 2 đáp án.",
+              ),
+            );
             return;
           }
           const savedQuiz = draft.quizAssetId
@@ -1896,7 +2118,7 @@ export function CourseBuilder({
                   title: draft.title.trim(),
                   description: draft.description.trim(),
                   passPercent: draft.passPercent,
-                  questions: sanitized,
+                  questions: draft.quizQuestions,
                 }),
               })
             : await api<QuizAssetRow>(`workspaces/${workspaceId}/quiz-assets`, {
@@ -1905,29 +2127,23 @@ export function CourseBuilder({
                   title: draft.title.trim(),
                   description: draft.description.trim(),
                   passPercent: draft.passPercent,
-                  questions: sanitized,
+                  questions: draft.quizQuestions,
                 }),
               });
           void cache.invalidateQueries({ queryKey: ["api", "quiz-assets", workspaceId] });
           effectiveDraft.quizAssetId = savedQuiz.id;
-          effectiveDraft.quizQuestions = savedQuiz.questions ?? sanitized;
+          effectiveDraft.quizQuestions = savedQuiz.questions ?? draft.quizQuestions;
           effectiveDraft.passPercent = savedQuiz.passPercent ?? draft.passPercent;
         } else {
           const isStudio = draft.labKind === "STUDIO";
-          const existingLab = draft.assignmentId
-            ? assignmentRows.find((a) => a.id === draft.assignmentId)
-            : undefined;
-          const referenceModelId =
-            existingLab?.referenceSource?.modelId ?? setup.data?.reference?.modelId;
-          const preservedDueAt =
-            existingLab?.dueAt && existingLab.dueAt !== "No deadline" ? existingLab.dueAt : null;
+          const referenceModelId = setup.data?.reference?.modelId;
           const savedLab = (draft.assignmentId
             ? await updateAssignment.mutateAsync({
                 workspaceId,
                 assignmentId: draft.assignmentId,
                 title: draft.title.trim(),
                 description: draft.labInstructions.trim() || draft.description.trim() || draft.title.trim(),
-                dueAt: preservedDueAt,
+                dueAt: null,
                 requireRuntimeTrace: isStudio,
                 labMode: isStudio ? "THEORY_QUIZ_STUDIO" : "THEORY_QUIZ",
                 aiPolicy: {
@@ -2119,12 +2335,7 @@ export function CourseBuilder({
           <h2 id="course-builder-title" className="text-base font-bold text-foreground">
             {t("Modules", "Học phần")}
           </h2>
-          <span className="text-xs font-medium text-muted-foreground">
-            {t(
-              `${modules.length} modules · ${builderStats.lessons} lessons · ${builderStats.quizzes} quizzes · ${builderStats.labs} labs`,
-              `${modules.length} chương · ${builderStats.lessons} bài học · ${builderStats.quizzes} quiz · ${builderStats.labs} lab`,
-            )}
-          </span>
+
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2140,19 +2351,6 @@ export function CourseBuilder({
               {t("Course info", "Thông tin khóa")}
             </Button>
           )}
-          {canAuthorDraft && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="border-primary/40 font-semibold text-primary hover:bg-primary/5"
-              disabled={busy}
-              onClick={openAddModule}
-            >
-              <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-              {t("Add module", "Thêm chương")}
-            </Button>
-          )}
           {data?.status === "PUBLISHED" && (
             <Badge variant="outline" className="font-medium">
               <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -2166,7 +2364,6 @@ export function CourseBuilder({
             <Button
               type="button"
               size="sm"
-              className="bg-emerald-600 text-white hover:bg-emerald-700"
               disabled={busy || activateCourse.isPending}
               onClick={publishChanges}
             >
@@ -2388,22 +2585,10 @@ export function CourseBuilder({
                   </p>
                   <p className="mt-1 text-xs text-muted-foreground">
                     {t(
-                      "Create your first module to add Lessons, Quizzes, and Labs.",
-                      "Tạo chương đầu tiên để bắt đầu thêm Bài học, Quiz và Lab.",
+                      "Create your first module below to add Lessons, Quizzes, and Labs.",
+                      "Bấm Thêm chương bên dưới để bắt đầu tạo Bài học, Quiz và Lab.",
                     )}
                   </p>
-                  {canCreateModules && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      className="mt-4"
-                      disabled={busy}
-                      onClick={openAddModule}
-                    >
-                      <Plus className="mr-1.5 size-4" aria-hidden="true" />
-                      {t("Create first module", "Tạo chương đầu tiên")}
-                    </Button>
-                  )}
                 </div>
               ) : filteredModules.length === 0 ? (
                 <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">
@@ -2557,36 +2742,6 @@ export function CourseBuilder({
                               <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
                                 {visibleItems.map((item) => {
                                   const mins = itemEstimatedMinutes(item);
-                                  const isArchitecture =
-                                    item.type === "THEORY" &&
-                                    item.content?.["lessonKind"] === "ARCHITECTURE";
-                                  const resolvedType = resolveBuilderItemType(item);
-                                  const TypeIcon =
-                                    item.type === "THEORY"
-                                      ? isArchitecture
-                                        ? GitFork
-                                        : BookOpen
-                                      : item.type === "QUIZ"
-                                        ? HelpCircle
-                                        : Play;
-                                  const badgeTone =
-                                    item.type === "THEORY"
-                                      ? isArchitecture
-                                        ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
-                                        : "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                      : item.type === "QUIZ"
-                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
-                                  const badgeLabel =
-                                    item.type === "THEORY"
-                                      ? isArchitecture
-                                        ? t("C1–C3 Diagram", "Sơ đồ C1–C3")
-                                        : t("Lesson", "Lý thuyết")
-                                      : item.type === "QUIZ"
-                                        ? "Quiz"
-                                        : resolvedType === "RUNTIME_LAB"
-                                          ? "Studio Lab"
-                                          : "Lab";
                                   const isInspected =
                                     drawerOpen &&
                                     !showAddModule &&
@@ -2609,22 +2764,14 @@ export function CourseBuilder({
                                           onClick={() => selectItem(module.id, item.id)}
                                           className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                                         >
-                                          <span className="flex min-w-0 flex-1 items-center gap-2">
-                                            <span
-                                              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badgeTone}`}
-                                            >
-                                              <TypeIcon className="size-3" aria-hidden="true" />
-                                              {badgeLabel}
-                                            </span>
-                                            <span
-                                              className={`min-w-0 truncate text-sm font-semibold leading-snug ${
-                                                isInspected
-                                                  ? "text-primary"
-                                                  : "text-foreground group-hover:text-primary"
-                                              }`}
-                                            >
-                                              {item.title}
-                                            </span>
+                                          <span
+                                            className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${
+                                              isInspected
+                                                ? "text-primary"
+                                                : "text-foreground group-hover:text-primary"
+                                            }`}
+                                          >
+                                            {item.title}
                                           </span>
                                           {mins && (
                                             <span className="shrink-0 text-xs text-muted-foreground">
@@ -3266,10 +3413,7 @@ export function CourseBuilder({
         submitError={addContentError}
         saving={course.addItem.isPending || creatingInline}
         hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
-        onOpenRepoModal={() => {
-          setAddingItemModuleId(null);
-          setRepoModalOpen(true);
-        }}
+        onOpenRepoModal={() => setRepoModalOpen(true)}
         onSubmit={(event) => {
           if (addingItemModule) void addItem(addingItemModule.id, event);
           else event.preventDefault();
@@ -3309,10 +3453,7 @@ export function CourseBuilder({
         submitError={editContentError}
         saving={course.updateItem.isPending || savingInlineEdit}
         hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
-        onOpenRepoModal={() => {
-          setEditingItem(null);
-          setRepoModalOpen(true);
-        }}
+        onOpenRepoModal={() => setRepoModalOpen(true)}
         onSubmit={(event) => void saveItem(event)}
         t={t}
       />

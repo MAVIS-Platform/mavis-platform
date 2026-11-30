@@ -41,9 +41,6 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private jakarta.persistence.EntityManager entityManager;
-
     @Override
     @Transactional(rollbackFor = Exception.class)
     public WorkspaceResponseDTO createWorkspace(WorkspaceCreateRequest request) {
@@ -276,11 +273,6 @@ public class WorkspaceServiceImpl implements WorkspaceService {
 
         validateLecturerOrCreatorPermission(workspace, currentUserId);
 
-        if (entityManager != null) {
-            entityManager.flush();
-            entityManager.clear();
-        }
-
         if (jdbc != null) {
             Integer activeSessions = jdbc.queryForObject(
                     "SELECT count(*) FROM runtime_sessions WHERE (project_id IN (SELECT id FROM projects WHERE workspace_id = ?) OR assignment_id IN (SELECT id FROM assignments WHERE workspace_id = ?)) AND UPPER(COALESCE(execution_status, '')) IN ('QUEUED', 'ALLOCATED', 'RUNNING', 'READY_FOR_DISPATCH', 'FINISHING')",
@@ -301,7 +293,6 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             jdbc.update("DELETE FROM runtime_scenarios WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM model_versions WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
             jdbc.update("DELETE FROM source_snapshots WHERE project_id IN (SELECT id FROM projects WHERE workspace_id = ?)", workspaceId);
-            jdbc.update("DELETE FROM course_items WHERE module_id IN (SELECT id FROM course_modules WHERE course_id IN (SELECT id FROM course_definitions WHERE workspace_id = ?))", workspaceId);
             jdbc.update("DELETE FROM user_notifications WHERE workspace_id = ?", workspaceId);
             jdbc.update("DELETE FROM workspaces WHERE id = ?", workspaceId);
         } else {
