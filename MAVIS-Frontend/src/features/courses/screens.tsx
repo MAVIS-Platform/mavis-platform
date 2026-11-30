@@ -1475,19 +1475,9 @@ function StepContent({
   const client = useApi();
   const [selectedGraphId, setSelectedGraphId] = useState<string | null>(null);
   const [inlineC3Service, setInlineC3Service] = useState<string | undefined>(undefined);
-  const [lensFocusEnabled, setLensFocusEnabled] = useState<boolean>(
-    activeLens.dimOthersByDefault,
-  );
+  const [lensFocusEnabled, setLensFocusEnabled] = useState<boolean>(false);
   const [activeLensChipId, setActiveLensChipId] = useState<string | null>(null);
-  const [graphHiddenCategories, setGraphHiddenCategories] = useState<GraphCategory[]>(
-    activeLens.defaultGraphHiddenCategories ?? [
-      "database",
-      "messaging",
-      "component",
-      "external",
-      "unknown",
-    ],
-  );
+  const [graphHiddenCategories, setGraphHiddenCategories] = useState<GraphCategory[]>([]);
   const initializedLensModelKeyRef = useRef<string | null>(null);
   const [impactAnalysisOpen, setImpactAnalysisOpen] = useState(false);
   const [impactHighlightIds, setImpactHighlightIds] = useState<string[]>([]);
@@ -1640,7 +1630,7 @@ function StepContent({
     if (initializedLensModelKeyRef.current === lensKey) return;
     initializedLensModelKeyRef.current = lensKey;
 
-    setLensFocusEnabled(adaptedLens.dimOthersByDefault);
+    setLensFocusEnabled(false);
     setActiveLensChipId(null);
     setTutorReply(null);
     setTutorHistory([]);
@@ -1648,15 +1638,7 @@ function StepContent({
     setImpactAnalysisOpen(false);
     setImpactHighlightIds([]);
     setInspectorTab("overview");
-    setGraphHiddenCategories(
-      adaptedLens.defaultGraphHiddenCategories ?? [
-        "database",
-        "messaging",
-        "component",
-        "external",
-        "unknown",
-      ],
-    );
+    setGraphHiddenCategories([]);
 
     if (!activeModel) {
       setInlineC3Service(undefined);
@@ -1669,12 +1651,7 @@ function StepContent({
       adaptedLens.defaultC3ServiceName,
     );
     setInlineC3Service(targetService?.id);
-
-    const targetNode = resolveModelElementByName(
-      activeModel,
-      adaptedLens.defaultSelectedNodeName,
-    );
-    setSelectedGraphId(targetNode?.id ?? null);
+    setSelectedGraphId(null);
   }, [labId, adaptedLens, activeModel]);
 
   const handleSelectLensChip = (chip: AuditLensQuickChip) => {

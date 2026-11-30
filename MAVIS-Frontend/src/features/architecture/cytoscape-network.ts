@@ -124,6 +124,36 @@ export function networkElements(
     })),
     ...(connections
       ? connections.map((connection) => {
+          const priorityRank = (protocol: string) => {
+            switch (protocol) {
+              case "SERVICE_HTTP_CALL":
+                return 0;
+              case "GATEWAY_ROUTE":
+                return 1;
+              case "DATABASE_ACCESS":
+              case "DATABASE_QUERY":
+                return 2;
+              case "MESSAGE_PUBLISH":
+              case "MESSAGE_SUBSCRIBE":
+                return 3;
+              case "SERVICE_DISCOVERY":
+              case "TRACING_EXPORT":
+              case "CONFIGURATION_DEPENDENCY":
+                return 4;
+              case "CONFIGURED_ENDPOINT":
+                return 5;
+              case "DECLARED_COMPOSE":
+              case "DECLARED_LINK":
+                return 7;
+              default:
+                return 6;
+            }
+          };
+          const orderedRels = [...connection.relationships].sort(
+            (a, b) => priorityRank(a.edge.protocol) - priorityRank(b.edge.protocol),
+          );
+          const primary = orderedRels[0]!;
+          const orderedIds = orderedRels.map((row) => row.id);
           const hasRuntime = connection.relationships.some(
             (r) =>
               r.edge.originLayer === "RUNTIME" ||
@@ -132,24 +162,25 @@ export function networkElements(
           );
           const baseColor = hasRuntime
             ? "#10b981"
-            : networkColor(nodes.get(connection.elementIds[0])?.elementType);
+            : networkColor(nodes.get(primary.fromElementId)?.elementType);
           return {
             group: "edges" as const,
-            classes: hasRuntime ? "runtime-verified" : "",
+            classes: hasRuntime ? "runtime-verified directed-static" : "directed-static",
             data: {
               id: connection.key,
               connectionKey: connection.key,
               sourceId: connection.key,
-              source: `node:${connection.elementIds[0]}`,
-              target: `node:${connection.elementIds[1]}`,
+              source: `node:${primary.fromElementId}`,
+              target: `node:${primary.toElementId}`,
               label: hasRuntime
                 ? `⚡ ${connection.relationshipIds.length} relationship(s) · VERIFIED_RUNTIME`
                 : `${connection.relationshipIds.length} recorded relationship(s)`,
+              shortLabel: shortProtocolLabel(primary.edge.protocol, primary.edge, nodes),
               color: baseColor,
-              exploreColor: hasRuntime ? "#10b981" : appearance.get(connection.elementIds[0])!.color,
+              exploreColor: hasRuntime ? "#10b981" : appearance.get(primary.fromElementId)!.color,
               lineStyle: "solid",
               isRuntime: hasRuntime ? "true" : "false",
-              underlyingEdgeIds: connection.relationshipIds,
+              underlyingEdgeIds: orderedIds,
               projectedEdgeIds: connection.projectedEdgeIds,
             },
           };

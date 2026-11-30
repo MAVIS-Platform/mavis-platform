@@ -114,7 +114,29 @@ export function planArchitectureViews(
     }
     return isRuntime(a) || isRuntime(b) ? "RUNTIME" : (a ?? b);
   }
-  // Container edges are architectural interactions; startup ordering stays in deployment views.
+  // Container edges are architectural interactions; draw one merged link per connected pair.
+  const rankType = (type: string) => {
+    switch (type) {
+      case "SERVICE_HTTP_CALL":
+        return 0;
+      case "GATEWAY_ROUTE":
+        return 1;
+      case "DATABASE_ACCESS":
+      case "DATABASE_QUERY":
+        return 2;
+      case "MESSAGE_PUBLISH":
+      case "MESSAGE_SUBSCRIBE":
+        return 3;
+      case "SERVICE_DISCOVERY":
+      case "TRACING_EXPORT":
+      case "CONFIGURATION_DEPENDENCY":
+        return 4;
+      case "CONFIGURED_ENDPOINT":
+        return 5;
+      default:
+        return 6;
+    }
+  };
   const aggregated = new Map<string, (typeof model.layoutJson.edges)[number]>();
   for (const edge of model.layoutJson.edges.filter((edge) => !deployment(edge))) {
     const points = ends(edge),
@@ -122,12 +144,28 @@ export function planArchitectureViews(
       to = owner(points.to);
     if (from === to || !byId.has(from) || !byId.has(to)) continue;
     const type = edge.relationType ?? edge.type ?? "UNKNOWN";
-    const key = JSON.stringify([from, to, type, edge["properties"] && typeof edge["properties"] === "object" ? (edge["properties"] as Record<string, unknown>)["profile"] ?? null : null]);
+    const pair: [string, string] = from < to ? [from, to] : [to, from];
+    const key = JSON.stringify(pair);
     const prior = aggregated.get(key);
     if (prior) {
-      (prior["underlyingEdgeIds"] as string[]).push(edge.id);
+      const priorIds = (prior["underlyingEdgeIds"] as string[]) ?? [];
+      priorIds.push(edge.id);
       const mergedOrigin = mergeOriginLayer(prior.originLayer, edge.originLayer);
-      if (mergedOrigin) prior.originLayer = mergedOrigin;
+      const priorType = String(prior.relationType ?? prior.type ?? "UNKNOWN");
+      if (rankType(type) < rankType(priorType)) {
+        aggregated.set(key, {
+          ...edge,
+          id: prior.id,
+          from,
+          to,
+          source: from,
+          target: to,
+          ...(mergedOrigin ? { originLayer: mergedOrigin } : {}),
+          underlyingEdgeIds: priorIds,
+        });
+      } else if (mergedOrigin) {
+        prior.originLayer = mergedOrigin;
+      }
     } else
       aggregated.set(key, {
         ...edge,

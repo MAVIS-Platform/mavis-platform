@@ -975,3 +975,37 @@ test('Resource self-connections remain a single loop with original IDs instead o
  const {networkConnections}=require('../src/features/architecture/network-connections.ts');const source=serviceOverviewFixture();source.edges=[{...source.edges[0],id:'self',from:'q',to:'q'}];
  const groups=networkConnections(source,projectGraphModel(source,true,'all').model);assert.equal(groups.length,1);assert.deepEqual(groups[0].elementIds,['q','q']);assert.deepEqual(groups[0].relationshipIds,['self']);
 });
+
+test('C2 Container and Dependency Graph draw strictly 1 edge per connected pair and start un-dimmed without auto-selecting a node',()=>{
+ const {selectDiagram}=require('../src/features/architecture/diagram-catalog.ts');
+ const {networkConnections}=require('../src/features/architecture/network-connections.ts');
+ const {networkElements}=require('../src/features/architecture/cytoscape-network.ts');
+ const screens=fs.readFileSync(path.join(root,'src/features/courses/screens.tsx'),'utf8');
+ const depNet=fs.readFileSync(path.join(root,'src/features/architecture/dependency-network.tsx'),'utf8');
+ assert.match(screens,/useState<boolean>\(false\)/);
+ assert.match(screens,/useState<GraphCategory\[\]>\(\[\]\)/);
+ assert.match(screens,/setSelectedGraphId\(null\)/);
+ assert.match(depNet,/networkElements\(projection\.model, null, connections\)/);
+ const model={
+  id:'pair-m',projectId:'pair-p',snapshotId:'pair-s',revision:1,label:'Pair test',
+  elements:[
+   {id:'svc-a',name:'order-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'svc-b',name:'payment-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+  ],
+  edges:[
+   {id:'e-compose',from:'svc-a',to:'svc-b',protocol:'DECLARED_COMPOSE',originLayer:'DEPLOYMENT',uncertain:false,properties:{},evidence:[]},
+   {id:'e-cfg',from:'svc-a',to:'svc-b',protocol:'CONFIGURED_ENDPOINT',originLayer:'CONFIG',uncertain:false,properties:{},evidence:[]},
+   {id:'e-http-ab',from:'svc-a',to:'svc-b',protocol:'SERVICE_HTTP_CALL',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+   {id:'e-http-ba',from:'svc-b',to:'svc-a',protocol:'SERVICE_HTTP_CALL',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+  ],
+ };
+ const c2=selectDiagram(model,'CONTAINER');
+ assert.equal(c2.document.layoutJson.edges.length,1);
+ assert.equal(c2.document.layoutJson.edges[0].type,'SERVICE_HTTP_CALL');
+ const view=projectGraphModel(model,false,'all').model;
+ const cyEdges=networkElements(view,null,networkConnections(model,view)).filter(el=>el.group==='edges');
+ assert.equal(cyEdges.length,1);
+ assert.ok(cyEdges[0].classes.includes('directed-static'));
+ assert.ok(cyEdges[0].data.shortLabel);
+ assert.equal(cyEdges[0].data.underlyingEdgeIds[0],'e-http-ab');
+});

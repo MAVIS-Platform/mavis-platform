@@ -210,8 +210,8 @@ export function DependencyNetwork({
     [controlledConnections, model, projection.model],
   );
   const elements = useMemo(
-    () => networkElements(projection.model, null, guidedStatic ? undefined : connections),
-    [connections, guidedStatic, projection.model],
+    () => networkElements(projection.model, null, connections),
+    [connections, projection.model],
   );
   function inspectConnection(connection: NetworkConnection) {
     if (onConnectionSelect) onConnectionSelect(connection.key);
