@@ -272,11 +272,7 @@ export async function executeJava(
       labMode: a.labMode ?? "LEGACY",
     };
   };
-  const coursework = async (
-    raw: unknown,
-    includeDetails = true,
-    includeFeedback = true,
-  ) => {
+  const coursework = async (raw: unknown, includeDetails = true, includeFeedback = true) => {
     const sub = z
       .object({
         id: z.string().uuid(),
@@ -1458,9 +1454,7 @@ export async function executeJava(
       const batchSize = 4;
       for (let i = 0; i < rows.length; i += batchSize) {
         const chunk = rows.slice(i, i + batchSize);
-        const chunkOut = await Promise.all(
-          chunk.map((raw, idx) => enrich(raw, i + idx < 8)),
-        );
+        const chunkOut = await Promise.all(chunk.map((raw, idx) => enrich(raw, i + idx < 8)));
         results.push(...chunkOut);
       }
       return results;
@@ -2017,6 +2011,14 @@ export async function executeJava(
     }
     case "deleteProject": {
       await javaRequest(`projects/${id(input, "projectId")}`, token, { method: "DELETE", signal });
+      return { ok: true };
+    }
+    case "deleteWorkspaceReference": {
+      await javaRequest(
+        `workspaces/${id(input, "workspaceId")}/reference-projects/${id(input, "projectId")}`,
+        token,
+        { method: "DELETE", signal },
+      );
       return { ok: true };
     }
     case "deleteSnapshot": {

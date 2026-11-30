@@ -134,9 +134,7 @@ export function snapshotView(raw: unknown) {
     sourceType: s.sourceType,
     branchName: s.branchName,
     commitSha: s.commitSha,
-    name: [sourceLabel, s.branchName, s.commitSha?.slice(0, 8)]
-      .filter(Boolean)
-      .join(" · "),
+    name: [sourceLabel, s.branchName, s.commitSha?.slice(0, 8)].filter(Boolean).join(" · "),
     createdAt: s.createdAt ?? "",
     validation: "unknown",
     evidenceComplete: null,
@@ -147,6 +145,8 @@ export function modelSummary(raw: unknown) {
     .object({
       id: z.string().uuid(),
       projectId: z.string().uuid(),
+      projectName: nullableText.optional(),
+      repositoryUrl: nullableText.optional(),
       sourceSnapshotId: z.string().uuid(),
       revision: z.number().int().positive(),
       origin: nullableText,
@@ -155,15 +155,21 @@ export function modelSummary(raw: unknown) {
     })
     .parse(raw);
   const isRuntimeEnriched = (m.origin ?? "").toUpperCase() === "RUNTIME_ENRICHED";
+  const repositoryName = m.repositoryUrl
+    ?.trim()
+    .replace(/\.git$/i, "")
+    .match(/\/([^/]+)$/)?.[1];
+  const sourceLabel = repositoryName || m.projectName || "";
+  const revisionLabel = isRuntimeEnriched
+    ? `Revision ${m.revision} (Runtime Enriched)`
+    : `Revision ${m.revision}`;
   return modelSummarySchema.parse({
     id: m.id,
     projectId: m.projectId,
     snapshotId: m.sourceSnapshotId,
     revision: m.revision,
     origin: m.origin ?? null,
-    label: isRuntimeEnriched
-      ? `Revision ${m.revision} (Runtime Enriched)`
-      : `Revision ${m.revision}`,
+    label: sourceLabel ? `${sourceLabel} · ${revisionLabel}` : revisionLabel,
     latest: m.isLatestValid ?? false,
     createdAt: m.createdAt ?? null,
   });

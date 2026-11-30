@@ -20,6 +20,8 @@ public interface ProjectService {
 
     void deleteProject(UUID id);
 
+    void deleteWorkspaceReference(UUID workspaceId, UUID projectId);
+
     SourceSnapshotResponseDTO publishSnapshot(UUID projectId, UUID snapshotId);
 
     List<ProjectResponseDTO> getProjectsByWorkspace(UUID workspaceId);

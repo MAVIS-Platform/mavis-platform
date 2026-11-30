@@ -29,7 +29,7 @@ export const mutationInvalidations: Partial<Record<Operation, readonly Operation
     "platformSummary",
     "audit",
   ],
-  createReferenceProject:["workspaceProjects","projects"],
+  createReferenceProject: ["workspaceProjects", "projects"],
   updateAssignment: ["assignments", "catalogCourses"],
   deleteAssignment: [
     "assignments",
@@ -58,10 +58,17 @@ export const mutationInvalidations: Partial<Record<Operation, readonly Operation
   importSource: ["snapshots"],
   importGithub: ["snapshots"],
   createProject: ["projects", "projectOverviews"],
-  cancelAnalysis: ["projectAnalysisActivity", "projectActivity", "analysisJobs", "analysisJob", "projectOverviews"],
+  cancelAnalysis: [
+    "projectAnalysisActivity",
+    "projectActivity",
+    "analysisJobs",
+    "analysisJob",
+    "projectOverviews",
+  ],
   evaluateModel: ["evaluations"],
   startAnalysis: [
-    "projectAnalysisActivity", "projectActivity",
+    "projectAnalysisActivity",
+    "projectActivity",
     "analysisJobs",
     "analysisJob",
     "adminJobs",
@@ -71,8 +78,45 @@ export const mutationInvalidations: Partial<Record<Operation, readonly Operation
     "platformSummary",
   ],
   reviewContext: ["models", "modelVersions", "model", "compareModels"],
-  deleteProject: ["audit","projects","projectOverviews","project","snapshots","models","modelVersions","analysisJobs","projectAnalysisActivity", "projectActivity","platformSummary"],
-  deleteSnapshot: ["audit","snapshots","models","modelVersions","model","analysisJobs","projectOverviews","project","projectAnalysisActivity", "projectActivity","platformSummary"],
+  deleteProject: [
+    "audit",
+    "projects",
+    "projectOverviews",
+    "project",
+    "snapshots",
+    "models",
+    "modelVersions",
+    "analysisJobs",
+    "projectAnalysisActivity",
+    "projectActivity",
+    "platformSummary",
+  ],
+  deleteWorkspaceReference: [
+    "audit",
+    "workspaceProjects",
+    "projects",
+    "project",
+    "snapshots",
+    "models",
+    "modelVersions",
+    "analysisJobs",
+    "projectAnalysisActivity",
+    "projectActivity",
+    "platformSummary",
+  ],
+  deleteSnapshot: [
+    "audit",
+    "snapshots",
+    "models",
+    "modelVersions",
+    "model",
+    "analysisJobs",
+    "projectOverviews",
+    "project",
+    "projectAnalysisActivity",
+    "projectActivity",
+    "platformSummary",
+  ],
   saveModel: ["models", "modelVersions", "model", "compareModels"],
   saveRuntimeConfiguration: ["runtimeConfiguration"],
   buildRuntimeSandboxImages: ["runtimeConfiguration"],
@@ -190,7 +234,10 @@ export function terminalSignature(operation: Operation, data: unknown): string {
     "items" in data
       ? data.items
       : data;
-  const rows = operation === "projectActivity" && Array.isArray(items) ? items.map(item => item && typeof item === "object" && "job" in item ? item.job : null) : items;
+  const rows =
+    operation === "projectActivity" && Array.isArray(items)
+      ? items.map((item) => (item && typeof item === "object" && "job" in item ? item.job : null))
+      : items;
 
   return (Array.isArray(rows) ? rows : [rows])
     .flatMap((value: unknown) => {

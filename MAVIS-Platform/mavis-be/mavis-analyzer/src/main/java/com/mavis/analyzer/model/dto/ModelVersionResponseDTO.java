@@ -16,6 +16,8 @@ import java.util.UUID;
 public class ModelVersionResponseDTO {
     private UUID id;
     private UUID projectId;
+    private String projectName;
+    private String repositoryUrl;
     private UUID sourceSnapshotId;
     private UUID runtimeSessionId;
     private Integer revision;
@@ -32,6 +34,8 @@ public class ModelVersionResponseDTO {
         return ModelVersionResponseDTO.builder()
                 .id(entity.getId())
                 .projectId(entity.getProject() != null ? entity.getProject().getId() : null)
+                .projectName(entity.getProject() != null ? entity.getProject().getName() : null)
+                .repositoryUrl(entity.getProject() != null ? entity.getProject().getRepositoryUrl() : null)
                 .sourceSnapshotId(entity.getSourceSnapshot() != null ? entity.getSourceSnapshot().getId() : null)
                 .runtimeSessionId(entity.getRuntimeSession() != null ? entity.getRuntimeSession().getId() : null)
                 .revision(entity.getRevision())

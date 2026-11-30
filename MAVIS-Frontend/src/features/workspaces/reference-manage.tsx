@@ -1,44 +1,150 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRight, CheckCircle2, FolderGit2, GitBranch, Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { FolderGit2, GitBranch, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
-import {
-  AssignmentSourcePicker,
-  CURATED_SAMPLE_REPOS,
-} from "@/features/assignments/source-picker";
+import { AssignmentSourcePicker, CURATED_SAMPLE_REPOS } from "@/features/assignments/source-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/shared/forms";
 import { useApiMutation, useApiQuery, usePermission } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
-import {
-  CourseSetupFlowFrame,
-  courseSetupStepHref,
-} from "@/features/courses/course-setup-flow-navigation";
+import type { Project } from "@/types/domain";
+import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
+
+type PendingReferenceImport = { projectId: string; snapshotId: string; jobId: string };
+
+function referenceProjectName(project: Project) {
+  const match = project.repository.match(/github\.com\/[^/\s]+\/([^/\s]+)/i);
+  return match?.[1]?.replace(/\.git$/i, "") || project.name;
+}
+
+function ReferenceImportProgress({
+  workspaceId,
+  pending,
+  onFinished,
+}: {
+  workspaceId: string;
+  pending: PendingReferenceImport;
+  onFinished: () => void;
+}) {
+  const { t } = useLocale();
+  const job = useApiQuery("analysisJob", { jobId: pending.jobId }, { poll: true });
+  const publishReference = useApiMutation("publishReference");
+  const publishedSnapshot = useRef("");
+  const failureNotified = useRef(false);
+  const [publicationFailed, setPublicationFailed] = useState(false);
+  const completed = job.data?.status === "completed" || job.data?.status === "partial";
+  const failed = ["failed", "cancelled", "timed-out"].includes(job.data?.status ?? "");
+  const progress = Math.max(0, Math.min(100, job.data?.progress ?? 0));
+
+  useEffect(() => {
+    if (
+      !completed ||
+      !job.data?.modelId ||
+      publicationFailed ||
+      publishedSnapshot.current === pending.snapshotId
+    )
+      return;
+    publishedSnapshot.current = pending.snapshotId;
+    publishReference.mutate(
+      { workspaceId, projectId: pending.projectId, snapshotId: pending.snapshotId },
+      {
+        onSuccess: () => {
+          toast.success(t("Repository analyzed and ready.", "Đã phân tích xong repository."));
+          onFinished();
+        },
+        onError: () => {
+          setPublicationFailed(true);
+        },
+      },
+    );
+  }, [
+    completed,
+    job.data?.modelId,
+    pending,
+    publicationFailed,
+    publishReference,
+    t,
+    workspaceId,
+    onFinished,
+  ]);
+
+  useEffect(() => {
+    if (!failed || failureNotified.current) return;
+    failureNotified.current = true;
+    toast.error(t("Repository analysis did not complete.", "Phân tích repository chưa hoàn tất."));
+    onFinished();
+  }, [failed, onFinished]);
+
+  if (failed) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-primary/30 bg-primary/[0.04] p-4">
+      <div className="flex min-w-0 items-center gap-3">
+        <div
+          className="grid size-12 shrink-0 place-items-center rounded-full"
+          style={{
+            background: `conic-gradient(hsl(var(--primary)) ${progress * 3.6}deg, hsl(var(--muted)) 0deg)`,
+          }}
+          aria-label={t(`Repository analysis ${progress}%`, `Phân tích repository ${progress}%`)}
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress}
+        >
+          <span className="grid size-9 place-items-center rounded-full bg-card text-xs font-semibold">
+            {progress}%
+          </span>
+        </div>
+        <div className="min-w-0">
+          <p className="font-semibold">
+            {t("Analyzing reference repository", "Đang phân tích repository tham chiếu")}
+          </p>
+          <p className="truncate text-xs text-muted-foreground">
+            {job.data?.message ||
+              t("Preparing C1–C3 architecture models…", "Đang chuẩn bị sơ đồ kiến trúc C1–C3…")}
+          </p>
+        </div>
+      </div>
+      {publicationFailed ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            publishedSnapshot.current = "";
+            setPublicationFailed(false);
+            publishReference.reset();
+          }}
+        >
+          {t("Retry saving", "Thử lưu lại")}
+        </Button>
+      ) : publishReference.isPending ? (
+        <LoaderCircle
+          className="size-5 animate-spin text-primary"
+          aria-label={t("Saving", "Đang lưu")}
+        />
+      ) : null}
+    </div>
+  );
+}
 
 export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const allowed = usePermission("workspace:manage");
   const { t } = useLocale();
-  const router = useRouter();
   const params = useSearchParams();
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const [importOpen, setImportOpen] = useState(false);
   const [prefilledRepoUrl, setPrefilledRepoUrl] = useState("");
-  const [selectedModelId, setSelectedModelId] = useState("");
-  const [sourcePending, setSourcePending] = useState(false);
-  const [importCompleted, setImportCompleted] = useState(false);
+  const [pendingImport, setPendingImport] = useState<PendingReferenceImport | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
   const projects = useApiQuery("workspaceProjects", { workspaceId });
-  const publishReference = useApiMutation("publishReference");
+  const deleteReference = useApiMutation("deleteWorkspaceReference");
   const existingRefs = (projects.data ?? []).filter(
-    (project) => project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate,
-  );
-  const nextStepHref = courseSetupStepHref(
-    workspaceId,
-    flowMode === "setup" ? "lesson" : "arrange",
-    "repository",
-    flowMode,
+    (project) =>
+      (project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate) &&
+      project.id !== pendingImport?.projectId,
   );
 
   if (!allowed) return null;
@@ -48,8 +154,20 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
     setImportOpen(true);
   };
 
+  const finishPendingImport = () => {
+    setPendingImport(null);
+    void projects.refetch();
+  };
+
   const content = (
     <section className="space-y-6">
+      {pendingImport ? (
+        <ReferenceImportProgress
+          workspaceId={workspaceId}
+          pending={pendingImport}
+          onFinished={finishPendingImport}
+        />
+      ) : null}
       {existingRefs.length > 0 && (
         <div className="space-y-3 rounded-2xl border bg-card p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -68,7 +186,7 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
                 className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
               >
                 <div className="min-w-0 space-y-0.5">
-                  <p className="truncate font-semibold">{project.name}</p>
+                  <p className="truncate font-semibold">{referenceProjectName(project)}</p>
                   <p className="truncate font-mono text-xs text-muted-foreground">
                     {project.repository ||
                       (project.status !== "ready"
@@ -88,9 +206,14 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => openWithRepo(project.repository || "")}
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => {
+                      deleteReference.reset();
+                      setDeleteTarget(project);
+                    }}
                   >
-                    {t("Re-import / Update", "Cập nhật")}
+                    <Trash2 className="mr-1.5 size-3.5" aria-hidden="true" />
+                    {t("Delete", "Xóa")}
                   </Button>
                 </div>
               </li>
@@ -112,10 +235,6 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
               )}
             </p>
           </div>
-          <Button type="button" size="sm" variant="outline" onClick={() => openWithRepo("")}>
-            <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-            {t("Custom GitHub / ZIP", "Nhập GitHub / ZIP khác")}
-          </Button>
         </div>
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {CURATED_SAMPLE_REPOS.map((repo) => (
@@ -154,7 +273,7 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
       <button
         type="button"
         onClick={() => openWithRepo("")}
-        className="group flex min-h-[190px] w-full flex-col items-center justify-center rounded-2xl border border-dashed bg-card px-6 py-8 text-center transition-colors hover:border-primary/50 hover:bg-primary/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="group flex min-h-[190px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-primary/40 bg-blue-50/70 px-6 py-8 text-center transition-colors hover:border-primary/60 hover:bg-blue-100/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 dark:bg-blue-950/20 dark:hover:bg-blue-950/35"
       >
         <span className="grid size-12 place-items-center rounded-full border-2 border-dashed border-muted-foreground/50 text-foreground transition-colors group-hover:border-primary group-hover:text-primary">
           <Plus className="size-6" aria-hidden="true" />
@@ -168,12 +287,6 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
             "Kết nối repo GitHub hoặc dùng lại từ lớp khác để phân tích mô hình kiến trúc C1–C3.",
           )}
         </span>
-        {selectedModelId && !sourcePending ? (
-          <span className="mt-3 inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="size-3.5" aria-hidden="true" />
-            {t("Repository analysis ready", "Repository đã phân tích xong")}
-          </span>
-        ) : null}
       </button>
 
       {importOpen ? (
@@ -211,88 +324,68 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
                 title={t("Course repository", "Repository khóa học")}
                 usageContext="repository"
                 initialRepositoryUrl={prefilledRepoUrl}
-                onChange={(modelId, pending) => {
-                  setSelectedModelId(modelId);
-                  setSourcePending(pending);
-                }}
-                onAnalysisComplete={({ projectId, snapshotId }) => {
-                  publishReference.mutate(
-                    { workspaceId, projectId, snapshotId },
-                    {
-                      onSuccess: () => {
-                        setImportCompleted(true);
-                        void projects.refetch();
-                        toast.success(
-                          t(
-                            "Repository analyzed and ready.",
-                            "Đã phân tích xong repository.",
-                          ),
-                        );
-                        setImportOpen(false);
-                        router.push(nextStepHref);
-                      },
-                      onError: () => {
-                        toast.error(
-                          t(
-                            "The analysis completed, but the C1–C3 version could not be added to this course. Please try again.",
-                            "Phân tích đã hoàn tất nhưng chưa thể thêm phiên bản C1–C3 vào khóa học. Vui lòng thử lại.",
-                          ),
-                        );
-                      },
-                    },
-                  );
+                onChange={() => undefined}
+                onAnalysisStarted={(pending) => {
+                  setPendingImport(pending);
+                  setImportOpen(false);
+                  void projects.refetch();
                 }}
               />
             </div>
-
-            <div className="flex items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3.5">
-              <p className="text-xs text-muted-foreground">
-                {publishReference.isPending
-                  ? t(
-                      "Adding the generated C1–C3 architecture to this course…",
-                      "Đang thêm sơ đồ C1–C3 đã sinh vào khóa học…",
-                    )
-                  : selectedModelId && !sourcePending
-                  ? t(
-                      "Analysis is complete and the repository version is available for the next steps.",
-                      "Phân tích đã hoàn tất và phiên bản repository có thể dùng cho các bước tiếp theo.",
-                    )
-                  : ""}
-              </p>
-              <div className="flex items-center gap-2">
-                {(importCompleted || (selectedModelId && !sourcePending)) && (
-                  <Button asChild size="sm">
-                    <Link href={nextStepHref}>
-                      {flowMode === "setup"
-                        ? t("Continue to Theory Library", "Tiếp tục sang Thư viện lý thuyết")
-                        : t("Continue to Course Outline", "Tiếp tục sang Khung khóa học")}
-                      <ArrowRight className="ml-1.5 size-3.5" aria-hidden="true" />
-                    </Link>
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setImportOpen(false)}
-                  disabled={publishReference.isPending}
-                >
-                  {t("Close", "Đóng")}
-                </Button>
-              </div>
+            <div className="flex justify-end border-t bg-muted/20 px-5 py-3.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setImportOpen(false)}
+              >
+                {t("Close", "Đóng")}
+              </Button>
             </div>
           </div>
         </div>
       ) : null}
+      <ConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (!open && !deleteReference.isPending) setDeleteTarget(null);
+        }}
+        title={t("Delete reference repository?", "Xóa repository tham chiếu?")}
+        description={t(
+          "This permanently removes the imported source, generated C1–C3 architecture, and analysis data from this class. This cannot be undone.",
+          "Thao tác này xóa vĩnh viễn mã nguồn đã nhập, sơ đồ C1–C3 và dữ liệu phân tích khỏi lớp này. Không thể hoàn tác.",
+        )}
+        pending={deleteReference.isPending}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          deleteReference.mutate(
+            { workspaceId, projectId: deleteTarget.id },
+            {
+              onSuccess: () => {
+                toast.success(t("Reference repository deleted.", "Đã xóa repository tham chiếu."));
+                setDeleteTarget(null);
+                void projects.refetch();
+              },
+            },
+          );
+        }}
+        error={
+          deleteReference.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {deleteReference.error.message}
+            </p>
+          ) : undefined
+        }
+      >
+        <p className="break-words font-medium">
+          {deleteTarget ? referenceProjectName(deleteTarget) : ""}
+        </p>
+      </ConfirmDialog>
     </section>
   );
 
   return (
-    <CourseSetupFlowFrame
-      workspaceId={workspaceId}
-      currentStep="repository"
-      flowMode={flowMode}
-    >
+    <CourseSetupFlowFrame workspaceId={workspaceId} currentStep="repository" flowMode={flowMode}>
       {content}
     </CourseSetupFlowFrame>
   );

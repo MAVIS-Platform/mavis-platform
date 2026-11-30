@@ -51,9 +51,13 @@ export function operationPermission(operation: Operation): Permission | undefine
   if (operation === "submissionReview") return "workspace:read";
   if (["updateFeedback", "deleteFeedback"].includes(operation)) return "submission:review";
   if (
-    ["updateAssignment", "deleteAssignment", "batchWorkspaceMembers", "publishReference"].includes(
-      operation,
-    )
+    [
+      "updateAssignment",
+      "deleteAssignment",
+      "batchWorkspaceMembers",
+      "publishReference",
+      "deleteWorkspaceReference",
+    ].includes(operation)
   )
     return "workspace:manage";
   if (["workspaceProjects", "submissionExport"].includes(operation)) return "workspace:read";
@@ -68,7 +72,8 @@ export function operationPermission(operation: Operation): Permission | undefine
     ].includes(operation)
   )
     return "workspace:manage";
-  if (["assignmentSubmissions", "workspaceSubmissions"].includes(operation)) return "submission:review";
+  if (["assignmentSubmissions", "workspaceSubmissions"].includes(operation))
+    return "submission:review";
   if (["announcements", "catalogCourses"].includes(operation)) return "workspace:read";
   if (operation === "createReferenceProject") return "workspace:manage";
   if (operation === "submit") return "submission:create";

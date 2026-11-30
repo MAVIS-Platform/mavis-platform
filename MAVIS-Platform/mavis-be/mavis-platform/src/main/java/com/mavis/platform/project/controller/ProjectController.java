@@ -60,6 +60,15 @@ public class ProjectController {
         return ApiResponse.success("Xóa dự án thành công", null);
     }
 
+    @DeleteMapping("/api/v1/workspaces/{workspaceId}/reference-projects/{projectId}")
+    @Operation(summary = "Xóa repository tham chiếu của lớp", description = "Xóa repository tham chiếu cùng các snapshot và sơ đồ kiến trúc được sinh từ repository đó")
+    public ApiResponse<Void> deleteWorkspaceReference(
+            @PathVariable UUID workspaceId,
+            @PathVariable UUID projectId) {
+        projectService.deleteWorkspaceReference(workspaceId, projectId);
+        return ApiResponse.success("Xóa repository tham chiếu thành công", null);
+    }
+
     @GetMapping("/api/v1/workspaces/{workspaceId}/projects")
     @Operation(summary = "Lấy danh sách dự án trong lớp học", description = "Trả về danh sách tất cả các dự án trong workspace")
     public ApiResponse<List<ProjectResponseDTO>> getProjectsByWorkspace(@PathVariable UUID workspaceId) {

@@ -573,6 +573,7 @@ export const contracts = {
   models: contract(project, z.array(d.modelSchema)),
   model: contract(z.object({ modelId: id, projectId: id.optional() }), d.modelSchema),
   deleteProject: contract(project, ok, true),
+  deleteWorkspaceReference: contract(z.object({ workspaceId: id, projectId: id }), ok, true),
   deleteSnapshot: contract(z.object({ projectId: id, snapshotId: id }), ok, true),
   contextCandidates: contract(
     z.object({ modelId: id }),

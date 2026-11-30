@@ -74,16 +74,20 @@ export const CURATED_SAMPLE_REPOS: readonly CuratedSampleRepo[] = [
     name: "mavis-omnishop-studio",
     stack: "Java + .NET 8 · Polyglot Studio Live",
     url: "https://github.com/MAVIS-Platform/mavis-omnishop-studio",
-    summaryEn: "Polyglot Java & .NET Studio Live architecture with Kafka and multi-container fault injection.",
-    summaryVi: "Hệ thống đa ngôn ngữ Java & .NET Studio Live chạy Kafka và thực nghiệm lỗi đa container.",
+    summaryEn:
+      "Polyglot Java & .NET Studio Live architecture with Kafka and multi-container fault injection.",
+    summaryVi:
+      "Hệ thống đa ngôn ngữ Java & .NET Studio Live chạy Kafka và thực nghiệm lỗi đa container.",
   },
   {
     id: "eshop-bookstore-dotnet-microservices",
     name: "eshop-bookstore-dotnet-microservices",
     stack: ".NET 8 · C# Microservices",
     url: "https://github.com/MAVIS-Platform/eshop-bookstore-dotnet-microservices",
-    summaryEn: "Cloud Bookstore .NET 8 microservices with YARP Gateway, EF Core, Redis, RabbitMQ, and OTel.",
-    summaryVi: "Hệ thống nhà sách .NET 8 microservices với YARP Gateway, EF Core, Redis, RabbitMQ và OpenTelemetry.",
+    summaryEn:
+      "Cloud Bookstore .NET 8 microservices with YARP Gateway, EF Core, Redis, RabbitMQ, and OTel.",
+    summaryVi:
+      "Hệ thống nhà sách .NET 8 microservices với YARP Gateway, EF Core, Redis, RabbitMQ và OpenTelemetry.",
   },
 ];
 
@@ -95,6 +99,7 @@ export function AssignmentSourcePicker({
   onChange,
   onVersionChange,
   onAnalysisComplete,
+  onAnalysisStarted,
   usageContext = "lab",
 }: {
   workspaceId: string;
@@ -111,14 +116,15 @@ export function AssignmentSourcePicker({
     projectId: string;
     snapshotId: string;
   }) => void;
+  onAnalysisStarted?: (analysis: { projectId: string; snapshotId: string; jobId: string }) => void;
   usageContext?: "lab" | "repository";
 }) {
   const api = useApi(),
     cache = useQueryClient();
   const { t } = useLocale();
   const [mode, setMode] = useState(
-    initialRepositoryUrl ? "github" : initial?.projectId ? "existing" : "github",
-  ),
+      initialRepositoryUrl ? "github" : initial?.projectId ? "existing" : "github",
+    ),
     [repository, setRepository] = useState(initialRepositoryUrl ?? "");
   const [lookup, setLookup] = useState(initialRepositoryUrl?.trim() ?? ""),
     [branch, setBranch] = useState(""),
@@ -135,9 +141,11 @@ export function AssignmentSourcePicker({
   const onChangeRef = useRef(onChange);
   const onVersionChangeRef = useRef(onVersionChange);
   const onAnalysisCompleteRef = useRef(onAnalysisComplete);
+  const onAnalysisStartedRef = useRef(onAnalysisStarted);
   onChangeRef.current = onChange;
   onVersionChangeRef.current = onVersionChange;
   onAnalysisCompleteRef.current = onAnalysisComplete;
+  onAnalysisStartedRef.current = onAnalysisStarted;
   const lastEmittedRef = useRef("");
   const completedAnalysisRef = useRef("");
   const projects = useApiQuery("workspaceProjects", { workspaceId });
@@ -245,6 +253,11 @@ export function AssignmentSourcePicker({
         idempotencyKey: crypto.randomUUID(),
       });
       setJobId(next.id);
+      onAnalysisStartedRef.current?.({
+        projectId: target,
+        snapshotId: snapshot.id,
+        jobId: next.id,
+      });
     },
   });
   const retry = useMutation({
@@ -338,9 +351,16 @@ export function AssignmentSourcePicker({
     retry.reset();
   }
   const normalizeRepoKey = (url: string) =>
-    url.trim().replace(/\.git$/i, "").replace(/\/+$/, "").toLowerCase();
+    url
+      .trim()
+      .replace(/\.git$/i, "")
+      .replace(/\/+$/, "")
+      .toLowerCase();
   const parseGithubSlug = (url?: string | null) => {
-    const cleaned = (url ?? "").trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+    const cleaned = (url ?? "")
+      .trim()
+      .replace(/\.git$/i, "")
+      .replace(/\/+$/, "");
     const match = cleaned.match(/github\.com\/([^/\s]+)\/([^/\s]+)/i);
     return match ? { owner: match[1]!, repo: match[2]! } : null;
   };
@@ -505,7 +525,7 @@ export function AssignmentSourcePicker({
                 }}
                 options={sortedVersions.map((m, idx) => ({
                   value: m.id,
-                  label: `Revision ${m.revision}${idx === 0 ? t(" (Latest)", " (Mới nhất)") : ""} · ${snapshots.data?.find((s) => s.id === m.snapshotId)?.name ?? m.snapshotId.slice(0, 8)}`,
+                  label: `${m.label}${idx === 0 ? t(" (Latest)", " (Mới nhất)") : ""} · ${snapshots.data?.find((s) => s.id === m.snapshotId)?.name ?? m.snapshotId.slice(0, 8)}`,
                 }))}
               />
             ) : versions.isFetching || snapshots.isFetching ? (
@@ -672,7 +692,7 @@ export function AssignmentSourcePicker({
           ·{" "}
           {modelId === initial?.modelId
             ? `Revision ${initial.revision}`
-            : `Revision ${versions.data?.find((m) => m.id === modelId)?.revision ?? t("ready", "sẵn sàng")}`}
+            : (versions.data?.find((m) => m.id === modelId)?.label ?? t("ready", "sẵn sàng"))}
           {message ? (
             <>
               <br />

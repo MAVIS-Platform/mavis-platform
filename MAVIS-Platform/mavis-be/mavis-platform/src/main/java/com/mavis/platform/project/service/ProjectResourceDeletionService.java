@@ -39,6 +39,20 @@ public class ProjectResourceDeletionService {
   audit(project,id,"PROJECT_DELETED",project.getName(),"SOFT_DELETE");
  }
  @Transactional(rollbackFor=Exception.class)
+ public void deleteWorkspaceReference(UUID workspaceId,UUID projectId){
+  var project=lock(projectId);
+  if(project.getWorkspace()==null||!workspaceId.equals(project.getWorkspace().getId())||!"TEACHER_REFERENCE".equals(project.getProjectType()))
+   throw new BusinessException(ErrorCode.NOT_FOUND,"Reference repository not found");
+  access.requireWorkspaceLecturer(workspaceId);
+  idle(projectId);
+  audit(project,projectId,"PROJECT_DELETED",project.getName(),"COURSE_REFERENCE_HARD_DELETE");
+  // A course reference is disposable before course content is authored. Remove generated
+  // model/diagram data first, then the snapshots and project record in the same transaction.
+  sql.update("DELETE FROM model_versions WHERE project_id=?",projectId);
+  sql.update("DELETE FROM source_snapshots WHERE project_id=?",projectId);
+  projects.delete(project);
+ }
+ @Transactional(rollbackFor=Exception.class)
  public void deleteSnapshot(UUID projectId,UUID snapshotId){
   var project=lock(projectId);if("DELETED".equals(project.getStatus()))throw new BusinessException(ErrorCode.NOT_FOUND,"Project not found");
   var snapshot=snapshots.findById(snapshotId).filter(s->s.getProject().getId().equals(projectId)).orElseThrow(()->new BusinessException(ErrorCode.NOT_FOUND,"Snapshot not found"));

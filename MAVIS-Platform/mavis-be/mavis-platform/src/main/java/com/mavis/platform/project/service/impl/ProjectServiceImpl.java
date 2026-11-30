@@ -317,6 +317,11 @@ public class ProjectServiceImpl implements ProjectService {
         resourceDeletion.deleteProject(id);
     }
 
+    @Override
+    public void deleteWorkspaceReference(UUID workspaceId, UUID projectId) {
+        resourceDeletion.deleteWorkspaceReference(workspaceId, projectId);
+    }
+
     private void validateProjectOwnershipOrLecturer(Project project, UUID currentUserId) {
         boolean isOwner = project.getOwner() != null && currentUserId.equals(project.getOwner().getId());
         if (isOwner) {

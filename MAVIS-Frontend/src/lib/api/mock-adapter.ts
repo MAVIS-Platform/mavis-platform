@@ -1146,6 +1146,24 @@ export class MockAdapter implements ApiAdapter {
           (snapshot) => snapshot.id === p.snapshotId && snapshot.projectId === p.projectId,
         );
       }
+      case "deleteWorkspaceReference": {
+        const p = contracts.deleteWorkspaceReference.input.parse(raw);
+        this.classroom(p.workspaceId, true);
+        this.find(
+          this.projects,
+          (project) => project.id === p.projectId && project.workspaceId === p.workspaceId,
+        );
+        const snapshotIds = new Set(
+          this.snapshots
+            .filter((snapshot) => snapshot.projectId === p.projectId)
+            .map((snapshot) => snapshot.id),
+        );
+        this.projects = this.projects.filter((project) => project.id !== p.projectId);
+        this.snapshots = this.snapshots.filter((snapshot) => snapshot.projectId !== p.projectId);
+        this.models = this.models.filter((model) => !snapshotIds.has(model.snapshotId));
+        this.jobs = this.jobs.filter((job) => job.projectId !== p.projectId);
+        return { ok: true };
+      }
       case "batchWorkspaceMembers": {
         const p = contracts.batchWorkspaceMembers.input.parse(raw),
           room = this.classroom(p.workspaceId, true);
