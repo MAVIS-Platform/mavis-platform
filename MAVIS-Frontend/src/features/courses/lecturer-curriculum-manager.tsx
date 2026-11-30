@@ -62,6 +62,7 @@ export function LecturerCurriculumManager({
 
   return (
     <div className="space-y-6">
+      {/* Active Class Passkeys: rendered when class is active */}
       {active && <CoursePasskey workspaceId={workspaceId} />}
       {active && (
         <div

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { Check, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -20,7 +19,6 @@ export function LecturerSetupSidebar({
   canEdit: boolean;
 }) {
   const { t } = useLocale();
-  const router = useRouter();
   const setup = useCourseSetup(workspace.id);
   const course = useCourseAuthoring(workspace.id, true);
   const updateWorkspace = useApiMutation("updateWorkspace");
@@ -112,7 +110,7 @@ export function LecturerSetupSidebar({
           toast.success(
             t("Class permanently deleted.", "Đã xóa cứng lớp học khỏi hệ thống."),
           );
-          router.push("/workspaces");
+          window.location.assign("/workspaces");
         },
         onError: (cause) => {
           toast.error(
