@@ -84,7 +84,6 @@ import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import type { ArchitecturalModel, Evidence } from "@/types/domain";
 import { CourseBuilder } from "./course-builder";
 import { useCourseQuiz } from "./course-quiz";
-import { CourseSetupPanel } from "./course-setup";
 import { CurriculumLibrary } from "./curriculum";
 import { Step2StaticImpact } from "./step2-static-impact";
 import { LabSubmissionV2 } from "./lab-submission-v2";
@@ -525,7 +524,6 @@ export function Courses() {
 export function CourseRoadmap() {
   const { t } = useLocale();
   const params = useSearchParams();
-  const client = useApi();
   const selection = useSelection();
   const session = useSession();
   const workspaceId = params.get("workspace") || selection.workspaceId;
@@ -587,28 +585,14 @@ export function CourseRoadmap() {
 
             {studentPreview ? (
               <StudentCourseSyllabus workspace={workspace} />
+            ) : workspace.status === "ARCHIVED" ? (
+              <LecturerCurriculumManager
+                workspaceId={workspaceId}
+                active={false}
+                editable={false}
+              />
             ) : (
-              <>
-                <LecturerCurriculumManager
-                  workspaceId={workspaceId}
-                  active={workspace.status !== "ARCHIVED"}
-                />
-
-                {client.mode === "backend" && (
-                  <details className="rounded-2xl border bg-card p-5">
-                    <summary className="cursor-pointer text-sm font-semibold text-foreground">
-                      {t(
-                        "Advanced Course Modules & Setup Checklist",
-                        "Cấu trúc Chương Nâng cao & Checklist Thiết lập Khóa học",
-                      )}
-                    </summary>
-                    <div className="mt-4 space-y-5">
-                      <CourseBuilder workspaceId={workspaceId} workspaceName={workspace.name} />
-                      <CourseSetupPanel workspaceId={workspaceId} />
-                    </div>
-                  </details>
-                )}
-              </>
+              <CourseBuilder workspaceId={workspaceId} workspaceName={workspace.name} />
             )}
           </div>
         ) : (

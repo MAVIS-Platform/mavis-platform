@@ -803,7 +803,9 @@ test("lecturer course setup checklist links the reference runtime and Studio Liv
   assert.match(panel, /Auto-Configure Studio|Studio Live/);
   assert.match(panel, /lab-authoring\?/);
   assert.ok(!panel.includes("runtime-config?project="));
-  assert.ok(course.includes("<CourseSetupPanel workspaceId={workspaceId}"));
+  const wsScreens = read("src/features/workspaces/screens.tsx");
+  assert.ok(!course.includes("Advanced Course Modules & Setup Checklist"));
+  assert.ok(wsScreens.includes("<CourseSetupPanel workspaceId={workspace.id}"));
   assert.ok(studio.includes("useAutoConfigureStudio"));
   assert.ok(!studio.includes("runtime-config?project="));
   assert.equal(

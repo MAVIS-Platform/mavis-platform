@@ -437,6 +437,40 @@ function itemEstimatedMinutes(item: Item): number | null {
   return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
+function itemBadgeMeta(
+  item: Item,
+  resolvedType: ItemType,
+  t: (en: string, vi: string) => string,
+) {
+  const isArchitecture =
+    item.type === "THEORY" && item.content?.["lessonKind"] === "ARCHITECTURE";
+  if (item.type === "THEORY") {
+    return isArchitecture
+      ? {
+          Icon: GitFork,
+          tone: "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
+          label: t("C1–C3 Diagram", "Sơ đồ C1–C3"),
+        }
+      : {
+          Icon: BookOpen,
+          tone: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+          label: t("Lesson", "Lý thuyết"),
+        };
+  }
+  if (item.type === "QUIZ") {
+    return {
+      Icon: HelpCircle,
+      tone: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+      label: "Quiz",
+    };
+  }
+  return {
+    Icon: Play,
+    tone: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
+    label: resolvedType === "RUNTIME_LAB" ? "Studio Lab" : "Lab",
+  };
+}
+
 function collectPublishIssues(
   modules: Module[],
   assignments: AssignmentRow[],
@@ -1221,6 +1255,7 @@ export function CourseBuilder({
   const [editModuleTitle, setEditModuleTitle] = useState("");
   const [editModuleDescription, setEditModuleDescription] = useState("");
   const [editModulePrerequisite, setEditModulePrerequisite] = useState("");
+  const [returnModuleId, setReturnModuleId] = useState<string | null>(null);
 
   const [addingItemModuleId, setAddingItemModuleId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
@@ -1483,11 +1518,13 @@ export function CourseBuilder({
 
   const closeDrawer = () => {
     clearRightEditors();
+    setReturnModuleId(null);
     setDrawerOpen(false);
   };
 
   const selectItem = (moduleId: string, itemId: string) => {
     clearRightEditors();
+    setReturnModuleId(null);
     setSelectedItem({ moduleId, itemId });
     setDrawerOpen(true);
   };
@@ -1495,12 +1532,14 @@ export function CourseBuilder({
   const openAddModule = () => {
     if (!canCreateModules) return;
     clearRightEditors();
+    setReturnModuleId(null);
     setShowAddModule(true);
     setDrawerOpen(true);
   };
 
   const openEditModule = (mod: Module) => {
     clearRightEditors();
+    setReturnModuleId(null);
     setEditingModule(mod);
     setEditModuleTitle(mod.title);
     setEditModuleDescription(mod.description ?? "");
@@ -1508,8 +1547,41 @@ export function CourseBuilder({
     setDrawerOpen(true);
   };
 
-  const openAddItem = (moduleId: string) => {
+  const reopenReturnModule = (targetId: string | null) => {
+    if (!targetId) return;
+    setReturnModuleId(null);
+    const mod = modules.find((candidate) => candidate.id === targetId);
+    if (mod) {
+      openEditModule(mod);
+    }
+  };
+
+  const confirmAndDeleteItem = (moduleId: string, item: Item) => {
+    const confirmText =
+      item.type === "THEORY"
+        ? t("Remove this Lesson from the module?", "Xóa bài học này khỏi chương?")
+        : item.type === "QUIZ"
+          ? t("Remove this Quiz from the module?", "Xóa bộ Quiz này khỏi chương?")
+          : t("Remove this Lab from the module?", "Xóa bài Lab này khỏi chương?");
+    if (!window.confirm(confirmText)) return;
+    course.deleteItem.mutate(
+      { moduleId, itemId: item.id },
+      {
+        onSuccess: () =>
+          toast.success(t("Item removed from module.", "Đã xóa nội dung khỏi chương.")),
+        onError: (cause) =>
+          toast.error(
+            cause instanceof Error
+              ? cause.message
+              : t("Could not delete this item.", "Không xóa được nội dung."),
+          ),
+      },
+    );
+  };
+
+  const openAddItem = (moduleId: string, returnToModuleId?: string) => {
     clearRightEditors();
+    setReturnModuleId(returnToModuleId ?? null);
     setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
     setAddContentError(null);
     course.addItem.reset();
@@ -1518,8 +1590,9 @@ export function CourseBuilder({
     setDrawerOpen(false);
   };
 
-  const openEditItem = (moduleId: string, item: Item) => {
+  const openEditItem = (moduleId: string, item: Item, returnToModuleId?: string) => {
     clearRightEditors();
+    setReturnModuleId(returnToModuleId ?? null);
     setEditContentError(null);
     course.updateItem.reset();
     setSelectedItem({ moduleId, itemId: item.id });
@@ -1758,6 +1831,7 @@ export function CourseBuilder({
         setAddContentError(null);
         const label = effectiveDraft.type === "THEORY" ? "Lesson" : effectiveDraft.type === "QUIZ" ? "Quiz" : "Practice";
         toast.success(t(`${label} created and added to module.`, `Đã tạo và thêm ${label} vào chương.`));
+        reopenReturnModule(returnModuleId);
       } catch (cause) {
         const message =
           cause instanceof Error
@@ -1821,6 +1895,7 @@ export function CourseBuilder({
         setAddContentError(null);
         const label = draft.type === "THEORY" ? "Lesson" : draft.type === "QUIZ" ? "Quiz" : "Practice";
         toast.success(t(`${label} added to the milestone.`, `Đã thêm ${label} vào mốc.`));
+        reopenReturnModule(returnModuleId);
       },
       onError: (cause) => {
         const message =
@@ -1982,6 +2057,7 @@ export function CourseBuilder({
         setEditingItem(null);
         setEditContentError(null);
         toast.success(t("Learning content updated.", "Đã cập nhật nội dung học."));
+        reopenReturnModule(returnModuleId);
       } catch (cause) {
         const message =
           cause instanceof Error
@@ -2042,6 +2118,7 @@ export function CourseBuilder({
         setEditingItem(null);
         setEditContentError(null);
         toast.success(t("Learning content updated.", "Đã cập nhật nội dung học."));
+        reopenReturnModule(returnModuleId);
       },
       onError: (cause) => {
         const message =
@@ -2424,7 +2501,7 @@ export function CourseBuilder({
                   </Button>
                 </div>
               ) : (
-                <ol className="space-y-2.5">
+                <ol className="space-y-3">
                   {filteredModules.map(({ module, visibleItems }) => {
                     const isCollapsed = Boolean(collapsedModules[module.id]) && !normalizedQuery;
                     const prereqTitle = module.prerequisiteModuleId
@@ -2437,13 +2514,13 @@ export function CourseBuilder({
                     return (
                       <li
                         key={module.id}
-                        className={`overflow-hidden rounded-xl border bg-card shadow-2xs transition-colors ${
+                        className={`overflow-hidden rounded-2xl border bg-card shadow-xs transition-colors ${
                           isModuleEditing
                             ? "border-primary ring-1 ring-primary/25"
-                            : "border-slate-300/90 dark:border-border"
+                            : "border-border/90 hover:border-primary/40"
                         }`}
                       >
-                        <div className="flex items-center gap-2 px-4 py-3.5">
+                        <div className="flex flex-wrap items-center gap-2.5 px-5 py-4">
                           <button
                             type="button"
                             onClick={() =>
@@ -2458,18 +2535,26 @@ export function CourseBuilder({
                                 ? `${t("Prerequisite", "Tiên quyết")}: ${prereqTitle}`
                                 : undefined
                             }
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                           >
-                            <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold tabular-nums text-primary-foreground">
                               {module.position}
                             </span>
                             <span className="min-w-0 flex-1">
-                              <span className="block text-base font-bold leading-snug text-foreground">
+                              <span className="block text-base font-bold leading-snug text-foreground sm:text-[17px]">
                                 {module.title}
                               </span>
+                              {module.description && (
+                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                  {module.description}
+                                </span>
+                              )}
                             </span>
+                            <Badge variant="outline" className="shrink-0 font-semibold text-foreground">
+                              {visibleItems.length}
+                            </Badge>
                             <ChevronDown
-                              className={`size-4 shrink-0 text-foreground/70 transition-transform ${
+                              className={`size-4 shrink-0 text-muted-foreground transition-transform ${
                                 isCollapsed ? "-rotate-90" : ""
                               }`}
                               aria-hidden="true"
@@ -2477,7 +2562,7 @@ export function CourseBuilder({
                           </button>
 
                           {isDraft && (
-                            <div className="flex shrink-0 items-center gap-0.5">
+                            <div className="flex shrink-0 items-center gap-1">
                               <button
                                 type="button"
                                 disabled={busy || module.position <= 1}
@@ -2485,7 +2570,7 @@ export function CourseBuilder({
                                   course.moveModule.mutate({ moduleId: module.id, direction: "UP" })
                                 }
                                 title={t("Move module up", "Chuyển chương lên")}
-                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                               >
                                 <ChevronUp className="size-3.5" aria-hidden="true" />
                                 <span className="sr-only">{t("Move up", "Lên")}</span>
@@ -2500,7 +2585,7 @@ export function CourseBuilder({
                                   })
                                 }
                                 title={t("Move module down", "Chuyển chương xuống")}
-                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                className="rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
                               >
                                 <ChevronDown className="size-3.5" aria-hidden="true" />
                                 <span className="sr-only">{t("Move down", "Xuống")}</span>
@@ -2508,11 +2593,11 @@ export function CourseBuilder({
                               <button
                                 type="button"
                                 onClick={() => openEditModule(module)}
-                                title={t("Edit module", "Sửa chương")}
-                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                title={t("Edit module & its content", "Sửa chương & nội dung")}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-semibold text-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-primary"
                               >
                                 <Pencil className="size-3.5" aria-hidden="true" />
-                                <span className="sr-only">{t("Edit module", "Sửa chương")}</span>
+                                <span>{t("Edit module", "Sửa chương")}</span>
                               </button>
                               <button
                                 type="button"
@@ -2557,36 +2642,8 @@ export function CourseBuilder({
                               <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
                                 {visibleItems.map((item) => {
                                   const mins = itemEstimatedMinutes(item);
-                                  const isArchitecture =
-                                    item.type === "THEORY" &&
-                                    item.content?.["lessonKind"] === "ARCHITECTURE";
-                                  const resolvedType = resolveBuilderItemType(item);
-                                  const TypeIcon =
-                                    item.type === "THEORY"
-                                      ? isArchitecture
-                                        ? GitFork
-                                        : BookOpen
-                                      : item.type === "QUIZ"
-                                        ? HelpCircle
-                                        : Play;
-                                  const badgeTone =
-                                    item.type === "THEORY"
-                                      ? isArchitecture
-                                        ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300"
-                                        : "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300"
-                                      : item.type === "QUIZ"
-                                        ? "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300"
-                                        : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300";
-                                  const badgeLabel =
-                                    item.type === "THEORY"
-                                      ? isArchitecture
-                                        ? t("C1–C3 Diagram", "Sơ đồ C1–C3")
-                                        : t("Lesson", "Lý thuyết")
-                                      : item.type === "QUIZ"
-                                        ? "Quiz"
-                                        : resolvedType === "RUNTIME_LAB"
-                                          ? "Studio Lab"
-                                          : "Lab";
+                                  const { Icon: TypeIcon, tone: badgeTone, label: badgeLabel } =
+                                    itemBadgeMeta(item, resolveBuilderItemType(item), t);
                                   const isInspected =
                                     drawerOpen &&
                                     !showAddModule &&
@@ -2597,9 +2654,9 @@ export function CourseBuilder({
                                   return (
                                     <li key={item.id}>
                                       <div
-                                        className={`group flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                                        className={`group flex items-center justify-between gap-3 px-5 py-3.5 transition-colors ${
                                           isInspected
-                                            ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[13px] dark:bg-primary/12"
+                                            ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[17px] dark:bg-primary/12"
                                             : "hover:bg-slate-50 dark:hover:bg-muted/35"
                                         }`}
                                       >
@@ -2693,34 +2750,7 @@ export function CourseBuilder({
                                             <button
                                               type="button"
                                               disabled={busy}
-                                              onClick={() => {
-                                                const confirmText =
-                                                  item.type === "THEORY"
-                                                    ? t("Remove this Lesson from the module?", "Xóa bài học này khỏi chương?")
-                                                    : item.type === "QUIZ"
-                                                      ? t("Remove this Quiz from the module?", "Xóa bộ Quiz này khỏi chương?")
-                                                      : t("Remove this Lab from the module?", "Xóa bài Lab này khỏi chương?");
-                                                if (window.confirm(confirmText)) {
-                                                  course.deleteItem.mutate(
-                                                    {
-                                                      moduleId: module.id,
-                                                      itemId: item.id,
-                                                    },
-                                                    {
-                                                      onSuccess: () =>
-                                                        toast.success(
-                                                          t("Item removed from module.", "Đã xóa nội dung khỏi chương."),
-                                                        ),
-                                                      onError: (cause) =>
-                                                        toast.error(
-                                                          cause instanceof Error
-                                                            ? cause.message
-                                                            : t("Could not delete this item.", "Không xóa được nội dung."),
-                                                        ),
-                                                    },
-                                                  );
-                                                }
-                                              }}
+                                              onClick={() => confirmAndDeleteItem(module.id, item)}
                                               title={t("Delete", "Xóa")}
                                               className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
                                             >
@@ -3021,6 +3051,143 @@ export function CourseBuilder({
                             ))}
                         </select>
                       </label>
+
+                      {(() => {
+                        const liveModule =
+                          modules.find((candidate) => candidate.id === editingModule.id) ??
+                          editingModule;
+                        const moduleItems = liveModule.items.filter(
+                          (entry) => entry.type !== "ESSAY",
+                        );
+                        return (
+                          <div className="space-y-2.5 border-t pt-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <p className="text-xs font-semibold text-foreground">
+                                  {t(
+                                    `Learning items in this module (${moduleItems.length})`,
+                                    `Nội dung trong chương (${moduleItems.length})`,
+                                  )}
+                                </p>
+                                <p className="text-[11px] text-muted-foreground">
+                                  {t(
+                                    "Edit, reorder, delete, or add Lessons, C1–C3 Diagrams, Quizzes, and Labs directly here.",
+                                    "Sửa, sắp xếp thứ tự, xóa hoặc thêm Bài học, Sơ đồ C1–C3, Quiz và Lab ngay trong chương.",
+                                  )}
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="h-8 border-primary/40 text-xs font-semibold text-primary hover:bg-primary/5"
+                                disabled={busy}
+                                onClick={() => openAddItem(liveModule.id, liveModule.id)}
+                              >
+                                <Plus className="mr-1 size-3.5" aria-hidden="true" />
+                                {t("Add content", "Thêm nội dung")}
+                              </Button>
+                            </div>
+
+                            {moduleItems.length === 0 ? (
+                              <p className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+                                {t(
+                                  "No learning items in this module yet. Click Add content to create one.",
+                                  "Chương này chưa có nội dung nào. Bấm Thêm nội dung để tạo mới.",
+                                )}
+                              </p>
+                            ) : (
+                              <ol className="divide-y rounded-xl border bg-muted/15">
+                                {moduleItems.map((item, idx) => {
+                                  const {
+                                    Icon: BadgeIcon,
+                                    tone,
+                                    label,
+                                  } = itemBadgeMeta(item, resolveBuilderItemType(item), t);
+                                  const mins = itemEstimatedMinutes(item);
+                                  return (
+                                    <li
+                                      key={item.id}
+                                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                                    >
+                                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                                        <span
+                                          className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${tone}`}
+                                        >
+                                          <BadgeIcon className="size-3" aria-hidden="true" />
+                                          {label}
+                                        </span>
+                                        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+                                          {item.title}
+                                        </span>
+                                        {mins && (
+                                          <span className="shrink-0 text-xs text-muted-foreground">
+                                            · {mins} {t("min", "phút")}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex shrink-0 items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={busy || idx === 0}
+                                          onClick={() =>
+                                            course.moveItem.mutate({
+                                              moduleId: liveModule.id,
+                                              itemId: item.id,
+                                              direction: "UP",
+                                            })
+                                          }
+                                          title={t("Move up", "Lên")}
+                                          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                        >
+                                          <ChevronUp className="size-3.5" aria-hidden="true" />
+                                          <span className="sr-only">{t("Move up", "Lên")}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busy || idx === moduleItems.length - 1}
+                                          onClick={() =>
+                                            course.moveItem.mutate({
+                                              moduleId: liveModule.id,
+                                              itemId: item.id,
+                                              direction: "DOWN",
+                                            })
+                                          }
+                                          title={t("Move down", "Xuống")}
+                                          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
+                                        >
+                                          <ChevronDown className="size-3.5" aria-hidden="true" />
+                                          <span className="sr-only">{t("Move down", "Xuống")}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openEditItem(liveModule.id, item, liveModule.id)
+                                          }
+                                          className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:border-primary/40 hover:text-primary"
+                                        >
+                                          <Pencil className="size-3" aria-hidden="true" />
+                                          <span>{t("Edit", "Sửa")}</span>
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={busy}
+                                          onClick={() => confirmAndDeleteItem(liveModule.id, item)}
+                                          title={t("Delete", "Xóa")}
+                                          className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
+                                        >
+                                          <Trash2 className="size-3.5" aria-hidden="true" />
+                                          <span className="sr-only">{t("Delete", "Xóa")}</span>
+                                        </button>
+                                      </div>
+                                    </li>
+                                  );
+                                })}
+                              </ol>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                     <div className="flex items-center justify-end gap-2 border-t bg-muted/15 px-5 py-3">
                       <Button
@@ -3242,6 +3409,7 @@ export function CourseBuilder({
             setAddingItemModuleId(null);
             setAddContentError(null);
             course.addItem.reset();
+            reopenReturnModule(returnModuleId);
           }
         }}
         module={addingItemModule}
@@ -3267,6 +3435,7 @@ export function CourseBuilder({
         saving={course.addItem.isPending || creatingInline}
         hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
         onOpenRepoModal={() => {
+          setReturnModuleId(null);
           setAddingItemModuleId(null);
           setRepoModalOpen(true);
         }}
@@ -3285,6 +3454,7 @@ export function CourseBuilder({
             setEditingItem(null);
             setEditContentError(null);
             course.updateItem.reset();
+            reopenReturnModule(returnModuleId);
           }
         }}
         module={editingItemModule}
@@ -3310,6 +3480,7 @@ export function CourseBuilder({
         saving={course.updateItem.isPending || savingInlineEdit}
         hasRepo={Boolean(setup.data?.reference?.modelId || (referenceVersions.data?.length ?? 0) > 0)}
         onOpenRepoModal={() => {
+          setReturnModuleId(null);
           setEditingItem(null);
           setRepoModalOpen(true);
         }}
