@@ -6,6 +6,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileUp, Globe, Library, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -273,17 +281,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         <h2 className="text-lg font-semibold tracking-tight">
           {t("Lesson List", "Danh sách bài học")}
         </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant={catalogOpen ? "default" : "outline"}
-            onClick={() => setCatalogOpen((open) => !open)}
-          >
-            <Library className="mr-1 size-4" aria-hidden="true" />
-            {t("Lesson Library", "Thư viện bài học")}
-          </Button>
-        </div>
       </div>
 
       {catalogOpen && (
@@ -365,14 +362,14 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         </section>
       )}
 
-      {importOpen && (
-        <section className="space-y-4 rounded-xl border bg-card p-5">
-          <div>
-            <h3 className="font-semibold">{t("Prepare lesson from a document or URL", "Tạo bài học từ tài liệu hoặc URL")}</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("Prepare lesson from a document or URL", "Tạo bài học từ tài liệu hoặc URL")}</DialogTitle>
+            <DialogDescription>
               {t("Supports PDF, DOCX, PPTX, Markdown and text files up to 20 MB.", "Hỗ trợ PDF, DOCX, PPTX, Markdown và file text tối đa 20 MB.")}
-            </p>
-          </div>
+            </DialogDescription>
+          </DialogHeader>
           <div className="grid gap-4 lg:grid-cols-2">
             <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed p-4 text-center hover:border-primary/50 hover:bg-primary/[0.02]">
               <FileUp className="mb-2 size-5 text-primary" aria-hidden="true" />
@@ -400,7 +397,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
             <input type="checkbox" checked={aiFormat} onChange={(event) => setAiFormat(event.target.checked)} />
             <span>{t("Use AI to format the imported content", "Dùng AI để chuẩn hóa nội dung nhập")}</span>
           </label>
-          <div className="flex justify-end gap-2">
+          <DialogFooter>
             <Button type="button" variant="ghost" size="sm" onClick={() => setImportOpen(false)}>{t("Cancel", "Hủy")}</Button>
             <Button
               type="button"
@@ -410,9 +407,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
             >
               {importDocument.isPending ? t("Importing…", "Đang nhập…") : t("Import & prepare lesson", "Nhập & tạo bài học")}
             </Button>
-          </div>
-        </section>
-      )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {editing && (
         <section className="space-y-4 rounded-xl border bg-card p-5">
@@ -423,22 +420,34 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 : t("Edit theory lesson", "Sửa bài lý thuyết")}
             </h2>
             <div className="flex items-center gap-2">
-              <select
-                aria-label={t("Lesson theme", "Chủ đề trình bày")}
-                className="h-8 rounded-md border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
-                value={editTheme}
-                onChange={(event) => setEditTheme(event.target.value as MarkdownTheme)}
-              >
-                {MARKDOWN_THEMES.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {t("Theme", "Chủ đề")}: {t(item.en, item.vi)}
-                  </option>
-                ))}
-              </select>
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="default"
+                className="h-8 px-2.5 text-xs"
+                onClick={() => setCatalogOpen((open) => !open)}
+              >
+                <Library className="mr-1 size-3.5" aria-hidden="true" />
+                {t("Lesson Library", "Thư viện bài học")}
+              </Button>
+              {(draft.title.trim() || draft.body.trim()) && (
+                <select
+                  aria-label={t("Lesson theme", "Chủ đề trình bày")}
+                  className="h-8 rounded-md border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  value={editTheme}
+                  onChange={(event) => setEditTheme(event.target.value as MarkdownTheme)}
+                >
+                  {MARKDOWN_THEMES.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {t("Theme", "Chủ đề")}: {t(item.en, item.vi)}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
                 className="h-8 px-2.5 text-xs"
                 onClick={() => setImportOpen(true)}
               >
@@ -448,7 +457,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="default"
                 className="h-8 px-2.5 text-xs"
                 disabled={!draft.body.trim()}
                 onClick={() => setDraft({ ...draft, body: smartFormatTheoryMarkdown(draft.body) })}
@@ -597,17 +606,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                     variant="ghost"
                     aria-label={t("Delete lesson", "Xoá bài học")}
                     disabled={remove.isPending}
-                    onClick={() => {
-                      if (
-                        window.confirm(
-                          t(
-                            "Delete this lesson from the library? Labs keep their materialized copy.",
-                            "Xoá bài này khỏi thư viện? Các Lab vẫn giữ bản đã gắn.",
-                          ),
-                        )
-                      )
-                        remove.mutate(asset.id);
-                    }}
+                    onClick={() => remove.mutate(asset.id)}
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                   </Button>
