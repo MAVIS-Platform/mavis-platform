@@ -1209,3 +1209,24 @@ export function computeMiniTopologyLayout(
 
   return { nodes, edges, width, height, hiddenCount };
 }
+
+/**
+ * Scales floating Studio panel typography & controls proportionally when enlarged past its default size,
+ * while ensuring effective inner width never drops below minContentWidth so grids/buttons stay crisp.
+ */
+export function computeStudioPanelZoom(params: {
+  width: number;
+  height: number | null;
+  baseWidth: number;
+  baseHeight: number;
+  minContentWidth?: number;
+  maxZoom?: number;
+}): number {
+  const { width, height, baseWidth, baseHeight, minContentWidth = 340, maxZoom = 1.6 } = params;
+  const wGrow = width > baseWidth ? (width - baseWidth) / baseWidth : 0;
+  const hGrow = height != null && height > baseHeight ? (height - baseHeight) / baseHeight : 0;
+  if (wGrow <= 0 && hGrow <= 0) return 1;
+  const target = 1 + Math.max(wGrow * 0.85, hGrow * 0.45);
+  const maxByWidth = Math.max(1, width / minContentWidth);
+  return Number(Math.min(maxZoom, maxByWidth, Math.max(1, target)).toFixed(3));
+}

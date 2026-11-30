@@ -73,6 +73,7 @@ import {
   AUTHOR_GOALS,
   buildStudentExerciseInstructions,
   computeStaticBlastRadius,
+  computeStudioPanelZoom,
   deriveExerciseFromLiveActions,
   parseMissionInstructions,
   resolveModelServiceEdges,
@@ -746,7 +747,27 @@ export function LiveStudioWorkbench({
   const leftAsideRef = useRef<HTMLElement>(null);
   const bottomDrawerRef = useRef<HTMLDivElement>(null);
   const rightCardRef = useRef<HTMLElement>(null);
+  const rightCardContentRef = useRef<HTMLDivElement>(null);
   const missionCardRef = useRef<HTMLDivElement>(null);
+  const missionCardContentRef = useRef<HTMLDivElement>(null);
+  const rightBaseWidth = authoring ? 440 : 360;
+  const missionBaseWidth = 316;
+  const rightPanelZoom = computeStudioPanelZoom({
+    width: rightWidth,
+    height: rightHeight,
+    baseWidth: rightBaseWidth,
+    baseHeight: 500,
+    minContentWidth: authoring ? 340 : 300,
+    maxZoom: 1.6,
+  });
+  const missionPanelZoom = computeStudioPanelZoom({
+    width: missionWidth,
+    height: missionCollapsed ? null : missionHeight,
+    baseWidth: missionBaseWidth,
+    baseHeight: 260,
+    minContentWidth: 250,
+    maxZoom: 1.45,
+  });
   type ResizeAxis =
     | "left"
     | "right"
@@ -838,8 +859,11 @@ export function LiveStudioWorkbench({
       didMove = true;
       const dx = moveEvent.clientX - startX;
       const dy = moveEvent.clientY - startY;
-      const maxCardW = Math.max(360, Math.min(720, window.innerWidth - 96));
+      const maxCardW = Math.max(360, Math.min(820, window.innerWidth - 96));
       const maxCardH = Math.max(260, window.innerHeight - 104);
+      const applyLiveZoom = (el: HTMLDivElement | null, z: number) => {
+        if (el) (el.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(z);
+      };
 
       if (axis === "left") {
         const raw = initialLeft + dx;
@@ -857,19 +881,63 @@ export function LiveStudioWorkbench({
           nextRightHeight = Math.max(220, Math.min(maxCardH, Math.round(initialRightHeight + dy)));
           if (rightCardRef.current) rightCardRef.current.style.height = `${nextRightHeight}px`;
         }
+        applyLiveZoom(
+          rightCardContentRef.current,
+          computeStudioPanelZoom({
+            width: nextRightWidth,
+            height: nextRightHeight,
+            baseWidth: rightBaseWidth,
+            baseHeight: 500,
+            minContentWidth: authoring ? 340 : 300,
+            maxZoom: 1.6,
+          }),
+        );
       } else if (axis === "right-height") {
         nextRightHeight = Math.max(220, Math.min(maxCardH, Math.round(initialRightHeight + dy)));
         if (rightCardRef.current) rightCardRef.current.style.height = `${nextRightHeight}px`;
+        applyLiveZoom(
+          rightCardContentRef.current,
+          computeStudioPanelZoom({
+            width: nextRightWidth,
+            height: nextRightHeight,
+            baseWidth: rightBaseWidth,
+            baseHeight: 500,
+            minContentWidth: authoring ? 340 : 300,
+            maxZoom: 1.6,
+          }),
+        );
       } else if (axis === "mission-width" || axis === "mission-corner") {
-        nextMissionWidth = Math.max(210, Math.min(Math.min(520, maxCardW), Math.round(initialMissionWidth + dx)));
+        nextMissionWidth = Math.max(210, Math.min(Math.min(560, maxCardW), Math.round(initialMissionWidth + dx)));
         if (missionCardRef.current) missionCardRef.current.style.width = `${nextMissionWidth}px`;
         if (axis === "mission-corner") {
           nextMissionHeight = Math.max(140, Math.min(maxCardH, Math.round(initialMissionHeight + dy)));
           if (missionCardRef.current) missionCardRef.current.style.height = `${nextMissionHeight}px`;
         }
+        applyLiveZoom(
+          missionCardContentRef.current,
+          computeStudioPanelZoom({
+            width: nextMissionWidth,
+            height: nextMissionHeight,
+            baseWidth: missionBaseWidth,
+            baseHeight: 260,
+            minContentWidth: 250,
+            maxZoom: 1.45,
+          }),
+        );
       } else if (axis === "mission-height") {
         nextMissionHeight = Math.max(140, Math.min(maxCardH, Math.round(initialMissionHeight + dy)));
         if (missionCardRef.current) missionCardRef.current.style.height = `${nextMissionHeight}px`;
+        applyLiveZoom(
+          missionCardContentRef.current,
+          computeStudioPanelZoom({
+            width: nextMissionWidth,
+            height: nextMissionHeight,
+            baseWidth: missionBaseWidth,
+            baseHeight: 260,
+            minContentWidth: 250,
+            maxZoom: 1.45,
+          }),
+        );
       } else {
         const raw = initialBottom - dy;
         const maxBottom = Math.max(540, Math.round(window.innerHeight * 0.78));
@@ -3172,6 +3240,12 @@ export function LiveStudioWorkbench({
                   frontPanel === "mission" ? "z-30" : "z-20"
                 } ${styleCfg.missionCardClass}`}
               >
+                <div
+                  ref={missionCardContentRef}
+                  data-testid="studio-mission-zoom-root"
+                  style={{ zoom: missionPanelZoom }}
+                  className="flex min-h-0 w-full flex-auto flex-col overflow-hidden"
+                >
                 <div className={`h-1.5 w-full shrink-0 ${styleCfg.missionAccentClass}`} aria-hidden="true" />
                 <div
                   data-drag-handle="mission"
@@ -3374,6 +3448,7 @@ export function LiveStudioWorkbench({
                     )}
                   </div>
                 )}
+                </div>
 
                 {/* Draggable Right, Bottom & Corner Resize Handles for Lab Mission */}
                 <div
@@ -3383,10 +3458,10 @@ export function LiveStudioWorkbench({
                   aria-label="Resize mission width"
                   aria-valuenow={missionWidth}
                   aria-valuemin={210}
-                  aria-valuemax={520}
+                  aria-valuemax={560}
                   title={t("Drag to resize width · Double-click to reset", "Kéo để chỉnh chiều rộng · Nhấp đúp để đặt lại")}
                   onPointerDown={(event) => startResize("mission-width", event)}
-                  onDoubleClick={() => setMissionWidth(278)}
+                  onDoubleClick={() => setMissionWidth(missionBaseWidth)}
                   onKeyDown={(event) => {
                     if (event.key === "ArrowRight") {
                       event.preventDefault();
@@ -5181,14 +5256,14 @@ export function LiveStudioWorkbench({
               aria-label="Resize inspector width"
               aria-valuenow={rightWidth}
               aria-valuemin={260}
-              aria-valuemax={720}
+              aria-valuemax={820}
               title={t("Drag edge to resize width · Double-click to reset", "Kéo viền để chỉnh chiều rộng · Nhấp đúp để đặt lại")}
               onPointerDown={(event) => startResize("right", event)}
-              onDoubleClick={() => setRightWidth(340)}
+              onDoubleClick={() => setRightWidth(rightBaseWidth)}
               onKeyDown={(event) => {
                 if (event.key === "ArrowLeft") {
                   event.preventDefault();
-                  setRightWidth((w) => Math.min(720, w + 24));
+                  setRightWidth((w) => Math.min(820, w + 24));
                 } else if (event.key === "ArrowRight") {
                   event.preventDefault();
                   setRightWidth((w) => Math.max(260, w - 24));
@@ -5243,11 +5318,17 @@ export function LiveStudioWorkbench({
               title={t("Drag corner to resize · Double-click to reset", "Kéo góc để chỉnh kích thước · Nhấp đúp để đặt lại")}
               onPointerDown={(event) => startResize("right-corner", event)}
               onDoubleClick={() => {
-                setRightWidth(340);
+                setRightWidth(rightBaseWidth);
                 setRightHeight(null);
               }}
               className="absolute bottom-0 left-0 z-30 size-3.5 cursor-nesw-resize"
             />
+            <div
+              ref={rightCardContentRef}
+              data-testid="studio-inspector-zoom-root"
+              style={{ zoom: rightPanelZoom }}
+              className="flex min-h-0 w-full flex-auto flex-col overflow-hidden"
+            >
             {/* Floating Card Draggable Header with Close Button */}
             <div
               data-drag-handle="inspector"
@@ -6341,7 +6422,7 @@ export function LiveStudioWorkbench({
                                 onClick={() => setMinImpactF1Draft(f1)}
                                 className={presetBtn(Number(minImpactF1Draft || "0.7") === Number(f1))}
                               >
-                                &gt;{Math.round(Number(f1) * 100)}%
+                                {f1 === "1" ? "100%" : `>${Math.round(Number(f1) * 100)}%`}
                               </button>
                             ))}
                           </div>
@@ -8532,6 +8613,7 @@ export function LiveStudioWorkbench({
                 </div>
               </div>
             )}
+            </div>
           </aside>
           );
         })()}

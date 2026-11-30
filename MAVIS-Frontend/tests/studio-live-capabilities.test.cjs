@@ -2894,7 +2894,7 @@ test("Post-Upgrade Deep Test Regressions: MULTI_CHOICE inline quiz, HyperMesh le
 });
 
 test("Studio Deep-Test Wave Fixes: anti-spoiler Outage Recovery, 120s finish timeout, per-Lab author topology, Smart Snapshot liveDownService & graph RPS, and 0 dark: bleed", () => {
-  const { buildStudentExerciseInstructions, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const { buildStudentExerciseInstructions, computeStudioPanelZoom, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
   const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
 
   // 1. Outage Recovery (CIRCUIT_BREAKER) generated instructions never spoil stoppedServices
@@ -3130,7 +3130,7 @@ test("Branch 4 hardening: studio-recording stop() is idempotent with stream clea
 });
 
 test("Unified Composable Level Editor (Easy -> Hard Exam): blind SRE prompt redacts culprits, exposes 3D fault painter, rules/difficulty, composable criteria, and student action budget", () => {
-  const { buildStudentExerciseInstructions, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const { buildStudentExerciseInstructions, computeStudioPanelZoom, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
 
   const blindVi = buildStudentExerciseInstructions({
     exerciseType: "CUSTOM",
@@ -3268,7 +3268,7 @@ test("Offline/502 recovery: resolvePollInterval keeps retrying transient errors 
 });
 
 test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 rows, pre-throttled CPU & blind 3D diagnosis mask", () => {
-  const { buildStudentExerciseInstructions, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const { buildStudentExerciseInstructions, computeStudioPanelZoom, extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
 
   // Outage Recovery with blind Root Cause asks student to inspect Logs/Traces & Lock Diagnosis without spoiling service name
   const recBlindVi = buildStudentExerciseInstructions({
@@ -3371,4 +3371,16 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(!missionBranch.includes('data-testid="studio-initial-load-rps"'));
   assert.ok(!missionBranch.includes('data-testid="studio-difficulty-rules"'));
   assert.ok(!missionBranch.includes('data-testid="studio-technical-options"'));
+
+  // Proportional floating panel zoom scaling on resize (fits font & UI cleanly when dragged larger)
+  assert.equal(computeStudioPanelZoom({ width: 440, height: null, baseWidth: 440, baseHeight: 500 }), 1);
+  assert.equal(computeStudioPanelZoom({ width: 300, height: 400, baseWidth: 440, baseHeight: 500 }), 1);
+  const zoomedWide = computeStudioPanelZoom({ width: 680, height: 740, baseWidth: 440, baseHeight: 500 });
+  assert.ok(zoomedWide >= 1.4 && zoomedWide <= 1.6, `Expected 680x740 zoom in [1.4, 1.6], got ${zoomedWide}`);
+  assert.ok(680 / zoomedWide >= 340, "Effective inner width must stay >= minContentWidth");
+  const zoomedTallOnly = computeStudioPanelZoom({ width: 440, height: 760, baseWidth: 440, baseHeight: 500 });
+  assert.ok(zoomedTallOnly > 1.15 && 440 / zoomedTallOnly >= 340);
+  assert.ok(workbenchSrc.includes('data-testid="studio-inspector-zoom-root"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-mission-zoom-root"'));
+  assert.ok(workbenchSrc.includes('f1 === "1" ? "100%"'));
 });
