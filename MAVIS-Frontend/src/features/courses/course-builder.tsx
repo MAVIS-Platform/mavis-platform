@@ -682,30 +682,37 @@ function AddContentDialog({
           </DialogHeader>
 
           <div className="max-h-[70svh] space-y-5 overflow-y-auto px-6 py-5">
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">{t("Content type", "Loại nội dung")}</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
+            <div className="space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground">
+                {t("Content type", "Loại nội dung")}
+              </p>
+              <div
+                role="group"
+                aria-label={t("Content type", "Loại nội dung")}
+                className="inline-flex w-full rounded-lg border border-border bg-[#F0F4F3] p-1 dark:bg-muted/30"
+              >
                 {([
                   ["LESSON", BookOpen, t("Lesson", "Bài học")],
-                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
-                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
+                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm")],
+                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành Lab")],
                 ] as const).map(([kind, Icon, label]) => (
                   <button
                     key={kind}
                     type="button"
+                    aria-pressed={contentKind === kind}
                     onClick={() => selectKind(kind)}
-                    className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-semibold transition-colors ${
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-semibold transition-all ${
                       contentKind === kind
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "hover:border-primary/50 hover:bg-muted/40"
+                        ? "bg-background text-[#0F5C54] shadow-xs dark:text-primary"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    <Icon className="size-4" aria-hidden="true" />
-                    {label}
+                    <Icon className="size-3.5" aria-hidden="true" />
+                    <span>{label}</span>
                   </button>
                 ))}
               </div>
-            </fieldset>
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
               <span className="text-xs font-semibold text-muted-foreground">
@@ -2018,8 +2025,13 @@ export function CourseBuilder({
             : undefined;
           const referenceModelId =
             existingLab?.referenceSource?.modelId ?? setup.data?.reference?.modelId;
+          const parsedDraftDue = draft.dueAt ? new Date(draft.dueAt) : null;
           const preservedDueAt =
-            existingLab?.dueAt && existingLab.dueAt !== "No deadline" ? existingLab.dueAt : null;
+            parsedDraftDue && !Number.isNaN(parsedDraftDue.getTime())
+              ? parsedDraftDue.toISOString()
+              : existingLab?.dueAt && existingLab.dueAt !== "No deadline"
+                ? existingLab.dueAt
+                : null;
           const savedLab = (draft.assignmentId
             ? await updateAssignment.mutateAsync({
                 workspaceId,
