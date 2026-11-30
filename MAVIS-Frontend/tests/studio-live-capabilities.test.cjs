@@ -3104,7 +3104,7 @@ test("Studio Improvement Wave IMP-01..IMP-13: preserves multi-item config, expos
 
   // IMP-11 & IMP-13: unified Run Docker label, visible Back label, non-truncated failing edges
   assert.ok(workbenchSrc.includes('{t("Run Docker", "Chạy Docker")}'));
-  assert.ok(standaloneSrc.includes('<span className="hidden sm:inline">{t("Back", "Quay lại")}</span>'));
+  assert.ok(standaloneSrc.includes('{isAuthorMode ? t("Back", "Quay lại") : t("Back to course", "Quay lại khóa học")}'));
   assert.ok(workbenchSrc.includes('<span className="min-w-0 break-all font-semibold">'));
 });
 

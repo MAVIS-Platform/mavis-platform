@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, Lock, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Lock, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,8 @@ import {
   useStudentLabStudioSessions,
 } from "@/features/workspaces/course-access";
 import { hasPassedInlineQuiz } from "@/features/courses/chapter-quiz-runner";
+import { expandModuleFlowItems, resolveModuleFlowKind } from "@/features/courses/module-steps";
+import type { OutlineItemData } from "@/features/courses/java-coursera-curriculum-data";
 import { LiveStudioWorkbench, type LiveStudioAuthoringProps } from "./live-studio-workbench";
 import {
   buildStudentExerciseInstructions,
@@ -180,14 +182,27 @@ function StandaloneStudioContent() {
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const isAuthorMode = Boolean(canManage && requestedMode !== "student");
 
+  const requestedReturnTo = params?.get("returnTo") ?? null;
   const defaultReturnTo = isAuthorMode
     ? workspaceId && assignmentId
       ? `/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(assignmentId)}&tab=studio`
       : "/workspaces"
-    : workspaceId && assignmentId
-      ? `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(assignmentId)}&step=3#lab-submit`
+    : workspaceId
+      ? canManage
+        ? `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}`
+        : `/roadmap?workspace=${encodeURIComponent(workspaceId)}`
       : "/courses";
-  const returnHref = safeRelativeHref(params?.get("returnTo") ?? null, defaultReturnTo);
+  const courseBackHref = isAuthorMode
+    ? safeRelativeHref(requestedReturnTo, defaultReturnTo)
+    : canManage
+      ? requestedReturnTo && !requestedReturnTo.includes("step=3")
+        ? safeRelativeHref(requestedReturnTo, defaultReturnTo)
+        : defaultReturnTo
+      : requestedReturnTo &&
+          (requestedReturnTo.startsWith("/roadmap") || requestedReturnTo.startsWith("/courses"))
+        ? safeRelativeHref(requestedReturnTo, defaultReturnTo)
+        : defaultReturnTo;
+  const returnHref = safeRelativeHref(requestedReturnTo, defaultReturnTo);
   const publishHref =
     workspaceId && assignmentId
       ? `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=course-authoring&flowStep=arrange`
@@ -254,7 +269,7 @@ function StandaloneStudioContent() {
   );
   const publishedCourse = usePublishedCourse(
     workspaceId,
-    Boolean(workspaceId && assignmentId && !isAuthorMode && !canManage),
+    Boolean(workspaceId && assignmentId && !isAuthorMode),
   );
 
   // Shared Lab Studio sessions & mutations
@@ -1933,20 +1948,102 @@ function StandaloneStudioContent() {
     !(isAuthorMode && !projectId) &&
     !(isAuthorMode && !showAuthorCanvas);
 
+  const studioModuleNav = useMemo(() => {
+    if (isAuthorMode || !workspaceId || !assignmentId) {
+      return {
+        prev: null as { title: string; href: string } | null,
+        next: workspaceId && assignmentId
+          ? { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref }
+          : null,
+      };
+    }
+    const rawModules = publishedCourse.data?.snapshot?.modules;
+    if (!Array.isArray(rawModules)) {
+      return {
+        prev: null as { title: string; href: string } | null,
+        next: { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref },
+      };
+    }
+    const owningModule = rawModules.find((mod) =>
+      Array.isArray(mod.items) && mod.items.some((item) => item.assignmentId === assignmentId),
+    );
+    if (!owningModule) {
+      return {
+        prev: null as { title: string; href: string } | null,
+        next: { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref },
+      };
+    }
+    const mappedItems: OutlineItemData[] = (owningModule.items ?? [])
+      .filter((item) => item.type !== "ESSAY")
+      .map((item) => ({
+        id: item.id,
+        type: item.type as OutlineItemData["type"],
+        title: item.title,
+        description: item.description ?? null,
+        position: item.position,
+        assignmentId: item.assignmentId ?? null,
+        required: item.required,
+        content: item.content,
+      }));
+    const expanded = expandModuleFlowItems(mappedItems, [], locale, {
+      courseCode: workspace?.code,
+      modulePosition: owningModule.position,
+    });
+    const activeIdx = expanded.findIndex(
+      (item) =>
+        item.assignmentId === assignmentId &&
+        resolveModuleFlowKind(item) === "STUDIO_RUNTIME",
+    );
+    const prevItem = activeIdx > 0 ? expanded[activeIdx - 1] : undefined;
+    const nextItem =
+      activeIdx >= 0 && activeIdx < expanded.length - 1 ? expanded[activeIdx + 1] : undefined;
+    const hrefForNeighbor = (neighbor: OutlineItemData): string => {
+      if (neighbor.id.startsWith("module-submit:") && neighbor.assignmentId) {
+        return `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(neighbor.assignmentId)}&step=3#lab-submit`;
+      }
+      if (neighbor.assignmentId && neighbor.type === "STATIC_LAB") {
+        return `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(neighbor.assignmentId)}&step=1`;
+      }
+      return `/roadmap?workspace=${encodeURIComponent(workspaceId)}&item=${encodeURIComponent(neighbor.id)}`;
+    };
+    return {
+      prev: prevItem ? { title: prevItem.title, href: hrefForNeighbor(prevItem) } : null,
+      next:
+        nextItem && !nextItem.id.startsWith("module-submit:")
+          ? { title: nextItem.title, href: hrefForNeighbor(nextItem) }
+          : { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref },
+    };
+  }, [
+    isAuthorMode,
+    workspaceId,
+    assignmentId,
+    publishedCourse.data?.snapshot?.modules,
+    locale,
+    workspace?.code,
+    submitHref,
+    t,
+  ]);
+
   const headerLeft = (
     <div className="flex min-w-0 items-center gap-2">
       <Link
-        href={returnHref}
+        href={isAuthorMode ? returnHref : courseBackHref}
         aria-label={
-          isAuthorMode ? t("Back to Lab Setup", "Về thiết lập Lab") : t("Back to Lab", "Về bài Lab")
+          isAuthorMode
+            ? t("Back to Lab Setup", "Về thiết lập Lab")
+            : t("Back to course", "Quay lại khóa học")
         }
         title={
-          isAuthorMode ? t("Back to Lab Setup", "Về thiết lập Lab") : t("Back to Lab", "Về bài Lab")
+          isAuthorMode
+            ? t("Back to Lab Setup", "Về thiết lập Lab")
+            : t("Back to course", "Quay lại khóa học")
         }
         className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-card px-2 text-[13px] font-medium text-foreground transition-colors hover:bg-accent"
       >
         <ArrowLeft className="size-3.5" aria-hidden="true" />
-        <span className="hidden sm:inline">{t("Back", "Quay lại")}</span>
+        <span className="hidden sm:inline">
+          {isAuthorMode ? t("Back", "Quay lại") : t("Back to course", "Quay lại khóa học")}
+        </span>
       </Link>
 
       <span className="shrink-0 whitespace-nowrap text-[13px] font-bold tracking-tight text-foreground">
@@ -2031,6 +2128,34 @@ function StandaloneStudioContent() {
 
       {!isAuthorMode && !studentQuizLocked && (
         <>
+          {studioModuleNav.prev && (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              title={studioModuleNav.prev.title}
+              className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+            >
+              <Link href={studioModuleNav.prev.href}>
+                <ChevronLeft className="mr-0.5 size-3.5" aria-hidden="true" />
+                {t("Prev", "Trước")}
+              </Link>
+            </Button>
+          )}
+          {studioModuleNav.next && (
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              title={studioModuleNav.next.title}
+              className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+            >
+              <Link href={studioModuleNav.next.href}>
+                {t("Next", "Tiếp theo")}
+                <ChevronRight className="ml-0.5 size-3.5" aria-hidden="true" />
+              </Link>
+            </Button>
+          )}
           {canManage && (
             <Button
               asChild

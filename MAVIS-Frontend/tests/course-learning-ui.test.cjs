@@ -2800,3 +2800,26 @@ test("Commit #02: CreateWorkspace separates Class code and custom Passkey, Cours
   assert.match(screens, /PasskeyQuickCopyButton/);
   assert.match(screens, /workspace\.activePasskey/);
 });
+
+test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (never step=3) and renders Prev/Next navigation", () => {
+  const studioLive = read("src/features/runtime/standalone-studio-live.tsx");
+  const syllabus = read("src/features/courses/student-course-syllabus.tsx");
+  const screens = read("src/features/courses/screens.tsx");
+
+  assert.match(studioLive, /const courseBackHref =/);
+  assert.match(studioLive, /t\("Back to course", "Quay lại khóa học"\)/);
+  assert.match(studioLive, /href=\{isAuthorMode \? returnHref : courseBackHref\}/);
+  assert.match(studioLive, /t\("Prev", "Trước"\)/);
+  assert.match(studioLive, /t\("Next", "Tiếp theo"\)/);
+  assert.match(studioLive, /step=3#lab-submit/);
+  assert.ok(!studioLive.includes("step=2"));
+
+  assert.doesNotMatch(
+    syllabus,
+    /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo: `\/lab\?/,
+  );
+  assert.doesNotMatch(
+    screens,
+    /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo:\s*submitHref/,
+  );
+});

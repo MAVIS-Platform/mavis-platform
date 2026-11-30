@@ -513,7 +513,7 @@ export function StudentCourseSyllabus({
             workspaceId,
             assignmentId: item.assignmentId,
             mode: "student",
-            returnTo: `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(item.assignmentId)}&step=3#lab-submit`,
+            returnTo: `/roadmap?workspace=${encodeURIComponent(workspaceId)}`,
           }),
         );
         return;

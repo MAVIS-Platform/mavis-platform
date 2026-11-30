@@ -925,7 +925,7 @@ export function LabWorkspace() {
           workspaceId,
           assignmentId: targetAssignmentId,
           mode: "student",
-          returnTo: `${targetStepHref(3)}#lab-submit`,
+          returnTo: `/roadmap?workspace=${encodeURIComponent(workspaceId)}`,
           sessionId: isSameAssignment ? verifiedStudioSession?.id || undefined : undefined,
         });
       }
@@ -1572,7 +1572,7 @@ function StepContent({
     workspaceId,
     assignmentId: labId,
     mode: "student",
-    returnTo: submitHref,
+    returnTo: `/roadmap?workspace=${encodeURIComponent(workspaceId)}`,
     sessionId: activeStudioSessionId || undefined,
   });
   const runtimeEvidenceHref =
