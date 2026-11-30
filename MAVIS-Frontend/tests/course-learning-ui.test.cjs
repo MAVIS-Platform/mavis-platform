@@ -2741,3 +2741,18 @@ test("CHAOS-W1/W4/W5 guards: trimmed auth email, Studio Live URL session sync on
   assert.match(adminScreens, /disabled=\{busyId !== null \|\| \(isSelf && !a\.locked\)\}/);
   assert.match(adminScreens, /"Current account"/);
 });
+
+test("Commit #01: Lecturer login routes directly to /workspaces without JAVA-MS-2026 workspace-overview override", async () => {
+  const loginSrc = read("app/login/page.tsx");
+  assert.doesNotMatch(loginSrc, /router\.replace\(`\/workspace-overview\?workspace=/);
+
+  const { defaultLoginDestination, loginDestination } = require("../src/lib/auth/login-destination.ts");
+  assert.equal(defaultLoginDestination("lecturer"), "/workspaces");
+  assert.equal(defaultLoginDestination("student"), "/home");
+  assert.equal(defaultLoginDestination("admin"), "/administration/health");
+
+  const fakeApi = { execute: async () => [] };
+  assert.equal(await loginDestination(null, "lecturer", fakeApi), "/workspaces");
+  assert.equal(await loginDestination(null, "student", fakeApi), "/home");
+  assert.equal(await loginDestination(null, "admin", fakeApi), "/administration/health");
+});

@@ -72,13 +72,7 @@ export function RequireSession({
           )}
         </p>
         <Button asChild variant="outline">
-          <Link
-            href={
-              session.data.user.role === "admin"
-                ? "/administration/users"
-                : defaultLoginDestination(session.data.user.role)
-            }
-          >
+          <Link href={defaultLoginDestination(session.data.user.role)}>
             {t("Return to your workspace", "Quay lại trang chính")}
           </Link>
         </Button>
