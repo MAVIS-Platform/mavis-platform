@@ -28,7 +28,7 @@ import {
 } from "@/lib/coursera-ui-helpers";
 import { ApiError } from "@/lib/errors/api-error";
 import { useApiQuery, useSession } from "@/hooks/use-api";
-import { useCourseAuthoring, useCourseRoadmap, useCourseSetup, usePublishedCourse } from "@/features/workspaces/course-access";
+import { useCourseAuthoring, useCourseRoadmap, usePublishedCourse } from "@/features/workspaces/course-access";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { CourseEssayItemPanel, type RubricRow } from "./course-essay-panel";
 import {
@@ -210,7 +210,6 @@ function CourseOutlineBody({
   const isJavaCourseraWorkspace = workspace?.code?.toUpperCase() === "JAVA-MS-2026";
   const assignments = useApiQuery("assignments", { workspaceId }, { enabled: Boolean(workspaceId) });
   const roadmap = useCourseRoadmap(workspaceId);
-  const setup = useCourseSetup(canManage ? workspaceId : "");
 
   const publishedModules = (published?.snapshot.modules as OutlineModule[] | undefined) ?? [];
   const draftModules = (draft?.modules as OutlineModule[] | undefined) ?? [];
@@ -349,57 +348,6 @@ function CourseOutlineBody({
 
   if (modules.length === 0) {
     if (!canManage) return null;
-    const hasDraftProgress = Boolean(
-      draft ||
-        setup.data?.reference?.modelId ||
-        (assignments.data?.length ?? 0) > 0 ||
-        (setup.data?.labs?.length ?? 0) > 0,
-    );
-    if (hasDraftProgress) {
-      const draftLabCount = assignments.data?.length ?? setup.data?.labs?.length ?? 0;
-      const hasReferenceRepo = Boolean(setup.data?.reference?.modelId);
-      return (
-        <section className="rounded-2xl border border-border bg-card p-6 shadow-xs">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-2">
-              <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200">
-                {t("Draft course in progress", "Bản nháp khóa học đang thiết lập")}
-              </Badge>
-              <h2 className="text-xl font-bold tracking-tight text-foreground">
-                {draft?.title || workspace?.name || t("Draft Course", "Khóa học nháp")}
-              </h2>
-              <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-                <span>
-                  {hasReferenceRepo
-                    ? t("Reference Repo: Ready", "Repo tham chiếu: Sẵn sàng")
-                    : t("Reference Repo: Not attached", "Repo tham chiếu: Chưa gắn")}
-                </span>
-                <span>·</span>
-                <span>
-                  {t(`${draftLabCount} Lab(s) created`, `${draftLabCount} bài Lab đã tạo`)}
-                </span>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button asChild size="sm" variant="default" className="font-semibold">
-                <Link
-                  href={`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=course-authoring`}
-                >
-                  {t("Build modules & organize", "Soạn chương & Xếp bài")}
-                </Link>
-              </Button>
-              <Button asChild size="sm" variant="outline">
-                <Link
-                  href={`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`}
-                >
-                  {t("Add materials (Repo / Lesson / Quiz / Lab)", "Thêm học liệu (Repo / Lesson / Quiz / Lab)")}
-                </Link>
-              </Button>
-            </div>
-          </div>
-        </section>
-      );
-    }
     return (
       <Link
         href={courseSetupStepHref(workspaceId, "repository", undefined, "setup")}
@@ -517,23 +465,14 @@ function CourseOutlineBody({
               </p>
             </div>
             {canManage && (
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button asChild size="sm" variant="default" className="font-semibold">
-                  <Link
-                    href={`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`}
-                  >
-                    <Plus className="mr-1.5 size-4" aria-hidden="true" />
-                    {t("Add content", "Thêm nội dung")}
-                  </Link>
-                </Button>
-                <Button asChild size="sm" variant="outline">
-                  <Link
-                    href={`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=course-authoring`}
-                  >
-                    {t("Build modules & publish", "Soạn chương & Công bố")}
-                  </Link>
-                </Button>
-              </div>
+              <Button asChild size="sm" variant="default" className="shrink-0 font-semibold">
+                <Link
+                  href={`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`}
+                >
+                  <Plus className="mr-1.5 size-4" aria-hidden="true" />
+                  {t("Add content", "Thêm nội dung")}
+                </Link>
+              </Button>
             )}
           </div>
         </div>
