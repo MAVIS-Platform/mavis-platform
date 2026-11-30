@@ -386,8 +386,11 @@ public class CourseSetupService {
 
     private PasskeySetup passkey(UUID workspaceId, Integer maxStudents) {
         var key = jdbc.query("""
-                SELECT expires_at, revoked_at IS NULL AND expires_at > now() AS active
-                FROM course_passkeys WHERE workspace_id = ?
+                SELECT expires_at, is_active AND revoked_at IS NULL AND expires_at > now() AS active
+                FROM course_passkeys
+                WHERE workspace_id = ?
+                ORDER BY is_active DESC, created_at DESC, expires_at DESC
+                LIMIT 1
                 """, (rs, row) -> new Object[] {
                         rs.getBoolean("active"),
                         rs.getObject("expires_at", OffsetDateTime.class)

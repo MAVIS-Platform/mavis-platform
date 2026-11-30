@@ -73,10 +73,29 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .build();
         workspaceMemberRepository.save(member);
         AuthorizationRequestCache.evictMembership(workspace.getId(), currentUserId);
-        // Auto-generate one default structured passkey when a new class is created.
-        courseAccessService.createPasskey(
-                workspace.getId(),
-                new CourseAccessService.CreatePasskeyRequest(null, null, 720, null));
+        String requestedPasskey = request.getPasskey() != null && !request.getPasskey().isBlank()
+                ? request.getPasskey().trim()
+                : null;
+        String customPasskey = requestedPasskey;
+        boolean implicitCodeSuggestion = false;
+        if (customPasskey == null && code.matches("[A-Za-z0-9_-]{4,32}")) {
+            customPasskey = code;
+            implicitCodeSuggestion = true;
+        }
+        CourseAccessService.PasskeyItem createdPasskey;
+        try {
+            createdPasskey = courseAccessService.createPasskey(
+                    workspace.getId(),
+                    new CourseAccessService.CreatePasskeyRequest(customPasskey, null, 720, null));
+        } catch (BusinessException ex) {
+            if (implicitCodeSuggestion && ex.getErrorCode() == ErrorCode.CONFLICT) {
+                createdPasskey = courseAccessService.createPasskey(
+                        workspace.getId(),
+                        new CourseAccessService.CreatePasskeyRequest(null, null, 720, null));
+            } else {
+                throw ex;
+            }
+        }
 
         log.info("Workspace created: id={}, code={}, createdBy={}", workspace.getId(), workspace.getCode(), currentUser.getEmail());
 
@@ -91,6 +110,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(currentUser.getId())
                 .createdByName(currentUser.getFullName())
                 .status(workspace.getStatus())
+                .activePasskey(createdPasskey != null ? createdPasskey.code() : null)
                 .memberCount(1L)
                 .assignmentCount(0L)
                 .myRoleInWorkspace("LECTURER")
@@ -103,7 +123,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     @Override
     @Transactional(readOnly = true)
     public List<WorkspaceResponseDTO> getMyWorkspaces() {
-        accessPolicyService.requireCurrentActiveUser();
+        User currentActor = accessPolicyService.requireCurrentActiveUser();
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         List<Workspace> workspaces = workspaceRepository.findAllAccessibleByUserId(currentUserId);
 
@@ -146,11 +166,25 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             }
         }
 
+        boolean isSystemAdmin = isSystemAdmin(currentActor);
+        List<UUID> privilegedWorkspaceIds = new ArrayList<>();
+        for (Workspace w : workspaces) {
+            String myRole = roleMap.get(w.getId());
+            if (myRole == null && w.getCreatedBy() != null && currentUserId.equals(w.getCreatedBy().getId())) {
+                myRole = "LECTURER";
+            }
+            if (isSystemAdmin || "LECTURER".equalsIgnoreCase(myRole)) {
+                privilegedWorkspaceIds.add(w.getId());
+            }
+        }
+        Map<UUID, String> activePasskeys = loadActivePasskeys(privilegedWorkspaceIds);
+
         return workspaces.stream().map(w -> {
             String myRole = roleMap.get(w.getId());
             if (myRole == null && w.getCreatedBy() != null && currentUserId.equals(w.getCreatedBy().getId())) {
                 myRole = "LECTURER";
             }
+            boolean canViewPasskey = isSystemAdmin || "LECTURER".equalsIgnoreCase(myRole);
             return WorkspaceResponseDTO.builder()
                     .id(w.getId())
                     .code(w.getCode())
@@ -159,6 +193,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                     .createdById(w.getCreatedBy() != null ? w.getCreatedBy().getId() : null)
                     .createdByName(w.getCreatedBy() != null ? w.getCreatedBy().getFullName() : null)
                     .status(w.getStatus())
+                    .activePasskey(canViewPasskey ? activePasskeys.get(w.getId()) : null)
                     .memberCount(memberCountMap.getOrDefault(w.getId(), 0L))
                     .assignmentCount(assignmentCountMap.getOrDefault(w.getId(), 0L))
                     .myRoleInWorkspace(myRole)
@@ -187,6 +222,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             myRole = "LECTURER";
         }
 
+        boolean canViewPasskey = isCurrentSystemAdmin() || "LECTURER".equalsIgnoreCase(myRole);
+        String activePasskey = canViewPasskey ? loadActivePasskeys(List.of(workspaceId)).get(workspaceId) : null;
+
         return WorkspaceResponseDTO.builder()
                 .id(workspace.getId())
                 .code(workspace.getCode())
@@ -195,6 +233,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getId() : null)
                 .createdByName(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getFullName() : null)
                 .status(workspace.getStatus())
+                .activePasskey(activePasskey)
                 .memberCount(memberCount)
                 .assignmentCount(assignmentCount)
                 .myRoleInWorkspace(myRole)
@@ -244,6 +283,8 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         OffsetDateTime updatedAt = workspace.getUpdatedAt() != null ? workspace.getUpdatedAt() : OffsetDateTime.now();
         OffsetDateTime createdAt = workspace.getCreatedAt() != null ? workspace.getCreatedAt() : updatedAt;
 
+        String activePasskey = loadActivePasskeys(List.of(workspaceId)).get(workspaceId);
+
         return WorkspaceResponseDTO.builder()
                 .id(workspace.getId())
                 .code(workspace.getCode())
@@ -252,6 +293,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getId() : null)
                 .createdByName(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getFullName() : null)
                 .status(workspace.getStatus())
+                .activePasskey(activePasskey)
                 .memberCount(memberCount)
                 .assignmentCount(assignmentCount)
                 .myRoleInWorkspace("LECTURER")
@@ -489,5 +531,23 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         if (!isLecturer) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Chỉ Giảng viên của lớp mới có quyền chỉnh sửa Workspace");
         }
+    }
+
+    private boolean isCurrentSystemAdmin() {
+        return isSystemAdmin(accessPolicyService.requireCurrentActiveUser());
+    }
+
+    private boolean isSystemAdmin(User actor) {
+        return actor != null
+                && actor.getRole() != null
+                && "SYSTEM_ADMIN".equalsIgnoreCase(actor.getRole().getCode());
+    }
+
+    private Map<UUID, String> loadActivePasskeys(Collection<UUID> workspaceIds) {
+        if (workspaceIds == null || workspaceIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<UUID, String> found = courseAccessService.findActivePasskeysForWorkspaces(workspaceIds);
+        return found == null ? Collections.emptyMap() : found;
     }
 }

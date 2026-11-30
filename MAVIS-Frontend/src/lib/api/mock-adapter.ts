@@ -152,6 +152,7 @@ export class MockAdapter implements ApiAdapter {
   private classrooms: Array<{
     id: string;
     code: string;
+    passkey?: string;
     name: string;
     status: string;
     ownerId: string;
@@ -383,6 +384,7 @@ export class MockAdapter implements ApiAdapter {
       code: room.code,
       name: room.name,
       status: room.status,
+      ...(room.passkey ? { activePasskey: room.passkey } : {}),
       createdById: room.ownerId,
       ...(ownerName ? { createdByName: ownerName } : {}),
       myRole: room.members.find((m) => m.id === this.user?.id)?.role.toUpperCase() ?? null,
@@ -1232,6 +1234,7 @@ export class MockAdapter implements ApiAdapter {
           code: p.code,
           name: p.name,
           status: "INACTIVE",
+          ...(p.passkey ? { passkey: p.passkey } : /^[A-Za-z0-9_-]{4,32}$/.test(p.code) ? { passkey: p.code } : {}),
           ownerId: this.user!.id,
           members: [{ id: this.user!.id, name: this.user!.name, role: "lecturer" }],
         };

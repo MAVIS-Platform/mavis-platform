@@ -567,4 +567,38 @@ class CourseAccessServiceTest {
         verify(assignments).save(assignment);
     }
 
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void storesCanonicalUpperDigestForMixedCaseCustomPasskeyAndRejectsCaseInsensitiveDuplicate() {
+        UUID teacherId = UUID.randomUUID();
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(teacherId).build());
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(workspace));
+
+        String upperDigest = com.mavis.common.utils.HashUtils.sha256Hex(
+                "SWD392-SE1801".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(jdbc.queryForList(contains("SELECT id FROM course_passkeys WHERE digest = ?"),
+                eq(UUID.class), eq(upperDigest)))
+                .thenReturn(List.of())
+                .thenReturn(List.of(UUID.randomUUID()));
+
+        var created = courses.createPasskey(workspaceId,
+                new CourseAccessService.CreatePasskeyRequest("Swd392-se1801", "Custom Passkey", 720, null));
+        assertEquals("Swd392-se1801", created.code());
+
+        verify(jdbc).update(
+                contains("INSERT INTO course_passkeys"),
+                eq(created.id()),
+                eq(workspaceId),
+                eq("Swd392-se1801"),
+                eq("Custom Passkey"),
+                eq(upperDigest),
+                any(OffsetDateTime.class),
+                isNull(),
+                any(OffsetDateTime.class));
+
+        var duplicate = assertThrows(BusinessException.class, () -> courses.createPasskey(workspaceId,
+                new CourseAccessService.CreatePasskeyRequest("swd392-se1801", null, 720, null)));
+        assertEquals("PASSKEY_ALREADY_EXISTS", duplicate.getStableCode());
+    }
 }

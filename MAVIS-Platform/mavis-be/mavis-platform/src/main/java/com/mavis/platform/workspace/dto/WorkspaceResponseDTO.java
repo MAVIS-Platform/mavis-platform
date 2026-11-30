@@ -21,6 +21,7 @@ public class WorkspaceResponseDTO {
     private UUID createdById;
     private String createdByName;
     private String status;
+    private String activePasskey;
     private long memberCount;
     private long assignmentCount;
     private String myRoleInWorkspace;

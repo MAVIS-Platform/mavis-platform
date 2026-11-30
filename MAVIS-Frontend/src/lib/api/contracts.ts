@@ -1162,6 +1162,7 @@ export const contracts = {
   createWorkspace: contract(
     z.object({
       code: z.string().trim().min(1).max(50),
+      passkey: z.string().trim().regex(/^[A-Za-z0-9_-]{4,32}$/).optional(),
       name: z.string().trim().min(1).max(255),
       description: z.string().max(5000).optional(),
     }),

@@ -2628,7 +2628,7 @@ test("E2E #01 Passkey Create: rejects maxUses <= 0 inline instead of silently wi
   const access = read("src/features/workspaces/course-access.tsx");
   assert.match(access, /const maxUsesInvalid =/);
   assert.match(access, /onChange=\{\(event\) => setMaxUses\(event\.target\.value\)\}/);
-  assert.match(access, /disabled=\{mutating \|\| maxUsesInvalid\}/);
+  assert.match(access, /disabled=\{mutating \|\| maxUsesInvalid \|\| customCodeInvalid\}/);
   assert.doesNotMatch(access, /if \(next === "" \|\| Number\(next\) <= 0\) \{\s*setMaxUses\(""\);/);
 });
 
@@ -2755,4 +2755,27 @@ test("Commit #01: Lecturer login routes directly to /workspaces without JAVA-MS-
   assert.equal(await loginDestination(null, "lecturer", fakeApi), "/workspaces");
   assert.equal(await loginDestination(null, "student", fakeApi), "/home");
   assert.equal(await loginDestination(null, "admin", fakeApi), "/administration/health");
+});
+
+test("Commit #02: CreateWorkspace separates Class code and custom Passkey, CoursePasskey allows custom code & revoke, and CourseEnrollment distinguishes 409 capacity vs duplicate vs 429 rate-limit", () => {
+  const manage = read("src/features/workspaces/manage.tsx");
+  const access = read("src/features/workspaces/course-access.tsx");
+  const screens = read("src/features/workspaces/screens.tsx");
+  const apiErrors = read("src/lib/errors/api-error.ts");
+  const contracts = read("src/lib/api/contracts.ts");
+
+  assert.match(contracts, /passkey:\s*z\.string\(\)/);
+  assert.match(manage, /Class join code \(Passkey\)/);
+  assert.match(manage, /generateStructuredPasskey\(\)/);
+  assert.match(manage, /passkey:\s*trimmedPasskey/);
+
+  assert.match(access, /useRevokeCoursePasskey/);
+  assert.match(access, /customCode:\s*resolvedCode/);
+  assert.match(access, /errorCode === "COURSE_CAPACITY_REACHED"/);
+  assert.match(access, /errorCode === "ALREADY_ENROLLED"/);
+  assert.match(access, /errorCode === "PASSKEY_RATE_LIMITED"/);
+  assert.ok(apiErrors.includes("PASSKEY_RATE_LIMITED:"));
+
+  assert.match(screens, /PasskeyQuickCopyButton/);
+  assert.match(screens, /workspace\.activePasskey/);
 });

@@ -21,5 +21,8 @@ public class WorkspaceCreateRequest {
     @Size(max = 255, message = "Tên lớp học không được vượt quá 255 ký tự")
     private String name;
 
+    @Size(max = 32, message = "Mã tham gia lớp không được vượt quá 32 ký tự")
+    private String passkey;
+
     private String description;
 }

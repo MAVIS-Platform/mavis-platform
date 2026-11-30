@@ -621,4 +621,63 @@ class WorkspaceServiceImplTest {
 
         verify(workspaceMemberRepository, never()).delete(any());
     }
+
+    @Test
+    @DisplayName("Should forward custom passkey on workspace creation and hide activePasskey from students")
+    void shouldForwardCustomPasskeyAndScopeVisibilityToLecturers() {
+        WorkspaceCreateRequest request = WorkspaceCreateRequest.builder()
+                .code("1113")
+                .passkey("MAVIS-1113")
+                .name("Custom Passkey Class")
+                .build();
+
+        when(userRepository.findById(currentUserId)).thenReturn(Optional.of(currentUser));
+        when(workspaceRepository.existsByCodeIgnoreCase("1113")).thenReturn(false);
+
+        UUID createdId = UUID.randomUUID();
+        Workspace savedWorkspace = Workspace.builder()
+                .id(createdId)
+                .code("1113")
+                .name("Custom Passkey Class")
+                .createdBy(currentUser)
+                .status("INACTIVE")
+                .build();
+        when(workspaceRepository.save(any(Workspace.class))).thenReturn(savedWorkspace);
+        when(workspaceMemberRepository.save(any(WorkspaceMember.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(courseAccessService.createPasskey(eq(createdId), any()))
+                .thenReturn(new com.mavis.platform.workspace.service.CourseAccessService.PasskeyItem(
+                        UUID.randomUUID(), createdId, "MAVIS-1113", "Mã ghi danh lớp học",
+                        java.time.OffsetDateTime.now().plusDays(30), null, true, null, 0,
+                        java.time.OffsetDateTime.now()));
+
+        WorkspaceResponseDTO created = workspaceService.createWorkspace(request);
+
+        verify(courseAccessService).createPasskey(
+                eq(createdId),
+                argThat(req -> "MAVIS-1113".equals(req.customCode())));
+        assertThat(created.getActivePasskey()).isEqualTo("MAVIS-1113");
+
+        UUID studentWsId = UUID.randomUUID();
+        Workspace studentWs = Workspace.builder()
+                .id(studentWsId)
+                .code("SWD392")
+                .name("Student Enrolled Class")
+                .createdBy(User.builder().id(UUID.randomUUID()).fullName("Other").build())
+                .status("ACTIVE")
+                .build();
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(currentUser);
+        when(workspaceRepository.findAllAccessibleByUserId(currentUserId)).thenReturn(List.of(savedWorkspace, studentWs));
+        when(workspaceMemberRepository.countMembersByWorkspaceIds(anyCollection())).thenReturn(List.of());
+        when(assignmentRepository.countAssignmentsByWorkspaceIds(anyCollection())).thenReturn(List.of());
+        when(workspaceMemberRepository.findByUserIdAndWorkspaceIdIn(eq(currentUserId), anyCollection()))
+                .thenReturn(List.of(WorkspaceMember.builder().workspace(studentWs).user(currentUser).memberRole("STUDENT").build()));
+        when(courseAccessService.findActivePasskeysForWorkspaces(eq(List.of(createdId))))
+                .thenReturn(Map.of(createdId, "MAVIS-1113"));
+
+        List<WorkspaceResponseDTO> list = workspaceService.getMyWorkspaces();
+        WorkspaceResponseDTO lecturerView = list.stream().filter(r -> r.getId().equals(createdId)).findFirst().orElseThrow();
+        WorkspaceResponseDTO studentView = list.stream().filter(r -> r.getId().equals(studentWsId)).findFirst().orElseThrow();
+        assertThat(lecturerView.getActivePasskey()).isEqualTo("MAVIS-1113");
+        assertThat(studentView.getActivePasskey()).isNull();
+    }
 }

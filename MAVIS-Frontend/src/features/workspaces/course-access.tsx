@@ -6,9 +6,11 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  Ban,
   CalendarClock,
   Check,
   Copy,
+  Dices,
   History,
   KeyRound,
   Plus,
@@ -194,6 +196,7 @@ export function useUpdateCoursePasskey(workspaceId: string) {
       void cache.invalidateQueries({ queryKey: passkeysKey(workspaceId) });
       void cache.invalidateQueries({ queryKey: passkeyKey(workspaceId) });
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+      void cache.invalidateQueries({ queryKey: ["api", "workspaces"] });
     },
   });
 }
@@ -212,6 +215,23 @@ export function useDeleteCoursePasskey(workspaceId: string) {
       void cache.invalidateQueries({ queryKey: passkeysKey(workspaceId) });
       void cache.invalidateQueries({ queryKey: passkeyKey(workspaceId) });
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+      void cache.invalidateQueries({ queryKey: ["api", "workspaces"] });
+    },
+  });
+}
+
+export function useRevokeCoursePasskey(workspaceId: string) {
+  const cache = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      courseApi<null>(`workspaces/${workspaceId}/course-passkey`, {
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: passkeysKey(workspaceId) });
+      void cache.invalidateQueries({ queryKey: passkeyKey(workspaceId) });
+      void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+      void cache.invalidateQueries({ queryKey: ["api", "workspaces"] });
     },
   });
 }
@@ -1045,20 +1065,40 @@ export function CourseEnrollment({
           role="alert"
           className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
         >
-          {status === 409
-            ? t(
+          {(() => {
+            const errorCode = redeem.error instanceof ApiError ? redeem.error.code : undefined;
+            if (errorCode === "COURSE_CAPACITY_REACHED") {
+              return t(
+                "This class has reached its maximum student capacity.",
+                "Lớp học đã đủ số lượng sinh viên tối đa.",
+              );
+            }
+            if (errorCode === "ALREADY_ENROLLED" || status === 409) {
+              return t(
                 "You are already enrolled in this class. Open My Courses to continue learning.",
                 "Bạn đã ghi danh vào lớp học này rồi. Hãy mở Khóa học của tôi để tiếp tục học.",
-              )
-            : status === 400 || status === 422 || status === 404
-              ? t(
-                  "This passkey is invalid, expired, or revoked. Please check with your Lecturer and try again.",
-                  "Mã ghi danh không hợp lệ, đã hết hạn hoặc đã bị thu hồi. Vui lòng kiểm tra lại với Giảng viên.",
-                )
-              : t(
-                  "Could not join the class. Please retry.",
-                  "Chưa thể tham gia lớp. Vui lòng thử lại.",
-                )}
+              );
+            }
+            if (errorCode === "PASSKEY_RATE_LIMITED" || status === 429) {
+              return t(
+                "Too many invalid Passkey attempts. Please wait a moment before trying again.",
+                "Bạn đã nhập sai Passkey quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
+              );
+            }
+            if (status === 403) {
+              return t(
+                "Only student accounts can enroll with a Passkey.",
+                "Chỉ tài khoản Sinh viên mới có thể ghi danh bằng mã Passkey.",
+              );
+            }
+            if (status === 400 || status === 422 || status === 404) {
+              return t(
+                "This passkey is invalid, expired, revoked, or the class is not active. Please check with your Lecturer and try again.",
+                "Mã tham gia lớp không hợp lệ, đã hết hạn, bị thu hồi hoặc lớp chưa kích hoạt. Vui lòng kiểm tra lại với Giảng viên.",
+              );
+            }
+            return t("Could not join the class. Please retry.", "Chưa thể tham gia lớp. Vui lòng thử lại.");
+          })()}
         </p>
       )}
     </div>
@@ -1231,7 +1271,7 @@ export function CourseRoadmap({
 
 const PASSKEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-function generateStructuredPasskey(): string {
+export function generateStructuredPasskey(): string {
   let suffix = "";
   for (let i = 0; i < 6; i += 1) {
     suffix += PASSKEY_ALPHABET[Math.floor(Math.random() * PASSKEY_ALPHABET.length)];
@@ -1254,12 +1294,14 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
   const t = useCourseText();
   const passkeys = useCoursePasskeys(workspaceId);
   const createKey = useCreateCoursePasskey(workspaceId);
+  const revokeKey = useRevokeCoursePasskey(workspaceId);
   const status = useQuery({
     queryKey: passkeyKey(workspaceId),
     queryFn: ({ signal }) =>
       courseApi<KeyStatus>(`workspaces/${workspaceId}/course-passkey`, { signal }),
   });
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [customCode, setCustomCode] = useState("");
   const [validHours, setValidHours] = useState(720);
   const [maxUses, setMaxUses] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -1273,14 +1315,18 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
   const historyPageCount = Math.max(1, Math.ceil(history.length / 3));
   const safeHistoryPage = Math.min(historyPage, historyPageCount);
   const visibleHistory = history.slice((safeHistoryPage - 1) * 3, safeHistoryPage * 3);
-  const mutating = createKey.isPending;
+  const mutating = createKey.isPending || revokeKey.isPending;
+  const trimmedCode = customCode.trim();
+  const customCodeInvalid = trimmedCode !== "" && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedCode);
   const maxUsesInvalid =
     maxUses.trim() !== "" &&
     (!Number.isInteger(Number(maxUses)) || Number(maxUses) < 1);
 
   const openDialog = () => {
+    setCustomCode("");
     setValidHours(720);
     setMaxUses("");
+    createKey.reset();
     setDialogOpen(true);
   };
 
@@ -1310,11 +1356,12 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
 
   const submitDialog = async () => {
     const parsedMaxUses = Number(maxUses);
-    if (maxUsesInvalid) return;
+    if (maxUsesInvalid || customCodeInvalid) return;
     const boundedHours = Math.min(8760, Math.max(1, validHours || 720));
+    const resolvedCode = trimmedCode || generateStructuredPasskey();
     try {
       await createKey.mutateAsync({
-        customCode: generateStructuredPasskey(),
+        customCode: resolvedCode,
         validHours: boundedHours,
         ...(maxUses.trim() ? { maxUses: parsedMaxUses } : {}),
       });
@@ -1330,7 +1377,20 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  const mutationError = createKey.error;
+  const handleRevokeCurrent = async () => {
+    try {
+      await revokeKey.mutateAsync();
+      toast.success(t("Passkey revoked.", "Đã thu hồi Passkey."));
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : t("Could not revoke the Passkey.", "Không thể thu hồi Passkey."),
+      );
+    }
+  };
+
+  const mutationError = createKey.error ?? revokeKey.error;
 
   return (
     <section className="space-y-4 rounded-2xl border bg-card p-5 shadow-xs">
@@ -1390,9 +1450,18 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
               </div>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={openDialog}>
+              <Button type="button" onClick={openDialog} disabled={mutating}>
                 <RefreshCw className="mr-1.5 size-4" aria-hidden="true" />
                 {t("Create new Passkey", "Tạo Passkey mới")}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={mutating}
+                onClick={() => void handleRevokeCurrent()}
+              >
+                <Ban className="mr-1.5 size-4" aria-hidden="true" />
+                {t("Revoke passkey", "Thu hồi mã")}
               </Button>
             </div>
           </div>
@@ -1522,6 +1591,49 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
           </DialogHeader>
           <div className="space-y-5 py-2">
             <div className="space-y-2">
+              <FormField
+                label={t("Class join code (Passkey)", "Mã tham gia lớp (Passkey)")}
+                hint={t(
+                  "4–32 characters (letters, digits, - or _). Leave blank to generate automatically.",
+                  "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Để trống nếu muốn hệ thống tự tạo.",
+                )}
+              >
+                {(props) => (
+                  <div className="flex flex-wrap gap-2">
+                    <Input
+                      {...props}
+                      className="min-w-0 flex-1 font-mono tracking-wider"
+                      placeholder={t("e.g. SWD392-SE1801", "VD: SWD392-SE1801")}
+                      maxLength={32}
+                      autoComplete="off"
+                      spellCheck={false}
+                      aria-invalid={customCodeInvalid || undefined}
+                      value={customCode}
+                      onChange={(event) =>
+                        setCustomCode(event.target.value.replace(/\s+/g, "").slice(0, 32))
+                      }
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setCustomCode(generateStructuredPasskey())}
+                    >
+                      <Dices className="mr-1.5 size-4" aria-hidden="true" />
+                      {t("Generate random", "Tạo mã ngẫu nhiên")}
+                    </Button>
+                  </div>
+                )}
+              </FormField>
+              {customCodeInvalid && (
+                <p role="alert" className="text-sm text-destructive">
+                  {t(
+                    "Passkey must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
+                    "Mã Passkey phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
+                  )}
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
               <p className="text-sm font-medium">{t("Validity", "Thời hạn")}</p>
               <div className="grid grid-cols-3 gap-2">
                 {[
@@ -1592,7 +1704,7 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
             </Button>
             <Button
               type="button"
-              disabled={mutating || maxUsesInvalid}
+              disabled={mutating || maxUsesInvalid || customCodeInvalid}
               onClick={() => void submitDialog()}
             >
               {mutating

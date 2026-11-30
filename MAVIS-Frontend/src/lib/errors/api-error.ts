@@ -101,7 +101,9 @@ export const publicErrors = {
   WORKSPACE_CREATOR_PROTECTED: "The class creator cannot be removed from the class.",
   WORKSPACE_ARCHIVED: "This class is archived and cannot be modified.",
   PASSKEY_ALREADY_EXISTS: "This passkey already exists. Choose a different passkey.",
-  INVALID_PASSKEY_FORMAT: "Passkey format is invalid. Use letters, numbers, or hyphens.",
+  PASSKEY_RATE_LIMITED:
+    "Too many invalid Passkey attempts. Please wait a moment before trying again.",
+  INVALID_PASSKEY_FORMAT: "Passkey format is invalid. Use letters, numbers, hyphens (-), or underscores (_).",
   INVALID_OR_EXPIRED_PASSKEY:
     "Invalid or expired passkey. Check with your lecturer and try again.",
   COURSE_CAPACITY_REACHED: "This class has reached its maximum student capacity.",

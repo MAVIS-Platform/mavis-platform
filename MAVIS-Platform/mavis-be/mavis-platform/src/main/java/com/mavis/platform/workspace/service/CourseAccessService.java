@@ -355,6 +355,33 @@ public class CourseAccessService {
     }
 
     @Transactional(readOnly = true)
+    public Map<UUID, String> findActivePasskeysForWorkspaces(java.util.Collection<UUID> workspaceIds) {
+        if (workspaceIds == null || workspaceIds.isEmpty() || jdbc == null) {
+            return Map.of();
+        }
+        String placeholders = String.join(", ", java.util.Collections.nCopies(workspaceIds.size(), "?"));
+        String sql = """
+                SELECT workspace_id, code
+                FROM course_passkeys
+                WHERE workspace_id IN (%s)
+                  AND is_active = TRUE
+                  AND revoked_at IS NULL
+                  AND expires_at > now()
+                  AND (max_uses IS NULL OR used_count < max_uses)
+                ORDER BY created_at DESC, expires_at DESC
+                """.formatted(placeholders);
+        Map<UUID, String> activeByWorkspace = new HashMap<>();
+        jdbc.query(sql, rs -> {
+            UUID id = rs.getObject("workspace_id", UUID.class);
+            String passkeyCode = rs.getString("code");
+            if (id != null && passkeyCode != null && !passkeyCode.isBlank()) {
+                activeByWorkspace.putIfAbsent(id, passkeyCode);
+            }
+        }, workspaceIds.toArray());
+        return activeByWorkspace;
+    }
+
+    @Transactional(readOnly = true)
     public List<PasskeyItem> listPasskeys(UUID workspaceId) {
         access.requireWorkspaceLecturer(workspaceId);
         workspaces.findById(workspaceId)
@@ -401,7 +428,7 @@ public class CourseAccessService {
         int validHours = (req != null && req.validHours() != null) ? req.validHours() : 720;
         String label = (req != null && req.label() != null && !req.label().isBlank())
                 ? req.label().trim()
-                : "Mã ghi danh lớp học";
+                : "MÃ£ ghi danh lá»›p há»c";
         if (label.length() > 120) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Passkey label must be 120 characters or fewer");
         }
@@ -421,7 +448,7 @@ public class CourseAccessService {
             code = "MAVIS-" + UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         }
 
-        String keyDigest = digest(code);
+        String keyDigest = canonicalDigest(code);
         List<UUID> conflict = jdbc.queryForList(
                 "SELECT id FROM course_passkeys WHERE digest = ?",
                 UUID.class, keyDigest);
@@ -480,7 +507,7 @@ public class CourseAccessService {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_PASSKEY_FORMAT",
                         "Passkey code must be 4-32 alphanumeric characters, hyphens, or underscores");
             }
-            String candidateDigest = digest(trimmed);
+            String candidateDigest = canonicalDigest(trimmed);
             List<UUID> other = jdbc.queryForList(
                     "SELECT id FROM course_passkeys WHERE digest = ? AND id <> ?",
                     UUID.class, candidateDigest, passkeyId);
@@ -569,7 +596,7 @@ public class CourseAccessService {
                 """, workspaceId);
         jdbc.update("""
                 INSERT INTO course_passkeys (workspace_id, digest, expires_at, id, code, label, is_active, created_at)
-                VALUES (?, ?, ?, ?, ?, 'Mã tự động', TRUE, now())
+                VALUES (?, ?, ?, ?, ?, 'MÃ£ tá»± Ä‘á»™ng', TRUE, now())
                 """, workspaceId, digest(code), expires, UUID.randomUUID(), code);
         audit("COURSE_PASSKEY_ISSUED", "WORKSPACE", workspaceId);
         return new Passkey(code, expires);
@@ -774,6 +801,10 @@ public class CourseAccessService {
 
     private static String digest(String key) {
         return HashUtils.sha256Hex(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String canonicalDigest(String key) {
+        return digest(key.trim().toUpperCase(java.util.Locale.ROOT));
     }
 
     private static BusinessException invalidKey() {

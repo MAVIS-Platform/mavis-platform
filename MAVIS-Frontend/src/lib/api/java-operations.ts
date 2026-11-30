@@ -220,6 +220,7 @@ export async function executeJava(
         name: z.string(),
         code: z.string().nullish(),
         status: z.string(),
+        activePasskey: z.string().nullish(),
         myRoleInWorkspace: z.string().nullish(),
         createdById: z.string().uuid().optional(),
         createdByName: z.string().nullish(),
@@ -232,6 +233,7 @@ export async function executeJava(
     return {
       ...w,
       code: w.code ?? "",
+      ...(w.activePasskey ? { activePasskey: w.activePasskey } : {}),
       ...(w.createdByName ? { createdByName: w.createdByName } : {}),
       myRole: w.myRoleInWorkspace ?? null,
       description: w.description ?? "",
