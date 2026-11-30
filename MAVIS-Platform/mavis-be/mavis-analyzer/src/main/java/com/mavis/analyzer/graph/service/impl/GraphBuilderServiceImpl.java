@@ -610,14 +610,27 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                         ModelElement targetContainer = elementByNameMap.get(connection.targetService().toLowerCase(java.util.Locale.ROOT));
                         if (sourceContainer == null || targetContainer == null) continue;
                         String key = connection.declaration().replaceFirst("^environment:", "").toLowerCase(java.util.Locale.ROOT).replace('_', '.');
-                        String type = link ? "DECLARED_LINK" : com.mavis.analyzer.detector.config.service.impl.SpringConfigDetectorServiceImpl.relationTypeForKey(key);
+                        String type;
+                        if (link) {
+                            type = "DECLARED_LINK";
+                        } else if ("DATABASE".equals(targetContainer.getElementType())) {
+                            type = "DATABASE_ACCESS";
+                        } else if (Set.of("QUEUE_BROKER", "MESSAGE_CHANNEL").contains(targetContainer.getElementType())) {
+                            type = "MESSAGE_PUBLISH";
+                        } else if ("SERVICE_CONTAINER".equals(targetContainer.getElementType())
+                                && sourceContainer.getName() != null
+                                && sourceContainer.getName().toLowerCase(Locale.ROOT).contains("gateway")) {
+                            type = "GATEWAY_ROUTE";
+                        } else {
+                            type = com.mavis.analyzer.detector.config.service.impl.SpringConfigDetectorServiceImpl.relationTypeForKey(key);
+                        }
                         if (containsRelationship(relationshipsToSave, sourceContainer, targetContainer, type)) continue;
                         var relationship = ModelRelationship.builder().modelVersion(modelVersion).sourceElement(sourceContainer).targetElement(targetContainer)
                                 .relationType(type).originLayer(link ? "DEPLOYMENT" : "CONFIG").direction("DIRECTED")
                                 .properties(objectMapper.createObjectNode().put("resolutionStatus", "RESOLVED").put("evidenceBasis", "COMPOSE_DECLARATION").put("configKey", connection.declaration())).build();
                         relationshipsToSave.add(relationship);
-                        String locator = c.getComposeFilePath() + ":" + connection.lineNumber();
-                        relEvidenceContexts.add(new RelEvidenceContext(relationship, locator, "DOCKER_COMPOSE", connection.declaration() + " -> " + connection.targetService(), "DOCKER_COMPOSE"));
+                        String locator = (c.getComposeFilePath() != null ? c.getComposeFilePath() : "docker-compose.yml") + ":" + Math.max(1, connection.lineNumber());
+                        relEvidenceContexts.add(new RelEvidenceContext(relationship, locator, link ? "DOCKER_COMPOSE" : "CONFIG_FILE", connection.declaration() + " -> " + connection.targetService(), "DOCKER_COMPOSE"));
                     }
                 }
             } catch (Exception e) {
@@ -652,7 +665,7 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                 String type = ev.getElementType();
                 if("FEIGN_CLIENT".equals(type) && "OPENFEIGN".equals(ev.getMetadata().get("clientFramework"))) continue;
                 if ("FEIGN_CLIENT".equalsIgnoreCase(type) || "REST_TEMPLATE_CALL".equalsIgnoreCase(type)
-                        || "WEB_CLIENT_CALL".equalsIgnoreCase(type)) {
+                        || "WEB_CLIENT_CALL".equalsIgnoreCase(type) || "HTTP_CLIENT_CALL".equalsIgnoreCase(type)) {
 
                     String targetServiceName = ev.getIdentifier();
                     if (targetServiceName == null || targetServiceName.isBlank()) continue;
@@ -686,13 +699,17 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                         elementByNameMap.put(targetServiceName.toLowerCase().trim(), targetElement);
                     }
 
-                    if (targetElement != null && findComponentOrContainer(allElements, ev.getSourceComponent(), ev.getFilePath()) != null) {
-                        ModelElement sourceElement = findComponentOrContainer(allElements, ev.getSourceComponent(), ev.getFilePath());
-                        if (sourceElement == null) {
-                            sourceElement = findComponentOrContainer(allElements, ev.getSourceComponent(), ev.getFilePath());
+                    ModelElement sourceElement = findComponentOrContainer(allElements, ev.getSourceComponent(), ev.getFilePath());
+                    if (targetElement != null && sourceElement != null) {
+                        int callLine = ev.getLineNumber() != null && ev.getLineNumber() > 0 ? ev.getLineNumber() : 1;
+                        String locator = (ev.getFilePath() != null ? ev.getFilePath() : "") + ":" + callLine;
+                        ModelRelationship existingHttp = findRelationship(relationshipsToSave, sourceElement, targetElement, "SERVICE_HTTP_CALL");
+                        if (existingHttp != null) {
+                            relEvidenceContexts.add(new RelEvidenceContext(existingHttp, locator, "STATIC_CODE", ev.getCodeSnippet(), "JAVAPARSER_3.25", "CALL_SITE"));
+                            continue;
                         }
 
-                        String method = ev.getMetadata() != null && ev.getMetadata().get("httpMethod") != null 
+                        String method = ev.getMetadata() != null && ev.getMetadata().get("httpMethod") != null
                                 ? String.valueOf(ev.getMetadata().get("httpMethod")) : "";
                         if (method.isBlank()) {
                             String snip = ev.getCodeSnippet() != null ? ev.getCodeSnippet().toLowerCase(Locale.ROOT) : "";
@@ -707,14 +724,20 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
 
                         ModelElement callerSvc = resolveOwningServiceContainer(sourceElement);
                         ModelElement calleeSvc = resolveOwningServiceContainer(targetElement);
+                        String framework = switch (type.toUpperCase(Locale.ROOT)) {
+                            case "REST_TEMPLATE_CALL" -> "REST_TEMPLATE";
+                            case "HTTP_CLIENT_CALL" -> "HTTP_CLIENT";
+                            case "WEB_CLIENT_CALL" -> "WEB_CLIENT";
+                            default -> "FEIGN_CLIENT";
+                        };
 
                         ObjectNode relProps = objectMapper.createObjectNode()
-                                .put("clientFramework", "REST_TEMPLATE_CALL".equalsIgnoreCase(type) ? "REST_TEMPLATE" : "WEB_CLIENT")
+                                .put("clientFramework", framework)
                                 .put("transport", "HTTP")
                                 .put("callerService", callerSvc != null ? callerSvc.getName() : "")
                                 .put("callerComponent", sourceElement != null ? sourceElement.getName() : "")
                                 .put("callerFile", ev.getFilePath() != null ? ev.getFilePath() : "")
-                                .put("callerLine", ev.getLineNumber() != null ? ev.getLineNumber() : 0)
+                                .put("callerLine", callLine)
                                 .put("callerSnippet", ev.getCodeSnippet() != null ? ev.getCodeSnippet() : "")
                                 .put("httpMethod", method)
                                 .put("httpPath", httpPath)
@@ -745,7 +768,6 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                                 .build();
                         relationshipsToSave.add(relationship);
 
-                        String locator = (ev.getFilePath() != null ? ev.getFilePath() : "") + ":" + ev.getLineNumber();
                         relEvidenceContexts.add(new RelEvidenceContext(relationship, locator, "STATIC_CODE", ev.getCodeSnippet(), "JAVAPARSER_3.25", "CALL_SITE"));
 
                         for (CodeEvidenceDTO matchedEp : matchedEndpoints) {
@@ -1398,14 +1420,18 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
     }
 
     private boolean containsRelationship(List<ModelRelationship> list, ModelElement src, ModelElement tgt, String type) {
+        return findRelationship(list, src, tgt, type) != null;
+    }
+
+    private ModelRelationship findRelationship(List<ModelRelationship> list, ModelElement src, ModelElement tgt, String type) {
         for (ModelRelationship r : list) {
             if (type.equals(r.getRelationType()) && r.getSourceElement() != null && r.getTargetElement() != null) {
                 if (r.getSourceElement().equals(src) && r.getTargetElement().equals(tgt)) {
-                    return true;
+                    return r;
                 }
             }
         }
-        return false;
+        return null;
     }
 
     private ModelElement resolveOwningServiceContainer(ModelElement element) {

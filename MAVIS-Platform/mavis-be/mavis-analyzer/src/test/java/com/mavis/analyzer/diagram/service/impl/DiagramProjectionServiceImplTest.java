@@ -394,4 +394,43 @@ class DiagramProjectionServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
     }
+
+    @Test
+    @DisplayName("Should generate Client / End User PERSON -> SYSTEM edge on C1 CONTEXT when no external entities exist")
+    void shouldAddEndUserPersonToContextWhenNoExternalsExist() {
+        var workspace = com.mavis.common.entity.Workspace.builder().id(UUID.randomUUID()).courseMode(true).build();
+        sampleModelVersion.getProject().setWorkspace(workspace);
+        ModelElement gateway = ModelElement.builder()
+                .id(UUID.randomUUID())
+                .name("api-gateway")
+                .elementType("SERVICE_CONTAINER")
+                .languageStack("JAVA")
+                .modelVersion(sampleModelVersion)
+                .build();
+
+        when(diagramVersionRepository.saveAll(anyList())).thenAnswer(inv -> {
+            List<DiagramVersion> list = inv.getArgument(0);
+            for (DiagramVersion d : list) {
+                d.setId(UUID.randomUUID());
+                d.setCreatedAt(OffsetDateTime.now());
+            }
+            return list;
+        });
+
+        List<DiagramResponseDTO> results = diagramProjectionService.generateDefaultDiagramsForModel(
+                sampleModelVersion, List.of(gateway), List.of());
+
+        DiagramResponseDTO context = results.stream()
+                .filter(d -> "C4".equals(d.getNotation()) && "CONTEXT".equals(d.getLevel()))
+                .findFirst()
+                .orElseThrow();
+
+        assertThat(context.getLayoutJson().path("nodes"))
+                .anyMatch(n -> "PERSON".equals(n.path("kind").asText())
+                        && "Client / End User".equals(n.path("name").asText()));
+        assertThat(context.getLayoutJson().path("edges"))
+                .anyMatch(e -> "HTTPS_REQUEST".equals(e.path("type").asText())
+                        && ("person:end-user:" + sampleModelVersion.getProject().getId()).equals(e.path("from").asText())
+                        && ("system:" + sampleModelVersion.getProject().getId()).equals(e.path("to").asText()));
+    }
 }

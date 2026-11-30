@@ -152,4 +152,39 @@ class HttpClientVisitorTest {
         assertThat(evidences.get(0).getElementType()).isEqualTo("REST_TEMPLATE_CALL");
         assertThat(evidences.get(0).getIdentifier()).isEqualTo("inventory-service");
     }
+
+    @Test
+    @DisplayName("Should detect java.net.http.HttpClient URI.create and DownstreamCall helper URLs as HTTP_CLIENT_CALL while ignoring local/docs hosts")
+    void shouldDetectHttpClientAndDownstreamUrlCalls() {
+        String code = """
+                package com.enterprise.order.client;
+
+                import java.net.URI;
+                import java.net.http.HttpRequest;
+
+                public class OrderDownstreamClient {
+                    public void dispatch() {
+                        new DownstreamCall("AUTH_SERVICE_URL", "http://auth-service:8080", "/api/v1/auth/verify");
+                        HttpRequest.newBuilder(URI.create("http://payment-service:8080/pay")).GET().build();
+                        HttpRequest.newBuilder(URI.create("http://localhost:8080/health")).GET().build();
+                        HttpRequest.newBuilder(URI.create("https://example.com/docs")).GET().build();
+                    }
+                }
+                """;
+
+        CompilationUnit cu = StaticJavaParser.parse(code);
+        List<CodeEvidenceDTO> evidences = new ArrayList<>();
+        new HttpClientVisitor("/app/order-service/OrderDownstreamClient.java").visit(cu, evidences);
+
+        List<CodeEvidenceDTO> calls = evidences.stream()
+                .filter(e -> "HTTP_CLIENT_CALL".equals(e.getElementType()))
+                .toList();
+
+        assertThat(calls).extracting(CodeEvidenceDTO::getIdentifier)
+                .containsExactlyInAnyOrder("auth-service", "payment-service");
+        assertThat(calls).extracting(CodeEvidenceDTO::getTargetComponent)
+                .containsExactlyInAnyOrder("auth-service", "payment-service");
+        assertThat(calls).allMatch(e -> "OrderDownstreamClient".equals(e.getSourceComponent())
+                && e.getLineNumber() != null && e.getLineNumber() > 0);
+    }
 }

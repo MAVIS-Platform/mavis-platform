@@ -689,5 +689,68 @@ class GraphBuilderServiceTest {
         assertThat(logicalDb.getProperties().path("database").asText()).isEqualTo("testseed");
         assertThat(logicalDb.getProperties().path("protocol").asText()).isEqualTo("postgresql");
     }
+
+    @Test
+    void promotesHttpClientCallComposeEnvInfraEdgesAndRelativeFolderOwnershipWithoutBuildContext() {
+        when(modelElementRepository.saveAll(anyList())).thenAnswer(call -> {
+            List<ModelElement> values = call.getArgument(0);
+            values.forEach(e -> { if (e.getId() == null) e.setId(UUID.randomUUID()); });
+            return values;
+        });
+        when(modelRelationshipRepository.saveAll(anyList())).thenAnswer(call -> {
+            List<ModelRelationship> values = call.getArgument(0);
+            values.forEach(r -> { if (r.getId() == null) r.setId(UUID.randomUUID()); });
+            return values;
+        });
+
+        var sourceProps = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+                .put("sourcePath", "/repo");
+        var gateway = ModelElement.builder().id(UUID.randomUUID()).name("api-gateway")
+                .elementType("SERVICE_CONTAINER").properties(sourceProps).modelVersion(sampleModelVersion).build();
+        var orders = ModelElement.builder().id(UUID.randomUUID()).name("order-service")
+                .elementType("SERVICE_CONTAINER").properties(sourceProps).modelVersion(sampleModelVersion).build();
+        var auth = ModelElement.builder().id(UUID.randomUUID()).name("auth-service")
+                .elementType("SERVICE_CONTAINER").properties(sourceProps).modelVersion(sampleModelVersion).build();
+        var ordersDb = ModelElement.builder().id(UUID.randomUUID()).name("postgres-orders")
+                .elementType("DATABASE").properties(sourceProps).modelVersion(sampleModelVersion).build();
+        var broker = ModelElement.builder().id(UUID.randomUUID()).name("rabbitmq")
+                .elementType("QUEUE_BROKER").properties(sourceProps).modelVersion(sampleModelVersion).build();
+
+        var gatewayCompose = DetectedContainerDTO.builder().serviceName("api-gateway").composeFilePath("/repo/docker-compose.yml").lineNumber(10).build();
+        gatewayCompose.getConnections().add(new com.mavis.analyzer.detector.docker.dto.DetectedConnectionDTO("order-service", "CONFIG", 8080, "environment:ORDER_SERVICE_URL", 15));
+        var ordersCompose = DetectedContainerDTO.builder().serviceName("order-service").composeFilePath("/repo/docker-compose.yml").lineNumber(20).build();
+        ordersCompose.getConnections().add(new com.mavis.analyzer.detector.docker.dto.DetectedConnectionDTO("postgres-orders", "CONFIG", 5432, "environment:POSTGRES_ORDERS_HOST", 25));
+        ordersCompose.getConnections().add(new com.mavis.analyzer.detector.docker.dto.DetectedConnectionDTO("rabbitmq", "CONFIG", 5672, "environment:RABBITMQ_HOST", 26));
+        when(dockerDetectorService.detectContainers(anyString())).thenReturn(List.of(gatewayCompose, ordersCompose));
+
+        var controllerEv = CodeEvidenceDTO.builder()
+                .elementType("CONTROLLER_COMPONENT").identifier("OrderController").qualifiedName("com.enterprise.order.OrderController")
+                .filePath("/repo/Order_Service/src/main/java/OrderController.java").lineNumber(10).build();
+        var httpCall1 = CodeEvidenceDTO.builder()
+                .elementType("HTTP_CLIENT_CALL").identifier("auth-service").sourceComponent("OrderController").targetComponent("auth-service")
+                .filePath("/repo/Order_Service/src/main/java/OrderController.java").lineNumber(22)
+                .codeSnippet("HttpRequest.newBuilder(URI.create(\"http://auth-service:8080/verify\"))").build();
+        var httpCall2 = CodeEvidenceDTO.builder()
+                .elementType("HTTP_CLIENT_CALL").identifier("auth-service").sourceComponent("OrderController").targetComponent("auth-service")
+                .filePath("/repo/Order_Service/src/main/java/OrderController.java").lineNumber(30)
+                .codeSnippet("new DownstreamCall(\"AUTH\", \"http://auth-service:8080\", \"/login\")").build();
+
+        graphBuilderService.buildRelationshipsAndEvidences(
+                sampleSnapshot, sampleModelVersion,
+                List.of(gateway, orders, auth, ordersDb, broker),
+                List.of(controllerEv, httpCall1, httpCall2));
+
+        @SuppressWarnings("unchecked") ArgumentCaptor<List<ModelElement>> compCap = ArgumentCaptor.forClass(List.class);
+        verify(modelElementRepository, org.mockito.Mockito.atLeastOnce()).saveAll(compCap.capture());
+        var orderCtrl = compCap.getValue().stream().filter(e -> "OrderController".equals(e.getName())).findFirst().orElseThrow();
+        assertThat(orderCtrl.getParentElement()).isEqualTo(orders);
+
+        @SuppressWarnings("unchecked") ArgumentCaptor<List<ModelRelationship>> relCap = ArgumentCaptor.forClass(List.class);
+        verify(modelRelationshipRepository).saveAll(relCap.capture());
+        var rels = relCap.getValue();
+        assertThat(rels).extracting(ModelRelationship::getRelationType)
+                .contains("GATEWAY_ROUTE", "DATABASE_ACCESS", "MESSAGE_PUBLISH", "SERVICE_HTTP_CALL");
+        assertThat(rels.stream().filter(r -> "SERVICE_HTTP_CALL".equals(r.getRelationType()))).hasSize(1);
+    }
 }
 
