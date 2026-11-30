@@ -449,25 +449,49 @@ function itemBadgeMeta(
       ? {
           Icon: GitFork,
           tone: "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
+          borderClass: "border-l-indigo-600",
           label: t("C1–C3 Diagram", "Sơ đồ C1–C3"),
+          metaText: t("Static C1–C3 Diagrams", "Sơ đồ tĩnh C1–C3"),
         }
       : {
           Icon: BookOpen,
           tone: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
+          borderClass: "border-l-blue-600",
           label: t("Lesson", "Lý thuyết"),
+          metaText: t("Theory reading", "Bài đọc lý thuyết"),
         };
   }
   if (item.type === "QUIZ") {
+    const questions = Array.isArray(item.content?.["questions"])
+      ? item.content["questions"].length
+      : 0;
+    const passPercent =
+      typeof item.content?.["passPercent"] === "number"
+        ? Number(item.content["passPercent"])
+        : 70;
     return {
       Icon: HelpCircle,
       tone: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+      borderClass: "border-l-amber-500",
       label: "Quiz",
+      metaText:
+        questions > 0
+          ? t(
+              `Quiz · ${questions} questions · Pass ${passPercent}%`,
+              `Trắc nghiệm · ${questions} câu · Đạt ${passPercent}%`,
+            )
+          : t(`Quiz · Pass ${passPercent}%`, `Trắc nghiệm · Đạt ${passPercent}%`),
     };
   }
+  const isStudio = resolvedType === "RUNTIME_LAB";
   return {
     Icon: Play,
     tone: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-    label: resolvedType === "RUNTIME_LAB" ? "Studio Lab" : "Lab",
+    borderClass: "border-l-emerald-600",
+    label: isStudio ? "Studio Lab" : "Lab",
+    metaText: isStudio
+      ? t("MAVIS Studio Lab (Docker 3D)", "MAVIS Studio Lab (Docker 3D)")
+      : t("Static analysis Lab", "Lab phân tích tĩnh"),
   };
 }
 
@@ -2525,13 +2549,13 @@ export function CourseBuilder({
                     return (
                       <li
                         key={module.id}
-                        className={`overflow-hidden rounded-2xl border bg-card shadow-xs transition-colors ${
+                        className={`overflow-hidden rounded-xl border bg-card transition-colors ${
                           isModuleEditing
-                            ? "border-primary ring-1 ring-primary/25"
-                            : "border-border/90 hover:border-primary/40"
+                            ? "border-[#0F5C54] ring-1 ring-[#0F5C54]/25"
+                            : "border-border hover:border-[#0F5C54]/40"
                         }`}
                       >
-                        <div className="flex flex-wrap items-center gap-2.5 px-5 py-4">
+                        <div className="flex flex-wrap items-center gap-2.5 px-4 py-3.5 hover:bg-[#F0F4F3]/50 dark:hover:bg-muted/25">
                           <button
                             type="button"
                             onClick={() =>
@@ -2546,24 +2570,26 @@ export function CourseBuilder({
                                 ? `${t("Prerequisite", "Tiên quyết")}: ${prereqTitle}`
                                 : undefined
                             }
-                            className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
                           >
-                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold tabular-nums text-primary-foreground">
+                            <span className="grid size-7 shrink-0 place-items-center rounded-[7px] bg-[#0F5C54] text-[13px] font-bold tabular-nums text-white">
                               {module.position}
                             </span>
                             <span className="min-w-0 flex-1">
-                              <span className="block text-base font-bold leading-snug text-foreground sm:text-[17px]">
-                                {module.title}
+                              <span className="flex flex-wrap items-baseline gap-2">
+                                <span className="text-[15px] font-bold leading-snug text-foreground">
+                                  {module.title}
+                                </span>
+                                <span className="text-[13px] font-normal text-muted-foreground">
+                                  ({visibleItems.length} {t("items", "mục")})
+                                </span>
                               </span>
                               {module.description && (
-                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                                <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
                                   {module.description}
                                 </span>
                               )}
                             </span>
-                            <Badge variant="outline" className="shrink-0 font-semibold text-foreground">
-                              {visibleItems.length}
-                            </Badge>
                             <ChevronDown
                               className={`size-4 shrink-0 text-muted-foreground transition-transform ${
                                 isCollapsed ? "-rotate-90" : ""
@@ -2650,11 +2676,14 @@ export function CourseBuilder({
                         {!isCollapsed && (
                           <>
                             {visibleItems.length > 0 ? (
-                              <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
+                              <ol className="divide-y divide-border border-t border-border">
                                 {visibleItems.map((item) => {
                                   const mins = itemEstimatedMinutes(item);
-                                  const { Icon: TypeIcon, tone: badgeTone, label: badgeLabel } =
-                                    itemBadgeMeta(item, resolveBuilderItemType(item), t);
+                                  const { borderClass, metaText } = itemBadgeMeta(
+                                    item,
+                                    resolveBuilderItemType(item),
+                                    t,
+                                  );
                                   const isInspected =
                                     drawerOpen &&
                                     !showAddModule &&
@@ -2665,10 +2694,10 @@ export function CourseBuilder({
                                   return (
                                     <li key={item.id}>
                                       <div
-                                        className={`group flex items-center justify-between gap-3 px-5 py-3.5 transition-colors ${
+                                        className={`group flex items-center justify-between gap-3 border-l-[3px] px-4 py-3 transition-colors ${borderClass} ${
                                           isInspected
-                                            ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[17px] dark:bg-primary/12"
-                                            : "hover:bg-slate-50 dark:hover:bg-muted/35"
+                                            ? "bg-[#EEF4FF] dark:bg-primary/12"
+                                            : "hover:bg-[#F0F4F3]/70 dark:hover:bg-muted/35"
                                         }`}
                                       >
                                         <button
@@ -2677,28 +2706,21 @@ export function CourseBuilder({
                                           onClick={() => selectItem(module.id, item.id)}
                                           className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                                         >
-                                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                                          <span className="min-w-0 flex-1">
                                             <span
-                                              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badgeTone}`}
-                                            >
-                                              <TypeIcon className="size-3" aria-hidden="true" />
-                                              {badgeLabel}
-                                            </span>
-                                            <span
-                                              className={`min-w-0 truncate text-sm font-semibold leading-snug ${
+                                              className={`block truncate text-[15px] font-semibold leading-snug ${
                                                 isInspected
-                                                  ? "text-primary"
-                                                  : "text-foreground group-hover:text-primary"
+                                                  ? "text-[#0F5C54] dark:text-primary"
+                                                  : "text-foreground group-hover:text-[#0F5C54]"
                                               }`}
                                             >
                                               {item.title}
                                             </span>
-                                          </span>
-                                          {mins && (
-                                            <span className="shrink-0 text-xs text-muted-foreground">
-                                              {mins} {t("min", "phút")}
+                                            <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
+                                              {metaText}
+                                              {mins ? ` · ${mins} ${t("min", "phút")}` : ""}
                                             </span>
-                                          )}
+                                          </span>
                                         </button>
 
                                         {isDraft && (
@@ -2860,20 +2882,20 @@ export function CourseBuilder({
                             )}
 
                             {isDraft && canCreateModules && (
-                              <div className="border-t p-2.5">
-                                <button
+                              <div className="flex items-center justify-between gap-2 border-t border-border bg-[#F0F4F3] px-4 py-2.5 dark:bg-muted/25">
+                                <Button
                                   type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 bg-background text-[13px] font-semibold"
                                   onClick={() => openAddItem(module.id)}
-                                  className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
                                 >
-                                  <span className="grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current">
-                                    <Plus className="size-4" aria-hidden="true" />
-                                  </span>
+                                  <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
                                   {t(
                                     "Add content to this milestone",
-                                    "Thêm nội dung vào Chương / Mốc này",
+                                    "Thêm Bài học / Quiz / Lab vào chương này",
                                   )}
-                                </button>
+                                </Button>
                               </div>
                             )}
                           </>
