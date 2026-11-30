@@ -2191,17 +2191,17 @@ export function CourseBuilder({
       className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border"
     >
       {/* Compact Unified Workspace Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <h2 id="course-builder-title" className="text-base font-bold text-foreground">
-            {t("Modules", "Học phần")}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-4">
+        <div className="min-w-0">
+          <h2 id="course-builder-title" className="text-lg font-bold tracking-tight text-foreground">
+            {t("Course Curriculum", "Chương trình học")}
           </h2>
-          <span className="text-xs font-medium text-muted-foreground">
+          <p className="mt-0.5 text-[13px] text-muted-foreground">
             {t(
-              `${modules.length} modules · ${builderStats.lessons} lessons · ${builderStats.quizzes} quizzes · ${builderStats.labs} labs`,
-              `${modules.length} chương · ${builderStats.lessons} bài học · ${builderStats.quizzes} quiz · ${builderStats.labs} lab`,
+              `${modules.length} modules · ${builderStats.lessons} lessons · ${builderStats.quizzes} quizzes · ${builderStats.labs} Lab exercises`,
+              `${modules.length} chương · ${builderStats.lessons} bài học · ${builderStats.quizzes} quiz · ${builderStats.labs} bài thực hành Lab`,
             )}
-          </span>
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2210,7 +2210,7 @@ export function CourseBuilder({
               type="button"
               size="sm"
               variant={showCourseInfo ? "secondary" : "outline"}
-              className="border-slate-300 font-semibold text-foreground dark:border-border"
+              className="font-semibold"
               onClick={() => setShowCourseInfo((open) => !open)}
             >
               <Settings2 className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -2221,8 +2221,7 @@ export function CourseBuilder({
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="border-primary/40 font-semibold text-primary hover:bg-primary/5"
+              className="bg-[#0F5C54] font-semibold text-white hover:bg-[#0B4943]"
               disabled={busy}
               onClick={openAddModule}
             >
@@ -2238,13 +2237,25 @@ export function CourseBuilder({
           )}
           {canAuthorDraft &&
             workspaceName &&
-            course.data?.status !== "PUBLISHED" &&
-            modules.some((module) => module.items.length > 0) && (
+            course.data?.status !== "PUBLISHED" && (
             <Button
               type="button"
               size="sm"
-              className="bg-emerald-600 text-white hover:bg-emerald-700"
-              disabled={busy || activateCourse.isPending}
+              className="bg-emerald-700 font-semibold text-white hover:bg-emerald-800"
+              disabled={
+                busy ||
+                activateCourse.isPending ||
+                modules.length === 0 ||
+                !modules.every((module) => module.items.length > 0)
+              }
+              title={
+                modules.length > 0 && modules.every((module) => module.items.length > 0)
+                  ? t("Finalize curriculum and open for students", "Chốt giáo trình và mở cho sinh viên")
+                  : t(
+                      "Add at least 1 module and 1 item per module before publishing",
+                      "Cần ít nhất 1 chương và mỗi chương có ít nhất 1 bài",
+                    )
+              }
               onClick={publishChanges}
             >
               <Send className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -2262,40 +2273,43 @@ export function CourseBuilder({
         const hasRepo = Boolean(setup.data?.reference?.modelId || latestRef);
         const repoLabel = latestRef?.model?.label ?? (setup.data?.reference as { label?: string } | undefined)?.label;
         return (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-muted/25 px-5 py-2.5 text-xs dark:border-border">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <GitFork className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
-              <span className="font-semibold text-foreground">
-                {t("Reference Repository (C1–C3 & MAVIS Studio):", "Repository tham chiếu cho C1–C3 & MAVIS Studio:")}
-              </span>
-              {hasRepo ? (
-                <>
-                  <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                    {t("Repository analyzed", "Đã phân tích Repo")}
-                  </Badge>
-                  {repoLabel && (
-                    <span className="truncate font-medium text-muted-foreground">
-                      {repoLabel}{latestRef?.model?.revision ? ` · r${latestRef.model.revision}` : ""}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-[#F0F4F3] px-5 py-3.5 dark:bg-muted/25">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
+                <GitFork className="size-3.5 shrink-0 text-[#0F5C54]" aria-hidden="true" />
+                <span>
                   {t(
-                    "Attach a sample Repository (Java/C# with docker-compose.yml) to generate C1–C3 diagrams and run MAVIS Studio.",
-                    "Gắn Repository mẫu (Java/C# có docker-compose.yml) để sinh sơ đồ C1–C3 và chạy MAVIS Studio.",
+                    "Sample Repository for C1–C3 Diagrams & MAVIS Studio",
+                    "Repository mẫu cho sơ đồ C1–C3 & MAVIS Studio",
                   )}
                 </span>
-              )}
+              </div>
+              <p className="mt-0.5 text-[13px] text-muted-foreground">
+                {hasRepo ? (
+                  <>
+                    {t("Analyzed:", "Đã phân tích:")}{" "}
+                    <strong className="text-foreground">
+                      {repoLabel || t("Class repository", "Repo mẫu của lớp")}
+                    </strong>
+                    {latestRef?.model?.revision ? ` (r${latestRef.model.revision})` : ""} ·{" "}
+                    {t("Ready for C1, C2, C3 & Docker Studio.", "Sẵn sàng C1, C2, C3 và Docker Compose.")}
+                  </>
+                ) : (
+                  t(
+                    "No sample repository attached. Attach once here to power architecture diagrams and all class Labs.",
+                    "Chưa gắn Repository mẫu. Gắn 1 lần ở đây để dùng chung cho sơ đồ kiến trúc và mọi bài Lab trong lớp.",
+                  )
+                )}
+              </p>
             </div>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="h-7 shrink-0 text-xs font-semibold"
+              className="h-8 shrink-0 bg-background text-[13px] font-semibold"
               onClick={() => setRepoModalOpen(true)}
             >
-              {hasRepo ? t("Change / Add Repo", "Đổi / Thêm Repo") : t("Import Sample Repo", "Import Repo mẫu")}
+              {hasRepo ? t("Change Repo", "Đổi Repo mẫu") : t("Import Sample Repo", "Import Repo mẫu")}
             </Button>
           </div>
         );
@@ -2459,21 +2473,18 @@ export function CourseBuilder({
 
             <div className="p-4">
               {modules.length === 0 ? (
-                <div className="flex h-full min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center">
-                  <p className="text-sm font-medium text-foreground">
-                    {t("No modules yet", "Chưa có chương nào")}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">
+                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border px-5 py-9 text-center">
+                  <p className="text-[15px] text-muted-foreground">
                     {t(
-                      "Create your first module to add Lessons, Quizzes, and Labs.",
-                      "Tạo chương đầu tiên để bắt đầu thêm Bài học, Quiz và Lab.",
+                      "No modules yet. Create your first module then add Lessons, Quizzes, and Labs right inside.",
+                      "Lớp học chưa có chương nào. Hãy tạo chương đầu tiên rồi thêm Bài học, Quiz và Lab ngay bên trong.",
                     )}
                   </p>
                   {canCreateModules && (
                     <Button
                       type="button"
                       size="sm"
-                      className="mt-4"
+                      className="mt-4 bg-[#0F5C54] font-semibold text-white hover:bg-[#0B4943]"
                       disabled={busy}
                       onClick={openAddModule}
                     >
