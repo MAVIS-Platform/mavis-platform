@@ -2252,18 +2252,6 @@ export function CourseBuilder({
               {t("Course info", "Thông tin khóa")}
             </Button>
           )}
-          {canAuthorDraft && (
-            <Button
-              type="button"
-              size="sm"
-              className="bg-[#0F5C54] font-semibold text-white hover:bg-[#0B4943]"
-              disabled={busy}
-              onClick={openAddModule}
-            >
-              <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-              {t("Add module", "Thêm chương")}
-            </Button>
-          )}
           {data?.status === "PUBLISHED" && (
             <Badge variant="outline" className="font-medium">
               <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
