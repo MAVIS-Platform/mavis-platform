@@ -402,7 +402,23 @@ public class CourseAuthoringService {
             Integer quizCount = jdbc.queryForObject("SELECT count(*) FROM course_quizzes WHERE assignment_id = ? AND version > 0", Integer.class, item.getAssignmentId());
             if (quizCount == null || quizCount < 1) throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Quiz item must link to a Lab with a published Quiz version");
         }
-        if (Set.of("STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB").contains(item.getItemType()) && item.getAssignmentId() == null) {
+        if ("STATIC_LAB".equals(item.getItemType())) {
+            if (item.getAssignmentId() == null) {
+                String refModelId = content.path("referenceModelId").asText("").trim();
+                if (refModelId.isEmpty()) {
+                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,
+                            "Interactive diagram item requires a reference model or linked Lab");
+                }
+                try {
+                    UUID.fromString(refModelId);
+                } catch (IllegalArgumentException ex) {
+                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,
+                            "Interactive diagram referenceModelId must be a valid UUID");
+                }
+            }
+            return;
+        }
+        if (Set.of("IMPACT_LAB", "RUNTIME_LAB").contains(item.getItemType()) && item.getAssignmentId() == null) {
             throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Lab item must link to a published Workspace Assignment");
         }
         if ("RUNTIME_LAB".equals(item.getItemType()) && !assignments.findWithDetailsById(item.getAssignmentId())

@@ -113,7 +113,7 @@ test("F-09: buildSmartSnapshotPlan hides liveDownService focus for students befo
   assert.equal(plan.primaryService, null);
 });
 
-test("F-07 & F-08: expandModuleFlowItems keeps inline Quiz in authored position and distinguishes multi-lab C1-C3 titles", () => {
+test("F-07 & F-08: expandModuleFlowItems keeps inline Quiz in authored position without phantom static-view synthesis", () => {
   const items = [
     { id: "lab-1", type: "RUNTIME_LAB", title: "Lab 01 Easy", position: 1, assignmentId: "a1", required: true },
     { id: "quiz-mid", type: "QUIZ", title: "Quiz Gate Lab 02", position: 2, assignmentId: null, required: true },
@@ -125,16 +125,8 @@ test("F-07 & F-08: expandModuleFlowItems keeps inline Quiz in authored position 
   ];
   const expanded = expandModuleFlowItems(items, assignments, "vi", { modulePosition: 1 });
   const ids = expanded.map((item) => item.id);
-  const lab1StudioIdx = ids.indexOf("runtime-studio:a1");
-  const quizIdx = ids.indexOf("quiz-mid");
-  const lab2StudioIdx = ids.indexOf("runtime-studio:a2");
-  assert.ok(lab1StudioIdx >= 0 && quizIdx > lab1StudioIdx && lab2StudioIdx > quizIdx, `Unexpected order: ${ids.join(", ")}`);
-
-  const staticTitles = expanded.filter((item) => item.id.startsWith("static-view:")).map((item) => item.title);
-  assert.equal(staticTitles.length, 2);
-  assert.notEqual(staticTitles[0], staticTitles[1]);
-  assert.ok(staticTitles[0].includes("Lab 01 Easy"));
-  assert.ok(staticTitles[1].includes("Lab 02 Medium"));
+  assert.deepEqual(ids, ["lab-1", "quiz-mid", "lab-2", "module-submit:a1", "module-submit:a2"]);
+  assert.equal(expanded.some((item) => item.id.startsWith("static-view:")), false);
 });
 
 test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, Visual Builder auto-save footer, 3E shortLocator, Quiz Q3 & Admin redirects", () => {

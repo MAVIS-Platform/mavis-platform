@@ -159,6 +159,12 @@ SELECT CASE WHEN bool_and(present) THEN 'ready'
             WHEN bool_or(present) THEN 'partial'
             ELSE 'missing' END FROM expected;
 """),
+    "V52__Backfill_Curated_Static_Diagram_Items.sql": (52, """
+SELECT CASE
+    WHEN to_regclass('course_items') IS NULL THEN 'partial'
+    WHEN to_regprocedure('mavis_v52_static_diagram_backfill_applied()') IS NOT NULL THEN 'ready'
+    ELSE 'missing' END;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'

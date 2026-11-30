@@ -84,7 +84,7 @@ const TYPE_META: Record<string, { en: string; vi: string; icon: LucideIcon }> = 
   THEORY: { en: "Theory", vi: "Bài đọc Lý thuyết", icon: BookOpen },
   QUIZ: { en: "Quiz", vi: "Bài trắc nghiệm (Quiz)", icon: HelpCircle },
   ESSAY: { en: "Essay", vi: "Tự luận", icon: FileText },
-  STATIC_LAB: { en: "Theory Lab", vi: "Lab chỉ Lý thuyết", icon: Code2 },
+  STATIC_LAB: { en: "Interactive Diagram", vi: "Sơ đồ tương tác", icon: Code2 },
   IMPACT_LAB: { en: "Theory + Quiz Lab", vi: "Lab Lý thuyết + Quiz", icon: GitFork },
   RUNTIME_LAB: { en: "Theory + Quiz + Studio Lab", vi: "Lab Lý thuyết + Quiz + Studio", icon: Play },
 };
@@ -364,8 +364,9 @@ function CourseOutlineBody({
   }
 
   const resolveItemType = (item: OutlineItem) => {
+    if (item.type === "STATIC_LAB") return "STATIC_LAB";
     const linked = item.assignmentId ? assignmentById.get(item.assignmentId) : undefined;
-    if (linked && ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type)) {
+    if (linked && ["IMPACT_LAB", "RUNTIME_LAB"].includes(item.type)) {
       const tier = resolveLabTier(linked);
       return tier === "THEORY_QUIZ_STUDIO"
         ? "RUNTIME_LAB"
@@ -530,7 +531,6 @@ function CourseOutlineBody({
                       ? item.content["curriculumCode"]
                       : undefined,
                   locale,
-                  isStaticStep: effectiveType === "STATIC_LAB",
                 })
               : item.title
           }
@@ -684,7 +684,6 @@ function CourseOutlineBody({
                                     ? item.content["curriculumCode"]
                                     : undefined,
                                 locale,
-                                isStaticStep: effectiveType === "STATIC_LAB",
                               })
                             : item.title}
                         </p>

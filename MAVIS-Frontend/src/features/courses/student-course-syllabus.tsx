@@ -58,7 +58,27 @@ import {
 } from "./module-steps";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import { CurriculumLibrary } from "./curriculum";
+import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
+import {
+  ArchitectureGraph,
+  ElementDetailsPanel,
+  type InspectorTab,
+} from "@/features/architecture/components";
 import type { Response } from "@/lib/api/contracts";
+
+function isStandaloneDiagramItem(
+  item: Pick<OutlineItemData, "type" | "assignmentId"> & {
+    content?: Record<string, unknown> | undefined;
+  },
+) {
+  return (
+    !item.assignmentId &&
+    (item.type === "STATIC_LAB" ||
+      (item.type === "THEORY" &&
+        item.content?.["lessonKind"] === "ARCHITECTURE" &&
+        typeof item.content?.["referenceModelId"] === "string"))
+  );
+}
 
 function formatSyllabusItemTitle(
   item: Pick<OutlineItemData, "title">,
@@ -95,7 +115,7 @@ function formatSyllabusItemDescription(
 }
 
 function itemBadgeMeta(
-  item: Pick<OutlineItemData, "id" | "type">,
+  item: Pick<OutlineItemData, "id" | "type"> & { content?: Record<string, unknown> | undefined },
   t: (en: string, vi: string) => string,
 ) {
   switch (resolveModuleFlowKind(item)) {
@@ -469,6 +489,7 @@ export function StudentCourseSyllabus({
     );
   const isItemLocked = (item: OutlineItemData) => {
     if (item.type === "THEORY") return false;
+    if (item.type === "STATIC_LAB" && !item.assignmentId) return false;
     if (isItemLockedLab(item)) return true;
     if (inlineQuizGateItemFor(item)) return true;
     return Boolean(lockedLabForItem(item));
@@ -1061,7 +1082,26 @@ export function StudentCourseSyllabus({
                   </div>
 
                   {/* Main Content Body per Activity Type */}
+                  {isStandaloneDiagramItem(activeItem) && (
+                    <StandaloneInteractiveDiagramPanel
+                      modelId={
+                        typeof activeItem.content?.["referenceModelId"] === "string"
+                          ? String(activeItem.content["referenceModelId"])
+                          : ""
+                      }
+                      courseTitle={workspace.name}
+                      completed={isTheoryCompleted(activeItem.id)}
+                      onToggleCompleted={
+                        !session.data?.user?.role || session.data.user.role === "student"
+                          ? () => toggleTheoryCompleted(activeItem.id)
+                          : undefined
+                      }
+                      t={t}
+                    />
+                  )}
+
                   {activeItem.type === "THEORY" &&
+                    !isStandaloneDiagramItem(activeItem) &&
                     typeof activeItem.content?.["body"] === "string" && (
                       <div className="space-y-6">
                         <div className="prose-sm max-w-none rounded-xl border bg-background p-4 sm:p-6">
@@ -1229,6 +1269,7 @@ export function StudentCourseSyllabus({
                     )}
 
                   {activeItem.type === "THEORY" &&
+                    !isStandaloneDiagramItem(activeItem) &&
                     typeof activeItem.content?.["body"] !== "string" && (
                       <div className="rounded-xl border border-dashed bg-muted/20 p-5 text-sm text-muted-foreground">
                         {t(
@@ -1500,6 +1541,167 @@ export function StudentCourseSyllabus({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function StandaloneInteractiveDiagramPanel({
+  modelId,
+  courseTitle,
+  completed,
+  onToggleCompleted,
+  t,
+}: {
+  modelId: string;
+  courseTitle?: string | undefined;
+  completed: boolean;
+  onToggleCompleted?: (() => void) | undefined;
+  t: (en: string, vi: string) => string;
+}) {
+  const [view, setView] = useState<"CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH">("CONTAINER");
+  const [c3Service, setC3Service] = useState<string | undefined>(undefined);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
+  const modelQuery = useApiQuery("model", { modelId }, { enabled: Boolean(modelId) });
+  const activeModel = modelQuery.data;
+
+  if (!modelId) {
+    return (
+      <div className="rounded-xl border border-dashed bg-muted/20 p-5 text-sm text-muted-foreground">
+        {t(
+          "No analyzed reference architecture model is linked to this interactive diagram yet.",
+          "Chưa có mô hình kiến trúc tham chiếu nào được gắn cho sơ đồ tương tác này.",
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Architecture views", "Các góc nhìn kiến trúc")}>
+        {(
+          [
+            ["CONTEXT", "C1 · System Context"],
+            ["CONTAINER", "C2 · Containers"],
+            ["COMPONENT", "C3 · Components"],
+            ["GRAPH", t("Service Dependency Graph", "Đồ thị phụ thuộc Service")],
+          ] as const
+        ).map(([id, label]) => (
+          <Button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            size="sm"
+            variant={view === id ? "default" : "outline"}
+            onClick={() => setView(id)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+
+      {modelQuery.isPending ? (
+        <p role="status" className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+          {t("Loading interactive architecture model…", "Đang tải mô hình kiến trúc tương tác…")}
+        </p>
+      ) : modelQuery.isError || !activeModel ? (
+        <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
+          {t("Could not load this interactive diagram model.", "Không tải được mô hình sơ đồ tương tác.")}
+        </div>
+      ) : view !== "GRAPH" ? (
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="min-w-0">
+            <ArchitectureDiagrams
+              model={activeModel}
+              guidedStatic
+              controlledKind={view}
+              controlledService={c3Service}
+              onServiceChange={setC3Service}
+              onKindChange={(nextKind, svcId) => {
+                if (svcId) setC3Service(svcId);
+                if (nextKind === "CONTEXT" || nextKind === "CONTAINER" || nextKind === "COMPONENT") {
+                  setView(nextKind);
+                }
+              }}
+              hideKindSelector
+              systemName={courseTitle || activeModel.label}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+            />
+          </div>
+          <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+            <ElementDetailsPanel
+              model={activeModel}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              onInspectServiceC3={
+                view === "CONTAINER"
+                  ? (svcId) => {
+                      setC3Service(svcId);
+                      setView("COMPONENT");
+                    }
+                  : undefined
+              }
+            />
+          </aside>
+        </div>
+      ) : (
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="min-w-0 overflow-x-auto">
+            <ArchitectureGraph
+              model={activeModel}
+              guidedStatic
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+            />
+          </div>
+          <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+            <ElementDetailsPanel
+              model={activeModel}
+              selectedId={selectedId}
+              onSelect={setSelectedId}
+              activeTab={inspectorTab}
+              onTabChange={setInspectorTab}
+            />
+          </aside>
+        </div>
+      )}
+
+      {onToggleCompleted && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-foreground">
+              {completed
+                ? t("Interactive diagram reviewed", "Đã xem xong sơ đồ tương tác")
+                : t("Finished exploring this architecture diagram?", "Bạn đã xem xong sơ đồ kiến trúc này?")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "Mark as completed to save your progress in this module.",
+                "Đánh dấu hoàn thành để lưu tiến độ học tập trong chương.",
+              )}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant={completed ? "outline" : "default"}
+            aria-pressed={completed}
+            className={
+              completed
+                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                : "bg-emerald-600 text-white hover:bg-emerald-700"
+            }
+            onClick={onToggleCompleted}
+          >
+            <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
+            {completed ? t("Completed", "Đã hoàn thành") : t("Mark as completed", "Đánh dấu đã hoàn thành")}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -3041,7 +3041,7 @@ test("Accreditation Studio guards: gates pre-prediction Docker actions, omits ph
   );
   assert.ok(workbenchSrc.includes('disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("PAUSE")}'));
   assert.ok(panelSrc.includes(".filter((svc) => !prescribed?.service || svc !== prescribed.service)"));
-  assert.ok(stepsSrc.includes("const hasModuleQuiz = allItems.some("));
+  assert.ok(!stepsSrc.includes("lab-quiz:"));
 });
 
 test("Studio Improvement Wave IMP-01..IMP-13: preserves multi-item config, exposes 1 RPS return + static requiredTraceEdge, shows CPU bar on throttled 3D blocks, and keeps revision snapshot fill", () => {

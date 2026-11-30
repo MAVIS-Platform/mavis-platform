@@ -532,7 +532,10 @@ public class CourseLabSeederService {
         }
         try {
             List<CourseraModuleSpec> catalogModules = track.modules();
-            int expectedItemCount = track.allLessons().size() + catalogModules.size() * 3;
+            long extraStaticCount = catalogModules.stream()
+                    .filter(mod -> mod.visualLab() == null || !"STATIC_LAB".equals(mod.visualLab().itemType()))
+                    .count();
+            int expectedItemCount = track.allLessons().size() + catalogModules.size() * 3 + (int) extraStaticCount;
             var existing = courseAuthoring.findExistingForAuthoring(workspaceId).orElse(null);
             boolean upToDate = false;
             if (existing != null
@@ -604,6 +607,22 @@ public class CourseLabSeederService {
                                     "THEORY", lesson.title(), lesson.summary(), null, content, true));
                 }
 
+                if (modSpec.visualLab() == null || !"STATIC_LAB".equals(modSpec.visualLab().itemType())) {
+                    String[] staticCopy = resolveCuratedStaticDiagramCopy(track, modSpec.position());
+                    ObjectNode staticContent = json.createObjectNode();
+                    staticContent.put("interactiveDiagram", true);
+                    if (lab.getReferenceModel() != null) {
+                        staticContent.put("referenceModelId", lab.getReferenceModel().getId().toString());
+                        if (lab.getReferenceModel().getSourceSnapshot() != null) {
+                            staticContent.put("referenceSnapshotId",
+                                    lab.getReferenceModel().getSourceSnapshot().getId().toString());
+                        }
+                    }
+                    courseAuthoring.addItem(workspaceId, moduleId,
+                            new CourseAuthoringService.ItemRequest(
+                                    "STATIC_LAB", staticCopy[0], staticCopy[1], lab.getId(), staticContent, true));
+                }
+
                 courseAuthoring.addItem(workspaceId, moduleId,
                         new CourseAuthoringService.ItemRequest(
                                 "QUIZ",
@@ -650,6 +669,55 @@ public class CourseLabSeederService {
             log.warn("Could not publish Coursera outline for workspace {}", workspaceId);
             throw ex;
         }
+    }
+
+    private static String[] resolveCuratedStaticDiagramCopy(CourseraTrackSpec track, int modulePosition) {
+        if (track.csharpTrack()) {
+            return switch (modulePosition) {
+                case 1 -> new String[] {
+                        "Kiểm toán Phân rã C1–C3, DDD & Solution Structure",
+                        "Kiểm tra 3 tác nhân C1 System Context, ranh giới 4 service .NET 8 và phân tầng C3 sạch trong Solution."
+                };
+                case 2 -> new String[] {
+                        "Phân tích Phụ thuộc & Tác động Reverse BFS · YARP & Typed HttpClient",
+                        "Truy vết định tuyến YARP Gateway và lời gọi đồng bộ Typed HttpClient để tính vùng ảnh hưởng Reverse BFS."
+                };
+                case 3 -> new String[] {
+                        "Kiểm toán Database-per-Service (EF Core/Redis), RabbitMQ & Saga",
+                        "Kiểm tra cô lập PostgreSQL/Redis theo service, MassTransit RabbitMQ bất đồng bộ và Saga Outbox .NET 8."
+                };
+                case 4 -> new String[] {
+                        "Soi điểm Chịu lỗi Polly v8 & Tuyến OpenTelemetry Trace",
+                        "Soi Polly v8 StandardResilienceHandler trên Typed HttpClient của FruitOrdering.API và tuyến OpenTelemetry Trace."
+                };
+                default -> new String[] {
+                        "Kiểm toán Tổng thể Kiến trúc & Production-Readiness",
+                        "Rà soát toàn cảnh 4 service .NET 8, cô lập DB/Redis, RabbitMQ Outbox, Polly v8 và OpenTelemetry cho Production-Readiness."
+                };
+            };
+        }
+        return switch (modulePosition) {
+            case 1 -> new String[] {
+                    "Kiểm toán Phân rã C1–C3 & Bounded Context",
+                    "Kiểm tra 3 tác nhân C1 System Context, 6 Bounded Contexts C2 và phân tầng C3 sạch."
+            };
+            case 2 -> new String[] {
+                    "Phân tích Phụ thuộc & Tác động Reverse BFS · Gateway & OpenFeign",
+                    "Truy vết luồng gọi đồng bộ Spring Cloud Gateway, Eureka và vùng ảnh hưởng Reverse BFS qua OpenFeign."
+            };
+            case 3 -> new String[] {
+                    "Kiểm toán Database-per-Service, Kafka Outbox & Saga",
+                    "Kiểm tra cô lập PostgreSQL/Redis theo từng service, kênh sự kiện Kafka và Transactional Outbox + Saga."
+            };
+            case 4 -> new String[] {
+                    "Soi điểm Chịu lỗi Resilience4j & Tuyến OpenTelemetry Trace",
+                    "Soi cơ chế @CircuitBreaker/@Retry/@Bulkhead trong order-service và tuyến xuất OTLP trace ra Observability."
+            };
+            default -> new String[] {
+                    "Kiểm toán Tổng thể Kiến trúc & Production-Readiness",
+                    "Rà soát toàn cảnh 6 service, cô lập DB, Resilience4j, Kafka Outbox và OpenTelemetry cho Production-Readiness."
+            };
+        };
     }
 
     private void syncTheoryAssetsLibrary(UUID workspaceId, UUID creatorId, List<LessonSpec> lessons) {

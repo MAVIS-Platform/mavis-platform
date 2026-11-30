@@ -2297,16 +2297,16 @@ test("CourseOutline header renders course description and step-by-step learning 
 });
 
 
-test("Workflow V2 Item #01: expandModuleFlowItems enforces 4-Step Module order (Theory -> Static Diagram -> Quiz -> Studio -> Summary & Submit)", () => {
+test("Workflow V2 Item #01 & Commit #03: expandModuleFlowItems is 1-to-1 WYSIWYG with Lecturer outline (zero phantom items) and CourseBuilder exposes Interactive Diagram", () => {
   const {
     expandModuleFlowItems,
     resolveModuleFlowKind,
     resolveLabStepForItem,
   } = require("../src/features/courses/module-steps.ts");
 
-  const baseItems = [
+  const authoredItems = [
     { id: "th-1", type: "THEORY", title: "Chapter 1", position: 1 },
-    { id: "th-2", type: "THEORY", title: "Chapter 2", position: 2 },
+    { id: "diag-1", type: "STATIC_LAB", title: "Sơ đồ C1–C3", position: 2, assignmentId: "lab-1" },
     { id: "quiz-1", type: "QUIZ", title: "Module 1 Quiz", position: 3, assignmentId: "lab-1" },
     { id: "lab-1-item", type: "RUNTIME_LAB", title: "Studio Lab 1", position: 4, assignmentId: "lab-1" },
   ];
@@ -2319,29 +2319,45 @@ test("Workflow V2 Item #01: expandModuleFlowItems enforces 4-Step Module order (
       referenceSource: { modelId: "m-1", snapshotId: "s-1" },
     },
   ];
-  const runtimeExpanded = expandModuleFlowItems(baseItems, assignmentsRuntime, "vi");
+  const runtimeExpanded = expandModuleFlowItems(authoredItems, assignmentsRuntime, "vi");
+  assert.deepEqual(
+    runtimeExpanded.map((i) => i.id),
+    ["th-1", "diag-1", "quiz-1", "lab-1-item", "module-submit:lab-1"],
+  );
   assert.deepEqual(
     runtimeExpanded.map((i) => resolveModuleFlowKind(i)),
-    ["THEORY", "THEORY", "STATIC_DIAGRAM", "QUIZ", "STUDIO_RUNTIME", "MODULE_SUBMIT"],
+    ["THEORY", "STATIC_DIAGRAM", "QUIZ", "STUDIO_RUNTIME", "MODULE_SUBMIT"],
   );
-  assert.equal(resolveLabStepForItem(runtimeExpanded[2], true), 1);
-  assert.equal(resolveLabStepForItem(runtimeExpanded[4], true), 2);
-  assert.equal(resolveLabStepForItem(runtimeExpanded[5], true), 3);
+  assert.equal(resolveLabStepForItem(runtimeExpanded[1], true), 1);
+  assert.equal(resolveLabStepForItem(runtimeExpanded[3], true), 2);
+  assert.equal(resolveLabStepForItem(runtimeExpanded[4], true), 3);
 
-  const nonRuntimeExpanded = expandModuleFlowItems(
-    [
-      { id: "th-1", type: "THEORY", title: "Chapter 1", position: 1 },
-      { id: "lab-2-item", type: "STATIC_LAB", title: "Static Lab 2", position: 2, assignmentId: "lab-2" },
-    ],
-    [{ id: "lab-2", title: "Static Lab 2", labMode: "THEORY_QUIZ", requireRuntimeTrace: false }],
+  // Single-Lab class without authored Theory/Quiz/Diagram: ZERO phantom items injected
+  const singleLabOnly = expandModuleFlowItems(
+    [{ id: "lab-only", type: "RUNTIME_LAB", title: "Only Lab", position: 1, assignmentId: "lab-2" }],
+    [{ id: "lab-2", title: "Only Lab", labMode: "THEORY_QUIZ_STUDIO", requireRuntimeTrace: true }],
     "vi",
   );
   assert.deepEqual(
-    nonRuntimeExpanded.map((i) => resolveModuleFlowKind(i)),
-    ["THEORY", "STATIC_DIAGRAM", "QUIZ", "MODULE_SUBMIT"],
+    singleLabOnly.map((i) => i.id),
+    ["lab-only", "module-submit:lab-2"],
   );
 
-  // Multi-lab modules preserve every Lab's sequence rather than dropping downstream Labs.
+  // Standalone Interactive Diagram (no assignmentId) does NOT synthesize module-submit or phantom Quiz
+  const standaloneDiag = expandModuleFlowItems(
+    [
+      { id: "th-1", type: "THEORY", title: "Lesson 1", position: 1 },
+      { id: "diag-solo", type: "STATIC_LAB", title: "C1-C3 Diagram", position: 2, assignmentId: null },
+    ],
+    [],
+    "vi",
+  );
+  assert.deepEqual(
+    standaloneDiag.map((i) => `${i.id}:${resolveModuleFlowKind(i)}`),
+    ["th-1:THEORY", "diag-solo:STATIC_DIAGRAM"],
+  );
+
+  // Multi-lab modules preserve exact authored ordering 1-to-1
   const multiLabExpanded = expandModuleFlowItems(
     [
       { id: "th-1", type: "THEORY", title: "Theory Lab 01", position: 1 },
@@ -2357,18 +2373,23 @@ test("Workflow V2 Item #01: expandModuleFlowItems enforces 4-Step Module order (
     "vi",
   );
   assert.deepEqual(
-    multiLabExpanded.map((i) => `${i.assignmentId ?? "none"}:${resolveModuleFlowKind(i)}`),
+    multiLabExpanded.map((i) => `${i.id}:${resolveModuleFlowKind(i)}`),
     [
-      "none:THEORY",
-      "lab-1:STATIC_DIAGRAM",
-      "lab-1:QUIZ",
-      "lab-1:MODULE_SUBMIT",
-      "lab-2:STATIC_DIAGRAM",
-      "lab-2:QUIZ",
-      "lab-2:STUDIO_RUNTIME",
-      "lab-2:MODULE_SUBMIT",
+      "th-1:THEORY",
+      "q-1:QUIZ",
+      "l-1:STATIC_DIAGRAM",
+      "q-2:QUIZ",
+      "l-2:STUDIO_RUNTIME",
+      "module-submit:lab-1:MODULE_SUBMIT",
+      "module-submit:lab-2:MODULE_SUBMIT",
     ],
   );
+
+  const builderSrc = read("src/features/courses/course-builder.tsx");
+  const syllabusSrc = read("src/features/courses/student-course-syllabus.tsx");
+  assert.match(builderSrc, /Interactive Diagram/);
+  assert.match(builderSrc, /Sơ đồ tương tác/);
+  assert.match(syllabusSrc, /function StandaloneInteractiveDiagramPanel/);
 });
 
 test("Commit #01: /home and /courses use lifecycle status for Archived and syllabus resets state per workspaceId", () => {

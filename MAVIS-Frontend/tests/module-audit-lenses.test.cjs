@@ -261,7 +261,7 @@ test("WF-02: computeActiveLensFocus and SVG viewer highlight/dim rules resolve t
   );
 });
 
-test("WF-02: expandModuleFlowItems and resolveStaticAuditStepTitle produce distinct step titles while preserving static-view IDs", () => {
+test("WF-02: expandModuleFlowItems preserves explicit STATIC_LAB items and resolveStaticAuditStepTitle idempotently maps legacy titles", () => {
   const javaTitles = [];
   const csharpTitles = [];
 
@@ -269,8 +269,9 @@ test("WF-02: expandModuleFlowItems and resolveStaticAuditStepTitle produce disti
     const jExpanded = expandModuleFlowItems(
       [
         { id: `th-j-${mod}`, type: "THEORY", title: `Lesson ${mod}`, position: 1 },
-        { id: `q-j-${mod}`, type: "QUIZ", title: `Quiz ${mod}`, position: 2, assignmentId: `java-lab-${mod}` },
-        { id: `l-j-${mod}`, type: "RUNTIME_LAB", title: `Lab 0${mod}`, position: 3, assignmentId: `java-lab-${mod}` },
+        { id: `st-j-${mod}`, type: "STATIC_LAB", title: "Khám phá Sơ đồ Tĩnh", position: 2, assignmentId: `java-lab-${mod}` },
+        { id: `q-j-${mod}`, type: "QUIZ", title: `Quiz ${mod}`, position: 3, assignmentId: `java-lab-${mod}` },
+        { id: `l-j-${mod}`, type: "RUNTIME_LAB", title: `Lab 0${mod}`, position: 4, assignmentId: `java-lab-${mod}` },
       ],
       [
         {
@@ -286,14 +287,15 @@ test("WF-02: expandModuleFlowItems and resolveStaticAuditStepTitle produce disti
     );
     const jStatic = jExpanded.find((i) => resolveModuleFlowKind(i) === "STATIC_DIAGRAM");
     assert.ok(jStatic);
-    assert.equal(jStatic.id, `static-view:java-lab-${mod}`);
+    assert.equal(jStatic.id, `st-j-${mod}`);
     assert.doesNotMatch(jStatic.title, /Khám phá Sơ đồ Tĩnh/i);
     javaTitles.push(jStatic.title);
 
     const cExpanded = expandModuleFlowItems(
       [
         { id: `th-c-${mod}`, type: "THEORY", title: `Bai ${mod}`, position: 1 },
-        { id: `l-c-${mod}`, type: "RUNTIME_LAB", title: `Lab 0${mod}`, position: 2, assignmentId: `cs-lab-${mod}` },
+        { id: `st-c-${mod}`, type: "STATIC_LAB", title: "Explore Static Diagrams", position: 2, assignmentId: `cs-lab-${mod}` },
+        { id: `l-c-${mod}`, type: "RUNTIME_LAB", title: `Lab 0${mod}`, position: 3, assignmentId: `cs-lab-${mod}` },
       ],
       [
         {
@@ -309,13 +311,22 @@ test("WF-02: expandModuleFlowItems and resolveStaticAuditStepTitle produce disti
     );
     const cStatic = cExpanded.find((i) => resolveModuleFlowKind(i) === "STATIC_DIAGRAM");
     assert.ok(cStatic);
-    assert.equal(cStatic.id, `static-view:cs-lab-${mod}`);
-    assert.doesNotMatch(cStatic.title, /Khám phá Sơ đồ Tĩnh/i);
+    assert.equal(cStatic.id, `st-c-${mod}`);
+    assert.doesNotMatch(cStatic.title, /Explore Static Diagrams/i);
     csharpTitles.push(cStatic.title);
   }
 
   assert.equal(new Set(javaTitles).size, 5);
   assert.equal(new Set(csharpTitles).size, 5);
+
+  // Authored custom STATIC_LAB title is preserved verbatim
+  const customExpanded = expandModuleFlowItems(
+    [{ id: "custom-st", type: "STATIC_LAB", title: "Kiểm toán Tùy chỉnh M3", position: 1 }],
+    [],
+    "vi",
+    { courseCode: "JAVA-MS-2026", modulePosition: 3 },
+  );
+  assert.equal(customExpanded[0].title, "Kiểm toán Tùy chỉnh M3");
 
   // Idempotent legacy static step title mapping
   const legacyMapped = resolveStaticAuditStepTitle("Khám phá Sơ đồ Tĩnh · Lab 04", {

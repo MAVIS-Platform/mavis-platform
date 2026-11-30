@@ -444,4 +444,28 @@ class CourseAuthoringServiceTest {
         assertEquals(com.mavis.common.exception.ErrorCode.FORBIDDEN, ex.getErrorCode());
         assertEquals("WORKSPACE_INACTIVE", ex.getStableCode());
     }
+
+    @Test
+    void staticDiagramItemPublishesWithReferenceModelWithoutAssignmentAndRejectsMissingBoth() {
+        UUID modelId = UUID.randomUUID();
+        when(items.findByModuleIdOrderByPositionAsc(moduleId)).thenReturn(List.of(
+                CourseItem.builder().id(UUID.randomUUID()).module(module).itemType("STATIC_LAB")
+                        .title("Sơ đồ C1-C3").position(1)
+                        .content(JsonNodeFactory.instance.objectNode().put("referenceModelId", modelId.toString()))
+                        .required(true).build()));
+        when(versions.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getCurrentUserId).thenReturn(lecturerId);
+            var published = service.publish(workspaceId);
+            assertEquals(1, published.version());
+        }
+
+        when(items.findByModuleIdOrderByPositionAsc(moduleId)).thenReturn(List.of(
+                CourseItem.builder().id(UUID.randomUUID()).module(module).itemType("STATIC_LAB")
+                        .title("Sơ đồ thiếu nguồn").position(1)
+                        .content(JsonNodeFactory.instance.objectNode())
+                        .required(true).build()));
+        course.setStatus("DRAFT");
+        assertThrows(BusinessException.class, () -> service.publish(workspaceId));
+    }
 }

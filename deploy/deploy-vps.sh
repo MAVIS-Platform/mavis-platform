@@ -280,6 +280,12 @@ if [ -e "$inline_quiz_progress_migration" ]; then
   compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
     python3 "$schema_tool" "$inline_quiz_progress_migration" /opt/mavis/db-backups/inline-quiz-progress-before-v51.dump
 fi
+static_diagram_backfill_migration="$incoming/V52__Backfill_Curated_Static_Diagram_Items.sql"
+if [ -e "$static_diagram_backfill_migration" ]; then
+  test -f "$inline_quiz_progress_migration" && test -f "$schema_tool" || { echo "Incomplete Static Diagram Backfill schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$static_diagram_backfill_migration" /opt/mavis/db-backups/static-diagram-backfill-before-v52.dump
+fi
 # Ensure persistent data volume upload and worker directories are writable by app user 1654:1654
 docker run --rm --mount source=mavis_data,target=/data alpine:3.20 sh -c "mkdir -p /data/uploads /data/worker-artifacts && chown -R 1654:1654 /data/uploads /data/worker-artifacts" >/dev/null 2>&1 || true
 drain_deadline=$((SECONDS + 360))

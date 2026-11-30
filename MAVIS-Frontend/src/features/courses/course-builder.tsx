@@ -85,10 +85,10 @@ const TYPE_META: Record<
     tone: "text-amber-700 bg-amber-500/10 border-amber-500/25 dark:text-amber-300",
   },
   STATIC_LAB: {
-    en: "Theory Only Lab",
-    vi: "Lab chỉ Lý thuyết",
-    shortEn: "Theory Only",
-    shortVi: "Chỉ Lý thuyết",
+    en: "Interactive Diagram",
+    vi: "Sơ đồ tương tác",
+    shortEn: "Interactive Diagram",
+    shortVi: "Sơ đồ tương tác",
     icon: Code2,
     tone: "text-teal-700 bg-teal-500/10 border-teal-500/25 dark:text-teal-300",
   },
@@ -138,6 +138,10 @@ type AssignmentRow = {
   labMode?: string | null;
   requireRuntimeTrace?: boolean;
   aiPolicy?: unknown;
+  referenceSource?: {
+    modelId?: string | null | undefined;
+    snapshotId?: string | null | undefined;
+  } | null | undefined;
 };
 
 type TheoryAssetRow = {
@@ -276,6 +280,10 @@ function contentFromDraft(draft: ItemDraft): Record<string, unknown> {
   const parsedDue = draft.dueAt ? new Date(draft.dueAt) : null;
   return {
     ...meta,
+    ...(draft.type === "STATIC_LAB" ? { interactiveDiagram: true } : {}),
+    ...(draft.referenceVersionId ? { referenceVersionId: draft.referenceVersionId } : {}),
+    ...(draft.referenceModelId ? { referenceModelId: draft.referenceModelId } : {}),
+    ...(draft.body.trim() ? { body: draft.body.trim() } : {}),
     dueAt:
       parsedDue && !Number.isNaN(parsedDue.getTime()) ? parsedDue.toISOString() : null,
   };
@@ -322,18 +330,18 @@ function draftFromItem(item: Item): ItemDraft {
 
 function draftValid(draft: ItemDraft) {
   if (!draft.title.trim()) return false;
-  if (
-    draft.type === "THEORY" &&
-    (!draft.body.trim() ||
-      (draft.lessonKind === "THEORY" ? !draft.theoryAssetId : !draft.referenceModelId))
-  ) {
-    return false;
+  if (draft.type === "THEORY") {
+    if (!draft.body.trim() && !(draft.lessonKind === "ARCHITECTURE" && draft.referenceModelId)) {
+      return false;
+    }
   }
   if (draft.type === "ESSAY" && !draft.prompt.trim()) return false;
-  if (
-    draft.type === "QUIZ" &&
-    (!draft.quizAssetId ||
-      draft.quizQuestions.length < 1 ||
+  if (draft.type === "QUIZ") {
+    if (!draft.assignmentId && !draft.quizAssetId && draft.quizQuestions.length < 1) {
+      return false;
+    }
+    if (
+      draft.quizQuestions.length > 0 &&
       draft.quizQuestions.some((question) => {
         const multi = (question as { correctOptions?: unknown }).correctOptions;
         const validMulti =
@@ -349,14 +357,15 @@ function draftValid(draft: ItemDraft) {
           question.options.filter((option) => option.trim()).length < 2 ||
           (!validSingle && !validMulti)
         );
-      }))
-  ) {
-    return false;
+      })
+    ) {
+      return false;
+    }
   }
-  if (
-    ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(draft.type) &&
-    !draft.assignmentId
-  ) {
+  if (draft.type === "STATIC_LAB") {
+    return Boolean(draft.assignmentId || draft.referenceModelId);
+  }
+  if (["IMPACT_LAB", "RUNTIME_LAB"].includes(draft.type) && !draft.assignmentId) {
     return false;
   }
   return true;
@@ -416,14 +425,22 @@ function collectPublishIssues(
         const linked = item.assignmentId
           ? assignments.find((assignment) => assignment.id === item.assignmentId)
           : undefined;
-        if (!linked) {
+        const hasStandaloneModel =
+          item.type === "STATIC_LAB" &&
+          typeof item.content?.["referenceModelId"] === "string" &&
+          item.content["referenceModelId"].trim().length > 0;
+        if (!linked && !hasStandaloneModel) {
           issues.push(
             t(
-              `${itemLabel} is not linked to an available Lab in this class.`,
-              `${itemLabel} chưa liên kết với Lab khả dụng trong lớp này.`,
+              item.type === "STATIC_LAB"
+                ? `${itemLabel} needs a linked Reference Repository diagram or an available Lab in this class.`
+                : `${itemLabel} is not linked to an available Lab in this class.`,
+              item.type === "STATIC_LAB"
+                ? `${itemLabel} cần chọn phiên bản Repository đã phân tích hoặc liên kết với Lab khả dụng trong lớp.`
+                : `${itemLabel} chưa liên kết với Lab khả dụng trong lớp này.`,
             ),
           );
-        } else if (item.type === "RUNTIME_LAB" && !linked.requireRuntimeTrace) {
+        } else if (item.type === "RUNTIME_LAB" && linked && !linked.requireRuntimeTrace) {
           issues.push(
             t(
               `${itemLabel} requires a Lab with Runtime/Studio configured.`,
@@ -742,26 +759,39 @@ function AddContentDialog({
   onSubmit: (event: React.FormEvent) => void;
   t: (en: string, vi: string) => string;
 }) {
-  const contentKind = draft.type === "THEORY" ? "LESSON" : draft.type === "QUIZ" ? "QUIZ" : "PRACTICE";
+  const contentKind =
+    draft.type === "THEORY"
+      ? "LESSON"
+      : draft.type === "STATIC_LAB"
+        ? "DIAGRAM"
+        : draft.type === "QUIZ"
+          ? "QUIZ"
+          : "PRACTICE";
   const studioLabs = assignments.filter((assignment) => assignment.requireRuntimeTrace);
   const selectedTheory = theoryAssets.find((asset) => asset.id === draft.theoryAssetId);
   const selectedReference = referenceVersions.find(
-    (version) => version.id === draft.referenceVersionId,
+    (version) => version.id === draft.referenceVersionId || version.model.id === draft.referenceModelId,
   );
   const selectedQuiz = quizAssets.find((asset) => asset.id === draft.quizAssetId);
-  const selectedLab = studioLabs.find((assignment) => assignment.id === draft.assignmentId);
+  const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
+    (assignment) => assignment.id === draft.assignmentId,
+  );
   const submitLabel =
     mode === "edit"
       ? t("Save changes", "Lưu thay đổi")
       : contentKind === "LESSON"
-      ? t("Add Lesson to milestone", "Thêm Lesson vào mốc")
-      : contentKind === "QUIZ"
-        ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
-        : t("Add Practice to milestone", "Thêm Practice vào mốc");
+        ? t("Add Lesson to milestone", "Thêm Lesson vào mốc")
+        : contentKind === "DIAGRAM"
+          ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
+          : contentKind === "QUIZ"
+            ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
+            : t("Add Practice to milestone", "Thêm Practice vào mốc");
 
-  const selectKind = (kind: "LESSON" | "QUIZ" | "PRACTICE") => {
+  const selectKind = (kind: "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE") => {
     if (kind === "LESSON") {
-      onChange({ ...emptyDraft(), type: "THEORY" });
+      onChange({ ...emptyDraft(), type: "THEORY", lessonKind: "THEORY" });
+    } else if (kind === "DIAGRAM") {
+      onChange({ ...emptyDraft(), type: "STATIC_LAB", lessonKind: "ARCHITECTURE" });
     } else if (kind === "QUIZ") {
       onChange({ ...emptyDraft(), type: "QUIZ" });
     } else {
@@ -789,9 +819,10 @@ function AddContentDialog({
           <div className="max-h-[70svh] space-y-5 overflow-y-auto px-6 py-5">
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">{t("Content type", "Loại nội dung")}</legend>
-              <div className="grid gap-2 sm:grid-cols-3">
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 {([
-                  ["LESSON", BookOpen, t("Lesson", "Bài học")],
+                  ["LESSON", BookOpen, t("Lesson", "Bài đọc Lý thuyết")],
+                  ["DIAGRAM", GitFork, t("Interactive Diagram", "Sơ đồ tương tác")],
                   ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
                   ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
                 ] as const).map(([kind, Icon, label]) => (
@@ -799,14 +830,14 @@ function AddContentDialog({
                     key={kind}
                     type="button"
                     onClick={() => selectKind(kind)}
-                    className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-semibold transition-colors ${
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
                       contentKind === kind
                         ? "border-primary bg-primary/10 text-primary"
                         : "hover:border-primary/50 hover:bg-muted/40"
                     }`}
                   >
-                    <Icon className="size-4" aria-hidden="true" />
-                    {label}
+                    <Icon className="size-4 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{label}</span>
                   </button>
                 ))}
               </div>
@@ -825,116 +856,149 @@ function AddContentDialog({
 
             {contentKind === "LESSON" && (
               <div className="space-y-4">
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {([
-                    ["THEORY", t("Theory", "Lý thuyết")],
-                    ["ARCHITECTURE", t("C1–C3 Architecture Theory", "Lý thuyết sơ đồ C1–C3")],
-                  ] as const).map(([kind, label]) => (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() =>
-                        onChange({
-                          lessonKind: kind,
-                          theoryAssetId: "",
-                          referenceVersionId: "",
-                          referenceModelId: "",
-                          title: "",
-                          body: "",
-                          description: "",
-                        })
-                      }
-                      className={`rounded-lg border px-3 py-2 text-sm font-medium ${
-                        draft.lessonKind === kind ? "border-primary bg-primary/10 text-primary" : ""
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
                 <label className="block space-y-1.5 text-sm font-medium">
-                  <span>
-                    {draft.lessonKind === "ARCHITECTURE"
-                      ? t("Select analyzed Repository version", "Chọn phiên bản Repository đã phân tích")
-                      : t("Select Lesson", "Chọn Lesson")}
-                  </span>
-                  {draft.lessonKind === "ARCHITECTURE" ? (
-                    <select
-                      className="w-full rounded-md border bg-background px-3 py-2.5"
-                      value={draft.referenceVersionId}
-                      onChange={(event) => {
-                        const version = referenceVersions.find((entry) => entry.id === event.target.value);
-                        const model = version?.model;
-                        const body = model
-                          ? [
-                              `# ${model.label}`,
-                              "",
-                              `## C1–C3 Architecture Model`,
-                              `${model.elements.length} elements · ${model.edges.length} dependencies · Revision ${model.revision}`,
-                              "",
-                              "## Components",
-                              ...model.elements.slice(0, 50).map((element) => `- **${element.name}** — ${element.description || "Architecture element"}`),
-                              "",
-                              "## Dependency Graph",
-                              ...model.edges.slice(0, 80).map((edge) => `- ${edge.from} → ${edge.to}${edge.protocol ? ` (${edge.protocol})` : ""}`),
-                            ].join("\n")
-                          : "";
-                        onChange({
-                          referenceVersionId: event.target.value,
-                          referenceModelId: model?.id ?? "",
-                          theoryAssetId: "",
-                          title: model?.label ?? "",
-                          body,
-                          description: model
-                            ? t(
-                                `C1–C3 architecture and dependency graph · revision ${model.revision}`,
-                                `Kiến trúc C1–C3 và dependency graph · phiên bản ${model.revision}`,
-                              )
-                            : "",
-                        });
-                      }}
-                    >
-                      <option value="">{t("Choose an analyzed version…", "Chọn phiên bản đã phân tích…")}</option>
-                      {referenceVersions.map((version) => (
-                        <option key={version.id} value={version.id}>
-                          {version.model.label} · r{version.model.revision} · {version.snapshot.branchName || version.snapshot.name}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <select
-                      className="w-full rounded-md border bg-background px-3 py-2.5"
-                      value={draft.theoryAssetId}
-                      onChange={(event) => {
-                        const asset = theoryAssets.find((entry) => entry.id === event.target.value);
-                        onChange({
-                          theoryAssetId: event.target.value,
-                          referenceVersionId: "",
-                          referenceModelId: "",
-                          title: asset?.title ?? "",
-                          body: asset?.body ?? "",
-                          description: asset ? asset.body.replace(/[#*_`>\n]/g, " ").trim().slice(0, 160) : "",
-                        });
-                      }}
-                    >
-                      <option value="">{t("Choose a Lesson…", "Chọn một Lesson…")}</option>
-                      {theoryAssets.map((asset) => (
-                        <option key={asset.id} value={asset.id}>{asset.title} · v{asset.version}</option>
-                      ))}
-                    </select>
-                  )}
+                  <span>{t("Select Lesson", "Chọn bài đọc từ thư viện")}</span>
+                  <select
+                    className="w-full rounded-md border bg-background px-3 py-2.5"
+                    value={draft.theoryAssetId}
+                    onChange={(event) => {
+                      const asset = theoryAssets.find((entry) => entry.id === event.target.value);
+                      onChange({
+                        theoryAssetId: event.target.value,
+                        lessonKind: "THEORY",
+                        referenceVersionId: "",
+                        referenceModelId: "",
+                        title: asset?.title ?? draft.title,
+                        body: asset?.body ?? draft.body,
+                        description: asset
+                          ? asset.body.replace(/[#*_`>\n]/g, " ").trim().slice(0, 160)
+                          : draft.description,
+                      });
+                    }}
+                  >
+                    <option value="">
+                      {draft.body.trim() && mode === "edit"
+                        ? t("Keep inline curriculum content", "Giữ nguyên nội dung bài học hiện tại")
+                        : t("Choose a Lesson…", "Chọn một bài đọc Lý thuyết…")}
+                    </option>
+                    {theoryAssets.map((asset) => (
+                      <option key={asset.id} value={asset.id}>
+                        {asset.title} · v{asset.version}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-                {draft.lessonKind === "ARCHITECTURE" && !loading && referenceVersions.length === 0 && (
+                {!draft.theoryAssetId && (
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>{t("Lesson content (Markdown)", "Nội dung bài đọc (Markdown)")}</span>
+                    <Textarea
+                      rows={6}
+                      value={draft.body}
+                      onChange={(event) => onChange({ body: event.target.value })}
+                      placeholder={t(
+                        "Write or adjust Markdown reading content…",
+                        "Nhập hoặc chỉnh sửa nội dung bài đọc Markdown…",
+                      )}
+                    />
+                  </label>
+                )}
+                {selectedTheory && (
+                  <div className="max-h-48 overflow-y-auto rounded-xl border bg-muted/20 p-4">
+                    <MarkdownPreview markdown={draft.body} />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {contentKind === "DIAGRAM" && (
+              <div className="space-y-4">
+                <p className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-xs leading-5 text-muted-foreground">
+                  {t(
+                    "C1–C3 Architecture Theory & Interactive Diagram: pick an analyzed Repository snapshot or link a Lab so Students inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
+                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn phiên bản Repository đã phân tích hoặc gắn với bài Lab để Sinh viên xem trực tiếp trên lộ trình.",
+                  )}
+                </p>
+                <label className="block space-y-1.5 text-sm font-medium">
+                  <span>{t("Select analyzed Repository version", "Chọn phiên bản Repository đã phân tích")}</span>
+                  <select
+                    className="w-full rounded-md border bg-background px-3 py-2.5"
+                    value={draft.referenceVersionId || selectedReference?.id || ""}
+                    onChange={(event) => {
+                      const version = referenceVersions.find((entry) => entry.id === event.target.value);
+                      const model = version?.model;
+                      onChange({
+                        referenceVersionId: event.target.value,
+                        referenceModelId: model?.id ?? "",
+                        title: draft.title.trim() ? draft.title : (model?.label ?? ""),
+                        description:
+                          draft.description.trim()
+                            ? draft.description
+                            : model
+                              ? t(
+                                  `Interactive C1–C3 architecture & dependency graph · revision ${model.revision}`,
+                                  `Sơ đồ kiến trúc C1–C3 & đồ thị phụ thuộc · bản ${model.revision}`,
+                                )
+                              : "",
+                      });
+                    }}
+                  >
+                    <option value="">{t("Choose an analyzed version…", "Chọn phiên bản đã phân tích…")}</option>
+                    {referenceVersions.map((version) => (
+                      <option key={version.id} value={version.id}>
+                        {version.model.label} · r{version.model.revision} · {version.snapshot.branchName || version.snapshot.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block space-y-1.5 text-sm font-medium">
+                  <span>{t("Link to Lab (optional)", "Liên kết với bài Lab (tùy chọn)")}</span>
+                  <select
+                    className="w-full rounded-md border bg-background px-3 py-2.5"
+                    value={draft.assignmentId}
+                    onChange={(event) => {
+                      const lab = assignments.find((entry) => entry.id === event.target.value);
+                      onChange({
+                        assignmentId: event.target.value,
+                        referenceModelId: draft.referenceModelId || lab?.referenceSource?.modelId || "",
+                        title: draft.title.trim() ? draft.title : (lab?.title ?? ""),
+                        description:
+                          draft.description.trim()
+                            ? draft.description
+                            : (lab?.instructions?.split("\n")[0]?.replace(/^#+\s*/, "").slice(0, 160) ?? ""),
+                      });
+                    }}
+                  >
+                    <option value="">
+                      {t("Standalone interactive diagram (no Lab lock)", "Sơ đồ độc lập (không gắn khóa Lab)")}
+                    </option>
+                    {assignments.map((lab) => (
+                      <option key={lab.id} value={lab.id}>
+                        {lab.title}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {!loading && referenceVersions.length === 0 && assignments.length === 0 && (
                   <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
                     {t(
-                      "No generated C1–C3 theory is available. Analyze a Repository first.",
-                      "Chưa có lý thuyết C1–C3 được sinh. Hãy phân tích Repository trước.",
+                      "No analyzed C1–C3 model or Lab is available yet. Analyze a Reference Repository first.",
+                      "Chưa có mô hình C1–C3 được phân tích hoặc bài Lab khả dụng. Hãy phân tích Repository tham chiếu trước.",
                     )}
                   </p>
                 )}
-                {(selectedTheory || selectedReference) && (
-                  <div className="max-h-48 overflow-y-auto rounded-xl border bg-muted/20 p-4">
-                    <MarkdownPreview markdown={draft.body} />
+                {(selectedReference || selectedLab) && (
+                  <div className="rounded-xl border bg-muted/20 p-3.5 text-xs text-muted-foreground">
+                    {selectedReference
+                      ? t(
+                          `Interactive model ready: ${selectedReference.model.label} (${selectedReference.model.elements.length} elements, ${selectedReference.model.edges.length} links).`,
+                          `Sẵn sàng sơ đồ tương tác: ${selectedReference.model.label} (${selectedReference.model.elements.length} thành phần, ${selectedReference.model.edges.length} kết nối).`,
+                        )
+                      : t(
+                          `Linked to Lab: ${selectedLab?.title}. Students will open Step 1 interactive C1–C3 diagrams.`,
+                          `Liên kết với Lab: ${selectedLab?.title}. Sinh viên sẽ mở góc nhìn Sơ đồ C1–C3 (Bước 1).`,
+                        )}
                   </div>
                 )}
               </div>
@@ -951,19 +1015,31 @@ function AddContentDialog({
                       const asset = quizAssets.find((entry) => entry.id === event.target.value);
                       onChange({
                         quizAssetId: event.target.value,
-                        title: asset?.title ?? "",
-                        description: asset?.description ?? "",
-                        passPercent: asset?.passPercent ?? 70,
-                        quizQuestions: asset?.questions ?? [],
+                        title: asset?.title ?? draft.title,
+                        description: asset?.description ?? draft.description,
+                        passPercent: asset?.passPercent ?? draft.passPercent,
+                        quizQuestions: asset?.questions ?? draft.quizQuestions,
                       });
                     }}
                   >
-                    <option value="">{t("Choose a Quiz…", "Chọn một Quiz…")}</option>
+                    <option value="">
+                      {draft.assignmentId && mode === "edit"
+                        ? t("Keep linked curriculum Quiz bank", "Giữ nguyên bộ câu hỏi Quiz gắn với Lab")
+                        : t("Choose a Quiz…", "Chọn một Quiz…")}
+                    </option>
                     {quizAssets.map((asset) => (
                       <option key={asset.id} value={asset.id}>{asset.title}</option>
                     ))}
                   </select>
                 </label>
+                {draft.assignmentId && !draft.quizAssetId && (
+                  <p className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
+                    {t(
+                      "This Quiz uses the questions published for its linked Lab module. You can update its display title, duration, or required setting directly.",
+                      "Bài Quiz này dùng bộ câu hỏi đã xuất bản theo Lab của chương. Bạn có thể cập nhật tên hiển thị, thời lượng hoặc tùy chọn bắt buộc.",
+                    )}
+                  </p>
+                )}
                 {selectedQuiz && (
                   <div className="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
                     <p className="text-sm"><strong>{t("Questions", "Số câu hỏi")}:</strong> {selectedQuiz.questions.length}</p>
@@ -1229,6 +1305,9 @@ export function CourseBuilder({
   }, [intent, isDraft, modules, t]);
 
   const resolveBuilderItemType = (item: Item): ItemType => {
+    if (item.type === "STATIC_LAB") {
+      return item.type;
+    }
     if (item.type === "THEORY" || item.type === "QUIZ" || item.type === "ESSAY") {
       return item.type;
     }
@@ -1485,21 +1564,22 @@ export function CourseBuilder({
       setAddContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
       return;
     }
-    if (
-      draft.type === "THEORY" &&
-      (draft.lessonKind === "THEORY" ? !draft.theoryAssetId : !draft.referenceModelId)
-    ) {
+    if (draft.type === "THEORY" && !draft.body.trim()) {
       setAddContentError(
-        draft.lessonKind === "ARCHITECTURE"
-          ? t(
-              "Select an analyzed Repository version.",
-              "Hãy chọn phiên bản Repository đã phân tích.",
-            )
-          : t("Select a Lesson from the library.", "Hãy chọn Lesson từ thư viện."),
+        t("Select a Lesson from the library or enter lesson content.", "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc."),
       );
       return;
     }
-    if (draft.type === "QUIZ" && !draft.quizAssetId) {
+    if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
+      setAddContentError(
+        t(
+          "Select an analyzed Repository version or a linked Lab.",
+          "Hãy chọn phiên bản Repository đã phân tích hoặc liên kết bài Lab.",
+        ),
+      );
+      return;
+    }
+    if (draft.type === "QUIZ" && !draft.quizAssetId && !draft.assignmentId && draft.quizQuestions.length < 1) {
       setAddContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
       return;
     }
@@ -1556,18 +1636,22 @@ export function CourseBuilder({
       setEditContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
       return;
     }
-    if (
-      draft.type === "THEORY" &&
-      (draft.lessonKind === "THEORY" ? !draft.theoryAssetId : !draft.referenceModelId)
-    ) {
+    if (draft.type === "THEORY" && !draft.body.trim()) {
       setEditContentError(
-        draft.lessonKind === "ARCHITECTURE"
-          ? t("Select an analyzed Repository version.", "Hãy chọn phiên bản Repository đã phân tích.")
-          : t("Select a Lesson from the library.", "Hãy chọn Lesson từ thư viện."),
+        t("Select a Lesson from the library or enter lesson content.", "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc."),
       );
       return;
     }
-    if (draft.type === "QUIZ" && !draft.quizAssetId) {
+    if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
+      setEditContentError(
+        t(
+          "Select an analyzed Repository version or a linked Lab.",
+          "Hãy chọn phiên bản Repository đã phân tích hoặc liên kết bài Lab.",
+        ),
+      );
+      return;
+    }
+    if (draft.type === "QUIZ" && !draft.quizAssetId && !draft.assignmentId && draft.quizQuestions.length < 1) {
       setEditContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
       return;
     }

@@ -446,7 +446,9 @@ class CourseLabSeederServiceTest {
         verify(courseAuthoring).saveDraft(eq(workspaceId), eq(new CourseAuthoringService.CourseRequest(
                 JavaCourseraCatalog.COURSE_TITLE, JavaCourseraCatalog.COURSE_DESCRIPTION)));
         verify(courseAuthoring, times(5)).addModule(eq(workspaceId), any());
-        verify(courseAuthoring, times(27)).addItem(eq(workspaceId), any(UUID.class), any());
+        verify(courseAuthoring, times(32)).addItem(eq(workspaceId), any(UUID.class), any());
+        verify(courseAuthoring, times(5)).addItem(eq(workspaceId), any(UUID.class),
+                org.mockito.ArgumentMatchers.argThat(req -> "STATIC_LAB".equals(req.type())));
         verify(courseAuthoring).publish(workspaceId);
     }
 

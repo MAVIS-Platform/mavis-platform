@@ -121,10 +121,11 @@ test("Active Lecturer Overview uses nested view-only previews without student le
   assert.doesNotMatch(preview, /ChapterQuizRunner|CourseEssayItemPanel|href=|useMutation/);
 });
 
-test("Add content uses a modal for Lesson, Quiz and Runtime Practice with event errors", () => {
+test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime Practice with event errors", () => {
   const courseBuilder = read("src/features/courses/course-builder.tsx");
   assert.match(courseBuilder, /function AddContentDialog/);
   assert.match(courseBuilder, /Add content to this milestone/);
+  assert.match(courseBuilder, /Interactive Diagram/);
   assert.match(courseBuilder, /Practice · Studio Lab/);
   assert.match(courseBuilder, /C1–C3 Architecture Theory/);
   assert.match(courseBuilder, /referenceVersions/);
