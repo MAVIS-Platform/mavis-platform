@@ -7,15 +7,31 @@ import { compressCodeToAstSkeleton } from "./scenario-design";
 type Edge = DiagramDocument["layoutJson"]["edges"][number];
 const deployed = (edge: Edge) =>
   edge.type === "DECLARED_COMPOSE" || edge.type === "DECLARED_LINK" || edge.originLayer === "DEPLOYMENT";
-const interaction = (edge: Edge) =>
-  !deployed(edge) &&
-  [
-    "SERVICE_HTTP_CALL", "RUNTIME_OBSERVED", "GATEWAY_ROUTE",
-    "DATABASE_ACCESS",
-    "DATABASE_QUERY",
-    "MESSAGE_PUBLISH",
-    "MESSAGE_SUBSCRIBE",
-  ].includes(edge.type ?? "");
+const INTERACTION_TYPES = [
+  "SERVICE_HTTP_CALL",
+  "RUNTIME_OBSERVED",
+  "GATEWAY_ROUTE",
+  "DATABASE_ACCESS",
+  "DATABASE_QUERY",
+  "MESSAGE_PUBLISH",
+  "MESSAGE_SUBSCRIBE",
+  "CONFIGURED_ENDPOINT",
+];
+const interaction = (edge: Edge, allEdges?: Edge[]) => {
+  if (deployed(edge)) return false;
+  const edgeType = edge.type ?? "";
+  if (!INTERACTION_TYPES.includes(edgeType)) return false;
+  if (edgeType === "CONFIGURED_ENDPOINT" && allEdges?.length) {
+    const hasExplicitHttp = allEdges.some(
+      (other) =>
+        other.from === edge.from &&
+        other.to === edge.to &&
+        (other.type === "SERVICE_HTTP_CALL" || other.type === "GATEWAY_ROUTE"),
+    );
+    if (hasExplicitHttp) return false;
+  }
+  return true;
+};
 
 const SYSTEM_DESCRIPTION_DEFAULTS: Record<string, string> = {
   "Mộc Hương Shop Platform":
@@ -236,8 +252,10 @@ export function logicalProjection(
 }
 
 export function processProjection(model: ArchitecturalModel, raw: DiagramDocument) {
-  const links = aggregate(raw.layoutJson.edges.filter(interaction), (id) =>
-    elementOwner(model, id),
+  const allEdges = raw.layoutJson.edges;
+  const links = aggregate(
+    allEdges.filter((edge) => interaction(edge, allEdges)),
+    (id) => elementOwner(model, id),
   );
   const linked = new Set(links.flatMap((edge) => [edge.from, edge.to]));
   const owners = new Set(

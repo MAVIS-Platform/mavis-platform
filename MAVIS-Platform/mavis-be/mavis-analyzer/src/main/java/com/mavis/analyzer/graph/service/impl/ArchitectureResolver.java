@@ -27,10 +27,37 @@ public final class ArchitectureResolver {
         var segments = Arrays.asList(file.split("/"));
         candidates = services.stream().filter(e -> e.getName() != null && segments.contains(e.getName())).toList();
         if (candidates.size() == 1) return candidates.get(0);
+        // Fallback for repos without pom.xml / buildContext: match relative folder segments against SERVICE_CONTAINER names
+        String relative = relativeToSourcePath(services, file);
+        List<String> relSegments = Arrays.stream(relative.split("/"))
+                .filter(s -> !s.isBlank())
+                .map(ArchitectureResolver::normalizeSegment)
+                .toList();
+        if (!relSegments.isEmpty()) {
+            var exactNorm = services.stream()
+                    .filter(e -> e.getName() != null && relSegments.contains(normalizeSegment(e.getName())))
+                    .toList();
+            if (exactNorm.size() == 1) return exactNorm.get(0);
+        }
         // Explicit module scope is valid; a shared repository scope is ambiguous.
         candidates = services.stream().filter(e -> under(file, path(e.getScope()))
                 && (e.getProperties() == null || !path(e.getScope()).equals(path(e.getProperties().path("sourcePath").asText(""))))).toList();
         return candidates.size() == 1 ? candidates.get(0) : null;
+    }
+
+    private static String normalizeSegment(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT).replace('_', '-');
+    }
+
+    private static String relativeToSourcePath(List<ModelElement> services, String normalizedFile) {
+        for (ModelElement svc : services) {
+            if (svc.getProperties() == null) continue;
+            String root = path(svc.getProperties().path("sourcePath").asText(""));
+            if (!root.isEmpty() && normalizedFile.startsWith(root + "/")) {
+                return normalizedFile.substring(root.length() + 1);
+            }
+        }
+        return normalizedFile;
     }
     public static ModelElement component(List<ModelElement> elements, String name, String filePath) {
         if (name == null || name.isBlank()) return null;

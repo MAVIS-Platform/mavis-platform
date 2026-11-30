@@ -92,6 +92,16 @@ public class DiagramProjectionServiceImpl implements DiagramProjectionService {
                     .put("source", source).put("target", target).put("type", edge.getRelationType())
                     .put("relationType", edge.getRelationType()).put("originLayer", edge.getOriginLayer());
         }
+        if (included.isEmpty() && hasServiceEntrypointOrContainer(nodes)) {
+            String personId = "person:end-user:" + model.getProject().getId();
+            positions.addObject().put("id", personId).put("kind", "PERSON")
+                    .put("name", "Client / End User").put("x", 0).put("y", 0);
+            connections.addObject().put("id", "edge:person-to-system:" + model.getProject().getId())
+                    .put("from", personId).put("to", systemId)
+                    .put("source", personId).put("target", systemId)
+                    .put("type", "HTTPS_REQUEST").put("relationType", "HTTPS_REQUEST")
+                    .put("originLayer", "STATIC");
+        }
         int y = 0;
         for (var id : included) {
             var node = external.get(id);
@@ -100,6 +110,20 @@ public class DiagramProjectionServiceImpl implements DiagramProjectionService {
             y += 140;
         }
         return DiagramVersion.builder().modelVersion(model).notation("C4").level("CONTEXT").layoutJson(layout).build();
+    }
+
+    private static boolean hasServiceEntrypointOrContainer(List<ModelElement> nodes) {
+        for (var node : nodes) {
+            String type = node.getElementType();
+            if ("SERVICE_CONTAINER".equals(type) || "REST_API".equals(type)) {
+                return true;
+            }
+            if ("COMPONENT".equals(type) && node.getProperties() != null
+                    && "Exposes HTTP endpoints".equals(node.getProperties().path("responsibility").asText())) {
+                return true;
+            }
+        }
+        return false;
     }
     private DiagramVersion create(ModelVersion model,String notation,String level,List<ModelElement> nodes,List<ModelRelationship> edges){
         var layout=json.createObjectNode().put("schemaVersion","1.0").put("modelVersionId",model.getId().toString());
