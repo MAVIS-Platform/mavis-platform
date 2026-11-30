@@ -1275,6 +1275,7 @@ function StandaloneStudioContent() {
               : undefined;
             saveVisualExercise.mutate({
               exerciseType: "CUSTOM",
+              blindMode: true,
               predictionRequired: true,
               predictionMode: "ROOT_CAUSE",
               minImpactF1: "0.7",
@@ -1292,6 +1293,7 @@ function StandaloneStudioContent() {
               allowedActions: ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CUSTOM",
+                blindMode: true,
                 predictionRequired: true,
                 predictionMode: "ROOT_CAUSE",
                 stoppedServices: nextStopped,
@@ -1336,11 +1338,11 @@ function StandaloneStudioContent() {
                   )
                 : initialCpuLimits;
             const isRecoveryMode =
-              exercise.data?.successCriteria?.exerciseType !== "CUSTOM" &&
-              exercise.data?.successCriteria?.predictionMode !== "ROOT_CAUSE" &&
-              exercise.data?.successCriteria?.blindMode !== true &&
-              (exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER" ||
-                (!isController && nextStoppedServices.length > 0 && currentTargetAction?.action === "START"));
+              exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER" ||
+              (exercise.data?.successCriteria?.exerciseType !== "CUSTOM" &&
+                !isController &&
+                nextStoppedServices.length > 0 &&
+                currentTargetAction?.action === "START");
             const nextRecoveryTarget = nextStoppedServices[0];
             saveVisualExercise.mutate({
               stoppedServices: nextStoppedServices,
@@ -1355,6 +1357,9 @@ function StandaloneStudioContent() {
                       exerciseType: "CIRCUIT_BREAKER",
                       targetAction: { action: "START", service: nextRecoveryTarget },
                       stoppedServices: nextStoppedServices,
+                      predictionRequired: exercise.data?.successCriteria?.predictionRequired === true,
+                      predictionMode: exercise.data?.successCriteria?.predictionMode ?? "ROOT_CAUSE",
+                      blindMode: exercise.data?.successCriteria?.blindMode === true,
                       maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
                       locale,
                     }),
@@ -1521,15 +1526,17 @@ function StandaloneStudioContent() {
                 stoppedServices: [],
                 stoppedControllers: [],
                 cpuLimits: {},
-                initialLoadRps: null,
+                initialLoadRps: 15,
                 minReplicas: [{ service: primaryScale, count: 2 }],
                 maxErrorRatePercent: "5",
+                maxP95Ms: "",
                 baselinePath: smartPath,
                 baselinePaths: [smartPath],
                 allowedActions: ["SCALE", "SET_LOAD", "START", "STOP"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
                   targetAction: { action: "SCALE", service: primaryScale, replicas: 2 },
+                  initialLoadRps: 15,
                   minReplicas: [{ service: primaryScale, count: 2 }],
                   maxErrorRatePercent: 5,
                   locale,
@@ -1547,10 +1554,10 @@ function StandaloneStudioContent() {
               const smartPath = pickSmartPath(faultTarget);
               saveVisualExercise.mutate({
                 exerciseType: "CIRCUIT_BREAKER",
-                blindMode: false,
-                predictionRequired: false,
-                predictionMode: "BLAST_RADIUS",
-                minImpactF1: "",
+                blindMode: true,
+                predictionRequired: true,
+                predictionMode: "ROOT_CAUSE",
+                minImpactF1: "0.7",
                 maxActions: null,
                 rules: [],
                 targetChangeAction: { action: "START", service: faultTarget },
@@ -1560,6 +1567,7 @@ function StandaloneStudioContent() {
                 initialLoadRps: null,
                 minReplicas: [],
                 maxErrorRatePercent: "0",
+                maxP95Ms: "",
                 baselinePath: smartPath,
                 baselinePaths: [smartPath],
                 allowedActions: ["START", "STOP", "PAUSE", "RESUME", "CONNECT", "DISCONNECT"],
@@ -1567,6 +1575,9 @@ function StandaloneStudioContent() {
                   exerciseType: "CIRCUIT_BREAKER",
                   targetAction: { action: "START", service: faultTarget },
                   stoppedServices: [faultTarget],
+                  predictionRequired: true,
+                  predictionMode: "ROOT_CAUSE",
+                  blindMode: true,
                   maxErrorRatePercent: 0,
                   locale,
                 }),
@@ -1575,34 +1586,42 @@ function StandaloneStudioContent() {
               return;
             }
 
-            // cpu degradation
+            // cpu degradation: pre-inject a hidden CPU bottleneck under 15 RPS so students diagnose via p95/Traces & fix
             const nextTopology = baseTopology((svc, b) => ({
               ...b,
               initiallyStopped: false,
               canScale: svc === faultTarget ? true : b.canScale,
             }));
             const smartCpuPath = pickSmartPath(faultTarget);
+            const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };
             saveVisualExercise.mutate({
               exerciseType: "CONFIG_REGRESSION",
-              blindMode: false,
-              predictionRequired: false,
-              predictionMode: "BLAST_RADIUS",
-              minImpactF1: "",
+              blindMode: true,
+              predictionRequired: true,
+              predictionMode: "ROOT_CAUSE",
+              minImpactF1: "0.7",
               maxActions: null,
               rules: [],
-              targetChangeAction: { action: "THROTTLE_CPU", service: faultTarget, cpuPercent: 25 },
+              targetChangeAction: null,
               stoppedServices: [],
               stoppedControllers: [],
-              cpuLimits: {},
-              initialLoadRps: null,
+              cpuLimits: nextCpuLimits,
+              initialLoadRps: 15,
               minReplicas: [],
-              maxErrorRatePercent: "",
+              maxErrorRatePercent: "0",
+              maxP95Ms: "1500",
               baselinePath: smartCpuPath,
               baselinePaths: [smartCpuPath],
               allowedActions: ["THROTTLE_CPU", "SET_LOAD", "SCALE", "START", "STOP"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CONFIG_REGRESSION",
-                targetAction: { action: "THROTTLE_CPU", service: faultTarget, cpuPercent: 25 },
+                initialCpuLimits: nextCpuLimits,
+                initialLoadRps: 15,
+                predictionRequired: true,
+                predictionMode: "ROOT_CAUSE",
+                blindMode: true,
+                maxErrorRatePercent: 0,
+                maxP95Ms: 1500,
                 locale,
               }),
               ...(nextTopology ? { nextTopology } : {}),
@@ -1625,13 +1644,18 @@ function StandaloneStudioContent() {
                     })),
                   }
                 : undefined;
+              const keepBlind = exercise.data?.successCriteria?.blindMode ?? true;
+              const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? keepBlind;
               saveVisualExercise.mutate({
                 stoppedServices: nextStopped,
+                cpuLimits: {},
                 ...(primaryDown
                   ? {
                       exerciseType: "CIRCUIT_BREAKER" as const,
-                      predictionRequired: false,
-                      minImpactF1: "",
+                      blindMode: keepBlind,
+                      predictionRequired: keepPredReq,
+                      predictionMode: keepPredReq ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                      minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
                       minReplicas: [],
                       targetChangeAction: { action: "START" as const, service: primaryDown },
                       maxErrorRatePercent: "0",
@@ -1640,6 +1664,9 @@ function StandaloneStudioContent() {
                         exerciseType: "CIRCUIT_BREAKER",
                         targetAction: { action: "START", service: primaryDown },
                         stoppedServices: nextStopped,
+                        predictionRequired: keepPredReq,
+                        predictionMode: keepPredReq ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                        blindMode: keepBlind,
                         maxErrorRatePercent: 0,
                         locale,
                       }),
@@ -1717,27 +1744,44 @@ function StandaloneStudioContent() {
             }
 
             if (chipId === "author-cpu-target") {
-              const isSameCpu =
-                currentTargetAction?.service === service &&
-                currentTargetAction.action === "THROTTLE_CPU";
+              const curPct = initialCpuLimits[service];
+              const isSameCpu = curPct != null && curPct < 100;
               if (isSameCpu) {
-                saveVisualExercise.mutate({ targetChangeAction: null });
+                const nextCpuLimits = Object.fromEntries(
+                  Object.entries(initialCpuLimits).filter(([k]) => k !== service),
+                );
+                saveVisualExercise.mutate({ cpuLimits: nextCpuLimits, targetChangeAction: null });
                 return;
               }
-              const pct = currentTargetAction?.cpuPercent ?? 25;
+              const existingPct = Object.values(initialCpuLimits).find((p) => p > 0 && p < 100) ?? 25;
+              const nextCpuLimits: Record<string, number> = { [service]: existingPct };
+              const keepBlind = exercise.data?.successCriteria?.blindMode ?? true;
+              const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? keepBlind;
+              const nextLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
               saveVisualExercise.mutate({
                 exerciseType: "CONFIG_REGRESSION",
-                predictionRequired: false,
-                minImpactF1: "",
-                targetChangeAction: { action: "THROTTLE_CPU", service, cpuPercent: pct },
+                blindMode: keepBlind,
+                predictionRequired: keepPredReq,
+                predictionMode: keepPredReq ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
+                targetChangeAction: null,
                 stoppedServices: [],
+                cpuLimits: nextCpuLimits,
+                initialLoadRps: nextLoadRps,
                 minReplicas: [],
-                maxErrorRatePercent: "",
+                maxErrorRatePercent: "0",
+                maxP95Ms: String(exercise.data?.successCriteria?.maxP95Ms ?? 1500),
                 baselinePath: pickSmartPath(service),
                 allowedActions: ["THROTTLE_CPU", "SET_LOAD", "SCALE", "START", "STOP"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CONFIG_REGRESSION",
-                  targetAction: { action: "THROTTLE_CPU", service, cpuPercent: pct },
+                  initialCpuLimits: nextCpuLimits,
+                  initialLoadRps: nextLoadRps,
+                  predictionRequired: keepPredReq,
+                  predictionMode: keepPredReq ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                  blindMode: keepBlind,
+                  maxErrorRatePercent: 0,
+                  maxP95Ms: exercise.data?.successCriteria?.maxP95Ms ?? 1500,
                   locale,
                 }),
               });

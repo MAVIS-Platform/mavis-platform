@@ -285,6 +285,8 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
         predictionRequired?: boolean;
         predictionMode?: PredictionMode;
         blindMode?: boolean;
+        minImpactF1?: string;
+        initialLoadRps?: number | null;
         maxActions?: number | null;
         maxErrorRatePercent?: string;
         minReplicas?: Array<{ service: string; count: number }>;
@@ -1056,6 +1058,7 @@ export function LiveStudioWorkbench({
   const [predictionRequiredDraft, setPredictionRequiredDraft] = useState(
     authoring?.predictionRequired === true,
   );
+  const [blindModeDraft, setBlindModeDraft] = useState(authoring?.blindMode === true);
   const [allowedActionsDraft, setAllowedActionsDraft] = useState<string[]>(() =>
     authoring?.allowedActions?.length
       ? [...authoring.allowedActions]
@@ -1163,6 +1166,7 @@ export function LiveStudioWorkbench({
     setMaxP95Draft(authoring.maxP95Ms ?? "");
     setMinImpactF1Draft(authoring.minImpactF1 ?? "0.7");
     setPredictionRequiredDraft(authoring.predictionRequired === true);
+    setBlindModeDraft(authoring.blindMode === true);
     if (authoring.allowedActions?.length) {
       setAllowedActionsDraft([...authoring.allowedActions]);
     }
@@ -1174,6 +1178,7 @@ export function LiveStudioWorkbench({
     authoringBaselinePathsKey,
     authoring?.initialLoadRps,
     authoring?.predictionMode,
+    authoring?.blindMode,
     authoring?.maxActions,
     authoringRulesKey,
     authoring?.maxErrorRatePercent,
@@ -1804,12 +1809,21 @@ export function LiveStudioWorkbench({
     return null;
   }, [authoring]);
 
+  const authoringCpuTarget = useMemo(() => {
+    const entry = Object.entries(authoring?.initialCpuLimits ?? {}).find(
+      ([, pct]) => pct > 0 && pct < 100,
+    );
+    return entry?.[0] ?? null;
+  }, [authoring?.initialCpuLimits]);
+
   const authoringTargetService =
     activeGoalId === "recovery"
       ? (authoring?.initialStoppedServices[0] ?? authoring?.targetChangeAction?.service ?? null)
       : activeGoalId === "scale"
         ? (authoring?.replicaService || authoring?.targetChangeAction?.service || null)
-        : (authoring?.targetChangeAction?.service ?? null);
+        : activeGoalId === "cpu"
+          ? (authoringCpuTarget ?? authoring?.targetChangeAction?.service ?? null)
+          : (authoring?.targetChangeAction?.service ?? null);
 
   const staticBlastRadius = useMemo(
     () => computeStaticBlastRadius(authoringTargetService, staticEdgesForBlast),
@@ -1821,9 +1835,11 @@ export function LiveStudioWorkbench({
     if (!authoringStoppedServices || !authoringScalable) return undefined;
     const showImpactBlast =
       authoring?.exerciseType === "CHANGE_IMPACT" ||
+      authoring?.exerciseType === "CONFIG_REGRESSION" ||
       authoring?.targetChangeAction?.action === "PAUSE" ||
       authoring?.targetChangeAction?.action === "STOP" ||
-      authoringStoppedServices.length > 0;
+      authoringStoppedServices.length > 0 ||
+      Boolean(authoringCpuTarget);
     return {
       authorStoppedServices: new Set(authoringStoppedServices),
       impactTarget: showImpactBlast ? authoringTargetService : null,
@@ -1836,6 +1852,7 @@ export function LiveStudioWorkbench({
     authoring?.exerciseType,
     authoring?.targetChangeAction?.action,
     authoringStoppedServices,
+    authoringCpuTarget,
     authoringTargetService,
     authoringRequiredEdge,
     authoringScalable,
@@ -1872,6 +1889,7 @@ export function LiveStudioWorkbench({
           ).join(",") ||
         initialLoadRpsDraft !== (authoring.initialLoadRps ?? null) ||
         predictionModeDraft !== (authoring.predictionMode ?? "BLAST_RADIUS") ||
+        blindModeDraft !== (authoring.blindMode === true) ||
         maxActionsDraft !== (authoring.maxActions ?? null) ||
         JSON.stringify(rulesDraft) !== JSON.stringify(authoring.declarativeRules ?? []) ||
         maxErrDraft !== authoring.maxErrorRatePercent ||
@@ -2066,6 +2084,10 @@ export function LiveStudioWorkbench({
       exerciseMaxActions != null &&
       exerciseActionsUsed >= exerciseMaxActions,
   );
+  const isBlindMode = Boolean(
+    (data.exerciseCriteria as { blindMode?: boolean } | null | undefined)?.blindMode ||
+      missionCard?.blindMode,
+  );
   const needsPrediction =
     !isPreviewMode &&
     !authoring &&
@@ -2073,6 +2095,40 @@ export function LiveStudioWorkbench({
     !(data.prediction?.predictedServices?.length) &&
     !hasConfirmedAction &&
     data.executionStatus === "RUNNING";
+  // Hide 3D/Telemetry stopped (0x) and CPU-throttled spoilers until the student inspects Logs & Traces and locks diagnosis.
+  const isBlindDiagnosisActive = Boolean(
+    needsPrediction && (isBlindMode || isRootCauseDiagnosis),
+  );
+  const canvasData: Studio = useMemo(() => {
+    if (!isBlindDiagnosisActive) return data;
+    return {
+      ...data,
+      ...(data.topology
+        ? {
+            topology: {
+              ...data.topology,
+              blocks: data.topology.blocks.map((block) => ({
+                ...block,
+                initiallyStopped: false,
+              })),
+            },
+          }
+        : {}),
+      ...(data.telemetry
+        ? {
+            telemetry: {
+              ...data.telemetry,
+              services: data.telemetry.services.map((svc) => ({
+                ...svc,
+                replicas: Math.max(1, svc.replicas ?? 1),
+                runningReplicas: Math.max(1, svc.runningReplicas ?? 1),
+                cpuQuotaPercent: 100,
+              })),
+            },
+          }
+        : {}),
+    };
+  }, [isBlindDiagnosisActive, data]);
   const autoOpenedPredictionRef = useRef<string | null>(null);
   useEffect(() => {
     if (!needsPrediction || !sessionId) return;
@@ -2080,7 +2136,11 @@ export function LiveStudioWorkbench({
     autoOpenedPredictionRef.current = sessionId;
     setRightCardMode("service");
     setShowRight(true);
-  }, [needsPrediction, sessionId]);
+    if (isBlindDiagnosisActive) {
+      setTab("logs");
+      setBottomCollapsed(false);
+    }
+  }, [needsPrediction, isBlindDiagnosisActive, sessionId]);
   const rawMissionInstructions =
     missionCard?.instructions?.trim() ||
     authoring?.instructions?.trim() ||
@@ -2277,17 +2337,21 @@ export function LiveStudioWorkbench({
               <span className="inline-flex items-center gap-1.5 font-semibold">
                 <span
                   className={`size-2 rounded-full ${
-                    data.executionStatus === "RUNNING" && faultedServices.length > 0
-                      ? "bg-rose-500"
-                      : data.executionStatus === "RUNNING"
-                        ? "bg-emerald-500"
-                        : "bg-slate-400"
+                    isBlindDiagnosisActive
+                      ? "bg-amber-500"
+                      : data.executionStatus === "RUNNING" && faultedServices.length > 0
+                        ? "bg-rose-500"
+                        : data.executionStatus === "RUNNING"
+                          ? "bg-emerald-500"
+                          : "bg-slate-400"
                   }`}
                   aria-hidden="true"
                 />
-                {data.executionStatus === "RUNNING"
-                  ? `${healthyCount}/${services.length || 0}`
-                  : `0/${services.length || 0}`}
+                {isBlindDiagnosisActive
+                  ? t("Blind Diagnosis", "Chẩn đoán ẩn")
+                  : data.executionStatus === "RUNNING"
+                    ? `${healthyCount}/${services.length || 0}`
+                    : `0/${services.length || 0}`}
               </span>
               {data.executionStatus === "RUNNING" && totalRunningReplicas > services.length && (
                 <span className="hidden font-mono text-[11.5px] font-semibold md:inline">
@@ -2838,7 +2902,7 @@ export function LiveStudioWorkbench({
               </div>
             ) : data.services.length > 0 || data.topology ? (
               <StudioObservability
-                data={data}
+                data={canvasData}
                 selected={canvasSelected}
                 onSelect={(svc) => {
                   // Clicking the already-selected service toggles deselection cleanly.
@@ -4133,9 +4197,12 @@ export function LiveStudioWorkbench({
                 (item) => item.service === service,
               );
               const agg = summarizeServiceStats(telemetry?.stats);
-              const running = runningFor(observedData, service);
-              const desired = telemetry?.replicas;
-              const phase = servicePhase(observedData, service);
+              const rawRunning = runningFor(observedData, service);
+              const running = isBlindDiagnosisActive ? Math.max(1, rawRunning ?? 1) : rawRunning;
+              const desired = isBlindDiagnosisActive
+                ? Math.max(1, telemetry?.replicas ?? 1)
+                : telemetry?.replicas;
+              const phase = isBlindDiagnosisActive ? "running" : servicePhase(observedData, service);
               const isPaused = phase === "paused";
               const result = lastResultFor(observedData, service);
               const svcLimit = observedData.limits?.services?.[service];
@@ -4143,14 +4210,18 @@ export function LiveStudioWorkbench({
                 .reverse()
                 .find((a) => a.service === service && a.status === "CONFIRMED" && a.action === "THROTTLE_CPU");
               const telemetryQuotaPct =
-                typeof telemetry?.cpuQuotaPercent === "number" && telemetry.cpuQuotaPercent < 100
+                !isBlindDiagnosisActive &&
+                typeof telemetry?.cpuQuotaPercent === "number" &&
+                telemetry.cpuQuotaPercent < 100
                   ? telemetry.cpuQuotaPercent
                   : null;
               const cpuQuotaPct =
-                telemetryQuotaPct ??
-                (typeof throttleAction?.cpuPercent === "number" && throttleAction.cpuPercent < 100
-                  ? throttleAction.cpuPercent
-                  : null);
+                isBlindDiagnosisActive
+                  ? null
+                  : (telemetryQuotaPct ??
+                    (typeof throttleAction?.cpuPercent === "number" && throttleAction.cpuPercent < 100
+                      ? throttleAction.cpuPercent
+                      : null));
               const rawCpuNumMatch = agg.cpu.match(/(\d+(?:\.\d+)?)\s*%/);
               const rawCpuPct = rawCpuNumMatch ? Number(rawCpuNumMatch[1]) : null;
               const baseCpus = observedData.limits?.cpus ?? 0.5;
@@ -5434,7 +5505,10 @@ export function LiveStudioWorkbench({
                     services[0] ||
                     (!authoring ? step1RememberedService : "") ||
                     "";
-                  const selRunning = selSvc ? runningFor(data, selSvc) : undefined;
+                  const rawSelRunning = selSvc ? runningFor(data, selSvc) : undefined;
+                  const selRunning = isBlindDiagnosisActive
+                    ? Math.max(1, rawSelRunning ?? 1)
+                    : rawSelRunning;
                   const selObs = selSvc ? data.telemetry?.services.find((s) => s.service === selSvc) : undefined;
                   const selStats = summarizeServiceStats(selObs?.stats);
                   const [ramUsed, ramLimit] = selStats.memory.split("/").map((part) => part.trim());
@@ -5446,7 +5520,11 @@ export function LiveStudioWorkbench({
                       : null;
                   const selBlock = blocks.find((b) => b.service === selSvc);
                   const selCanScale = Boolean(selBlock?.canScale ?? (selSvc && !data.topology));
-                  const selPhase = selSvc ? servicePhase(data, selSvc) : "stopped";
+                  const selPhase = isBlindDiagnosisActive
+                    ? "running"
+                    : selSvc
+                      ? servicePhase(data, selSvc)
+                      : "stopped";
                   const selPaused = selPhase === "paused";
                   const selStopped = selRunning === 0 && !selPaused;
                   const sessionLiveActive = !isPreviewMode && data.executionStatus === "RUNNING" && Boolean(selSvc);
@@ -5484,11 +5562,13 @@ export function LiveStudioWorkbench({
                         a.action === "THROTTLE_CPU",
                     );
                   const selLiveQuotaPct =
-                    typeof selObs?.cpuQuotaPercent === "number"
-                      ? selObs.cpuQuotaPercent
-                      : typeof selThrottleAct?.cpuPercent === "number"
-                        ? selThrottleAct.cpuPercent
-                        : 100;
+                    isBlindDiagnosisActive
+                      ? 100
+                      : typeof selObs?.cpuQuotaPercent === "number"
+                        ? selObs.cpuQuotaPercent
+                        : typeof selThrottleAct?.cpuPercent === "number"
+                          ? selThrottleAct.cpuPercent
+                          : 100;
                   const selActiveQuotaPct = selLiveQuotaPct < 100 ? selLiveQuotaPct : null;
                   return (
                     <section
@@ -6055,6 +6135,7 @@ export function LiveStudioWorkbench({
                         : [],
                     predictionRequired: predictionRequiredDraft,
                     predictionMode: predictionModeDraft,
+                    blindMode: blindModeDraft,
                     maxActions: maxActionsDraft,
                     minImpactF1: Number.isFinite(parsedF1) ? parsedF1 : 0.7,
                     maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
@@ -6385,6 +6466,24 @@ export function LiveStudioWorkbench({
                                 </button>
                               ))}
                             </div>
+                            {predictionModeDraft === "ROOT_CAUSE" && (
+                              <label className="flex cursor-pointer items-center justify-between gap-2 pt-0.5">
+                                <span className={`text-[11px] ${styleCfg.subtleTextClass}`}>
+                                  {t(
+                                    "Hide 3D faults until diagnosed (Blind Mode)",
+                                    "Ẩn trạng thái lỗi trên 3D đến khi chẩn đoán xong",
+                                  )}
+                                </span>
+                                <input
+                                  type="checkbox"
+                                  data-testid="toggle-blind-mode"
+                                  disabled={authoring.frozen}
+                                  checked={blindModeDraft}
+                                  onChange={(e) => setBlindModeDraft(e.target.checked)}
+                                  className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
+                                />
+                              </label>
+                            )}
                           </div>
                         )}
                       </div>
@@ -6552,52 +6651,25 @@ export function LiveStudioWorkbench({
                       </summary>
 
                       <div className="mt-3 space-y-3">
-                        {/* 1. Change Impact Specialized Advanced Controls */}
+                        {/* 1. Change Impact custom F1 override (presets live once in Rules & Difficulty above) */}
                         {activeGoalId === "change-impact" && (
-                          <div data-testid="advanced-change-impact" className="space-y-2.5">
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className={`text-[11px] font-semibold ${isLight ? "text-slate-700" : "text-slate-200"}`}>
-                                  {t("Minimum Prediction Accuracy (F1)", "Ngưỡng kiểm tra dự đoán (Min F1)")}
-                                </span>
-                                <span className="font-mono text-[11px] font-semibold text-foreground">
-                                  {Math.round((Number(minImpactF1Draft) || 0.7) * 100)}%
-                                </span>
-                              </div>
-                              <div className="grid grid-cols-4 gap-1.5">
-                                {(
-                                  [
-                                    ["0.6", "60%", t("Basic (60%)", "Cơ bản (60%)")],
-                                    ["0.7", "70%", t("Standard (70%)", "Chuẩn (70%)")],
-                                    ["0.85", "85%", t("Strict (85%)", "Chặt (85%)")],
-                                  ] as const
-                                ).map(([val, lbl, tip]) => (
-                                  <button
-                                    key={val}
-                                    type="button"
-                                    disabled={authoring.frozen}
-                                    title={tip}
-                                    onClick={() => setMinImpactF1Draft(val)}
-                                    className={presetBtn(Number(minImpactF1Draft) === Number(val))}
-                                  >
-                                    {lbl}
-                                  </button>
-                                ))}
-                                <Input
-                                  type="number"
-                                  disabled={authoring.frozen}
-                                  aria-label="Min F1 (0-1)"
-                                  style={{ fontSize: 12 }}
-                                  step="0.05"
-                                  min={0}
-                                  max={1}
-                                  value={minImpactF1Draft}
-                                  onChange={(e) => setMinImpactF1Draft(e.target.value)}
-                                  placeholder="0.7"
-                                  className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
-                                />
-                              </div>
-                            </div>
+                          <div data-testid="advanced-change-impact" className="flex items-center justify-between gap-2">
+                            <span className={`text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
+                              {t("Custom Min F1 (0–1)", "Ngưỡng F1 tùy chỉnh (0–1)")}
+                            </span>
+                            <Input
+                              type="number"
+                              disabled={authoring.frozen}
+                              aria-label="Min F1 (0-1)"
+                              style={{ fontSize: 12 }}
+                              step="0.05"
+                              min={0}
+                              max={1}
+                              value={minImpactF1Draft}
+                              onChange={(e) => setMinImpactF1Draft(e.target.value)}
+                              placeholder="0.7"
+                              className={`h-7 w-24 px-2 font-mono ${styleCfg.inputClass}`}
+                            />
                           </div>
                         )}
 
@@ -6674,56 +6746,7 @@ export function LiveStudioWorkbench({
                           </div>
                         )}
 
-                        {/* 4. CPU Degradation Specialized Advanced Controls */}
-                        {activeGoalId === "cpu" && (
-                          <div data-testid="advanced-cpu" className="space-y-1.5">
-                            <span className={`block text-[11px] font-semibold ${isLight ? "text-slate-700" : "text-slate-200"}`}>
-                              {t(
-                                "Final Max p95 (ms, leave blank if keeping CPU throttled)",
-                                "Giới hạn p95 lúc kết thúc (ms, để trống nếu giữ bóp CPU)",
-                              )}
-                            </span>
-                            <div className="grid grid-cols-4 gap-1.5">
-                              {(
-                                [
-                                  ["", t("No limit", "Không ép")],
-                                  ["1500", "≤1500ms"],
-                                  ["3000", "≤3000ms"],
-                                ] as const
-                              ).map(([val, lbl]) => (
-                                <button
-                                  key={val || "none"}
-                                  type="button"
-                                  disabled={authoring.frozen}
-                                  onClick={() => {
-                                    setMaxP95Draft(val);
-                                    setP95ValidationError("");
-                                  }}
-                                  className={presetBtn(maxP95Draft === val)}
-                                >
-                                  {lbl}
-                                </button>
-                              ))}
-                              <Input
-                                type="number"
-                                disabled={authoring.frozen}
-                                aria-label="Max p95 (ms)"
-                                style={{ fontSize: 12 }}
-                                min={1}
-                                max={60000}
-                                value={maxP95Draft}
-                                onChange={(e) => {
-                                  setMaxP95Draft(e.target.value);
-                                  setP95ValidationError("");
-                                }}
-                                placeholder="—"
-                                className={`h-7 px-2 font-mono ${styleCfg.inputClass}`}
-                              />
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Unified Composable SLA Thresholds (available in EVERY mode — Easy, Medium, Hard Exam!) */}
+                        {/* Unified Composable SLA Thresholds (single Max Error & single Max p95 — zero duplicates) */}
                         <div className="space-y-2">
                           <div
                             data-testid="advanced-recovery"
@@ -6765,7 +6788,7 @@ export function LiveStudioWorkbench({
                             </div>
                           </div>
 
-                          <div className="space-y-1">
+                          <div data-testid="advanced-cpu" className="space-y-1">
                             <span className={`block text-[11px] font-medium ${styleCfg.subtleTextClass}`}>
                               {t("Max p95 (ms)", "p95 tối đa (ms)")}
                             </span>
@@ -7118,11 +7141,17 @@ export function LiveStudioWorkbench({
                     authoring.targetChangeAction.action === "STOP");
                 const impactActionKind =
                   authoring.targetChangeAction?.action === "STOP" ? "STOP" : "PAUSE";
-                const isCpuTarget =
-                  Boolean(svc) &&
-                  authoring.targetChangeAction?.service === svc &&
-                  authoring.targetChangeAction.action === "THROTTLE_CPU";
-                const cpuTargetPct = authoring.targetChangeAction?.cpuPercent ?? 25;
+                const svcInitialCpuPct = svc ? authoring.initialCpuLimits?.[svc] ?? null : null;
+                const isCpuTarget = Boolean(
+                  svc &&
+                    ((svcInitialCpuPct != null && svcInitialCpuPct > 0 && svcInitialCpuPct < 100) ||
+                      (authoring.targetChangeAction?.service === svc &&
+                        authoring.targetChangeAction.action === "THROTTLE_CPU")),
+                );
+                const cpuTargetPct =
+                  svcInitialCpuPct != null && svcInitialCpuPct > 0 && svcInitialCpuPct < 100
+                    ? svcInitialCpuPct
+                    : (authoring.targetChangeAction?.cpuPercent ?? 25);
                 const scaleTargetCount =
                   svc && authoring.replicaService === svc ? Number(authoring.replicaCount) || 0 : 0;
                 const chipFor = (id: AuthorBlockChipId) =>
@@ -7345,7 +7374,11 @@ export function LiveStudioWorkbench({
                                   return;
                                 }
                                 setMaxErrDraft(
-                                  goal.id === "scale" ? "5" : goal.id === "recovery" ? "0" : "",
+                                  goal.id === "scale"
+                                    ? "5"
+                                    : goal.id === "recovery" || goal.id === "cpu"
+                                      ? "0"
+                                      : "",
                                 );
                                 authoring.onSelectGoal?.(
                                   goal.id,
@@ -7430,8 +7463,8 @@ export function LiveStudioWorkbench({
                       })()}
                     </div>
 
-                    {/* Direct 3D Initial Fault Painter (works independently on ANY service — Easy or Hard Exam) */}
-                    {(() => {
+                    {/* Direct 3D Initial Fault Painter — shown only in Compound Exam / Custom mode so Forms 1–4 never duplicate fault controls */}
+                    {!activeGoalId && (() => {
                       const selCpuLimit = svc ? authoring.initialCpuLimits?.[svc] ?? null : null;
                       const activeCpuTraps = Object.entries(authoring.initialCpuLimits ?? {}).filter(
                         ([, pct]) => pct > 0 && pct < 100,
@@ -7715,28 +7748,57 @@ export function LiveStudioWorkbench({
                             </button>
 
                             {scaleSvc && (
-                              <div className="flex items-center justify-between gap-2">
-                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                  {t("Minimum replicas", "Số replica tối thiểu")}
-                                </span>
-                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                  {([2, 3] as const).map((cnt) => {
-                                    const on = scaleTargetCount === cnt;
-                                    return (
-                                      <button
-                                        key={cnt}
-                                        type="button"
-                                        disabled={authoring.busy || authoring.frozen}
-                                        onClick={() => authoring.onSetReplicaTarget?.(scaleSvc, cnt)}
-                                        style={{ fontSize: 11 }}
-                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                          on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                        }`}
-                                      >
-                                        &gt;= {cnt}x
-                                      </button>
-                                    );
-                                  })}
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Minimum replicas", "Số replica tối thiểu")}
+                                  </span>
+                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                    {([2, 3] as const).map((cnt) => {
+                                      const on = scaleTargetCount === cnt;
+                                      return (
+                                        <button
+                                          key={cnt}
+                                          type="button"
+                                          disabled={authoring.busy || authoring.frozen}
+                                          onClick={() => authoring.onSetReplicaTarget?.(scaleSvc, cnt)}
+                                          style={{ fontSize: 11 }}
+                                          className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                            on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                          }`}
+                                        >
+                                          &gt;= {cnt}x
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Boot load (RPS)", "Tải nền mở bài (RPS)")}
+                                  </span>
+                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                    {([15, 30, 50] as const).map((rps) => {
+                                      const on = (authoring.initialLoadRps ?? 15) === rps;
+                                      return (
+                                        <button
+                                          key={rps}
+                                          type="button"
+                                          disabled={authoring.busy || authoring.frozen}
+                                          onClick={() =>
+                                            authoring.onUpdateGoalRule?.({ initialLoadRps: rps })
+                                          }
+                                          style={{ fontSize: 11 }}
+                                          className={`px-2 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                            on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                          }`}
+                                        >
+                                          {rps}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 </div>
                               </div>
                             )}
@@ -7810,6 +7872,40 @@ export function LiveStudioWorkbench({
                                 </span>
                               )}
                             </div>
+
+                            <label className="flex cursor-pointer items-center justify-between gap-2">
+                              <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                {t(
+                                  "Hide 0x on 3D until diagnosed (Logs/Traces first)",
+                                  "Ẩn đỏ 0x trên 3D đến khi chẩn đoán từ Log/Trace",
+                                )}
+                              </span>
+                              <input
+                                type="checkbox"
+                                data-testid="recovery-blind-toggle"
+                                disabled={authoring.busy || authoring.frozen}
+                                checked={Boolean(authoring.blindMode && authoring.predictionRequired)}
+                                onChange={(e) => {
+                                  const on = e.target.checked;
+                                  authoring.onUpdateGoalRule?.({
+                                    blindMode: on,
+                                    predictionRequired: on,
+                                    predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                                    minImpactF1: on ? "0.7" : "",
+                                    instructions: buildStudentExerciseInstructions({
+                                      exerciseType: "CIRCUIT_BREAKER",
+                                      stoppedServices: authoring.initialStoppedServices,
+                                      predictionRequired: on,
+                                      predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                                      blindMode: on,
+                                      maxErrorRatePercent: Number(authoring.maxErrorRatePercent || "0"),
+                                      locale,
+                                    }),
+                                  });
+                                }}
+                                className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
+                              />
+                            </label>
                           </div>
                         );
                       })()}
@@ -7837,7 +7933,7 @@ export function LiveStudioWorkbench({
                               <span className="min-w-0 truncate">
                                 {cpuSvc ? (
                                   <>
-                                    {t("Target:", "Mục tiêu:")}{" "}
+                                    {t("Throttled at start:", "Bóp CPU sẵn:")}{" "}
                                     <span className="font-mono font-semibold">{cpuSvc}</span>
                                   </>
                                 ) : (
@@ -7850,37 +7946,67 @@ export function LiveStudioWorkbench({
                             </button>
 
                             {isCpuTarget && cpuSvc && (
-                              <div className="flex items-center justify-between gap-2">
-                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                  {t("CPU quota limit", "Ngưỡng giới hạn CPU")}
-                                </span>
-                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                  {([25, 50] as const).map((pct) => {
-                                    const on = cpuTargetPct === pct;
-                                    return (
-                                      <button
-                                        key={pct}
-                                        type="button"
-                                        disabled={authoring.busy || authoring.frozen}
-                                        onClick={() =>
-                                          authoring.onUpdateGoalRule?.({
-                                            targetChangeAction: {
-                                              action: "THROTTLE_CPU",
-                                              service: cpuSvc,
-                                              cpuPercent: pct,
-                                            },
-                                          })
-                                        }
-                                        style={{ fontSize: 11 }}
-                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                          on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                        }`}
-                                      >
-                                        {pct}%
-                                      </button>
-                                    );
-                                  })}
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Initial CPU quota", "Mức bóp CPU khởi đầu")}
+                                  </span>
+                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                    {([25, 50] as const).map((pct) => {
+                                      const on = cpuTargetPct === pct;
+                                      return (
+                                        <button
+                                          key={pct}
+                                          type="button"
+                                          disabled={authoring.busy || authoring.frozen}
+                                          onClick={() => authoring.onSetInitialCpuLimit?.(cpuSvc, pct)}
+                                          style={{ fontSize: 11 }}
+                                          className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                            on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                          }`}
+                                        >
+                                          {pct}%
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
                                 </div>
+
+                                <label className="flex cursor-pointer items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t(
+                                      "Hide bottleneck on 3D until diagnosed",
+                                      "Ẩn nghẽn CPU trên 3D đến khi chẩn đoán xong",
+                                    )}
+                                  </span>
+                                  <input
+                                    type="checkbox"
+                                    data-testid="cpu-blind-toggle"
+                                    disabled={authoring.busy || authoring.frozen}
+                                    checked={Boolean(authoring.blindMode && authoring.predictionRequired)}
+                                    onChange={(e) => {
+                                      const on = e.target.checked;
+                                      authoring.onUpdateGoalRule?.({
+                                        blindMode: on,
+                                        predictionRequired: on,
+                                        predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                                        minImpactF1: on ? "0.7" : "",
+                                        instructions: buildStudentExerciseInstructions({
+                                          exerciseType: "CONFIG_REGRESSION",
+                                          initialCpuLimits: authoring.initialCpuLimits,
+                                          initialLoadRps: authoring.initialLoadRps ?? 15,
+                                          predictionRequired: on,
+                                          predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                                          blindMode: on,
+                                          maxErrorRatePercent: Number(authoring.maxErrorRatePercent || "0"),
+                                          maxP95Ms: authoring.maxP95Ms ? Number(authoring.maxP95Ms) : 1500,
+                                          locale,
+                                        }),
+                                      });
+                                    }}
+                                    className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
+                                  />
+                                </label>
                               </div>
                             )}
                           </div>
@@ -8011,7 +8137,9 @@ export function LiveStudioWorkbench({
 
                     {/* Static Reverse BFS Blast Radius Preview (Theme-Synchronized) */}
                     {staticBlastRadius.target &&
-                      (activeGoalId === "change-impact" || activeGoalId === "recovery") && (
+                      (activeGoalId === "change-impact" ||
+                        activeGoalId === "recovery" ||
+                        activeGoalId === "cpu") && (
                       <div className={`space-y-1 p-2.5 ${themeBox}`}>
                         <p
                           style={{ fontSize: 11 }}
@@ -8217,6 +8345,7 @@ export function LiveStudioWorkbench({
                       minImpactF1: predictionRequiredDraft ? minImpactF1Draft : "",
                       predictionRequired: predictionRequiredDraft,
                       predictionMode: predictionModeDraft,
+                      blindMode: blindModeDraft,
                       maxActions: maxActionsDraft,
                       rules: rulesDraft,
                       allowedActions: allowedActionsDraft,

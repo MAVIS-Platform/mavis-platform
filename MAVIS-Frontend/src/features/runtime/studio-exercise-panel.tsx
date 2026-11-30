@@ -71,7 +71,10 @@ export function StudioExercisePanel({
   const exerciseType = (criteria?.exerciseType ?? evaluation?.exerciseType ?? "").toUpperCase();
   const isCompoundIncident =
     exerciseType === "CUSTOM" || isRootCauseMode || Boolean(criteria?.blindMode);
-  const isOutageRecovery = exerciseType === "CIRCUIT_BREAKER" || isCompoundIncident;
+  const isOutageRecovery =
+    exerciseType === "CIRCUIT_BREAKER" ||
+    isCompoundIncident ||
+    (exerciseType === "CONFIG_REGRESSION" && (isRootCauseMode || Boolean(criteria?.blindMode)));
   const prescribed = isOutageRecovery ? null : (criteria?.targetChangeAction ?? null);
   const prescribedCompleted = Boolean(
     prescribed?.action &&
@@ -207,8 +210,8 @@ export function StudioExercisePanel({
                   )
                 : isRootCauseMode
                   ? t(
-                      "1. Inspect live Traces, CPU & RED metrics, then select the root-cause faulty service(s) before fixing:",
-                      "1. Quan sát Trace, CPU & biểu đồ lỗi, sau đó chọn các service là nguyên nhân gốc trước khi sửa:",
+                      "1. Open Logs & Trace Waterfall and RED charts (3D faults stay hidden until diagnosed), then select the root-cause service(s) before fixing:",
+                      "1. Mở Log, Trace Waterfall và biểu đồ lỗi (trạng thái lỗi trên 3D đang ẩn), sau đó chọn đúng service nguyên nhân gốc trước khi sửa:",
                     )
                   : t(
                       "1. Predict which services will degrade before applying a fault/change:",

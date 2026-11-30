@@ -3266,3 +3266,64 @@ test("Offline/502 recovery: resolvePollInterval keeps retrying transient errors 
   );
   assert.ok(workbenchSrc.includes("(state.isError || studio.browserOffline)"));
 });
+
+test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 rows, pre-throttled CPU & blind 3D diagnosis mask", () => {
+  const { buildStudentExerciseInstructions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+
+  // Outage Recovery with blind Root Cause asks student to inspect Logs/Traces & Lock Diagnosis without spoiling service name
+  const recBlindVi = buildStudentExerciseInstructions({
+    exerciseType: "CIRCUIT_BREAKER",
+    stoppedServices: ["pricing-service"],
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    maxErrorRatePercent: 0,
+    locale: "vi",
+  });
+  assert.ok(!recBlindVi.includes("pricing-service"), "Blind Outage Recovery must not leak stopped service name");
+  assert.ok(recBlindVi.includes("Khóa chẩn đoán"), "Blind Outage Recovery must prompt Lock Diagnosis first");
+
+  // CPU Degradation with pre-injected cpuLimits hides throttled culprit & guides p95 remediation
+  const cpuBlindEn = buildStudentExerciseInstructions({
+    exerciseType: "CONFIG_REGRESSION",
+    initialCpuLimits: { "pricing-service": 25 },
+    initialLoadRps: 15,
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    maxErrorRatePercent: 0,
+    maxP95Ms: 1500,
+    locale: "en",
+  });
+  assert.ok(!cpuBlindEn.includes("pricing-service"), "Pre-throttled CPU Degradation must not leak culprit service");
+  assert.ok(cpuBlindEn.includes("Lock Diagnosis") && cpuBlindEn.includes("1500 ms"));
+
+  // Scale-Out reflects pre-configured 15 RPS boot load
+  const scaleEn = buildStudentExerciseInstructions({
+    exerciseType: "SCALE_UNDER_LOAD",
+    initialLoadRps: 15,
+    minReplicas: [{ service: "order-service", count: 2 }],
+    maxErrorRatePercent: 5,
+    locale: "en",
+  });
+  assert.ok(scaleEn.includes("15 RPS") && scaleEn.includes("order-service"));
+
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const standaloneSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  // Fault painter is strictly scoped to Compound/Custom (!activeGoalId) so Forms 1-4 never duplicate it
+  assert.ok(workbenchSrc.includes("{!activeGoalId && (() => {"));
+  // Single Max p95 (ms) row in Mission & Advanced (no duplicate Final Max p95 block)
+  assert.equal((workbenchSrc.match(/aria-label="Max p95 \(ms\)"/g) || []).length, 1);
+  // Real student Blind 3D diagnosis mask hides 0x/CPU spoilers on canvasData and auto-opens Logs
+  assert.ok(workbenchSrc.includes("const isBlindDiagnosisActive = Boolean("));
+  assert.ok(workbenchSrc.includes("<StudioObservability\n                data={canvasData}") || workbenchSrc.includes("data={canvasData}"));
+  assert.ok(workbenchSrc.includes('data-testid="recovery-blind-toggle"'));
+  assert.ok(workbenchSrc.includes('data-testid="cpu-blind-toggle"'));
+  assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };"));
+});
