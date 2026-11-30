@@ -13,6 +13,7 @@ import {
   ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Code2,
   ExternalLink,
   FileText,
@@ -448,49 +449,25 @@ function itemBadgeMeta(
       ? {
           Icon: GitFork,
           tone: "border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300",
-          borderClass: "border-l-indigo-600",
           label: t("C1–C3 Diagram", "Sơ đồ C1–C3"),
-          metaText: t("Static C1–C3 Diagrams", "Sơ đồ tĩnh C1–C3"),
         }
       : {
           Icon: BookOpen,
           tone: "border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300",
-          borderClass: "border-l-blue-600",
           label: t("Lesson", "Lý thuyết"),
-          metaText: t("Theory reading", "Bài đọc lý thuyết"),
         };
   }
   if (item.type === "QUIZ") {
-    const questions = Array.isArray(item.content?.["questions"])
-      ? item.content["questions"].length
-      : 0;
-    const passPercent =
-      typeof item.content?.["passPercent"] === "number"
-        ? Number(item.content["passPercent"])
-        : 70;
     return {
       Icon: HelpCircle,
       tone: "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300",
-      borderClass: "border-l-amber-500",
       label: "Quiz",
-      metaText:
-        questions > 0
-          ? t(
-              `Quiz · ${questions} questions · Pass ${passPercent}%`,
-              `Trắc nghiệm · ${questions} câu · Đạt ${passPercent}%`,
-            )
-          : t(`Quiz · Pass ${passPercent}%`, `Trắc nghiệm · Đạt ${passPercent}%`),
     };
   }
-  const isStudio = resolvedType === "RUNTIME_LAB";
   return {
     Icon: Play,
     tone: "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300",
-    borderClass: "border-l-emerald-600",
-    label: isStudio ? "Studio Lab" : "Lab",
-    metaText: isStudio
-      ? t("MAVIS Studio Lab (Docker 3D)", "MAVIS Studio Lab (Docker 3D)")
-      : t("Static analysis Lab", "Lab phân tích tĩnh"),
+    label: resolvedType === "RUNTIME_LAB" ? "Studio Lab" : "Lab",
   };
 }
 
@@ -665,9 +642,9 @@ function AddContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="flex max-h-[calc(100svh-2rem)] w-[calc(100%-2rem)] max-w-3xl flex-col overflow-hidden p-0">
-        <form onSubmit={onSubmit} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-          <DialogHeader className="shrink-0 border-b px-6 py-4">
+      <DialogContent className="max-w-3xl p-0">
+        <form onSubmit={onSubmit}>
+          <DialogHeader className="border-b px-6 py-5">
             <DialogTitle>
               {mode === "edit"
                 ? t("Update learning content", "Cập nhật nội dung học")
@@ -680,44 +657,37 @@ function AddContentDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto overflow-x-hidden px-6 py-5">
-            <div className="space-y-2">
-              <p className="text-xs font-semibold text-muted-foreground">
-                {t("Content type", "Loại nội dung")}
-              </p>
-              <div
-                role="group"
-                aria-label={t("Content type", "Loại nội dung")}
-                className="grid w-full grid-cols-1 gap-1 rounded-lg border border-border bg-[#F0F4F3] p-1 sm:grid-cols-3 dark:bg-muted/30"
-              >
+          <div className="max-h-[70svh] space-y-5 overflow-y-auto px-6 py-5">
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold">{t("Content type", "Loại nội dung")}</legend>
+              <div className="grid gap-2 sm:grid-cols-3">
                 {([
                   ["LESSON", BookOpen, t("Lesson", "Bài học")],
-                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm")],
-                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành Lab")],
+                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
+                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
                 ] as const).map(([kind, Icon, label]) => (
                   <button
                     key={kind}
                     type="button"
-                    aria-pressed={contentKind === kind}
                     onClick={() => selectKind(kind)}
-                    className={`flex min-w-0 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-[13px] font-semibold transition-all ${
+                    className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-left text-sm font-semibold transition-colors ${
                       contentKind === kind
-                        ? "bg-background text-[#0F5C54] shadow-xs dark:text-primary"
-                        : "text-muted-foreground hover:text-foreground"
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "hover:border-primary/50 hover:bg-muted/40"
                     }`}
                   >
-                    <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{label}</span>
+                    <Icon className="size-4" aria-hidden="true" />
+                    {label}
                   </button>
                 ))}
               </div>
-            </div>
+            </fieldset>
 
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 p-2.5">
               <span className="text-xs font-semibold text-muted-foreground">
                 {mode === "edit" ? t("Editing mode", "Chế độ chỉnh sửa") : t("Creation mode", "Hình thức thêm bài")}
               </span>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex items-center gap-1.5">
                 <Button
                   type="button"
                   size="sm"
@@ -914,7 +884,7 @@ function AddContentDialog({
                   </div>
                 )}
                 {(selectedTheory || selectedReference) && (
-                  <div className="max-h-48 min-w-0 overflow-x-auto overflow-y-auto break-words rounded-xl border bg-muted/20 p-4 [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                  <div className="max-h-48 overflow-y-auto rounded-xl border bg-muted/20 p-4">
                     <MarkdownPreview markdown={draft.body} />
                   </div>
                 )}
@@ -1224,7 +1194,7 @@ function AddContentDialog({
             )}
           </div>
 
-          <DialogFooter className="shrink-0 border-t px-6 py-4">
+          <DialogFooter className="border-t px-6 py-4">
             <Button type="button" variant="ghost" disabled={saving} onClick={() => onOpenChange(false)}>{t("Cancel", "Hủy")}</Button>
             <Button disabled={saving || loading}>
               {saving
@@ -2024,13 +1994,8 @@ export function CourseBuilder({
             : undefined;
           const referenceModelId =
             existingLab?.referenceSource?.modelId ?? setup.data?.reference?.modelId;
-          const parsedDraftDue = draft.dueAt ? new Date(draft.dueAt) : null;
           const preservedDueAt =
-            parsedDraftDue && !Number.isNaN(parsedDraftDue.getTime())
-              ? parsedDraftDue.toISOString()
-              : existingLab?.dueAt && existingLab.dueAt !== "No deadline"
-                ? existingLab.dueAt
-                : null;
+            existingLab?.dueAt && existingLab.dueAt !== "No deadline" ? existingLab.dueAt : null;
           const savedLab = (draft.assignmentId
             ? await updateAssignment.mutateAsync({
                 workspaceId,
@@ -2226,17 +2191,17 @@ export function CourseBuilder({
       className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border"
     >
       {/* Compact Unified Workspace Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-5 py-4">
-        <div className="min-w-0">
-          <h2 id="course-builder-title" className="text-lg font-bold tracking-tight text-foreground">
-            {t("Course Curriculum", "Chương trình học")}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <h2 id="course-builder-title" className="text-base font-bold text-foreground">
+            {t("Modules", "Học phần")}
           </h2>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">
+          <span className="text-xs font-medium text-muted-foreground">
             {t(
-              `${modules.length} modules · ${builderStats.lessons} lessons · ${builderStats.quizzes} quizzes · ${builderStats.labs} Lab exercises`,
-              `${modules.length} chương · ${builderStats.lessons} bài học · ${builderStats.quizzes} quiz · ${builderStats.labs} bài thực hành Lab`,
+              `${modules.length} modules · ${builderStats.lessons} lessons · ${builderStats.quizzes} quizzes · ${builderStats.labs} labs`,
+              `${modules.length} chương · ${builderStats.lessons} bài học · ${builderStats.quizzes} quiz · ${builderStats.labs} lab`,
             )}
-          </p>
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -2245,7 +2210,7 @@ export function CourseBuilder({
               type="button"
               size="sm"
               variant={showCourseInfo ? "secondary" : "outline"}
-              className="font-semibold"
+              className="border-slate-300 font-semibold text-foreground dark:border-border"
               onClick={() => setShowCourseInfo((open) => !open)}
             >
               <Settings2 className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -2256,7 +2221,8 @@ export function CourseBuilder({
             <Button
               type="button"
               size="sm"
-              className="bg-[#0F5C54] font-semibold text-white hover:bg-[#0B4943]"
+              variant="outline"
+              className="border-primary/40 font-semibold text-primary hover:bg-primary/5"
               disabled={busy}
               onClick={openAddModule}
             >
@@ -2272,25 +2238,13 @@ export function CourseBuilder({
           )}
           {canAuthorDraft &&
             workspaceName &&
-            course.data?.status !== "PUBLISHED" && (
+            course.data?.status !== "PUBLISHED" &&
+            modules.some((module) => module.items.length > 0) && (
             <Button
               type="button"
               size="sm"
-              className="bg-emerald-700 font-semibold text-white hover:bg-emerald-800"
-              disabled={
-                busy ||
-                activateCourse.isPending ||
-                modules.length === 0 ||
-                !modules.every((module) => module.items.length > 0)
-              }
-              title={
-                modules.length > 0 && modules.every((module) => module.items.length > 0)
-                  ? t("Finalize curriculum and open for students", "Chốt giáo trình và mở cho sinh viên")
-                  : t(
-                      "Add at least 1 module and 1 item per module before publishing",
-                      "Cần ít nhất 1 chương và mỗi chương có ít nhất 1 bài",
-                    )
-              }
+              className="bg-emerald-600 text-white hover:bg-emerald-700"
+              disabled={busy || activateCourse.isPending}
               onClick={publishChanges}
             >
               <Send className="mr-1.5 size-3.5" aria-hidden="true" />
@@ -2308,43 +2262,40 @@ export function CourseBuilder({
         const hasRepo = Boolean(setup.data?.reference?.modelId || latestRef);
         const repoLabel = latestRef?.model?.label ?? (setup.data?.reference as { label?: string } | undefined)?.label;
         return (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-[#F0F4F3] px-5 py-3.5 dark:bg-muted/25">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-[13px] font-semibold text-foreground">
-                <GitFork className="size-3.5 shrink-0 text-[#0F5C54]" aria-hidden="true" />
-                <span>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-muted/25 px-5 py-2.5 text-xs dark:border-border">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <GitFork className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="font-semibold text-foreground">
+                {t("Reference Repository (C1–C3 & MAVIS Studio):", "Repository tham chiếu cho C1–C3 & MAVIS Studio:")}
+              </span>
+              {hasRepo ? (
+                <>
+                  <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                    {t("Repository analyzed", "Đã phân tích Repo")}
+                  </Badge>
+                  {repoLabel && (
+                    <span className="truncate font-medium text-muted-foreground">
+                      {repoLabel}{latestRef?.model?.revision ? ` · r${latestRef.model.revision}` : ""}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-muted-foreground">
                   {t(
-                    "Sample Repository for C1–C3 Diagrams & MAVIS Studio",
-                    "Repository mẫu cho sơ đồ C1–C3 & MAVIS Studio",
+                    "Attach a sample Repository (Java/C# with docker-compose.yml) to generate C1–C3 diagrams and run MAVIS Studio.",
+                    "Gắn Repository mẫu (Java/C# có docker-compose.yml) để sinh sơ đồ C1–C3 và chạy MAVIS Studio.",
                   )}
                 </span>
-              </div>
-              <p className="mt-0.5 text-[13px] text-muted-foreground">
-                {hasRepo ? (
-                  <>
-                    {t("Analyzed:", "Đã phân tích:")}{" "}
-                    <strong className="text-foreground">
-                      {repoLabel || t("Class repository", "Repo mẫu của lớp")}
-                    </strong>
-                    {latestRef?.model?.revision ? ` (r${latestRef.model.revision})` : ""} ·{" "}
-                    {t("Ready for C1, C2, C3 & Docker Studio.", "Sẵn sàng C1, C2, C3 và Docker Compose.")}
-                  </>
-                ) : (
-                  t(
-                    "No sample repository attached. Attach once here to power architecture diagrams and all class Labs.",
-                    "Chưa gắn Repository mẫu. Gắn 1 lần ở đây để dùng chung cho sơ đồ kiến trúc và mọi bài Lab trong lớp.",
-                  )
-                )}
-              </p>
+              )}
             </div>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="h-8 shrink-0 bg-background text-[13px] font-semibold"
+              className="h-7 shrink-0 text-xs font-semibold"
               onClick={() => setRepoModalOpen(true)}
             >
-              {hasRepo ? t("Change Repo", "Đổi Repo mẫu") : t("Import Sample Repo", "Import Repo mẫu")}
+              {hasRepo ? t("Change / Add Repo", "Đổi / Thêm Repo") : t("Import Sample Repo", "Import Repo mẫu")}
             </Button>
           </div>
         );
@@ -2508,18 +2459,21 @@ export function CourseBuilder({
 
             <div className="p-4">
               {modules.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border px-5 py-9 text-center">
-                  <p className="text-[15px] text-muted-foreground">
+                <div className="flex h-full min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed p-6 text-center">
+                  <p className="text-sm font-medium text-foreground">
+                    {t("No modules yet", "Chưa có chương nào")}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
                     {t(
-                      "No modules yet. Create your first module then add Lessons, Quizzes, and Labs right inside.",
-                      "Lớp học chưa có chương nào. Hãy tạo chương đầu tiên rồi thêm Bài học, Quiz và Lab ngay bên trong.",
+                      "Create your first module to add Lessons, Quizzes, and Labs.",
+                      "Tạo chương đầu tiên để bắt đầu thêm Bài học, Quiz và Lab.",
                     )}
                   </p>
                   {canCreateModules && (
                     <Button
                       type="button"
                       size="sm"
-                      className="mt-4 bg-[#0F5C54] font-semibold text-white hover:bg-[#0B4943]"
+                      className="mt-4"
                       disabled={busy}
                       onClick={openAddModule}
                     >
@@ -2560,13 +2514,13 @@ export function CourseBuilder({
                     return (
                       <li
                         key={module.id}
-                        className={`overflow-hidden rounded-xl border bg-card transition-colors ${
+                        className={`overflow-hidden rounded-2xl border bg-card shadow-xs transition-colors ${
                           isModuleEditing
-                            ? "border-[#0F5C54] ring-1 ring-[#0F5C54]/25"
-                            : "border-border hover:border-[#0F5C54]/40"
+                            ? "border-primary ring-1 ring-primary/25"
+                            : "border-border/90 hover:border-primary/40"
                         }`}
                       >
-                        <div className="flex flex-wrap items-center gap-2.5 px-4 py-3.5 hover:bg-[#F0F4F3]/50 dark:hover:bg-muted/25">
+                        <div className="flex flex-wrap items-center gap-2.5 px-5 py-4">
                           <button
                             type="button"
                             onClick={() =>
@@ -2581,26 +2535,24 @@ export function CourseBuilder({
                                 ? `${t("Prerequisite", "Tiên quyết")}: ${prereqTitle}`
                                 : undefined
                             }
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            className="flex min-w-0 flex-1 items-center gap-3.5 text-left"
                           >
-                            <span className="grid size-7 shrink-0 place-items-center rounded-[7px] bg-[#0F5C54] text-[13px] font-bold tabular-nums text-white">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary text-sm font-bold tabular-nums text-primary-foreground">
                               {module.position}
                             </span>
                             <span className="min-w-0 flex-1">
-                              <span className="flex flex-wrap items-baseline gap-2">
-                                <span className="text-[15px] font-bold leading-snug text-foreground">
-                                  {module.title}
-                                </span>
-                                <span className="text-[13px] font-normal text-muted-foreground">
-                                  ({visibleItems.length} {t("items", "mục")})
-                                </span>
+                              <span className="block text-base font-bold leading-snug text-foreground sm:text-[17px]">
+                                {module.title}
                               </span>
                               {module.description && (
-                                <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
+                                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
                                   {module.description}
                                 </span>
                               )}
                             </span>
+                            <Badge variant="outline" className="shrink-0 font-semibold text-foreground">
+                              {visibleItems.length}
+                            </Badge>
                             <ChevronDown
                               className={`size-4 shrink-0 text-muted-foreground transition-transform ${
                                 isCollapsed ? "-rotate-90" : ""
@@ -2687,14 +2639,11 @@ export function CourseBuilder({
                         {!isCollapsed && (
                           <>
                             {visibleItems.length > 0 ? (
-                              <ol className="divide-y divide-border border-t border-border">
+                              <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
                                 {visibleItems.map((item) => {
                                   const mins = itemEstimatedMinutes(item);
-                                  const { borderClass, metaText } = itemBadgeMeta(
-                                    item,
-                                    resolveBuilderItemType(item),
-                                    t,
-                                  );
+                                  const { Icon: TypeIcon, tone: badgeTone, label: badgeLabel } =
+                                    itemBadgeMeta(item, resolveBuilderItemType(item), t);
                                   const isInspected =
                                     drawerOpen &&
                                     !showAddModule &&
@@ -2705,10 +2654,10 @@ export function CourseBuilder({
                                   return (
                                     <li key={item.id}>
                                       <div
-                                        className={`group flex items-center justify-between gap-3 border-l-[3px] px-4 py-3 transition-colors ${borderClass} ${
+                                        className={`group flex items-center justify-between gap-3 px-5 py-3.5 transition-colors ${
                                           isInspected
-                                            ? "bg-[#EEF4FF] dark:bg-primary/12"
-                                            : "hover:bg-[#F0F4F3]/70 dark:hover:bg-muted/35"
+                                            ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[17px] dark:bg-primary/12"
+                                            : "hover:bg-slate-50 dark:hover:bg-muted/35"
                                         }`}
                                       >
                                         <button
@@ -2717,21 +2666,28 @@ export function CourseBuilder({
                                           onClick={() => selectItem(module.id, item.id)}
                                           className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
                                         >
-                                          <span className="min-w-0 flex-1">
+                                          <span className="flex min-w-0 flex-1 items-center gap-2">
                                             <span
-                                              className={`block truncate text-[15px] font-semibold leading-snug ${
+                                              className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${badgeTone}`}
+                                            >
+                                              <TypeIcon className="size-3" aria-hidden="true" />
+                                              {badgeLabel}
+                                            </span>
+                                            <span
+                                              className={`min-w-0 truncate text-sm font-semibold leading-snug ${
                                                 isInspected
-                                                  ? "text-[#0F5C54] dark:text-primary"
-                                                  : "text-foreground group-hover:text-[#0F5C54]"
+                                                  ? "text-primary"
+                                                  : "text-foreground group-hover:text-primary"
                                               }`}
                                             >
                                               {item.title}
                                             </span>
-                                            <span className="mt-0.5 block truncate text-[13px] text-muted-foreground">
-                                              {metaText}
-                                              {mins ? ` · ${mins} ${t("min", "phút")}` : ""}
-                                            </span>
                                           </span>
+                                          {mins && (
+                                            <span className="shrink-0 text-xs text-muted-foreground">
+                                              {mins} {t("min", "phút")}
+                                            </span>
+                                          )}
                                         </button>
 
                                         {isDraft && (
@@ -2893,20 +2849,20 @@ export function CourseBuilder({
                             )}
 
                             {isDraft && canCreateModules && (
-                              <div className="flex items-center justify-between gap-2 border-t border-border bg-[#F0F4F3] px-4 py-2.5 dark:bg-muted/25">
-                                <Button
+                              <div className="border-t p-2.5">
+                                <button
                                   type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  className="h-8 bg-background text-[13px] font-semibold"
                                   onClick={() => openAddItem(module.id)}
+                                  className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
                                 >
-                                  <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+                                  <span className="grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current">
+                                    <Plus className="size-4" aria-hidden="true" />
+                                  </span>
                                   {t(
                                     "Add content to this milestone",
-                                    "Thêm Bài học / Quiz / Lab vào chương này",
+                                    "Thêm nội dung vào Chương / Mốc này",
                                   )}
-                                </Button>
+                                </button>
                               </div>
                             )}
                           </>
@@ -2973,7 +2929,7 @@ export function CourseBuilder({
                     </div>
                     <div
                       ref={inspectorBodyRef}
-                      className="min-h-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-5"
+                      className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5"
                     >
                       <label className="block space-y-1 text-xs font-medium">
                         <span>{t("Module title", "Tên chương")}</span>
@@ -3057,7 +3013,7 @@ export function CourseBuilder({
                     </div>
                     <div
                       ref={inspectorBodyRef}
-                      className="min-h-0 flex-1 space-y-3.5 overflow-x-hidden overflow-y-auto p-5"
+                      className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5"
                     >
                       <label className="block space-y-1 text-xs font-medium">
                         <span>{t("Module title", "Tên chương")}</span>
@@ -3353,7 +3309,7 @@ export function CourseBuilder({
                     {/* Independently Scrollable Preview Body */}
                     <div
                       ref={inspectorBodyRef}
-                      className="min-h-[180px] flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-6 py-5"
+                      className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-5"
                     >
                       {(inspectedLinkedAssignment || inspectedItem.item.description) && (
                         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/20 bg-[#F4F8FF] px-4 py-2.5 text-[13px] dark:bg-primary/5">
@@ -3376,7 +3332,7 @@ export function CourseBuilder({
                       )}
 
                       {inspectedItem.item.type === "THEORY" && (
-                        <div className="overflow-x-auto rounded-lg border bg-background p-4 break-words border-slate-300/90 shadow-2xs dark:border-border [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                        <div className="overflow-x-auto rounded-lg border bg-background p-4 border-slate-300/90 shadow-2xs dark:border-border [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
                           {inspectedBodyMarkdown ? (
                             <MarkdownPreview markdown={inspectedBodyMarkdown} />
                           ) : (
@@ -3390,119 +3346,18 @@ export function CourseBuilder({
                         </div>
                       )}
 
-                      {inspectedItem.item.type === "QUIZ" && (() => {
-                        const quizQuestions = Array.isArray(inspectedItem.item.content?.["questions"])
-                          ? (inspectedItem.item.content["questions"] as Array<{
-                              prompt?: string;
-                              options?: string[];
-                              correctOption?: number;
-                              correctOptions?: number[];
-                              explanation?: string;
-                            }>)
-                          : [];
-                        const passPercent =
-                          typeof inspectedItem.item.content?.["passPercent"] === "number"
-                            ? Number(inspectedItem.item.content["passPercent"])
-                            : 70;
-                        return (
-                          <div className="space-y-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/25 px-4 py-2.5 text-xs font-medium text-muted-foreground">
-                              <span>
-                                {t(
-                                  `${quizQuestions.length} multiple-choice questions`,
-                                  `${quizQuestions.length} câu hỏi trắc nghiệm`,
-                                )}
-                              </span>
-                              <span>
-                                {t(`Pass score: ${passPercent}%`, `Điểm đạt: ${passPercent}%`)}
-                              </span>
-                            </div>
-                            {quizQuestions.length === 0 ? (
-                              <p className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">
-                                {t(
-                                  "No quiz questions yet. Click Edit above to add questions.",
-                                  "Chưa có câu hỏi trắc nghiệm nào. Bấm Sửa ở góc trên để thêm câu hỏi.",
-                                )}
-                              </p>
-                            ) : (
-                              <ol className="space-y-3">
-                                {quizQuestions.map((question, qIndex) => {
-                                  const options = Array.isArray(question.options)
-                                    ? question.options
-                                    : [];
-                                  const correctSet = new Set<number>(
-                                    Array.isArray(question.correctOptions) &&
-                                      question.correctOptions.length > 0
-                                      ? question.correctOptions
-                                      : typeof question.correctOption === "number"
-                                        ? [question.correctOption]
-                                        : [],
-                                  );
-                                  return (
-                                    <li
-                                      key={qIndex}
-                                      className="space-y-2 rounded-xl border bg-background p-4 shadow-2xs"
-                                    >
-                                      <p className="text-sm font-semibold text-foreground">
-                                        {t(`Question ${qIndex + 1}`, `Câu ${qIndex + 1}`)}:{" "}
-                                        {question.prompt || "—"}
-                                      </p>
-                                      <ul className="grid gap-1.5 sm:grid-cols-2">
-                                        {options.map((opt, optIdx) => {
-                                          const isCorrect = correctSet.has(optIdx);
-                                          return (
-                                            <li
-                                              key={optIdx}
-                                              className={`rounded-lg border px-3 py-1.5 text-xs ${
-                                                isCorrect
-                                                  ? "border-emerald-500/40 bg-emerald-500/10 font-semibold text-emerald-800 dark:text-emerald-300"
-                                                  : "border-border bg-muted/15 text-muted-foreground"
-                                              }`}
-                                            >
-                                              {String.fromCharCode(65 + optIdx)}. {opt}
-                                              {isCorrect ? " ✓" : ""}
-                                            </li>
-                                          );
-                                        })}
-                                      </ul>
-                                      {question.explanation && (
-                                        <p className="text-xs text-muted-foreground">
-                                          <strong className="text-foreground">
-                                            {t("Explanation", "Giải thích")}:
-                                          </strong>{" "}
-                                          {question.explanation}
-                                        </p>
-                                      )}
-                                    </li>
-                                  );
-                                })}
-                              </ol>
-                            )}
-                          </div>
-                        );
-                      })()}
-
-                      {["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(
-                        inspectedItem.item.type,
-                      ) && (
-                        <div className="space-y-2">
-                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                            {t("Lab Overview & Instructions", "Tổng quan & Hướng dẫn bài Lab")}
-                          </p>
-                          {inspectedLinkedAssignment?.instructions?.trim() ? (
-                            <div className="overflow-x-auto rounded-lg border bg-background p-4 break-words [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
+                      {inspectedItem.item.type !== "THEORY" &&
+                        inspectedItem.item.type !== "ESSAY" &&
+                        inspectedLinkedAssignment?.instructions?.trim() && (
+                          <div className="space-y-2">
+                            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                              {t("Lab Overview & Instructions", "Tổng quan & Hướng dẫn bài Lab")}
+                            </p>
+                            <div className="overflow-x-auto rounded-lg border bg-background p-4 [&_pre]:whitespace-pre-wrap [&_pre]:break-words">
                               <MarkdownPreview markdown={inspectedLinkedAssignment.instructions} />
                             </div>
-                          ) : (
-                            <p className="rounded-lg border border-dashed p-4 text-xs text-muted-foreground">
-                              {t(
-                                "No detailed instructions yet. Click Edit or Open in Lab Authoring Studio to add instructions.",
-                                "Bài Lab chưa có hướng dẫn chi tiết. Bấm Sửa hoặc Mở trong trình soạn Lab để bổ sung.",
-                              )}
-                            </p>
-                          )}
-                        </div>
-                      )}
+                          </div>
+                        )}
 
                       {inspectedItem.item.type === "ESSAY" && (
                         <div className="space-y-2 rounded-lg border bg-background p-4 text-sm">
