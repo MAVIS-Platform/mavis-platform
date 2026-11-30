@@ -57,9 +57,9 @@ class TheoryLibraryServiceTest {
     }
 
     @Test
-    void blocksCreateWhenWorkspaceIsArchived() {
+    void blocksCreateWhenWorkspaceIsActive() {
         when(jdbc.query(contains("SELECT status FROM workspaces"), any(RowMapper.class), eq(workspaceId)))
-                .thenReturn(List.of("ARCHIVED"));
+                .thenReturn(List.of("ACTIVE"));
         BusinessException ex = assertThrows(BusinessException.class,
                 () -> service.create(workspaceId,
                         new TheoryLibraryService.Upsert("Title", "Body", "vi", "CONCEPT", "LECTURER", null, null)));

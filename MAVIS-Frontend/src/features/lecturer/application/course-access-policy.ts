@@ -21,7 +21,7 @@ export type LecturerCourseAccess = {
 export function lecturerCourseAccess(status: LecturerCourseStatus): LecturerCourseAccess {
   const isActive = status === "ACTIVE";
   const isArchived = status === "ARCHIVED";
-  const isAuthoring = !isArchived;
+  const isAuthoring = !isActive && !isArchived;
   const canOperateClass = !isArchived;
   return {
     isActive,
@@ -32,7 +32,7 @@ export function lecturerCourseAccess(status: LecturerCourseStatus): LecturerCour
     canManageGrades: canOperateClass,
     canManageStudents: canOperateClass,
     canManageSettings: canOperateClass,
-    mode: isArchived ? "read-only" : "edit",
+    mode: isActive ? "read-only" : "edit",
   };
 }
 

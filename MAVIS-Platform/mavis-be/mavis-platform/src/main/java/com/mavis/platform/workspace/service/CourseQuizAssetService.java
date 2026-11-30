@@ -137,7 +137,7 @@ public class CourseQuizAssetService {
                 JOIN course_definitions cd ON cd.id = cm.course_id
                 WHERE ci.module_id = cm.id
                   AND cd.workspace_id = ?
-                  AND cd.status <> 'ARCHIVED'
+                  AND cd.status = 'DRAFT'
                   AND ci.item_type = 'QUIZ'
                   AND ci.content->>'quizAssetId' = ?
                 """, value.title(), value.description(), value.passPercent(), encodedQuestions,
@@ -175,9 +175,9 @@ public class CourseQuizAssetService {
         String status = jdbc.query("SELECT status FROM workspaces WHERE id = ?",
                 (rs, row) -> rs.getString(1), workspaceId).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
-        if ("ARCHIVED".equalsIgnoreCase(status)) {
-            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ARCHIVED_READ_ONLY",
-                    "Restore the archived Course before changing learning content");
+        if ("ACTIVE".equalsIgnoreCase(status)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
+                    "Deactivate the Course before changing learning content");
         }
     }
 

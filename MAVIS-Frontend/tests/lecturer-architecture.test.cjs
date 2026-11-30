@@ -263,17 +263,3 @@ test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz
   assert.doesNotMatch(labInfo, /essayPrompts|Essay & Rubric Prompts|Due date/);
   assert.match(labInfo, /Description \(optional, Markdown\)/);
 });
-
-test("Active courses allow lecturer live editing and backend cascades module/item deletes", () => {
-  const policy = read("src/features/lecturer/application/course-access-policy.ts");
-  assert.match(policy, /const isAuthoring = !isArchived;/);
-  assert.match(policy, /mode: isArchived \? "read-only" : "edit"/);
-
-  const authoringBe = fs.readFileSync(
-    path.resolve(root, "../MAVIS-Platform/mavis-be/mavis-platform/src/main/java/com/mavis/platform/workspace/service/CourseAuthoringService.java"),
-    "utf8",
-  );
-  assert.match(authoringBe, /cleanupOrphanedItemResources\(workspaceId, moduleItems\)/);
-  assert.match(authoringBe, /cleanupOrphanedItemResources\(workspaceId, List\.of\(item\)\)/);
-  assert.match(authoringBe, /if \("PUBLISHED"\.equals\(course\.getStatus\(\)\) && course\.getPublishedVersion\(\) > 0\)/);
-});

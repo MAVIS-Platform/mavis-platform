@@ -257,9 +257,9 @@ public class AssignmentServiceImpl implements AssignmentService {
     }
 
     private void requireEditableWorkspace(Workspace workspace) {
-        if (workspace != null && "ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ARCHIVED_READ_ONLY",
-                    "Restore the archived Course before modifying Labs");
+        if (workspace != null && "ACTIVE".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
+                    "Deactivate the Course before modifying Labs");
         }
     }
 
