@@ -16,7 +16,6 @@ import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/shared/request-state";
 import { FormField, SelectField } from "@/components/shared/forms";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "sonner";
 import { useLocale } from "@/lib/i18n/locale-context";
 
 export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
@@ -423,9 +422,6 @@ export function WorkspaceControls({
                     )}
             </DialogDescription>
           </DialogHeader>
-          {lifecycleAction === "delete" && removeWorkspace.error && (
-            <ErrorState error={removeWorkspace.error} />
-          )}
           <DialogFooter className="gap-2">
             <Button type="button" variant="outline" onClick={() => setLifecycleAction(null)}>
               {t("Cancel", "Hủy")}
@@ -441,15 +437,7 @@ export function WorkspaceControls({
                     {
                       onSuccess: () => {
                         setLifecycleAction(null);
-                        toast.success(t("Class deleted permanently.", "Đã xóa vĩnh viễn lớp học."));
                         router.push("/workspaces");
-                      },
-                      onError: (cause) => {
-                        toast.error(
-                          cause instanceof Error
-                            ? cause.message
-                            : t("Could not delete this class.", "Không thể xóa lớp học này."),
-                        );
                       },
                     },
                   );
