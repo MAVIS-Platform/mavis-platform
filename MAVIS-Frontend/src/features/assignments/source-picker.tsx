@@ -402,6 +402,7 @@ export function AssignmentSourcePicker({
         {(
           [
             ["github", t("GitHub repository", "Repo GitHub")],
+            ["zip", t("Upload ZIP", "Tải file ZIP")],
             ["existing", t("Imported repo", "Repo đã nhập")],
           ] as const
         ).map(([id, label]) => (
@@ -533,8 +534,8 @@ export function AssignmentSourcePicker({
             ) : (
               <div className="rounded-lg border border-dashed bg-background/60 p-3 text-xs text-muted-foreground">
                 {t(
-                  "This project has no source code or analyzed revisions yet. Switch to GitHub repository above, or skip this step for a Theory-only Lab.",
-                  "Dự án này chưa có mã nguồn hoặc bản phân tích. Hãy chuyển sang tab Repo GitHub ở trên, hoặc bỏ qua nếu là Lab thuần lý thuyết.",
+                  "This project has no source code or analyzed revisions yet. Switch to GitHub repository or Upload ZIP above, or skip this step for a Theory-only Lab.",
+                  "Dự án này chưa có mã nguồn hoặc bản phân tích. Hãy chuyển sang tab Repo GitHub / Tải file ZIP, hoặc bỏ qua nếu là Lab thuần lý thuyết.",
                 )}
               </div>
             ))}
