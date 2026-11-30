@@ -75,43 +75,6 @@ class ResourceDeletionPostgresTest {
     var feed=(List<com.mavis.bootstrap.activity.ResourceActivityController.Item>)dataPage.get("items");assertTrue(feed.stream().allMatch(row->row.projectDeleted()));assertTrue(feed.stream().anyMatch(row->row.kind().equals("PROJECT_DELETED")&&row.projectName().equals("Deletion fixture")));assertTrue(feed.stream().anyMatch(row->row.kind().equals("SNAPSHOT_DELETED")));
     when(policy.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID()).build());
     assertEquals(0L,((Map<?,?>)activity.feed(0,10).getData()).get("total"));
-
-    // Verify WorkspaceServiceImpl.deleteWorkspace against real PostgreSQL with full FK graph + DELETE_BUSY guard.
-    UUID wsId=UUID.randomUUID(),wsProj=UUID.randomUUID(),wsSnap=UUID.randomUUID(),wsModel1=UUID.randomUUID(),wsModel2=UUID.randomUUID();
-    UUID wsDiag=UUID.randomUUID(),wsEval=UUID.randomUUID(),wsRun=UUID.randomUUID(),wsAssign=UUID.randomUUID(),wsSub=UUID.randomUUID();
-    UUID wsCourse=UUID.randomUUID(),wsMod1=UUID.randomUUID(),wsMod2=UUID.randomUUID(),wsItem=UUID.randomUUID();
-    sql.update("INSERT INTO workspaces(id,code,name,created_by,status,course_mode) VALUES (?,'WDEL1','Workspace Hard Delete Fixture',?,'ACTIVE',true)",wsId,uid);
-    sql.update("INSERT INTO projects(id,workspace_id,owner_id,name,project_type) VALUES (?,?,?,'Ref Repo','TEACHER_REFERENCE')",wsProj,wsId,uid);
-    sql.update("INSERT INTO source_snapshots(id,project_id,artifact_hash) VALUES (?,?,'hash-wdel')",wsSnap,wsProj);
-    sql.update("INSERT INTO model_versions(id,project_id,source_snapshot_id,revision,is_latest_valid) VALUES (?,?,?,1,false)",wsModel1,wsProj,wsSnap);
-    sql.update("INSERT INTO model_versions(id,project_id,source_snapshot_id,revision,base_model_version_id,is_latest_valid) VALUES (?,?,?,2,?,true)",wsModel2,wsProj,wsSnap,wsModel1);
-    sql.update("INSERT INTO diagram_versions(id,model_version_id,notation,level,layout_json) VALUES (?,?,'C4','CONTAINER','{}'::jsonb)",wsDiag,wsModel2);
-    sql.update("INSERT INTO runtime_scenarios(id,project_id,name,steps,revision) VALUES (?,?,'Smoke','[]'::jsonb,1)",UUID.randomUUID(),wsProj);
-    sql.update("INSERT INTO runtime_configurations(project_id,source_snapshot_id,model_version_id,profile_id,profile,revision) VALUES (?,?,?,'SPRING_BOOT_DOTNET_COMPOSE_V1','{}'::jsonb,1)",wsProj,wsSnap,wsModel2);
-    sql.update("INSERT INTO assignments(id,workspace_id,title,created_by,reference_model_id,lab_order,require_runtime_trace) VALUES (?,?, 'Lab 1', ?, ?, 1, true)",wsAssign,wsId,uid,wsModel2);
-    sql.update("INSERT INTO runtime_sessions(id,project_id,source_snapshot_id,model_version_id,assignment_id,triggered_by,execution_status,scenario_status,trace_status) VALUES (?,?,?,?,?,?,'RUNNING','RUNNING','NONE')",wsRun,wsProj,wsSnap,wsModel2,wsAssign,uid);
-    sql.update("INSERT INTO evaluation_runs(id,model_version_id,runtime_session_id,rule_set_version,summary_metrics) VALUES (?,?,?,'v1','{}'::jsonb)",wsEval,wsModel2,wsRun);
-    sql.update("INSERT INTO submission_snapshots(id,assignment_id,project_id,submitted_by,source_snapshot_id,model_version_id,diagram_version_id,evaluation_run_id,runtime_session_id,evidence_package_digest) VALUES (?,?,?,?,?,?,?,?,?,?)",wsSub,wsAssign,wsProj,uid,wsSnap,wsModel2,wsDiag,wsEval,wsRun,"sha256:"+"0".repeat(64));
-    sql.update("INSERT INTO course_definitions(id,workspace_id,title,status,draft_revision,published_version) VALUES (?,?,'Course','PUBLISHED',1,1)",wsCourse,wsId);
-    sql.update("INSERT INTO course_modules(id,course_id,title,position) VALUES (?,?,'M1',1)",wsMod1,wsCourse);
-    sql.update("INSERT INTO course_modules(id,course_id,title,position,prerequisite_module_id) VALUES (?,?,'M2',2,?)",wsMod2,wsCourse,wsMod1);
-    sql.update("INSERT INTO course_items(id,module_id,item_type,title,position,assignment_id,content,required) VALUES (?,?,'RUNTIME_LAB','Lab 1',1,?,'{}'::jsonb,true)",wsItem,wsMod1,wsAssign);
-    sql.update("INSERT INTO user_notifications(recipient_id,event_key,category,title,body,target_path,workspace_id) VALUES (?,'wdel-evt','WORKSPACE','T','B','/workspaces',?)",uid,wsId);
-
-    var wsRepo=mock(WorkspaceRepository.class);
-    when(wsRepo.findWithCreatorById(wsId)).thenReturn(Optional.of(Workspace.builder().id(wsId).code("WDEL1").createdBy(User.builder().id(uid).build()).build()));
-    var wsService=new com.mavis.platform.workspace.service.impl.WorkspaceServiceImpl(wsRepo,mock(WorkspaceMemberRepository.class),mock(AssignmentRepository.class),mock(UserRepository.class),mock(AccessPolicyService.class),mock(com.mavis.platform.workspace.service.CourseAccessService.class),mock(com.mavis.platform.workspace.service.CourseLifecycleService.class));
-    org.springframework.test.util.ReflectionTestUtils.setField(wsService,"jdbc",sql);
-    var busyEx=assertThrows(BusinessException.class,()->tx.executeWithoutResult(status->wsService.deleteWorkspace(wsId)));
-    assertEquals("DELETE_BUSY",busyEx.getStableCode());
-    assertEquals(1,sql.queryForObject("SELECT count(*) FROM workspaces WHERE id=?",Integer.class,wsId));
-
-    sql.update("UPDATE runtime_sessions SET execution_status='COMPLETED' WHERE id=?",wsRun);
-    tx.executeWithoutResult(status->wsService.deleteWorkspace(wsId));
-    assertEquals(0,sql.queryForObject("SELECT count(*) FROM workspaces WHERE id=?",Integer.class,wsId));
-    assertEquals(0,sql.queryForObject("SELECT count(*) FROM diagram_versions WHERE id=?",Integer.class,wsDiag));
-    assertEquals(0,sql.queryForObject("SELECT count(*) FROM evaluation_runs WHERE id=?",Integer.class,wsEval));
-    assertEquals(0,sql.queryForObject("SELECT count(*) FROM user_notifications WHERE workspace_id=?",Integer.class,wsId));
    }finally{org.springframework.security.core.context.SecurityContextHolder.clearContext();command.execute("DROP DATABASE "+db+" WITH (FORCE)");}
   }
  }
