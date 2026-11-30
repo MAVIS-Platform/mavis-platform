@@ -113,8 +113,7 @@ public class CourseQuizAssetService {
         access.requireWorkspaceLecturer(workspaceId);
         requireEditable(workspaceId);
         Validated value = validate(request);
-        String encodedQuestions = encode(value.questions());
-        View updated = jdbc.query("""
+        return jdbc.query("""
                 UPDATE course_quiz_assets
                 SET title = ?, description = ?, pass_percent = ?, questions = CAST(? AS jsonb), updated_at = now()
                 WHERE id = ? AND workspace_id = ?
@@ -122,27 +121,9 @@ public class CourseQuizAssetService {
                 """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
                 rs.getInt(4), rs.getString(5), rs.getObject(6, OffsetDateTime.class),
                 rs.getObject(7, OffsetDateTime.class)), value.title(), value.description(),
-                value.passPercent(), encodedQuestions, assetId, workspaceId).stream().findFirst()
+                value.passPercent(), encode(value.questions()), assetId, workspaceId).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "QUIZ_ASSET_NOT_FOUND",
                         "Quiz asset not found in this workspace"));
-        jdbc.update("""
-                UPDATE course_items ci
-                SET title = ?,
-                    description = COALESCE(?, ci.description),
-                    content = jsonb_set(
-                        jsonb_set(COALESCE(ci.content, '{}'::jsonb), '{passPercent}', to_jsonb(?::int), true),
-                        '{questions}', CAST(? AS jsonb), true
-                    )
-                FROM course_modules cm
-                JOIN course_definitions cd ON cd.id = cm.course_id
-                WHERE ci.module_id = cm.id
-                  AND cd.workspace_id = ?
-                  AND cd.status = 'DRAFT'
-                  AND ci.item_type = 'QUIZ'
-                  AND ci.content->>'quizAssetId' = ?
-                """, value.title(), value.description(), value.passPercent(), encodedQuestions,
-                workspaceId, assetId.toString());
-        return updated;
     }
 
     public void delete(UUID workspaceId, UUID assetId) {

@@ -3,7 +3,6 @@
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { toast } from "sonner";
 import { BookOpenCheck, FileUp, Globe, Library, Pencil, Plus, Search, Sparkles, Trash2, Upload } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -16,8 +15,7 @@ import {
   extractMarkdownTheme,
   type MarkdownTheme,
 } from "@/components/shared/markdown-preview";
-import { useApiQuery, usePermission, useSelection } from "@/hooks/use-api";
-import { canEditLecturerCourse } from "@/features/lecturer/application/course-access-policy";
+import { usePermission, useSelection } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { useCourseAuthoring } from "@/features/workspaces/course-access";
@@ -124,9 +122,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const workspaceId = params?.get("workspace") || selection.workspaceId;
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const cache = useQueryClient();
-  const workspaces = useApiQuery("workspaces", {}, { enabled: Boolean(workspaceId) });
-  const workspace = workspaces.data?.find((item) => item.id === workspaceId);
-  const canEdit = canEditLecturerCourse(workspace?.status, canManage);
   const course = useCourseAuthoring(canManage ? workspaceId : "");
   const [search, setSearch] = useState("");
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -347,34 +342,21 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
             type="button"
             size="sm"
             variant={catalogOpen ? "default" : "outline"}
-            disabled={!canEdit}
             onClick={() => setCatalogOpen((open) => !open)}
           >
             <Library className="mr-1 size-4" aria-hidden="true" />
             {t("Browse curated & reusable lessons", "Kho bài giảng có sẵn")}
           </Button>
-          <Button type="button" size="sm" disabled={!canEdit} onClick={startNew}>
+          <Button type="button" size="sm" onClick={startNew}>
             <Plus className="mr-1 size-4" aria-hidden="true" />
             {t("New lesson", "Bài mới")}
           </Button>
-          <Button type="button" size="sm" variant="outline" disabled={!canEdit} onClick={() => setImportOpen((open) => !open)}>
+          <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen((open) => !open)}>
             <FileUp className="mr-1 size-4" aria-hidden="true" />
             {t("Import lesson", "Nhập tài liệu")}
           </Button>
         </div>
       </div>
-
-      {canManage && !canEdit && (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
-        >
-          {t(
-            "This class course is already published (Active), so Theory Library editing is locked to protect student progress. Deactivate the class or switch to a draft class to edit lessons.",
-            "Khóa học của lớp đã được công bố (Active), nên phần chỉnh sửa Thư viện lý thuyết được khóa để bảo vệ tiến độ sinh viên. Hãy chuyển lớp về trạng thái nháp hoặc mở lớp nháp khác để chỉnh sửa.",
-          )}
-        </div>
-      )}
 
       {catalogOpen && (
         <section className="space-y-4 rounded-xl border bg-card p-5">
@@ -782,35 +764,24 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={!canEdit || course.addItem.isPending}
+                        disabled={course.addItem.isPending}
                         onClick={() => {
                           const targetModuleId =
                             moduleByAsset[asset.id] || course.data?.modules[0]?.id;
                           if (!targetModuleId) return;
-                          course.addItem.mutate(
-                            {
-                              moduleId: targetModuleId,
-                              type: "THEORY",
-                              title: asset.title,
-                              description: "Theory from the workspace library",
-                              required: true,
-                              content: {
-                                body: extractMarkdownTheme(asset.body).body,
-                                format: "markdown",
-                                theoryAssetId: asset.id,
-                                theoryAssetVersion: asset.version,
-                              },
+                          course.addItem.mutate({
+                            moduleId: targetModuleId,
+                            type: "THEORY",
+                            title: asset.title,
+                            description: "Theory from the workspace library",
+                            required: true,
+                            content: {
+                              body: extractMarkdownTheme(asset.body).body,
+                              format: "markdown",
+                              theoryAssetId: asset.id,
+                              theoryAssetVersion: asset.version,
                             },
-                            {
-                              onSuccess: () => toast.success(t("Lesson added to Module.", "Đã thêm bài học vào Module.")),
-                              onError: (cause) =>
-                                toast.error(
-                                  cause instanceof Error
-                                    ? cause.message
-                                    : t("Could not add lesson to Module.", "Không thể thêm bài học vào Module."),
-                                ),
-                            },
-                          );
+                          });
                         }}
                       >
                         <BookOpenCheck className="mr-1 size-3.5" aria-hidden="true" />
@@ -823,7 +794,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                     size="sm"
                     variant="ghost"
                     aria-label={t("Edit lesson", "Sửa bài học")}
-                    disabled={!canEdit}
                     onClick={() => startEdit(asset)}
                   >
                     <Pencil className="size-3.5" aria-hidden="true" />
@@ -833,7 +803,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                     size="sm"
                     variant="ghost"
                     aria-label={t("Delete lesson", "Xoá bài học")}
-                    disabled={!canEdit || remove.isPending}
+                    disabled={remove.isPending}
                     onClick={() => {
                       if (
                         window.confirm(

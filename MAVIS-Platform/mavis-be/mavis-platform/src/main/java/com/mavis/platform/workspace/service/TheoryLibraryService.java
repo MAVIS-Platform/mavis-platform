@@ -129,7 +129,6 @@ public class TheoryLibraryService {
     @Transactional
     public AssetView create(UUID workspaceId, Upsert request) {
         access.requireWorkspaceLecturer(workspaceId);
-        requireEditable(workspaceId);
         Parts parts = validate(request);
         Workspace workspace = workspaces.findById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
@@ -152,7 +151,6 @@ public class TheoryLibraryService {
     @Transactional
     public AssetView update(UUID workspaceId, UUID assetId, Upsert request) {
         access.requireWorkspaceLecturer(workspaceId);
-        requireEditable(workspaceId);
         TheoryAsset asset = assets.findByIdAndWorkspaceId(assetId, workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_ASSET_NOT_FOUND",
                         "Theory asset not found in this workspace"));
@@ -173,7 +171,6 @@ public class TheoryLibraryService {
     @Transactional
     public void delete(UUID workspaceId, UUID assetId) {
         access.requireWorkspaceLecturer(workspaceId);
-        requireEditable(workspaceId);
         TheoryAsset asset = assets.findByIdAndWorkspaceId(assetId, workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_ASSET_NOT_FOUND",
                         "Theory asset not found in this workspace"));
@@ -194,7 +191,6 @@ public class TheoryLibraryService {
     @Transactional
     public Attached attach(UUID workspaceId, UUID assignmentId, UUID assetId) {
         access.requireWorkspaceLecturer(workspaceId);
-        requireEditable(workspaceId);
         Assignment lab = lab(workspaceId, assignmentId);
         TheoryAsset asset = assets.findByIdAndWorkspaceId(assetId, workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_ASSET_NOT_FOUND",
@@ -228,7 +224,6 @@ public class TheoryLibraryService {
     @Transactional
     public void detach(UUID workspaceId, UUID assignmentId, UUID assetId) {
         access.requireWorkspaceLecturer(workspaceId);
-        requireEditable(workspaceId);
         lab(workspaceId, assignmentId);
         LabTheoryAsset link = links.findByAssignmentIdAndAssetId(assignmentId, assetId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_LINK_NOT_FOUND",
@@ -285,45 +280,18 @@ public class TheoryLibraryService {
 
     private void syncLinkedItems(TheoryAsset asset) {
         List<LabTheoryAsset> attached = links.findByAssetId(asset.getId());
-        if (!attached.isEmpty()) {
-            ensureCourseDraft(asset.getWorkspace().getId());
-            for (LabTheoryAsset link : attached) {
-                if (link.getCourseItemId() == null) continue;
-                jdbc.query("""
-                        SELECT module_id FROM course_items WHERE id = ?
-                        """, (rs, row) -> rs.getObject(1, UUID.class), link.getCourseItemId())
-                        .stream().findFirst()
-                        .ifPresent(moduleId -> authoring.updateItem(link.getAssignment().getWorkspace().getId(),
-                                moduleId, link.getCourseItemId(), new CourseAuthoringService.ItemRequest(
-                                        "THEORY", asset.getTitle(), "Theory from the workspace library",
-                                        link.getAssignment().getId(), contentOf(asset), true)));
-            }
-        }
-        jdbc.update("""
-                UPDATE course_items ci
-                SET title = ?,
-                    content = jsonb_set(
-                        jsonb_set(COALESCE(ci.content, '{}'::jsonb), '{body}', to_jsonb(?::text), true),
-                        '{theoryAssetVersion}', to_jsonb(?::int), true
-                    )
-                FROM course_modules cm
-                JOIN course_definitions cd ON cd.id = cm.course_id
-                WHERE ci.module_id = cm.id
-                  AND cd.workspace_id = ?
-                  AND cd.status = 'DRAFT'
-                  AND ci.item_type = 'THEORY'
-                  AND ci.content->>'theoryAssetId' = ?
-                """, asset.getTitle(), asset.getBody(), asset.getVersion(),
-                asset.getWorkspace().getId(), asset.getId().toString());
-    }
-
-    private void requireEditable(UUID workspaceId) {
-        String status = jdbc.query("SELECT status FROM workspaces WHERE id = ?",
-                (rs, row) -> rs.getString(1), workspaceId).stream().findFirst()
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
-        if ("ACTIVE".equalsIgnoreCase(status)) {
-            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
-                    "Deactivate the Course before changing learning content");
+        if (attached.isEmpty()) return;
+        ensureCourseDraft(asset.getWorkspace().getId());
+        for (LabTheoryAsset link : attached) {
+            if (link.getCourseItemId() == null) continue;
+            jdbc.query("""
+                    SELECT module_id FROM course_items WHERE id = ?
+                    """, (rs, row) -> rs.getObject(1, UUID.class), link.getCourseItemId())
+                    .stream().findFirst()
+                    .ifPresent(moduleId -> authoring.updateItem(link.getAssignment().getWorkspace().getId(),
+                            moduleId, link.getCourseItemId(), new CourseAuthoringService.ItemRequest(
+                                    "THEORY", asset.getTitle(), "Theory from the workspace library",
+                                    link.getAssignment().getId(), contentOf(asset), true)));
         }
     }
 

@@ -6,7 +6,6 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
-  ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
   Eye,
@@ -95,7 +94,6 @@ export function LabAuthoring() {
   const isPublished = Boolean(setupLab?.published || assignment?.labOrder != null);
   const cache = useQueryClient();
   const createDraftLab = useApiMutation("createAssignment");
-  const [showManualForm, setShowManualForm] = useState(false);
 
   const launchNewStudioLab = () => {
     if (!workspaceId || !courseAccess.canCreateLabs || createDraftLab.isPending) return;
@@ -231,56 +229,24 @@ export function LabAuthoring() {
   const content = (
     <div className="min-w-0">
       {!assignment ? (
-        showManualForm ? (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setShowManualForm(false)}
-              >
-                <ArrowLeft className="mr-1.5 size-4" aria-hidden="true" />
-                {t("Back to creation options", "Quay lại lựa chọn tạo Lab")}
-              </Button>
+        <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-card px-6 py-14 text-center shadow-sm dark:border-border">
+          <Button
+            type="button"
+            size="lg"
+            disabled={createDraftLab.isPending || !courseAccess.canCreateLabs}
+            onClick={launchNewStudioLab}
+          >
+            {createDraftLab.isPending
+              ? t("Opening Studio 3D…", "Đang mở Studio 3D…")
+              : t("Open Studio 3D", "Mở Studio 3D")}
+            <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
+          </Button>
+          {createDraftLab.error && (
+            <div className="mt-4 w-full max-w-md text-left">
+              <ErrorState error={createDraftLab.error} onRetry={launchNewStudioLab} />
             </div>
-            <LabInfoForm
-              workspaceId={workspaceId}
-              onSaved={onSaved}
-              onDirtyChange={setInfoDirty}
-            />
-          </div>
-        ) : (
-          <section className="flex flex-col items-center justify-center gap-4 rounded-2xl border border-dashed border-slate-300 bg-card px-6 py-14 text-center shadow-sm dark:border-border">
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <Button
-                type="button"
-                size="lg"
-                disabled={!courseAccess.canCreateLabs}
-                onClick={() => setShowManualForm(true)}
-              >
-                {t("Create new Lab (enter details)", "Tạo Lab mới (nhập thông tin)")}
-              </Button>
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                disabled={createDraftLab.isPending || !courseAccess.canCreateLabs}
-                onClick={launchNewStudioLab}
-              >
-                {createDraftLab.isPending
-                  ? t("Opening Studio 3D…", "Đang mở Studio 3D…")
-                  : t("Quick create & Open Studio 3D", "Tạo nhanh & Mở Studio 3D")}
-                <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
-              </Button>
-            </div>
-            {createDraftLab.error && (
-              <div className="mt-2 w-full max-w-md text-left">
-                <ErrorState error={createDraftLab.error} onRetry={launchNewStudioLab} />
-              </div>
-            )}
-          </section>
-        )
+          )}
+        </section>
       ) : tab === "info" ? (
         <LabInfoForm
           key={assignment.id}

@@ -9,7 +9,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { ErrorState } from "@/components/shared/request-state";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { useApiMutation } from "@/hooks/use-api";
-import { useCourseSetup } from "@/features/workspaces/course-access";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { resolveLabTier, type Assignment } from "./requirements";
 
@@ -26,7 +25,6 @@ export function LabInfoForm({
 }) {
   const { t } = useLocale();
   const cache = useQueryClient();
-  const setup = useCourseSetup(workspaceId);
   const save = useApiMutation(assignment ? "updateAssignment" : "createAssignment");
   const [title, setTitle] = useState(assignment?.title ?? "");
   const [instructions, setInstructions] = useState(assignment?.instructions ?? "");
@@ -68,11 +66,10 @@ export function LabInfoForm({
       requiredDiagramTypes: [],
       clearReferenceSource: false,
     };
-    const referenceModelId = assignment?.referenceSource?.modelId ?? setup.data?.reference?.modelId;
+    const referenceModelId = assignment?.referenceSource?.modelId;
     if (referenceModelId) payload["referenceModelId"] = referenceModelId;
     save.mutate(payload as Parameters<typeof save.mutate>[0], {
       onSuccess: (saved: Assignment) => {
-        void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
         void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
         if (!assignment) {
           setTitle("");

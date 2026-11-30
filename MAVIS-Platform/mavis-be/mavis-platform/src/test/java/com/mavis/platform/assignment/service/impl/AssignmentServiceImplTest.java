@@ -38,15 +38,6 @@ import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class AssignmentServiceImplTest {
-    @Test void blocksCreateWhenWorkspaceIsActive() {
-        workspace.setStatus("ACTIVE");
-        when(workspaceRepository.findWithCreatorById(workspaceId)).thenReturn(Optional.of(workspace));
-        assertThatThrownBy(() -> assignmentService.createAssignment(workspaceId,
-                AssignmentCreateRequest.builder().title("Locked Lab").build()))
-                .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("Deactivate the Course");
-    }
-
     @Test void defaultsToLegacyAndAcceptsTheoryLabModes() {
         when(workspaceRepository.findWithCreatorById(workspaceId)).thenReturn(Optional.of(workspace));
         when(userRepository.findById(currentUserId)).thenReturn(Optional.of(currentUser));
@@ -127,7 +118,7 @@ class AssignmentServiceImplTest {
                 .id(workspaceId)
                 .name("Software Architecture")
                 .createdBy(currentUser)
-                .status("INACTIVE")
+                .status("ACTIVE")
                 .build();
 
         SecurityContextHolder.getContext().setAuthentication(

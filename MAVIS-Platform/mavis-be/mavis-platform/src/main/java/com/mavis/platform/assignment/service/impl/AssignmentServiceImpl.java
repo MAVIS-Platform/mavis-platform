@@ -46,9 +46,6 @@ public class AssignmentServiceImpl implements AssignmentService {
     private final ObjectMapper objectMapper;
     private final com.mavis.common.security.AccessPolicyService accessPolicyService;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
-
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AssignmentResponseDTO createAssignment(UUID workspaceId, AssignmentCreateRequest request) {
@@ -56,7 +53,6 @@ public class AssignmentServiceImpl implements AssignmentService {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         Workspace workspace = workspaceRepository.findWithCreatorById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học"));
-        requireEditableWorkspace(workspace);
 
         validateDiagramTypes(request.getRequiredDiagramTypes());
 
@@ -178,7 +174,6 @@ public class AssignmentServiceImpl implements AssignmentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy đề bài tập"));
 
         accessPolicyService.requireWorkspaceLecturer(assignment.getWorkspace().getId());
-        requireEditableWorkspace(assignment.getWorkspace());
 
         assignment.setTitle(request.getTitle().trim());
         assignment.setDescription(request.getDescription());
@@ -240,7 +235,6 @@ public class AssignmentServiceImpl implements AssignmentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy đề bài tập"));
 
         accessPolicyService.requireWorkspaceLecturer(assignment.getWorkspace().getId());
-        requireEditableWorkspace(assignment.getWorkspace());
 
         if (assignment.getLabOrder() != null) {
             throw new BusinessException(ErrorCode.CONFLICT, "Published Labs are part of the course roadmap");
@@ -249,18 +243,8 @@ public class AssignmentServiceImpl implements AssignmentService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Không thể xóa đề bài tập đã có sinh viên nộp bài (BR-14)");
         }
 
-        if (jdbcTemplate != null) {
-            jdbcTemplate.update("DELETE FROM course_items WHERE assignment_id = ?", assignmentId);
-        }
         assignmentRepository.delete(assignment);
         log.info("Deleted assignment {} from workspace {}", assignmentId, assignment.getWorkspace().getId());
-    }
-
-    private void requireEditableWorkspace(Workspace workspace) {
-        if (workspace != null && "ACTIVE".equalsIgnoreCase(workspace.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
-                    "Deactivate the Course before modifying Labs");
-        }
     }
 
     @Override

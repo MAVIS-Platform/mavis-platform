@@ -404,16 +404,13 @@ export function Workspaces() {
                                     name: workspace.name,
                                     status: active ? "ACTIVE" : "INACTIVE",
                                   });
-                                } catch (cause) {
-                                  const detail = cause instanceof Error && cause.message.trim() ? cause.message.trim() : "";
+                                } catch {
                                   setActivationIssueById((current) => ({
                                     ...current,
-                                    [workspace.id]:
-                                      detail ||
-                                      t(
-                                        "The Course could not be activated. Review its draft content and try again.",
-                                        "Không thể kích hoạt khóa học. Hãy kiểm tra nội dung bản nháp rồi thử lại.",
-                                      ),
+                                    [workspace.id]: t(
+                                      "The Course could not be activated. Review its draft content and try again.",
+                                      "Không thể kích hoạt khóa học. Hãy kiểm tra nội dung bản nháp rồi thử lại.",
+                                    ),
                                   }));
                                 } finally {
                                   setChangingStatusId(null);
