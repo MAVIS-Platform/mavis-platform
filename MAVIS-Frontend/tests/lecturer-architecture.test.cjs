@@ -60,9 +60,11 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(flowNavigation, /flowMode: CourseSetupFlowMode = "content"/);
   assert.match(flowNavigation, /flowMode === "setup"/);
   assert.doesNotMatch(flowNavigation, /Course content flow|Add content and update your course/);
-  assert.match(referenceManager, /onAnalysisComplete/);
+  assert.match(referenceManager, /onAnalysisStarted/);
+  assert.match(referenceManager, /ReferenceImportProgress/);
   assert.match(referenceManager, /toast\.success/);
-  assert.match(referenceManager, /flowMode === "setup" \? "lesson" : "arrange"/);
+  assert.match(referenceManager, /currentStep="repository"/);
+  assert.doesNotMatch(referenceManager, /window\.location\.assign/);
   assert.match(referenceManager, /CourseSetupFlowFrame/);
   assert.match(lesson, /CourseSetupFlowFrame/);
   assert.match(quiz, /CourseSetupFlowFrame/);
@@ -252,7 +254,8 @@ test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz
   assert.match(sourcePicker, /otherWorkspaceProjects/);
   assert.match(refManage, /CURATED_SAMPLE_REPOS/);
   assert.match(refManage, /useApiMutation\("publishReference"\)/);
-  assert.match(refManage, /onAnalysisComplete=\{\(\{ projectId, snapshotId \}\) =>/);
+  assert.match(refManage, /onAnalysisStarted=\{\(pending\) =>/);
+  assert.match(refManage, /setPendingImport\(pending\)/);
   assert.match(refManage, /publishReference\.mutate/);
   assert.match(theoryLib, /course-curriculum/);
   assert.match(theoryLib, /theory-assets\/reusable/);
