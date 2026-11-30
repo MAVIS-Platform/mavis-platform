@@ -680,18 +680,11 @@ export function WorkspaceOverview() {
                 active={workspace.status === "ACTIVE"}
               />
             )}
-            {activeTab === "outline" && canManage && canEdit && (
-              <CourseBuilder
-                workspaceId={workspace.id}
-                workspaceName={workspace.name}
-                canCreateModules={courseAccess.canCreateModules}
-              />
-            )}
-            {activeTab === "outline" && canManage && !canEdit && (
+            {activeTab === "outline" && canManage && (
               <LecturerCurriculumManager
                 workspaceId={workspace.id}
                 active={workspace.status === "ACTIVE"}
-                editable={false}
+                editable={canEdit}
               />
             )}
             {activeTab === "outline" && !canManage && (
