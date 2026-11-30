@@ -1547,10 +1547,10 @@ test("Studio Live Author UX & Performance: goal-specific rules, scalable service
   assert.match(workbenchSrc, /activeGoalId === "recovery"/);
   assert.match(workbenchSrc, /activeGoalId === "cpu"/);
 
-  // 2. Service selector sits at top above Exercise Goal (separate from Goal #2 details) using house Radix Select
+  // 2. Step 1 chooses Exercise Goal, Step 2 mounts house Radix Select above Goal #2 setup
   assert.match(
     workbenchSrc,
-    /<SelectTrigger[\s\S]{0,240}data-testid="studio-stage-service-select"[\s\S]*1\. Exercise Goal[\s\S]*data-testid="goal-specific-setup"/,
+    /Step 1 · Choose Exercise Goal[\s\S]*<SelectTrigger[\s\S]{0,240}data-testid="studio-stage-service-select"[\s\S]*data-testid="goal-specific-setup"/,
   );
 
   // 3. Clicking an already-selected service toggles deselection
@@ -3351,4 +3351,24 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   });
   assert.ok(!opts.some((o) => o.path === "/failed-order"), "/failed-order fault endpoint must be filtered out");
   assert.equal(opts[0].path, "/orders");
+
+  // 3-step Visual Builder wizard (Goal -> 3D Setup -> Endpoint & Rules) with Back/Next + slim 3-block Mission tab
+  assert.ok(workbenchSrc.includes('data-testid="studio-builder-stepper"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-goal"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-canvas"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-rules"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-step-back-btn"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-step-next-btn"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-mission-back-btn"'));
+  assert.ok(workbenchSrc.includes('(["0.5", "0.6", "0.7", "0.85", "1"] as const)'));
+  const missionBranchStart = workbenchSrc.indexOf('if (setupPanel === "mission") {');
+  const builderBranchStart = workbenchSrc.indexOf('// Visual Builder (Thiết kế 3D): 3-step guided setup');
+  assert.ok(missionBranchStart > 0 && builderBranchStart > missionBranchStart);
+  const missionBranch = workbenchSrc.slice(missionBranchStart, builderBranchStart);
+  assert.ok(missionBranch.includes('data-testid="studio-f1-threshold"'));
+  assert.ok(missionBranch.includes('data-testid="goal-specific-advanced"'));
+  assert.ok(!missionBranch.includes('data-testid="studio-baseline-endpoint-select"'));
+  assert.ok(!missionBranch.includes('data-testid="studio-initial-load-rps"'));
+  assert.ok(!missionBranch.includes('data-testid="studio-difficulty-rules"'));
+  assert.ok(!missionBranch.includes('data-testid="studio-technical-options"'));
 });
