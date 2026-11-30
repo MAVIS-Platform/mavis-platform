@@ -1631,10 +1631,14 @@ function StandaloneStudioContent() {
             if (!service) return;
             if (chipId === "author-starts-down") {
               const isDown = initialStoppedServices.includes(service);
+              const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER";
               const nextStopped = isDown
                 ? initialStoppedServices.filter((s) => s !== service)
-                : [...initialStoppedServices, service];
+                : isSingleRecovery
+                  ? [service]
+                  : [...initialStoppedServices, service];
               const primaryDown = !isDown ? service : nextStopped[0];
+              const smartDownPath = primaryDown ? pickSmartPath(primaryDown) : undefined;
               const nextTopology = previewTopology
                 ? {
                     ...previewTopology,
@@ -1659,7 +1663,9 @@ function StandaloneStudioContent() {
                       minReplicas: [],
                       targetChangeAction: { action: "START" as const, service: primaryDown },
                       maxErrorRatePercent: "0",
-                      baselinePath: pickSmartPath(primaryDown),
+                      ...(smartDownPath
+                        ? { baselinePath: smartDownPath, baselinePaths: [smartDownPath] }
+                        : {}),
                       instructions: buildStudentExerciseInstructions({
                         exerciseType: "CIRCUIT_BREAKER",
                         targetAction: { action: "START", service: primaryDown },
@@ -1690,22 +1696,26 @@ function StandaloneStudioContent() {
                 return;
               }
               const act = currentTargetAction?.action === "STOP" ? "STOP" : "PAUSE";
+              const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? true;
+              const smartImpactPath = pickSmartPath(service);
               saveVisualExercise.mutate({
                 exerciseType: "CHANGE_IMPACT",
-                predictionRequired: true,
-                minImpactF1: "0.7",
+                predictionRequired: keepPredReq,
+                predictionMode: "BLAST_RADIUS",
+                minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
                 targetChangeAction: { action: act, service },
                 stoppedServices: [],
                 minReplicas: [],
                 maxErrorRatePercent: "",
                 maxP95Ms: "",
-                baselinePath: pickSmartPath(service),
+                baselinePath: smartImpactPath,
+                baselinePaths: [smartImpactPath],
                 allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
                   targetAction: { action: act, service },
-                  predictionRequired: true,
-                  minImpactF1: 0.7,
+                  predictionRequired: keepPredReq,
+                  minImpactF1: keepPredReq ? Number(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : 0.7,
                   locale,
                 }),
               });
@@ -1713,6 +1723,14 @@ function StandaloneStudioContent() {
             }
 
             if (chipId === "author-scale-2x") {
+              const keepReplicas = Math.max(
+                2,
+                exercise.data?.successCriteria?.minReplicas?.[0]?.count ??
+                  currentTargetAction?.replicas ??
+                  2,
+              );
+              const keepLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
+              const smartScalePath = pickSmartPath(service);
               const nextTopology = previewTopology
                 ? {
                     ...previewTopology,
@@ -1725,16 +1743,19 @@ function StandaloneStudioContent() {
                 exerciseType: "SCALE_UNDER_LOAD",
                 predictionRequired: false,
                 minImpactF1: "",
-                targetChangeAction: { action: "SCALE", service, replicas: 2 },
+                targetChangeAction: { action: "SCALE", service, replicas: keepReplicas },
                 stoppedServices: [],
-                minReplicas: [{ service, count: 2 }],
+                initialLoadRps: keepLoadRps,
+                minReplicas: [{ service, count: keepReplicas }],
                 maxErrorRatePercent: "5",
-                baselinePath: pickSmartPath(service),
+                baselinePath: smartScalePath,
+                baselinePaths: [smartScalePath],
                 allowedActions: ["SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
-                  targetAction: { action: "SCALE", service, replicas: 2 },
-                  minReplicas: [{ service, count: 2 }],
+                  targetAction: { action: "SCALE", service, replicas: keepReplicas },
+                  initialLoadRps: keepLoadRps,
+                  minReplicas: [{ service, count: keepReplicas }],
                   maxErrorRatePercent: 5,
                   locale,
                 }),
@@ -1758,6 +1779,7 @@ function StandaloneStudioContent() {
               const keepBlind = exercise.data?.successCriteria?.blindMode ?? true;
               const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? keepBlind;
               const nextLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
+              const smartCpuPath = pickSmartPath(service);
               saveVisualExercise.mutate({
                 exerciseType: "CONFIG_REGRESSION",
                 blindMode: keepBlind,
@@ -1771,7 +1793,8 @@ function StandaloneStudioContent() {
                 minReplicas: [],
                 maxErrorRatePercent: "0",
                 maxP95Ms: String(exercise.data?.successCriteria?.maxP95Ms ?? 1500),
-                baselinePath: pickSmartPath(service),
+                baselinePath: smartCpuPath,
+                baselinePaths: [smartCpuPath],
                 allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CONFIG_REGRESSION",

@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type DragEvent as ReactDragEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
@@ -69,7 +68,6 @@ import {
   type StudioQuickAction,
 } from "./studio-observability";
 import {
-  AUTHOR_DRAG_CHIPS,
   AUTHOR_GOALS,
   buildStudentExerciseInstructions,
   computeStaticBlastRadius,
@@ -1102,6 +1100,8 @@ export function LiveStudioWorkbench({
     authoring ? "presets" : "service",
   );
   const [builderStep, setBuilderStep] = useState<"goal" | "canvas" | "rules">("goal");
+  const [endpointMenuOpen, setEndpointMenuOpen] = useState(false);
+  const endpointDropdownRef = useRef<HTMLDivElement>(null);
   const [missionDraft, setMissionDraft] = useState(authoring?.instructions ?? "");
   const [baselineDraft, setBaselineDraft] = useState(authoring?.baselinePath ?? "/health");
   const [baselinePathsDraft, setBaselinePathsDraft] = useState<string[]>(() =>
@@ -1894,6 +1894,69 @@ export function LiveStudioWorkbench({
         : activeGoalId === "cpu"
           ? (authoringCpuTarget ?? authoring?.targetChangeAction?.service ?? null)
           : (authoring?.targetChangeAction?.service ?? null);
+
+  const isInfraService = (name: string) =>
+    /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
+      name,
+    );
+
+  // Immediately bind picked service to the active single-goal form so no extra "Set" confirmation click is needed.
+  const applyGoalTargetService = (nextSvc: string) => {
+    if (
+      !authoring ||
+      authoring.busy ||
+      authoring.frozen ||
+      !activeGoalId ||
+      !nextSvc ||
+      isInfraService(nextSvc)
+    ) {
+      return;
+    }
+    if (activeGoalId === "change-impact") {
+      if (authoring.targetChangeAction?.service !== nextSvc) {
+        authoring.onApplyBlockChip?.("author-impact-target", nextSvc);
+      }
+    } else if (activeGoalId === "scale") {
+      if (authoring.replicaService !== nextSvc || Number(authoring.replicaCount) < 2) {
+        authoring.onApplyBlockChip?.("author-scale-2x", nextSvc);
+      }
+    } else if (activeGoalId === "recovery") {
+      if (!authoring.initialStoppedServices.includes(nextSvc)) {
+        authoring.onApplyBlockChip?.("author-starts-down", nextSvc);
+      }
+    } else if (activeGoalId === "cpu") {
+      if (authoringCpuTarget !== nextSvc) {
+        authoring.onApplyBlockChip?.("author-cpu-target", nextSvc);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!endpointMenuOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        endpointDropdownRef.current &&
+        !endpointDropdownRef.current.contains(event.target as Node)
+      ) {
+        setEndpointMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setEndpointMenuOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [endpointMenuOpen]);
+
+  useEffect(() => {
+    if (builderStep !== "rules" || setupPanel === "mission") {
+      setEndpointMenuOpen(false);
+    }
+  }, [builderStep, setupPanel]);
 
   const staticBlastRadius = useMemo(
     () => computeStaticBlastRadius(authoringTargetService, staticEdgesForBlast),
@@ -2882,6 +2945,7 @@ export function LiveStudioWorkbench({
                   if (nextSvc) {
                     if (!authoring) setSetupPanel("service");
                     else {
+                      applyGoalTargetService(nextSvc);
                       if (setupPanel === "mission") setSetupPanel("presets");
                       setBuilderStep("canvas");
                     }
@@ -2977,6 +3041,7 @@ export function LiveStudioWorkbench({
                   if (nextSvc) {
                     if (!authoring) setSetupPanel("service");
                     else {
+                      applyGoalTargetService(nextSvc);
                       if (setupPanel === "mission") setSetupPanel("presets");
                       setBuilderStep("canvas");
                     }
@@ -6841,45 +6906,20 @@ export function LiveStudioWorkbench({
               }
 
               // Visual Builder (Thiết kế 3D): 3-step guided setup (1. Goal -> 2. 3D Setup -> 3. Endpoint & Rules)
-              const isInfraService = (name: string) =>
-                /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
-                  name,
-                );
               const goalTargetSvc = authoringTargetService ?? "";
               const rawSelectedSvc = canvasSelected || goalTargetSvc;
               const isSelectedInfra = Boolean(rawSelectedSvc && isInfraService(rawSelectedSvc));
               const svc = isSelectedInfra ? goalTargetSvc : rawSelectedSvc;
               const startsDown = Boolean(svc && authoring.initialStoppedServices.includes(svc));
-              const isImpactTarget =
-                Boolean(svc) &&
-                authoring.targetChangeAction?.service === svc &&
-                (authoring.targetChangeAction.action === "PAUSE" ||
-                  authoring.targetChangeAction.action === "STOP");
               const impactActionKind =
                 authoring.targetChangeAction?.action === "STOP" ? "STOP" : "PAUSE";
               const svcInitialCpuPct = svc ? authoring.initialCpuLimits?.[svc] ?? null : null;
-              const isCpuTarget = Boolean(
-                svc &&
-                  ((svcInitialCpuPct != null && svcInitialCpuPct > 0 && svcInitialCpuPct < 100) ||
-                    (authoring.targetChangeAction?.service === svc &&
-                      authoring.targetChangeAction.action === "THROTTLE_CPU")),
-              );
               const cpuTargetPct =
                 svcInitialCpuPct != null && svcInitialCpuPct > 0 && svcInitialCpuPct < 100
                   ? svcInitialCpuPct
                   : (authoring.targetChangeAction?.cpuPercent ?? 25);
               const scaleTargetCount =
                 svc && authoring.replicaService === svc ? Number(authoring.replicaCount) || 0 : 0;
-              const chipFor = (id: AuthorBlockChipId) =>
-                AUTHOR_DRAG_CHIPS.find((c) => c.id === id)!;
-              const startChipDrag = (
-                event: ReactDragEvent<HTMLButtonElement>,
-                chipId: AuthorBlockChipId,
-              ) => {
-                event.dataTransfer.setData("application/x-mavis-studio-tool", chipId);
-                event.dataTransfer.setData("text/plain", chipId);
-                event.dataTransfer.effectAllowed = "copy";
-              };
               const activeWireFocus = selectedAuthorWire ?? authoring.requiredTraceEdge ?? null;
               const wireIsRequired = Boolean(
                 activeWireFocus &&
@@ -7127,13 +7167,17 @@ export function LiveStudioWorkbench({
                         </div>
                         <Select
                           value={
-                            canvasSelected && !isInfraService(canvasSelected)
+                            (canvasSelected && !isInfraService(canvasSelected)
                               ? canvasSelected
-                              : "__none__"
+                              : goalTargetSvc && !isInfraService(goalTargetSvc)
+                                ? goalTargetSvc
+                                : "") || "__none__"
                           }
                           onValueChange={(nextVal) => {
-                            studio.setService(nextVal === "__none__" ? "" : nextVal);
+                            const picked = nextVal === "__none__" ? "" : nextVal;
+                            studio.setService(picked);
                             setSelectedAuthorWire(null);
+                            if (picked) applyGoalTargetService(picked);
                           }}
                         >
                           <SelectTrigger
@@ -7367,268 +7411,212 @@ export function LiveStudioWorkbench({
                         </p>
 
                         {activeGoalId === "change-impact" && (() => {
-                          const chip = chipFor("author-impact-target");
                           const impactSvc = svc;
-                          return (
-                            <div className="space-y-2.5">
-                              <button
-                                type="button"
-                                draggable={!authoring.busy && !authoring.frozen}
-                                disabled={authoring.busy || authoring.frozen || !impactSvc}
-                                title={t(chip.hintEn, chip.hintVi)}
-                                onDragStart={(e) => startChipDrag(e, "author-impact-target")}
-                                onClick={() =>
-                                  impactSvc &&
-                                  authoring.onApplyBlockChip?.("author-impact-target", impactSvc)
-                                }
-                                style={{ fontSize: 12.5, lineHeight: "1.25" }}
-                                className={`flex h-9 w-full cursor-grab items-center justify-between gap-2 border px-2.5 text-left font-medium transition active:cursor-grabbing disabled:opacity-45 ${themeRadius} ${
-                                  isImpactTarget ? themeActiveBtn : themeIdleBtn
-                                }`}
-                              >
-                                <span className="min-w-0 truncate">
-                                  {impactSvc ? (
-                                    <>
-                                      {t("Target:", "Mục tiêu:")}{" "}
-                                      <span className="font-mono font-semibold">{impactSvc}</span>
-                                    </>
-                                  ) : (
-                                    t("Select or drag onto a 3D block", "Chọn hoặc kéo thả lên khối 3D")
-                                  )}
+                          return impactSvc ? (
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                  {t("Fault action", "Hành động gây lỗi")}
                                 </span>
-                                <span style={{ fontSize: 11 }} className="shrink-0 font-mono font-semibold opacity-85">
-                                  {isImpactTarget ? "ON" : t("Set", "Đặt")}
-                                </span>
-                              </button>
-
-                              {isImpactTarget && impactSvc && (
-                                <div className="space-y-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                      {t("Fault action", "Hành động gây lỗi")}
-                                    </span>
-                                    <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                      {(["PAUSE", "STOP"] as const).map((act) => {
-                                        const on = impactActionKind === act;
-                                        return (
-                                          <button
-                                            key={act}
-                                            type="button"
-                                            disabled={authoring.busy || authoring.frozen}
-                                            onClick={() =>
-                                              authoring.onUpdateGoalRule?.({
-                                                targetChangeAction: { action: act, service: impactSvc },
-                                              })
-                                            }
-                                            style={{ fontSize: 11 }}
-                                            className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                              on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                            }`}
-                                          >
-                                            {act}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-
-                                  <label className="flex cursor-pointer items-center justify-between gap-2">
-                                    <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                      {t(
-                                        "Require student prediction first",
-                                        "Yêu cầu SV dự đoán trước khi chạy",
-                                      )}
-                                    </span>
-                                    <input
-                                      type="checkbox"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      checked={authoring.predictionRequired === true}
-                                      onChange={(e) =>
-                                        authoring.onUpdateGoalRule?.({
-                                          predictionRequired: e.target.checked,
-                                        })
-                                      }
-                                      className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
-                                    />
-                                  </label>
+                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                  {(["PAUSE", "STOP"] as const).map((act) => {
+                                    const on = impactActionKind === act;
+                                    return (
+                                      <button
+                                        key={act}
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        onClick={() =>
+                                          authoring.onUpdateGoalRule?.({
+                                            targetChangeAction: { action: act, service: impactSvc },
+                                          })
+                                        }
+                                        style={{ fontSize: 11 }}
+                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                          on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                        }`}
+                                      >
+                                        {act}
+                                      </button>
+                                    );
+                                  })}
                                 </div>
-                              )}
+                              </div>
+                              <p
+                                data-testid="impact-fault-action-hint"
+                                style={{ fontSize: 11, lineHeight: "1.4" }}
+                                className={themeSubtleText}
+                              >
+                                {t(
+                                  "PAUSE = freeze container (hangs / timeout) · STOP = kill to 0x (connection refused)",
+                                  "PAUSE = đóng băng (treo timeout) · STOP = tắt hẳn 0x (mất kết nối ngay)",
+                                )}
+                              </p>
                             </div>
+                          ) : (
+                            <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
+                              {t(
+                                "Select a service above or click a 3D block to set the impact target.",
+                                "Chọn service phía trên hoặc bấm khối 3D để đặt mục tiêu.",
+                              )}
+                            </p>
                           );
                         })()}
 
                         {activeGoalId === "scale" && (() => {
-                          const chip = chipFor("author-scale-2x");
                           const scaleSvc = svc;
-                          const isScaleTarget = scaleTargetCount >= 2;
-                          return (
-                            <div className="space-y-2.5">
-                              <button
-                                type="button"
-                                draggable={!authoring.busy && !authoring.frozen}
-                                disabled={authoring.busy || authoring.frozen || !scaleSvc}
-                                title={t(chip.hintEn, chip.hintVi)}
-                                onDragStart={(e) => startChipDrag(e, "author-scale-2x")}
-                                onClick={() =>
-                                  scaleSvc &&
-                                  authoring.onApplyBlockChip?.("author-scale-2x", scaleSvc)
-                                }
-                                style={{ fontSize: 12.5, lineHeight: "1.25" }}
-                                className={`flex h-9 w-full cursor-grab items-center justify-between gap-2 border px-2.5 text-left font-medium transition active:cursor-grabbing disabled:opacity-45 ${themeRadius} ${
-                                  isScaleTarget ? themeActiveBtn : themeIdleBtn
-                                }`}
-                              >
-                                <span className="min-w-0 truncate">
-                                  {scaleSvc ? (
-                                    <>
-                                      {t("Target:", "Mục tiêu:")}{" "}
-                                      <span className="font-mono font-semibold">{scaleSvc}</span>
-                                    </>
-                                  ) : (
-                                    t("Select or drag onto a 3D block", "Chọn hoặc kéo thả lên khối 3D")
-                                  )}
+                          return scaleSvc ? (
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                  {t("Minimum replicas", "Số replica tối thiểu")}
                                 </span>
-                                <span style={{ fontSize: 11 }} className="shrink-0 font-mono font-semibold opacity-85">
-                                  {isScaleTarget ? `${scaleTargetCount}x` : t("Set", "Đặt")}
-                                </span>
-                              </button>
-
-                              {scaleSvc && (
-                                <div className="space-y-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                      {t("Minimum replicas", "Số replica tối thiểu")}
-                                    </span>
-                                    <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                      {([2, 3] as const).map((cnt) => {
-                                        const on = scaleTargetCount === cnt;
-                                        return (
-                                          <button
-                                            key={cnt}
-                                            type="button"
-                                            disabled={authoring.busy || authoring.frozen}
-                                            onClick={() => authoring.onSetReplicaTarget?.(scaleSvc, cnt)}
-                                            style={{ fontSize: 11 }}
-                                            className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                              on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                            }`}
-                                          >
-                                            &gt;= {cnt}x
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                      {t("Boot load (RPS)", "Tải nền mở bài (RPS)")}
-                                    </span>
-                                    <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                      {([15, 30, 50] as const).map((rps) => {
-                                        const on = (authoring.initialLoadRps ?? 15) === rps;
-                                        return (
-                                          <button
-                                            key={rps}
-                                            type="button"
-                                            disabled={authoring.busy || authoring.frozen}
-                                            onClick={() =>
-                                              authoring.onUpdateGoalRule?.({ initialLoadRps: rps })
-                                            }
-                                            style={{ fontSize: 11 }}
-                                            className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                              on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                            }`}
-                                          >
-                                            {rps}
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
+                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                  {([2, 3] as const).map((cnt) => {
+                                    const on = scaleTargetCount === cnt;
+                                    return (
+                                      <button
+                                        key={cnt}
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        onClick={() => authoring.onSetReplicaTarget?.(scaleSvc, cnt)}
+                                        style={{ fontSize: 11 }}
+                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                          on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                        }`}
+                                      >
+                                        &gt;= {cnt}x
+                                      </button>
+                                    );
+                                  })}
                                 </div>
-                              )}
+                              </div>
+                              <p style={{ fontSize: 11, lineHeight: "1.4" }} className={themeSubtleText}>
+                                {t(
+                                  "Initial traffic load (15–50 RPS) is configured in Step 3.",
+                                  "Mức tải nền lúc mở bài (15–50 RPS) chỉnh ở Bước 3.",
+                                )}
+                              </p>
                             </div>
+                          ) : (
+                            <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
+                              {t(
+                                "Select a service above or click a 3D block to set the scale target.",
+                                "Chọn service phía trên hoặc bấm khối 3D để đặt service cần scale.",
+                              )}
+                            </p>
                           );
                         })()}
 
-                        {activeGoalId === "recovery" && (() => {
-                          const chip = chipFor("author-starts-down");
-                          const downSvc = svc;
-                          return (
-                            <div className="space-y-2.5">
-                              <button
-                                type="button"
-                                draggable={!authoring.busy && !authoring.frozen}
-                                disabled={authoring.busy || authoring.frozen || !downSvc}
-                                title={t(chip.hintEn, chip.hintVi)}
-                                onDragStart={(e) => startChipDrag(e, "author-starts-down")}
-                                onClick={() =>
-                                  downSvc &&
-                                  authoring.onApplyBlockChip?.("author-starts-down", downSvc)
-                                }
-                                style={{ fontSize: 12.5, lineHeight: "1.25" }}
-                                className={`flex h-9 w-full cursor-grab items-center justify-between gap-2 border px-2.5 text-left font-medium transition active:cursor-grabbing disabled:opacity-45 ${themeRadius} ${
-                                  startsDown ? themeActiveBtn : themeIdleBtn
-                                }`}
-                              >
-                                <span className="min-w-0 truncate">
-                                  {downSvc ? (
-                                    <>
-                                      {t("Starts Down:", "Tắt sẵn:")}{" "}
-                                      <span className="font-mono font-semibold">{downSvc}</span>
-                                    </>
-                                  ) : (
-                                    t("Select or drag onto a 3D block", "Chọn hoặc kéo thả lên khối 3D")
-                                  )}
-                                </span>
-                                <span style={{ fontSize: 11 }} className="shrink-0 font-mono font-semibold opacity-85">
-                                  {startsDown ? "ON" : t("Set", "Đặt")}
-                                </span>
-                              </button>
-
-                              <div className="flex flex-wrap items-center gap-1.5" style={{ fontSize: 12 }}>
-                                <span className={themeSubtleText}>
-                                  {t("Stopped at start:", "Tắt sẵn lúc mở bài:")}
-                                </span>
-                                {authoring.initialStoppedServices.length > 0 ? (
-                                  authoring.initialStoppedServices.map((stoppedName) => (
-                                    <span
-                                      key={stoppedName}
-                                      style={{ fontSize: 11.5 }}
-                                      className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono font-medium ${themeRadius} ${themeIdleBtn}`}
+                        {activeGoalId === "recovery" && (
+                          <div className="space-y-2.5">
+                            <div className="flex flex-wrap items-center gap-1.5" style={{ fontSize: 12 }}>
+                              <span className={themeSubtleText}>
+                                {t("Stopped at start:", "Tắt sẵn lúc mở bài:")}
+                              </span>
+                              {authoring.initialStoppedServices.length > 0 ? (
+                                authoring.initialStoppedServices.map((stoppedName) => (
+                                  <span
+                                    key={stoppedName}
+                                    style={{ fontSize: 11.5 }}
+                                    className={`inline-flex items-center gap-1 border px-2 py-0.5 font-mono font-medium ${themeRadius} ${themeIdleBtn}`}
+                                  >
+                                    {stoppedName}
+                                    <button
+                                      type="button"
+                                      disabled={authoring.busy || authoring.frozen}
+                                      aria-label={`Remove ${stoppedName} from Starts Down`}
+                                      onClick={() =>
+                                        authoring.onApplyBlockChip?.("author-starts-down", stoppedName)
+                                      }
+                                      className="ml-0.5 opacity-60 hover:opacity-100 disabled:opacity-35"
                                     >
-                                      {stoppedName}
+                                      ×
+                                    </button>
+                                  </span>
+                                ))
+                              ) : (
+                                <span className={themeSubtleText}>
+                                  {t("None (pick a service above)", "Chưa chọn (chọn service phía trên)")}
+                                </span>
+                              )}
+                            </div>
+
+                            <label className="flex cursor-pointer items-center justify-between gap-2">
+                              <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                {t(
+                                  "Hide 0x on 3D until diagnosed (Logs/Traces first)",
+                                  "Ẩn đỏ 0x trên 3D đến khi chẩn đoán từ Log/Trace",
+                                )}
+                              </span>
+                              <input
+                                type="checkbox"
+                                data-testid="recovery-blind-toggle"
+                                disabled={authoring.busy || authoring.frozen}
+                                checked={Boolean(authoring.blindMode && authoring.predictionRequired)}
+                                onChange={(e) => {
+                                  const on = e.target.checked;
+                                  authoring.onUpdateGoalRule?.({
+                                    blindMode: on,
+                                    predictionRequired: on,
+                                    predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                                    minImpactF1: on ? "0.7" : "",
+                                    instructions: buildStudentExerciseInstructions({
+                                      exerciseType: "CIRCUIT_BREAKER",
+                                      stoppedServices: authoring.initialStoppedServices,
+                                      predictionRequired: on,
+                                      predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                                      blindMode: on,
+                                      maxErrorRatePercent: Number(authoring.maxErrorRatePercent || "0"),
+                                      locale,
+                                    }),
+                                  });
+                                }}
+                                className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
+                              />
+                            </label>
+                          </div>
+                        )}
+
+                        {activeGoalId === "cpu" && (() => {
+                          const cpuSvc = svc;
+                          return cpuSvc ? (
+                            <div className="space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                  {t("Initial CPU quota", "Mức bóp CPU khởi đầu")}
+                                </span>
+                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                  {([25, 50] as const).map((pct) => {
+                                    const on = cpuTargetPct === pct;
+                                    return (
                                       <button
+                                        key={pct}
                                         type="button"
                                         disabled={authoring.busy || authoring.frozen}
-                                        aria-label={`Remove ${stoppedName} from Starts Down`}
-                                        onClick={() =>
-                                          authoring.onApplyBlockChip?.("author-starts-down", stoppedName)
-                                        }
-                                        className="ml-0.5 opacity-60 hover:opacity-100 disabled:opacity-35"
+                                        onClick={() => authoring.onSetInitialCpuLimit?.(cpuSvc, pct)}
+                                        style={{ fontSize: 11 }}
+                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                          on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                        }`}
                                       >
-                                        ×
+                                        {pct}%
                                       </button>
-                                    </span>
-                                  ))
-                                ) : (
-                                  <span className={themeSubtleText}>
-                                    {t("None (all start Up)", "Không (tất cả chạy sẵn)")}
-                                  </span>
-                                )}
+                                    );
+                                  })}
+                                </div>
                               </div>
 
                               <label className="flex cursor-pointer items-center justify-between gap-2">
                                 <span style={{ fontSize: 12 }} className={themeSubtleText}>
                                   {t(
-                                    "Hide 0x on 3D until diagnosed (Logs/Traces first)",
-                                    "Ẩn đỏ 0x trên 3D đến khi chẩn đoán từ Log/Trace",
+                                    "Hide bottleneck on 3D until diagnosed",
+                                    "Ẩn nghẽn CPU trên 3D đến khi chẩn đoán xong",
                                   )}
                                 </span>
                                 <input
                                   type="checkbox"
-                                  data-testid="recovery-blind-toggle"
+                                  data-testid="cpu-blind-toggle"
                                   disabled={authoring.busy || authoring.frozen}
                                   checked={Boolean(authoring.blindMode && authoring.predictionRequired)}
                                   onChange={(e) => {
@@ -7639,12 +7627,14 @@ export function LiveStudioWorkbench({
                                       predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
                                       minImpactF1: on ? "0.7" : "",
                                       instructions: buildStudentExerciseInstructions({
-                                        exerciseType: "CIRCUIT_BREAKER",
-                                        stoppedServices: authoring.initialStoppedServices,
+                                        exerciseType: "CONFIG_REGRESSION",
+                                        initialCpuLimits: authoring.initialCpuLimits,
+                                        initialLoadRps: authoring.initialLoadRps ?? 15,
                                         predictionRequired: on,
                                         predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
                                         blindMode: on,
                                         maxErrorRatePercent: Number(authoring.maxErrorRatePercent || "0"),
+                                        maxP95Ms: authoring.maxP95Ms ? Number(authoring.maxP95Ms) : 1500,
                                         locale,
                                       }),
                                     });
@@ -7653,109 +7643,13 @@ export function LiveStudioWorkbench({
                                 />
                               </label>
                             </div>
-                          );
-                        })()}
-
-                        {activeGoalId === "cpu" && (() => {
-                          const chip = chipFor("author-cpu-target");
-                          const cpuSvc = svc;
-                          return (
-                            <div className="space-y-2.5">
-                              <button
-                                type="button"
-                                draggable={!authoring.busy && !authoring.frozen}
-                                disabled={authoring.busy || authoring.frozen || !cpuSvc}
-                                title={t(chip.hintEn, chip.hintVi)}
-                                onDragStart={(e) => startChipDrag(e, "author-cpu-target")}
-                                onClick={() =>
-                                  cpuSvc &&
-                                  authoring.onApplyBlockChip?.("author-cpu-target", cpuSvc)
-                                }
-                                style={{ fontSize: 12.5, lineHeight: "1.25" }}
-                                className={`flex h-9 w-full cursor-grab items-center justify-between gap-2 border px-2.5 text-left font-medium transition active:cursor-grabbing disabled:opacity-45 ${themeRadius} ${
-                                  isCpuTarget ? themeActiveBtn : themeIdleBtn
-                                }`}
-                              >
-                                <span className="min-w-0 truncate">
-                                  {cpuSvc ? (
-                                    <>
-                                      {t("Throttled at start:", "Bóp CPU sẵn:")}{" "}
-                                      <span className="font-mono font-semibold">{cpuSvc}</span>
-                                    </>
-                                  ) : (
-                                    t("Select or drag onto a 3D block", "Chọn hoặc kéo thả lên khối 3D")
-                                  )}
-                                </span>
-                                <span style={{ fontSize: 11 }} className="shrink-0 font-mono font-semibold opacity-85">
-                                  {isCpuTarget ? `${cpuTargetPct}%` : t("Set", "Đặt")}
-                                </span>
-                              </button>
-
-                              {isCpuTarget && cpuSvc && (
-                                <div className="space-y-2">
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                      {t("Initial CPU quota", "Mức bóp CPU khởi đầu")}
-                                    </span>
-                                    <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                      {([25, 50] as const).map((pct) => {
-                                        const on = cpuTargetPct === pct;
-                                        return (
-                                          <button
-                                            key={pct}
-                                            type="button"
-                                            disabled={authoring.busy || authoring.frozen}
-                                            onClick={() => authoring.onSetInitialCpuLimit?.(cpuSvc, pct)}
-                                            style={{ fontSize: 11 }}
-                                            className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                              on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                            }`}
-                                          >
-                                            {pct}%
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                  </div>
-
-                                  <label className="flex cursor-pointer items-center justify-between gap-2">
-                                    <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                      {t(
-                                        "Hide bottleneck on 3D until diagnosed",
-                                        "Ẩn nghẽn CPU trên 3D đến khi chẩn đoán xong",
-                                      )}
-                                    </span>
-                                    <input
-                                      type="checkbox"
-                                      data-testid="cpu-blind-toggle"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      checked={Boolean(authoring.blindMode && authoring.predictionRequired)}
-                                      onChange={(e) => {
-                                        const on = e.target.checked;
-                                        authoring.onUpdateGoalRule?.({
-                                          blindMode: on,
-                                          predictionRequired: on,
-                                          predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
-                                          minImpactF1: on ? "0.7" : "",
-                                          instructions: buildStudentExerciseInstructions({
-                                            exerciseType: "CONFIG_REGRESSION",
-                                            initialCpuLimits: authoring.initialCpuLimits,
-                                            initialLoadRps: authoring.initialLoadRps ?? 15,
-                                            predictionRequired: on,
-                                            predictionMode: on ? "ROOT_CAUSE" : "BLAST_RADIUS",
-                                            blindMode: on,
-                                            maxErrorRatePercent: Number(authoring.maxErrorRatePercent || "0"),
-                                            maxP95Ms: authoring.maxP95Ms ? Number(authoring.maxP95Ms) : 1500,
-                                            locale,
-                                          }),
-                                        });
-                                      }}
-                                      className={`size-4 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
-                                    />
-                                  </label>
-                                </div>
+                          ) : (
+                            <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
+                              {t(
+                                "Select a service above or click a 3D block to throttle its CPU.",
+                                "Chọn service phía trên hoặc bấm khối 3D để bóp CPU.",
                               )}
-                            </div>
+                            </p>
                           );
                         })()}
 
@@ -7988,90 +7882,121 @@ export function LiveStudioWorkbench({
                   {/* STEP 3: Endpoint, Initial Load, Rules & Technical Options */}
                   {builderStep === "rules" && (
                     <div data-testid="studio-step-panel-rules" className="space-y-3 text-xs">
-                      {/* Baseline Endpoint(s) + Initial Traffic Load */}
+                      {/* Single Multi-Select Test Endpoint Dropdown (1–4 routes, round-robin) */}
                       <div className="space-y-2">
-                        <span
-                          className={`block text-[11.5px] font-medium ${isLight ? "text-slate-700" : "text-slate-300"}`}
-                        >
-                          {t("Baseline Endpoint (auto-detected)", "Endpoint kiểm thử (tự quét từ repo)")}
-                        </span>
-                        <Select
-                          disabled={Boolean(authoring.frozen)}
-                          value={hasSelectedEndpoint ? baselineDraft : "__custom__"}
-                          onValueChange={(nextVal) => {
-                            if (nextVal !== "__custom__") {
-                              setBaselineDraft(nextVal);
-                              setBaselinePathsDraft((prev) => {
-                                const rest = prev.filter((p) => p !== nextVal && p !== baselineDraft);
-                                return [nextVal, ...rest].slice(0, 4);
-                              });
-                            }
-                          }}
-                        >
-                          <SelectTrigger
-                            aria-label={t("Baseline Endpoint", "Endpoint kiểm thử")}
-                            data-testid="studio-baseline-endpoint-select"
-                            style={{ fontSize: 12.5, lineHeight: "1.25" }}
-                            className={`h-9 w-full px-2.5 py-0 font-mono font-medium shadow-none focus:ring-1 focus:ring-offset-0 disabled:opacity-50 ${styleCfg.inputClass}`}
-                          >
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent
-                            align="start"
-                            className={`max-h-64 p-1 ${themeRadius} ${selectPopoverClass}`}
-                          >
-                            {endpointList.map((ep) => (
-                              <SelectItem
-                                key={ep.path}
-                                value={ep.path}
-                                style={{ fontSize: 12.5 }}
-                                className={`min-h-8 py-1.5 font-mono ${themeRadius} ${selectItemFocusClass}`}
+                        {(() => {
+                          const endpointOptions =
+                            hasSelectedEndpoint || !baselineDraft
+                              ? endpointList
+                              : [...endpointList, { path: baselineDraft, label: `GET ${baselineDraft}` }];
+                          const primaryPath =
+                            baselinePathsDraft[0] ?? baselineDraft ?? endpointOptions[0]?.path ?? "/health";
+                          const primaryEp = endpointOptions.find((ep) => ep.path === primaryPath);
+                          const primaryEpLabel = primaryEp ? primaryEp.label : `GET ${primaryPath}`;
+                          const extraEpCount = Math.max(0, baselinePathsDraft.length - 1);
+                          return (
+                            <div ref={endpointDropdownRef} className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={`block text-[11.5px] font-medium ${isLight ? "text-slate-700" : "text-slate-300"}`}
+                                >
+                                  {t(
+                                    "Baseline Endpoint (auto-detected)",
+                                    "Endpoint kiểm thử (tự quét từ repo)",
+                                  )}
+                                </span>
+                                <span className={`font-mono text-[10.5px] font-semibold ${themeSubtleText}`}>
+                                  {baselinePathsDraft.length}/4
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(authoring.frozen)}
+                                aria-label={t("Test Endpoints", "Endpoint kiểm thử")}
+                                aria-haspopup="listbox"
+                                aria-expanded={endpointMenuOpen}
+                                data-testid="studio-baseline-endpoint-select"
+                                onClick={() => setEndpointMenuOpen((open) => !open)}
+                                style={{ fontSize: 12.5, lineHeight: "1.25" }}
+                                className={`flex h-9 w-full items-center justify-between gap-2 border px-2.5 py-0 text-left font-mono font-medium shadow-none transition focus:outline-none focus:ring-1 disabled:opacity-50 ${themeRadius} ${styleCfg.inputClass}`}
                               >
-                                {ep.label}
-                              </SelectItem>
-                            ))}
-                            {!hasSelectedEndpoint && baselineDraft && (
-                              <SelectItem
-                                value="__custom__"
-                                style={{ fontSize: 12.5 }}
-                                className={`min-h-8 py-1.5 font-mono ${themeRadius} ${selectItemFocusClass}`}
-                              >
-                                GET {baselineDraft}
-                              </SelectItem>
-                            )}
-                          </SelectContent>
-                        </Select>
-
-                        {endpointList.length > 1 && (
-                          <div className="space-y-1">
-                            <span className={`block text-[10.5px] ${themeSubtleText}`}>
-                              {t(
-                                `Multi-endpoint mix (${baselinePathsDraft.length}/4 active, round-robin)`,
-                                `Chạy nhiều endpoint cùng lúc (${baselinePathsDraft.length}/4 đang bật, luân phiên)`,
-                              )}
-                            </span>
-                            <div className="flex flex-wrap gap-1">
-                              {endpointList.slice(0, 6).map((ep) => {
-                                const on = baselinePathsDraft.includes(ep.path);
-                                return (
-                                  <button
-                                    key={ep.path}
-                                    type="button"
-                                    disabled={authoring.frozen}
-                                    onClick={() => toggleBaselinePath(ep.path)}
-                                    className={`max-w-full truncate border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition disabled:opacity-45 ${themeRadius} ${
-                                      on ? styleCfg.controlActiveClass : styleCfg.controlIdleClass
+                                <span className="min-w-0 truncate">{primaryEpLabel}</span>
+                                <span className="flex shrink-0 items-center gap-1.5">
+                                  {extraEpCount > 0 && (
+                                    <span
+                                      className={`border px-1.5 py-0.5 font-mono text-[10px] font-bold ${themeRadius} ${styleCfg.controlActiveClass}`}
+                                    >
+                                      +{extraEpCount}
+                                    </span>
+                                  )}
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className={`size-3.5 opacity-65 transition-transform ${
+                                      endpointMenuOpen ? "rotate-180" : ""
                                     }`}
-                                    title={ep.label}
-                                  >
-                                    {on ? "✓ " : "+ "}
-                                    {ep.path}
-                                  </button>
-                                );
-                              })}
+                                  />
+                                </span>
+                              </button>
+
+                              {endpointMenuOpen && (
+                                <div
+                                  role="listbox"
+                                  aria-multiselectable="true"
+                                  data-testid="studio-endpoint-multiselect-menu"
+                                  className={`max-h-56 space-y-1 overflow-y-auto p-1.5 ${themeRadius} ${selectPopoverClass}`}
+                                >
+                                  {endpointOptions.map((ep) => {
+                                    const checked = baselinePathsDraft.includes(ep.path);
+                                    const atMax = !checked && baselinePathsDraft.length >= 4;
+                                    const isLastOne = checked && baselinePathsDraft.length <= 1;
+                                    return (
+                                      <button
+                                        key={ep.path}
+                                        type="button"
+                                        role="option"
+                                        aria-selected={checked}
+                                        disabled={Boolean(authoring.frozen) || atMax || isLastOne}
+                                        onClick={() => toggleBaselinePath(ep.path)}
+                                        style={{ fontSize: 12 }}
+                                        className={`flex w-full items-center gap-2 px-2 py-1.5 text-left font-mono transition disabled:opacity-45 ${themeRadius} ${
+                                          checked
+                                            ? isLight
+                                              ? "bg-sky-50 font-semibold text-slate-950"
+                                              : "bg-sky-500/20 font-semibold text-sky-100"
+                                            : isLight
+                                              ? "text-slate-700 hover:bg-slate-100"
+                                              : "text-slate-200 hover:bg-slate-800/80"
+                                        }`}
+                                      >
+                                        <span
+                                          aria-hidden="true"
+                                          className={`grid size-4 shrink-0 place-items-center rounded border text-[10px] font-bold ${
+                                            checked
+                                              ? "border-primary bg-primary text-primary-foreground"
+                                              : isLight
+                                                ? "border-slate-400 bg-white"
+                                                : "border-slate-600 bg-slate-900"
+                                          }`}
+                                        >
+                                          {checked ? <Check className="size-3" /> : null}
+                                        </span>
+                                        <span className="min-w-0 truncate">{ep.label}</span>
+                                      </button>
+                                    );
+                                  })}
+                                  {baselinePathsDraft.length > 1 && (
+                                    <p className={`px-2 pt-1 text-[10.5px] ${themeSubtleText}`}>
+                                      {t(
+                                        "Selected endpoints run round-robin during load probes.",
+                                        "Các endpoint đã chọn sẽ chạy luân phiên khi bắn tải.",
+                                      )}
+                                    </p>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
 
                         {hasVerifiedRoutes && (
                           <div data-testid="smart-endpoint-hint">
@@ -8361,12 +8286,32 @@ export function LiveStudioWorkbench({
                               {t("Allowed student actions", "Thao tác cho phép sinh viên")}
                             </p>
                             <div className="flex flex-wrap gap-1">
-                              {ALL_ACTIONS.filter(
-                                (act) =>
-                                  (act !== "CONNECT" && act !== "DISCONNECT") ||
-                                  (data.topology?.connections?.length ?? 0) > 0 ||
-                                  authoring.initialStoppedControllers.length > 0,
-                              ).map((act) => {
+                              {(() => {
+                                const goalRelevantActions: readonly string[] =
+                                  activeGoalId === "change-impact"
+                                    ? ["START", "STOP", "PAUSE", "RESUME", "CONNECT", "DISCONNECT"]
+                                    : activeGoalId === "recovery"
+                                      ? ["START", "STOP", "CONNECT", "DISCONNECT"]
+                                      : activeGoalId === "scale"
+                                        ? ["SCALE", "SET_LOAD"]
+                                        : activeGoalId === "cpu"
+                                          ? ["THROTTLE_CPU", "SCALE", "SET_LOAD"]
+                                          : ALL_ACTIONS;
+                                return ALL_ACTIONS.filter((act) => {
+                                  const isWireAction = act === "CONNECT" || act === "DISCONNECT";
+                                  if (
+                                    isWireAction &&
+                                    (data.topology?.connections?.length ?? 0) === 0 &&
+                                    authoring.initialStoppedControllers.length === 0
+                                  ) {
+                                    return false;
+                                  }
+                                  return (
+                                    goalRelevantActions.includes(act) ||
+                                    allowedActionsDraft.includes(act)
+                                  );
+                                });
+                              })().map((act) => {
                                 const on = allowedActionsDraft.includes(act);
                                 const chipLabels: Record<string, [string, string]> = {
                                   START: ["Start", "Khởi động"],

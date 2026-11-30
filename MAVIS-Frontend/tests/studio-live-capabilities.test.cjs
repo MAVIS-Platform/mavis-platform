@@ -3383,4 +3383,16 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-inspector-zoom-root"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-zoom-root"'));
   assert.ok(workbenchSrc.includes('f1 === "1" ? "100%"'));
+
+  // Hotfix: auto-apply target service on pick (no redundant Set button), single multi-select endpoint dropdown, goal-scoped actions
+  assert.ok(workbenchSrc.includes("const applyGoalTargetService = (nextSvc: string) => {"));
+  assert.ok(workbenchSrc.includes("if (picked) applyGoalTargetService(picked);"));
+  assert.ok(workbenchSrc.includes('data-testid="impact-fault-action-hint"'));
+  assert.ok(!workbenchSrc.includes("Multi-endpoint mix ("), "Redundant multi-endpoint chip row must be removed");
+  assert.ok(workbenchSrc.includes('data-testid="studio-endpoint-multiselect-menu"'));
+  assert.ok(workbenchSrc.includes('aria-multiselectable="true"'));
+  assert.ok(workbenchSrc.includes("const goalRelevantActions: readonly string[] ="));
+  assert.ok(!workbenchSrc.includes('t("Boot load (RPS)"'), "Duplicate Boot load row in Scale-Out Step 2 must be removed");
+  assert.ok(!workbenchSrc.includes('t("Require student prediction first"'), "Duplicate prediction checkbox in Change Impact Step 2 must be removed");
+  assert.ok(standaloneSrc.includes("const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === \"CIRCUIT_BREAKER\";"));
 });
