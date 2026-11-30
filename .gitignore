@@ -2,6 +2,8 @@
 .env.backend.local
 API_KEY
 API_KEY.txt
+DEEPSEEK_API_KEY
+DEEPSEEK_API_KEY.txt
 .artifacts/
 .e2e-jdk-src/
 .e2e-jdk-src.zip

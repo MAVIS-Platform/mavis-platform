@@ -1,5 +1,7 @@
 package com.mavis.analyzer.orchestrator.service.impl;
 
+import com.mavis.analyzer.aiexplain.dto.AiC4ArchitectureEnrichmentDTO;
+import com.mavis.analyzer.aiexplain.service.DeepSeekArchitectureEnricherService;
 import com.mavis.analyzer.detector.docker.DockerDetector;
 import com.mavis.analyzer.javaanalyzer.parser.JavaSourceParser;
 import com.mavis.analyzer.orchestrator.service.AnalyzerOrchestratorService;
@@ -12,6 +14,7 @@ import com.mavis.common.utils.HashUtils;
 import com.mavis.common.utils.ZipUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.scheduling.annotation.Async;
@@ -33,6 +36,9 @@ public class AnalyzerOrchestratorServiceImpl implements AnalyzerOrchestratorServ
     private final WorkerModelPublisher publisher;
     private final AnalysisExecutionRegistry executions;
 
+    @Autowired(required = false)
+    private DeepSeekArchitectureEnricherService aiEnricher;
+
     @Async("mavisAnalysisExecutor") @TransactionalEventListener(phase=TransactionPhase.AFTER_COMMIT, fallbackExecution=true) @Override
     public void handleAnalyzeRequest(AnalyzeRequestEvent event) {
         UUID attempt=UUID.randomUUID();UUID jobId=null;boolean started=false;
@@ -51,8 +57,12 @@ public class AnalyzerOrchestratorServiceImpl implements AnalyzerOrchestratorServ
             var javaFindings=javaParser.parseProject(extracted);
             boolean hasJava=hasJava(Path.of(extracted));
             // Network/staging/validation completes before entering the publication transaction.
+            var detectedServices=docker.detectServices(extracted);
+            var aiEnrichment=aiEnricher==null
+                    ? java.util.Optional.<AiC4ArchitectureEnrichmentDTO>empty()
+                    : aiEnricher.analyzeRepository(extracted,detectedServices);
             var execution=worker.analyze(project.getId(),snapshot.getId(),jobId,attempt,extracted,deadline);
-            publisher.publish(jobId,attempt,deadline,extracted,docker.detectServices(extracted),javaFindings,hasJava,execution);
+            publisher.publish(jobId,attempt,deadline,extracted,detectedServices,javaFindings,hasJava,execution,aiEnrichment.orElse(null));
         }catch(Exception exception) {
             Thread.interrupted();
             log.warn("Analysis attempt {} failed; no latest model promotion",attempt);
