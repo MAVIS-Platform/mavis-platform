@@ -28,6 +28,11 @@ export function decodePlainTextEntities(value?: string | null): string {
     .replace(/&amp;/g, "&");
 }
 
+/** Internal workspace codes are transport identifiers, not class-facing labels. */
+export function isInternalWorkspaceCode(code?: string | null): boolean {
+  return /^course-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(code?.trim() ?? "");
+}
+
 const REDUNDANT_LAB_PREFIX = /^(?:Lab\s*0?\d+(?:\s*\([^)]*\))?\s*[·:\-]\s*)+/i;
 
 export function stripLeadingLabPrefix(title: string | null | undefined): string {
