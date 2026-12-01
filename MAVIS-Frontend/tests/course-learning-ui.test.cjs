@@ -178,10 +178,11 @@ test("lecturer Lab authoring selects a repository before entering Studio Live", 
 
   assert.ok(authoring.includes("LabRepositoryLink"));
   assert.ok(authoring.includes('query.set("start", "repository")'));
-  assert.ok(authoring.includes("referenceModelId: reference.modelId"));
+  assert.ok(authoring.includes("referenceModelId: reference.runtimeSourceModelId"));
   assert.doesNotMatch(authoring, /LabInfoForm|Lab information|LabSourceSection|LabPublishSection|Check & add to class/);
   assert.ok(repositoryLink.includes("Select repository for Studio Live"));
-  assert.ok(repositoryLink.includes("Analyzed revision"));
+  assert.ok(repositoryLink.includes("function repositoryName"));
+  assert.doesNotMatch(repositoryLink, /Analyzed revision|Select a revision/);
   assert.ok(repositoryLink.includes("Continue to Studio Live"));
   assert.ok(assignments.includes('t("Create a Lab", "Tạo Lab")'));
   assert.match(assignments, /lab-authoring\?workspace=/);
