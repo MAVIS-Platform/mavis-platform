@@ -188,4 +188,5 @@ test("SocialSignIn uses singleton GSI script, validates google.accounts.id metho
   assert.match(src, /typeof api\.initialize === "function" && typeof api\.renderButton === "function"/);
   assert.doesNotMatch(src, /script\?\.remove\(\)/, "Must not tear down global gsi/client script tag on unmount");
   assert.match(src, /data-no-translate/);
+  assert.doesNotMatch(src, /pointer-events-none sr-only/, "Must not use sr-only on GSI iframe container");
 });

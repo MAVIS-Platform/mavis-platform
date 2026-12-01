@@ -140,16 +140,30 @@ export function SocialSignIn({
             }
           },
         });
-        // Render Google's official circular icon button cleanly and only reveal it once its iframe loads,
-        // avoiding opaque dark-mode iframe rectangles when accounts.google.com is slow or unreachable.
+        // Render Google's official circular icon button cleanly and keep the cross-origin iframe
+        // optically transparent (`opacity: 0`) inside an exact 40x40 bounds so Chromium never
+        // composites an opaque dark OOPIF rectangle around the button while preserving pointer clicks.
         googleId.renderButton(googleOverlay.current, {
           type: "icon",
           shape: "circle",
           size: "large",
           theme: "outline",
         });
+        for (const child of Array.from(googleOverlay.current.children)) {
+          if (child instanceof HTMLElement) {
+            child.style.width = "40px";
+            child.style.height = "40px";
+            child.style.overflow = "hidden";
+            child.style.opacity = "0";
+          }
+        }
         const iframe = googleOverlay.current.querySelector("iframe");
         if (iframe) {
+          iframe.style.width = "40px";
+          iframe.style.height = "40px";
+          iframe.style.margin = "0";
+          iframe.style.opacity = "0";
+          iframe.style.background = "transparent";
           iframe.addEventListener(
             "load",
             () => {
@@ -253,9 +267,9 @@ export function SocialSignIn({
                 aria-label={t("Continue with Google", "Tiếp tục với Google")}
                 style={{ colorScheme: "light" }}
                 className={
-                  googleReady
-                    ? "absolute inset-0 flex items-center justify-center overflow-hidden rounded-full opacity-[0.01]"
-                    : "pointer-events-none sr-only"
+                  googleReady && !googleFailed
+                    ? "absolute inset-0 flex size-10 items-center justify-center overflow-hidden rounded-full opacity-0"
+                    : "pointer-events-none invisible absolute inset-0 size-10 overflow-hidden opacity-0"
                 }
               />
             </div>
