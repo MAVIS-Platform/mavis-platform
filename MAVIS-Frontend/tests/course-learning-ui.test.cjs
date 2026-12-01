@@ -2824,7 +2824,7 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
   assert.match(studioLive, /const courseBackHref =/);
   assert.match(studioLive, /t\("Back to course", "Quay lại khóa học"\)/);
   assert.match(studioLive, /href=\{isAuthorMode \? returnHref : courseBackHref\}/);
-  assert.match(studioLive, /t\("Prev", "Trước"\)/);
+  assert.match(studioLive, /t\("Previous", "Trước"\)/);
   assert.match(studioLive, /t\("Next", "Tiếp theo"\)/);
   assert.match(studioLive, /step=3#lab-submit/);
   assert.ok(!studioLive.includes("step=2"));
