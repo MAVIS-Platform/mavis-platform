@@ -297,7 +297,8 @@ test("Course setup opens each repository's single Interactive Diagram and Lab so
   assert.doesNotMatch(labAuthoring, /LabQuizSection|id: "quiz"|LabTheorySection/);
   assert.doesNotMatch(labAuthoring, /LabInfoForm|Lab information/);
   assert.match(labAuthoring, /LabRepositoryLink/);
-  assert.match(labAuthoring, /referenceModelId: reference\.modelId/);
+  assert.match(labAuthoring, /referenceModelId: reference\.runtimeSourceModelId/);
   assert.match(labRepositoryLink, /Select repository for Studio Live/);
-  assert.match(labRepositoryLink, /Analyzed revision/);
+  assert.match(labRepositoryLink, /function repositoryName/);
+  assert.doesNotMatch(labRepositoryLink, /Analyzed revision|Select a revision/);
 });

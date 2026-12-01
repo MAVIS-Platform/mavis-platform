@@ -281,6 +281,14 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         <h2 className="text-2xl font-bold">
           {t("Lessons", "Bài học")}
         </h2>
+        <Button
+          type="button"
+          variant="default"
+          onClick={() => setCatalogOpen((open) => !open)}
+        >
+          <Library className="mr-1.5 size-4" aria-hidden="true" />
+          {t("Lesson Library", "Thư viện bài học")}
+        </Button>
       </div>
 
       {catalogOpen && (
@@ -420,16 +428,6 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 : t("Edit theory lesson", "Sửa bài lý thuyết")}
             </h2>
             <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                className="h-8 px-2.5 text-xs"
-                onClick={() => setCatalogOpen((open) => !open)}
-              >
-                <Library className="mr-1 size-3.5" aria-hidden="true" />
-                {t("Lesson Library", "Thư viện bài học")}
-              </Button>
               {(draft.title.trim() || draft.body.trim()) && (
                 <select
                   aria-label={t("Lesson theme", "Chủ đề trình bày")}

@@ -154,8 +154,6 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
               <span className="truncate font-semibold">
                 {selectedProject ? repositoryName(selectedProject) : ""}
               </span>
-              <span className="text-muted-foreground">·</span>
-              <span className="shrink-0 text-muted-foreground">{t("Revision", "Revision")} {selectedVersion.revision}</span>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant={mode === "diagram" ? "default" : "outline"} onClick={() => setMode("diagram")}>

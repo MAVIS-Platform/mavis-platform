@@ -325,7 +325,7 @@ export function QuizBuilder({
   }
 
   return (
-    <section className="space-y-4 rounded-xl border bg-card p-5">
+    <section className="min-w-0 space-y-4 overflow-x-hidden rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Library className="size-4 text-primary" aria-hidden="true" />
@@ -432,7 +432,7 @@ export function QuizBuilder({
         </p>
       )}
 
-      <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
         <label className="space-y-1 text-xs font-medium">
           <span>{t("Quiz title", "Tiêu đề Quiz")}</span>
           <Input
@@ -478,8 +478,8 @@ export function QuizBuilder({
       </div>
 
       {tab === "questions" && (
-        <div className="grid gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
-          <div className="space-y-2">
+        <div className="grid min-w-0 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-2">
             <Button
               type="button"
               size="sm"
@@ -496,11 +496,11 @@ export function QuizBuilder({
                   <button
                     type="button"
                     onClick={() => setSelected(index)}
-                    className={`w-full rounded-md border px-2 py-2 text-left text-xs ${
+                    className={`min-w-0 w-full rounded-md border px-2 py-2 text-left text-xs ${
                       selected === index ? "border-primary bg-primary/5" : "hover:bg-muted/50"
                     }`}
                   >
-                    <span className="block font-semibold">
+                    <span className="block break-words font-semibold">
                       {index + 1}. {question.prompt || t("Untitled question", "Câu hỏi chưa có tiêu đề")}
                     </span>
                     <span className="block text-muted-foreground">
@@ -513,8 +513,8 @@ export function QuizBuilder({
           </div>
 
           {active ? (
-            <div className="space-y-3 rounded-lg border p-4">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 space-y-3 rounded-lg border p-4">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge variant="outline">#{selected + 1}</Badge>
                 <select
                   aria-label={t("Question type", "Loại câu hỏi")}
@@ -528,7 +528,7 @@ export function QuizBuilder({
                     </option>
                   ))}
                 </select>
-                <div className="ml-auto flex gap-1">
+                <div className="ml-auto flex flex-wrap gap-1">
                   <Button
                     type="button"
                     size="sm"
@@ -595,7 +595,7 @@ export function QuizBuilder({
                       ? (active.correctOptions ?? []).includes(optionIndex)
                       : active.correctOption === optionIndex;
                   return (
-                    <div key={optionIndex} className="flex items-center gap-2">
+                    <div key={optionIndex} className="flex min-w-0 items-center gap-2">
                       <input
                         type={active.type === "MULTI_CHOICE" ? "checkbox" : "radio"}
                         name={`correct-${selected}`}
@@ -604,6 +604,7 @@ export function QuizBuilder({
                         onChange={(event) => setCorrect(optionIndex, event.target.checked)}
                       />
                       <Input
+                        className="min-w-0 flex-1"
                         value={option}
                         placeholder={`${t("Option", "Đáp án")} ${optionIndex + 1}`}
                         aria-label={`${t("Option", "Đáp án")} ${optionIndex + 1}`}
@@ -765,7 +766,7 @@ export function QuizBuilder({
           {errors.slice(0, 6).map((error) => <li key={error}>{error}</li>)}
         </ul>
       )}
-      {message && <p role="status" className="text-sm text-success">{message}</p>}
+      {message && <p role="status" className="break-words text-sm text-success">{message}</p>}
       {saveDraft.error && <p role="alert" className="text-sm text-destructive">{saveDraft.error.message}</p>}
       {!assetMode && publish.error && <p role="alert" className="text-sm text-destructive">{publish.error.message}</p>}
 

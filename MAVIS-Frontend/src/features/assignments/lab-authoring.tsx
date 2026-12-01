@@ -24,7 +24,7 @@ import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import { Assignments } from "./screens";
 import { type Assignment } from "./requirements";
 import { lecturerCourseAccess } from "@/features/lecturer/application/course-access-policy";
-import { LabRepositoryLink, type LabReferenceSelection } from "./lab-repository-link";
+import { LabRepositoryLink, type LabRepositorySelection } from "./lab-repository-link";
 import { LabStudioSection } from "./lab-studio-section";
 
 type LabWorkspaceSection = "create" | "library";
@@ -77,7 +77,7 @@ export function LabAuthoring() {
     router.push(`/lab-authoring?${query.toString()}`);
   };
 
-  const createLinkedStudioLab = (reference: LabReferenceSelection) => {
+  const createLinkedStudioLab = (reference: LabRepositorySelection) => {
     if (!workspaceId || !courseAccess.canCreateLabs || createDraftLab.isPending) return;
     const nextNumber = String(allLabs.length + 1).padStart(2, "0");
     const payload: Record<string, unknown> = {
@@ -93,7 +93,7 @@ export function LabAuthoring() {
       },
       requiredDiagramTypes: [],
       clearReferenceSource: false,
-      referenceModelId: reference.modelId,
+      referenceModelId: reference.runtimeSourceModelId,
     };
     createDraftLab.mutate(payload as Parameters<typeof createDraftLab.mutate>[0], {
       onSuccess: (saved: Assignment) => {

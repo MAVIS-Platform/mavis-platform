@@ -998,6 +998,9 @@ test("Quiz builder supports manual types, material generation settings, versions
   assert.ok(builder.includes("TRUE_FALSE"));
   assert.ok(builder.includes("Publish version"));
   assert.doesNotMatch(builder, /Import \/ Export|Question bank|Save to bank/);
+  assert.match(builder, /min-w-0 space-y-4 overflow-x-hidden/);
+  assert.match(builder, /block break-words font-semibold/);
+  assert.match(builder, /className="min-w-0 flex-1"/);
   assert.ok(types.includes("DEFAULT_PASS_PERCENT = 80"));
   assert.ok(quiz.includes("selections:"));
   assert.ok(quiz.includes("Select all that apply"));
