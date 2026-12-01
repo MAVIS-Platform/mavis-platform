@@ -602,14 +602,16 @@ test("Course builder, 3E evidence, Course/Workspace cards and Studio Live polish
   assert.ok(studioLive.indexOf(") : initialLoadError ? (") < studioLive.indexOf(") : isInitialLoading ? ("));
 });
 
-test("Reference readiness checks analyzed modelVersions and SocialSignIn clamps async GSI iframe", () => {
+test("Reference readiness checks analyzed modelVersions and SocialSignIn lazy-mounts Google GSI overlay", () => {
   const refManage = read("src/features/workspaces/reference-manage.tsx");
   const social = read("src/features/auth/social-sign-in.tsx");
 
   assert.match(refManage, /function ReferenceProjectRow\(/);
   assert.match(refManage, /useApiQuery\(\s*"modelVersions"/);
   assert.match(refManage, /Boolean\(project\.referenceSnapshotId\)\s*\|\|\s*\(versions\.data\?\.length\s*\?\?\s*0\)\s*>\s*0/);
-  assert.match(social, /MutationObserver/);
+  assert.match(social, /googleMountRequested/);
   assert.match(social, /onPointerEnter/);
   assert.match(social, /showGoogleOverlay/);
+  assert.match(social, /\[&>div\]:!static/);
+  assert.match(social, /"hidden"/);
 });
