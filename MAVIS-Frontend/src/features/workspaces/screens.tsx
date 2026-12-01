@@ -1,30 +1,32 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildUrlWithParams,
   parsePositiveIntParam,
   rememberListReturnUrl,
   replaceBrowserUrl,
 } from "@/lib/navigation/list-state";
+import { toast } from "sonner";
 import {
   Archive,
   ArchiveRestore,
+  Check,
   CheckCircle2,
   Clock3,
   ClipboardCheck,
+  Copy,
+  KeyRound,
   Plus,
   Search,
   Settings2,
   Users,
-  X,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { CourseCover } from "@/components/course-cover";
 import { useApiMutation, useApiQuery, useSession, useSelection } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
-import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -38,9 +40,8 @@ import { DataTable, DetailPanel } from "@/components/shared/data";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { CreateWorkspace, WorkspaceControls } from "./manage";
 import {
-  CoursePasskey,
+  CourseClassCode,
   CourseRoadmap,
-  type AuthoringCourse,
   useCourseAuthoring,
   useWorkspaceGradebook,
 } from "./course-access";
@@ -60,19 +61,76 @@ import {
 import { QuizLibrary } from "@/features/courses/quiz-library";
 import { CourseSetupPanel } from "@/features/courses/course-setup";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { api } from "@/lib/mainflow-api";
 import {
   decodePlainTextEntities,
   formatTenScaleScore,
   toTenScaleScore,
 } from "@/lib/format/course-display";
-import { matchesSearchQuery } from "@/lib/format/search-normalize";
 import {
   canEditLecturerCourse,
   lecturerCourseAccess,
 } from "@/features/lecturer/application/course-access-policy";
 
 const WORKSPACES_PER_PAGE = 6;
+
+function ClassCodeQuickCopyButton({
+  code,
+  className = "",
+}: {
+  code: string;
+  className?: string;
+}) {
+  const { t } = useLocale();
+  const [copied, setCopied] = useState(false);
+
+  const copyCode = () => {
+    const markCopied = () => {
+      setCopied(true);
+      toast.success(t("Class code copied.", "Đã sao chép mã lớp."));
+      window.setTimeout(() => setCopied(false), 2000);
+    };
+    const fallback = () => {
+      const textarea = document.createElement("textarea");
+      textarea.value = code;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+      markCopied();
+    };
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(code).then(markCopied, fallback);
+    } else {
+      fallback();
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        event.preventDefault();
+        copyCode();
+      }}
+      onKeyDown={(event) => event.stopPropagation()}
+      title={t(`Copy class code ${code}`, `Sao chép mã lớp ${code}`)}
+      className={`inline-flex max-w-full items-center gap-1.5 rounded-md border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-500/20 dark:text-teal-300 ${className}`}
+    >
+      <KeyRound className="size-3 shrink-0" aria-hidden="true" />
+      <span className="truncate">
+        {t("Class code", "Mã lớp")}: {copied ? t("Copied!", "Đã chép!") : code}
+      </span>
+      {copied ? (
+        <Check className="size-3 shrink-0" aria-hidden="true" />
+      ) : (
+        <Copy className="size-3 shrink-0" aria-hidden="true" />
+      )}
+    </button>
+  );
+}
 
 export function Workspaces() {
   const { t } = useLocale();
@@ -87,14 +145,12 @@ export function Workspaces() {
       ? rawUrlStatus
       : "all";
   const [search, setSearch] = useState(urlParams?.get("q") ?? "");
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive" | "archived">(
     initialStatus,
   );
   const [page, setPage] = useState(() => parsePositiveIntParam(urlParams?.get("page"), 1));
   const [changingStatusId, setChangingStatusId] = useState<string | null>(null);
   const [restoreWorkspaceId, setRestoreWorkspaceId] = useState<string | null>(null);
-  const [activationIssueById, setActivationIssueById] = useState<Record<string, string>>({});
 
   const syncWorkspacesUrl = (
     nextPage: number,
@@ -117,17 +173,17 @@ export function Workspaces() {
   const submissions = useApiQuery("submissions", {}, { enabled: isLecturerRole });
   const selected = query.data?.find((w) => w.id === workspaceId);
   const visibleWorkspaces = useMemo(() => {
+    const term = search.trim().toLowerCase();
     return (query.data ?? []).filter((workspace) => {
       const status = (workspace.status ?? "ACTIVE").toUpperCase();
       if (statusFilter === "active" && status !== "ACTIVE") return false;
       if (statusFilter === "inactive" && status !== "INACTIVE") return false;
       if (statusFilter === "archived" && status !== "ARCHIVED") return false;
-      return matchesSearchQuery(search, [
-        workspace.name,
-        workspace.code,
-        decodePlainTextEntities(workspace.description),
-        workspace.createdByName,
-      ]);
+      return (
+        !term ||
+        workspace.name.toLowerCase().includes(term) ||
+        (workspace.code ?? "").toLowerCase().includes(term)
+      );
     });
   }, [query.data, search, statusFilter]);
   const statusCounts = useMemo(() => {
@@ -281,8 +337,7 @@ export function Workspaces() {
                 aria-hidden="true"
               />
               <Input
-                ref={searchInputRef}
-                className="h-9 w-full pl-8 pr-8"
+                className="h-9 w-full pl-8"
                 value={search}
                 placeholder={t("Search by class name or code", "Tìm theo tên hoặc mã lớp")}
                 aria-label={t("Search classes", "Tìm lớp")}
@@ -293,21 +348,6 @@ export function Workspaces() {
                   syncWorkspacesUrl(1, statusFilter, nextSearch);
                 }}
               />
-              {search.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearch("");
-                    setPage(1);
-                    syncWorkspacesUrl(1, statusFilter, "");
-                    searchInputRef.current?.focus();
-                  }}
-                  aria-label={t("Clear search", "Xóa tìm kiếm")}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                >
-                  <X className="size-3.5" aria-hidden="true" />
-                </button>
-              )}
             </div>
             <div
               role="group"
@@ -421,103 +461,19 @@ export function Workspaces() {
                             </span>
                           </>
                         ) : (
-                          <>
-                            <Switch
-                              checked={!inactive}
-                              disabled={changingStatusId === workspace.id}
-                              aria-label={t(
-                                `Set ${workspace.name} ${inactive ? "active" : "inactive"}`,
-                                `Chuyển ${workspace.name} sang ${inactive ? "hoạt động" : "không hoạt động"}`,
-                              )}
-                              onCheckedChange={async (active) => {
-                                const confirmed = window.confirm(
-                                  active
-                                    ? t(
-                                        "Activate this course? All valid Labs and the latest course draft will be published for students.",
-                                        "Kích hoạt khóa học? Tất cả Lab hợp lệ và bản nháp mới nhất sẽ được xuất bản cho sinh viên.",
-                                      )
-                                    : t(
-                                        "Set this course to Inactive? Students will temporarily lose access while you edit its content.",
-                                        "Chuyển khóa học sang Inactive? Sinh viên sẽ tạm mất quyền truy cập trong lúc bạn chỉnh sửa nội dung.",
-                                      ),
-                                );
-                                if (!confirmed) return;
-                                setChangingStatusId(workspace.id);
-                                setActivationIssueById((current) => {
-                                  const next = { ...current };
-                                  delete next[workspace.id];
-                                  return next;
-                                });
-                                try {
-                                  if (active) {
-                                    const course = await api<AuthoringCourse>(
-                                      `workspaces/${workspace.id}/course`,
-                                    ).catch(() => null);
-                                    const incomplete =
-                                      !course ||
-                                      course.modules.length === 0 ||
-                                      course.modules.some((module) => module.items.length === 0);
-                                    if (incomplete) {
-                                      setActivationIssueById((current) => ({
-                                        ...current,
-                                        [workspace.id]: t(
-                                          "Complete the Course content and place at least one item in every Module before activation.",
-                                          "Hãy hoàn tất nội dung và xếp ít nhất một nội dung vào mỗi Module trước khi kích hoạt.",
-                                        ),
-                                      }));
-                                      return;
-                                    }
-                                  }
-                                  await updateWorkspace.mutateAsync({
-                                    workspaceId: workspace.id,
-                                    name: workspace.name,
-                                    status: active ? "ACTIVE" : "INACTIVE",
-                                  });
-                                } catch {
-                                  setActivationIssueById((current) => ({
-                                    ...current,
-                                    [workspace.id]: t(
-                                      "The Course could not be activated. Review its draft content and try again.",
-                                      "Không thể kích hoạt khóa học. Hãy kiểm tra nội dung bản nháp rồi thử lại.",
-                                    ),
-                                  }));
-                                } finally {
-                                  setChangingStatusId(null);
-                                }
-                              }}
-                            />
-                            <span
-                              className={
-                                inactive
-                                  ? "text-xs font-medium text-slate-600"
-                                  : "text-xs font-medium text-emerald-700"
-                              }
-                            >
-                              {changingStatusId === workspace.id
-                                ? t("Updating…", "Đang cập nhật…")
-                                : inactive
-                                  ? t("Inactive", "Không hoạt động")
-                                  : t("Active", "Đang hoạt động")}
-                            </span>
-                          </>
+                          <span
+                            className={
+                              inactive
+                                ? "text-xs font-medium text-slate-600"
+                                : "text-xs font-medium text-emerald-700"
+                            }
+                          >
+                            {inactive ? t("Inactive", "Không hoạt động") : t("Active", "Đang hoạt động")}
+                          </span>
                         )}
                       </div>
                     </CourseCover>
                     <div className="flex flex-1 flex-col gap-3 p-5">
-                      {activationIssueById[workspace.id] && (
-                        <div
-                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-100"
-                          role="alert"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          <p>{activationIssueById[workspace.id]}</p>
-                          <Button asChild size="sm" variant="outline" className="mt-2 h-8">
-                            <Link href={workspaceUrl}>
-                              {t("Complete Course setup", "Hoàn tất thiết lập khóa học")}
-                            </Link>
-                          </Button>
-                        </div>
-                      )}
                       <p className="truncate text-xs tracking-wide text-muted-foreground">
                         <span className="uppercase">{t("Lecturer", "Giảng viên")}</span>
                         {creatorName ? ` · ${creatorName}` : ""}
@@ -555,6 +511,11 @@ export function Workspaces() {
                           </span>
                         )}
                       </div>
+                      {!archived && workspace.activePasskey && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <ClassCodeQuickCopyButton code={workspace.activePasskey} />
+                        </div>
+                      )}
                       {archived && (
                         <Button
                           type="button"
@@ -779,8 +740,8 @@ export function WorkspaceOverview() {
             {activeTab === "setup" && canManage && canEdit && (
               <div className="space-y-5">
                 <CourseSetupPanel workspaceId={workspace.id} />
-                <div id="class-passkey">
-                  <CoursePasskey workspaceId={workspace.id} />
+                <div id="class-code">
+                  <CourseClassCode workspaceId={workspace.id} />
                 </div>
                 <CourseRoadmap
                   key={workspace.id}
@@ -847,8 +808,8 @@ export function WorkspaceMembers() {
                   {t("Class settings", "Cài đặt lớp học")}
                 </Button>
               </div>
-              <div id="class-passkey">
-                <CoursePasskey workspaceId={workspace.id} />
+              <div id="class-code">
+                <CourseClassCode workspaceId={workspace.id} />
               </div>
               <Dialog open={classSettingsOpen} onOpenChange={setClassSettingsOpen}>
                 <DialogContent className="max-w-2xl">
@@ -879,15 +840,15 @@ export function WorkspaceMembers() {
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed bg-card/50 px-4 py-3 text-xs text-muted-foreground">
                   <span>
                     {t(
-                      "No students have joined yet. Share the Class Passkey from Settings so students can enroll.",
-                      "Chưa có sinh viên nào tham gia. Hãy chia sẻ mã Passkey trong phần Cài đặt để sinh viên ghi danh.",
+                      "No students have joined yet. Share the Class code from Settings so students can enroll.",
+                      "Chưa có sinh viên nào tham gia. Hãy chia sẻ mã lớp trong phần Cài đặt để sinh viên ghi danh.",
                     )}
                   </span>
                   <Link
                     href={`/members?workspace=${encodeURIComponent(workspace.id)}&tab=settings`}
                     className="font-medium text-primary hover:underline"
                   >
-                    {t("Manage passkeys →", "Quản lý Passkey →")}
+                    {t("View class code →", "Xem mã lớp →")}
                   </Link>
                 </div>
               )}

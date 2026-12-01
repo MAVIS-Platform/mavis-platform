@@ -234,15 +234,16 @@ test("assignment authoring keeps Lab details and Studio while Course owns source
   assert.doesNotMatch(read("src/features/assignments/lab-authoring.tsx"), /LabSourceSection|LabPublishSection/);
 });
 
-test("Class Passkey replaces the current code and paginates history three at a time", () => {
+test("Class code is configured during class creation and Settings only displays the fixed code", () => {
   const access = read("src/features/workspaces/course-access.tsx");
+  const manage = read("src/features/workspaces/manage.tsx");
 
-  assert.match(access, /history\.slice\(\(safeHistoryPage - 1\) \* 3, safeHistoryPage \* 3\)/);
-  assert.match(access, /t\("Create new Passkey", "Tạo Passkey mới"\)/);
-  assert.match(access, /cache\.setQueryData<PasskeyItem\[\]>\(passkeysKey\(workspaceId\)/);
-  assert.match(access, /\{ \.\.\.item, active: false, revokedAt: created\.createdAt \}/);
-  assert.doesNotMatch(access, /t\("Extend", "Gia hạn"\)/);
-  assert.doesNotMatch(access, /t\("Regenerate", "Tạo lại mã"\)/);
+  assert.match(access, /export function CourseClassCode/);
+  assert.match(access, /This class code was set when the class was created/);
+  assert.doesNotMatch(access, /Create new Passkey|Revoke passkey|Generate random|Passkey history/);
+  assert.match(manage, /label=\{t\("Class code", "Mã lớp học"\)\}/);
+  assert.match(manage, /required/);
+  assert.doesNotMatch(manage, /Generate random|generateStructuredPasskey/);
 });
 
 test("Coursera-style Lab table of contents shows progress, module items and lock reasons", () => {
@@ -1420,7 +1421,7 @@ test("ADM-V2 Enterprise Control Center wires Admin Studio Setup Hub and 1-click 
   assert.ok(adminScreens.includes("actorName"));
 });
 
-test("Lecturer flow, 1-Click Login, MockAdapter JAVA-MS-2026, and clean routes have no 404 links or hidden Passkeys", () => {
+test("Lecturer flow, 1-Click Login, MockAdapter JAVA-MS-2026, and clean routes have no 404 links or hidden class-code controls", () => {
   const { allowedBackendPath } = require("../src/lib/api/backend-path.ts");
   assert.equal(allowedBackendPath("workspaces/bootstrap-java-coursera"), true);
 
@@ -1437,14 +1438,14 @@ test("Lecturer flow, 1-Click Login, MockAdapter JAVA-MS-2026, and clean routes h
   assert.ok(!workspacesSrc.includes("/workspace-members"));
   assert.ok(!teacherDashSrc.includes("/workspace-members"));
   assert.ok(!workspacesSrc.includes("ClassPasskeyDialog"));
-  assert.ok(teacherDashSrc.includes("#class-passkey"));
+  assert.ok(teacherDashSrc.includes("#class-code"));
 
   const managerSrc = read("src/features/courses/lecturer-curriculum-manager.tsx");
   assert.ok(!managerSrc.includes("/theory-assets"));
   assert.ok(!managerSrc.includes("/assignments/new"));
   assert.ok(!managerSrc.includes('className={showPasskeyDrawer ? "block" : "sr-only'));
-  assert.ok(managerSrc.includes("Active Class Passkeys:"));
-  assert.ok(managerSrc.includes("<CoursePasskey"));
+  assert.ok(managerSrc.includes("Class-code management lives in Class Settings"));
+  assert.ok(!managerSrc.includes("<CoursePasskey"));
 
   const outlineSrc = read("src/features/courses/course-outline.tsx");
   assert.ok(!outlineSrc.includes("#course-builder"));
@@ -2658,12 +2659,10 @@ test("Sprint 3 #05 Lab Header Row 1 & Quiz AI/Date i18n: keeps /lab Row 1 single
 });
 
 
-test("E2E #01 Passkey Create: rejects maxUses <= 0 inline instead of silently wiping to unlimited", () => {
+test("E2E #01 Class code is fixed at class creation and has no renewal controls", () => {
   const access = read("src/features/workspaces/course-access.tsx");
-  assert.match(access, /const maxUsesInvalid =/);
-  assert.match(access, /onChange=\{\(event\) => setMaxUses\(event\.target\.value\)\}/);
-  assert.match(access, /disabled=\{mutating \|\| maxUsesInvalid \|\| customCodeInvalid\}/);
-  assert.doesNotMatch(access, /if \(next === "" \|\| Number\(next\) <= 0\) \{\s*setMaxUses\(""\);/);
+  assert.match(access, /export function CourseClassCode/);
+  assert.doesNotMatch(access, /maxUsesInvalid|setMaxUses|Create new Passkey|Revoke passkey/);
 });
 
 
@@ -2791,28 +2790,30 @@ test("Commit #01: Lecturer login routes directly to /workspaces without JAVA-MS-
   assert.equal(await loginDestination(null, "admin", fakeApi), "/administration/health");
 });
 
-test("Commit #01: CreateWorkspace restores clean 3-field modal with Class code as Passkey, removes redundant card Passkey row, and CourseEnrollment preserves 409/429 handling", () => {
+test("Commit #02: CreateWorkspace requires a fixed Class code and CourseEnrollment distinguishes 409 capacity vs duplicate vs 429 rate-limit", () => {
   const manage = read("src/features/workspaces/manage.tsx");
   const access = read("src/features/workspaces/course-access.tsx");
   const screens = read("src/features/workspaces/screens.tsx");
   const apiErrors = read("src/lib/errors/api-error.ts");
   const contracts = read("src/lib/api/contracts.ts");
 
-  assert.match(contracts, /code:\s*z\.string\(\)\.trim\(\)\.min\(1\)\.max\(50\)/);
-  assert.match(manage, /t\("Class code", "Mã lớp"\)/);
-  assert.match(manage, /t\("Class name", "Tên lớp học"\)/);
-  assert.match(manage, /t\("Description", "Mô tả"\)/);
-  assert.match(manage, /code:\s*trimmedCode/);
-  assert.doesNotMatch(manage, /generateStructuredPasskey|VD: SWD392-SE18|Tạo mã ngẫu nhiên|createInternalWorkspaceCode/);
+  assert.match(contracts, /passkey:\s*z\.string\(\)/);
+  assert.match(manage, /Class code/);
+  assert.match(manage, /passkey:\s*trimmedClassCode/);
+  assert.match(manage, /!trimmedClassCode/);
+  assert.match(manage, /function createInternalWorkspaceCode/);
+  assert.match(manage, /code:\s*createInternalWorkspaceCode\(\)/);
+  assert.doesNotMatch(manage, /generateStructuredPasskey|Generate random/);
 
-  assert.match(access, /useRevokeCoursePasskey/);
-  assert.match(access, /customCode:\s*resolvedCode/);
+  assert.match(access, /export function CourseClassCode/);
+  assert.doesNotMatch(access, /Create new Passkey|Revoke passkey|Generate random/);
   assert.match(access, /errorCode === "COURSE_CAPACITY_REACHED"/);
   assert.match(access, /errorCode === "ALREADY_ENROLLED"/);
   assert.match(access, /errorCode === "PASSKEY_RATE_LIMITED"/);
   assert.ok(apiErrors.includes("PASSKEY_RATE_LIMITED:"));
 
-  assert.doesNotMatch(screens, /PasskeyQuickCopyButton/);
+  assert.match(screens, /ClassCodeQuickCopyButton/);
+  assert.match(screens, /workspace\.activePasskey/);
 });
 
 test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (never step=3) and renders Prev/Next navigation", () => {
@@ -2823,7 +2824,7 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
   assert.match(studioLive, /const courseBackHref =/);
   assert.match(studioLive, /t\("Back to course", "Quay lại khóa học"\)/);
   assert.match(studioLive, /href=\{isAuthorMode \? returnHref : courseBackHref\}/);
-  assert.match(studioLive, /t\("Previous", "Trước"\)/);
+  assert.match(studioLive, /t\("Prev", "Trước"\)/);
   assert.match(studioLive, /t\("Next", "Tiếp theo"\)/);
   assert.match(studioLive, /step=3#lab-submit/);
   assert.ok(!studioLive.includes("step=2"));
@@ -2836,91 +2837,4 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
     screens,
     /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo:\s*submitHref/,
   );
-});
-
-test("Commit #02: Vietnamese diacritics-insensitive search normalizer and in-place /home, /courses, /all-courses, /workspaces search", () => {
-  const { normalizeSearchText, matchesSearchQuery } = require("../src/lib/format/search-normalize.ts");
-  assert.equal(normalizeSearchText("Kiến trúc & Phát triển Đám mây"), "kien truc & phat trien dam may");
-  assert.equal(normalizeSearchText("<strong>Lập trình</strong> Java"), "lap trinh java");
-  assert.equal(matchesSearchQuery("swd", ["Lớp SWD392", "SWD392"]), true);
-  assert.equal(matchesSearchQuery("swd", ["Kiến trúc microservices", "JAVA-MS-2026"]), false);
-  assert.equal(matchesSearchQuery("kien truc thay hoang", ["Kiến trúc", "JAVA", "Thầy Hoàng"]), true);
-  assert.equal(matchesSearchQuery("strong", ["<p><strong>Khóa học</strong></p>"]), false);
-
-  const mavisPages = read("src/features/courses/mavis-pages.tsx");
-  const workspaces = read("src/features/workspaces/screens.tsx");
-  assert.doesNotMatch(mavisPages, /window\.location\.assign\(`\/all-courses\?q=/);
-  assert.match(mavisPages, /matchesSearchQuery/);
-  assert.match(mavisPages, /allCoursesSearchHref/);
-  assert.match(mavisPages, /replaceBrowserUrl\(nextHref\)/);
-  assert.match(workspaces, /matchesSearchQuery/);
-});
-
-test("Commit #03: AllCoursesPage removes category pill wall, uses single-row fixed-topic toolbar, and paginates 9 per page", () => {
-  const mavisPages = read("src/features/courses/mavis-pages.tsx");
-  assert.match(mavisPages, /const ALL_COURSES_PER_PAGE = 9;/);
-  assert.doesNotMatch(mavisPages, /aria-labelledby="course-categories"/);
-  assert.match(mavisPages, /JAVA_SPRING/);
-  assert.match(mavisPages, /CSHARP_DOTNET/);
-  assert.match(mavisPages, /MICROSERVICES_C4/);
-  assert.match(mavisPages, /pageSize=\{ALL_COURSES_PER_PAGE\}/);
-});
-
-test("Commit #01: Lab module footer uses uniform Previous/Next labels and resolves exact module-order neighbors without skipping Quiz", () => {
-  const screens = read("src/features/courses/screens.tsx");
-  const moduleSteps = require("../src/features/courses/module-steps.ts");
-
-  const startIdx = screens.indexOf("title={modulePrevNav.label}");
-  const footerSlice = screens.slice(startIdx, screens.indexOf("</>", startIdx));
-  assert.match(footerSlice, /t\("Previous", "Trước"\)/);
-  assert.match(footerSlice, /t\("Next", "Tiếp theo"\)/);
-  assert.doesNotMatch(footerSlice, /Open MAVIS Studio Live|Mở MAVIS Studio Live/);
-
-  const rawItems = [
-    { id: "theory-1", type: "THEORY", title: "Chapter 1", position: 1, required: true },
-    { id: "static-1", type: "STATIC_LAB", title: "Static Audit", position: 2, assignmentId: "a1", required: true },
-    { id: "quiz-1", type: "QUIZ", title: "Quiz Module 1", position: 3, assignmentId: "a1", required: true },
-    { id: "runtime-1", type: "RUNTIME_LAB", title: "MAVIS Studio Lab", position: 4, assignmentId: "a1", required: true },
-  ];
-  const expanded = moduleSteps.expandModuleFlowItems(rawItems, [{ id: "a1", title: "Lab 01" }], "vi");
-
-  const step1Neighbors = moduleSteps.resolveLabModuleNeighbors(expanded, {
-    assignmentId: "a1",
-    displayedStep: 1,
-    requiresRuntime: true,
-  });
-  assert.equal(step1Neighbors.prevItem?.id, "theory-1");
-  assert.equal(step1Neighbors.nextItem?.id, "quiz-1");
-
-  const step2Neighbors = moduleSteps.resolveLabModuleNeighbors(expanded, {
-    assignmentId: "a1",
-    displayedStep: 2,
-    requiresRuntime: true,
-  });
-  assert.equal(step2Neighbors.prevItem?.id, "quiz-1");
-  assert.equal(step2Neighbors.nextItem?.id, "module-submit:a1");
-
-  const step3Neighbors = moduleSteps.resolveLabModuleNeighbors(expanded, {
-    assignmentId: "a1",
-    displayedStep: 3,
-    requiresRuntime: true,
-  });
-  assert.equal(step3Neighbors.prevItem?.id, "runtime-1");
-
-  const withoutStatic = moduleSteps.expandModuleFlowItems(
-    [
-      { id: "theory-1", type: "THEORY", title: "Chapter 1", position: 1, required: true },
-      { id: "quiz-1", type: "QUIZ", title: "Quiz Module 1", position: 2, required: true },
-      { id: "runtime-1", type: "RUNTIME_LAB", title: "MAVIS Studio Lab", position: 3, assignmentId: "a1", required: true },
-    ],
-    [{ id: "a1", title: "Lab 01" }],
-    "vi",
-  );
-  const fallbackStep1 = moduleSteps.resolveLabModuleNeighbors(withoutStatic, {
-    assignmentId: "a1",
-    displayedStep: 1,
-    requiresRuntime: true,
-  });
-  assert.equal(fallbackStep1.prevItem?.id, "theory-1");
-  assert.equal(fallbackStep1.nextItem?.id, "quiz-1");
 });

@@ -2,6 +2,8 @@
 import { useEffect, useState } from "react";
 import { Archive, ArchiveRestore } from "lucide-react";
 import { useApiMutation, useSession } from "@/hooks/use-api";
+import { api } from "@/lib/mainflow-api";
+import type { AuthoringCourse } from "./course-access";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,16 +19,21 @@ import { FormField, SelectField } from "@/components/shared/forms";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "@/lib/i18n/locale-context";
 
+function createInternalWorkspaceCode() {
+  const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  return `course-${id}`.slice(0, 50);
+}
+
 export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
   const session = useSession(),
     create = useApiMutation("createWorkspace");
   const { t } = useLocale();
-  const [code, setCode] = useState(""),
+  const [classCode, setClassCode] = useState(""),
     [name, setName] = useState(""),
     [description, setDescription] = useState("");
   if (!["lecturer", "admin"].includes(session.data?.user?.role ?? "")) return null;
-  const trimmedCode = code.trim();
-  const trimmedName = name.trim();
+  const trimmedClassCode = classCode.trim();
+  const classCodeInvalid = trimmedClassCode.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedClassCode);
   return (
     <Dialog
       open
@@ -37,26 +44,27 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle id="create-class-title">
-            {t("Create a new class", "Tạo lớp học mới")}
+            {t("Create a class", "Tạo lớp học mới")}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            {t("Create a new class", "Tạo lớp học mới")}
+            {t("Create a class", "Tạo lớp học mới")}
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!trimmedCode || !trimmedName) return;
+            if (!trimmedClassCode || classCodeInvalid) return;
             create.mutate(
               {
-                code: trimmedCode,
-                name: trimmedName,
+                code: createInternalWorkspaceCode(),
+                passkey: trimmedClassCode,
+                name: name.trim(),
                 ...(description.trim() ? { description: description.trim() } : {}),
               },
               {
                 onSuccess: () => {
-                  setCode("");
+                  setClassCode("");
                   setName("");
                   setDescription("");
                   onClose?.();
@@ -65,21 +73,42 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
             );
           }}
         >
-          <FormField label={t("Class code", "Mã lớp")}>
+          <FormField
+            label={t("Class code", "Mã lớp học")}
+            hint={t(
+              "4–32 characters (letters, digits, - or _). Students enter this code when joining the class.",
+              "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Sinh viên nhập mã này để vào lớp.",
+            )}
+          >
             {(props) => (
-              <Input
-                {...props}
-                autoFocus
-                aria-label="Class code"
-                required
-                maxLength={50}
-                autoComplete="off"
-                spellCheck={false}
-                value={code}
-                onChange={(e) => setCode(e.target.value.replace(/\s+/g, "").slice(0, 50))}
-              />
+              <div className="flex flex-wrap gap-2">
+                <Input
+                  {...props}
+                  autoFocus
+                  aria-label="Class code"
+                  className="min-w-0 flex-1 font-mono tracking-wider"
+                  placeholder={t("e.g. SWD392-SE1801", "VD: SWD392-SE1801")}
+                  maxLength={32}
+                  autoComplete="off"
+                  spellCheck={false}
+                  required
+                  aria-invalid={classCodeInvalid || undefined}
+                  value={classCode}
+                  onChange={(e) => {
+                    setClassCode(e.target.value.replace(/\s+/g, "").slice(0, 32));
+                  }}
+                />
+              </div>
             )}
           </FormField>
+          {classCodeInvalid && (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {t(
+                "Class code must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
+                "Mã lớp phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
+              )}
+            </p>
+          )}
           <FormField label={t("Class name", "Tên lớp học")}>
             {(props) => (
               <Input
@@ -110,7 +139,7 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                 {t("Cancel", "Hủy")}
               </Button>
             )}
-            <Button type="submit" disabled={create.isPending || !trimmedCode || !trimmedName}>
+            <Button type="submit" disabled={create.isPending || !name.trim() || !trimmedClassCode || classCodeInvalid}>
               {create.isPending
                 ? t("Creating class…", "Đang tạo lớp…")
                 : t("Create class", "Tạo lớp")}
@@ -142,9 +171,11 @@ export function WorkspaceControls({
   const [email, setEmail] = useState(""),
     [name, setName] = useState(workspace.name),
     [memberRole, setMemberRole] = useState<"STUDENT" | "LECTURER">("STUDENT");
-  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "restore" | "deactivate" | null>(null);
+  const [lifecycleAction, setLifecycleAction] = useState<"activate" | "archive" | "restore" | "deactivate" | null>(null);
+  const [activationIssue, setActivationIssue] = useState<string | null>(null);
   const archived = workspace.status === "ARCHIVED";
   const activeClass = workspace.status === "ACTIVE";
+  const inactiveClass = workspace.status === "INACTIVE";
   useEffect(() => {
     setName(workspace.name);
     setDescription(workspace.description ?? "");
@@ -300,6 +331,25 @@ export function WorkspaceControls({
           </div>
         </section>
       )}
+      {showOverview && inactiveClass && (
+        <section className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <div className="font-semibold">{t("Activate class", "Kích hoạt lớp học")}</div>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {t(
+                  "Make the reviewed course available to enrolled students.",
+                  "Mở khóa học đã kiểm tra cho sinh viên đã ghi danh.",
+                )}
+              </p>
+            </div>
+            <Button type="button" className="shrink-0" disabled={update.isPending} onClick={() => setLifecycleAction("activate")}>
+              {t("Activate class", "Kích hoạt lớp")}
+            </Button>
+          </div>
+        </section>
+      )}
+      {activationIssue && <p role="alert" className="text-sm text-destructive">{activationIssue}</p>}
       {showOverview && !archived && (
         <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -370,6 +420,8 @@ export function WorkspaceControls({
                 ? t("Archive this class?", "Lưu trữ lớp học này?")
                 : lifecycleAction === "deactivate"
                   ? t("Switch this class to Inactive?", "Chuyển lớp về Chưa hoạt động?")
+                  : lifecycleAction === "activate"
+                    ? t("Activate this class?", "Kích hoạt lớp học này?")
                   : t("Restore this class?", "Khôi phục lớp học này?")}
             </DialogTitle>
             <DialogDescription>
@@ -383,7 +435,12 @@ export function WorkspaceControls({
                       "Editing for Labs, Studio exercises, and Course Builder will be unlocked. Existing student progress and submissions are preserved until you activate the class again.",
                       "Mở khóa chỉnh sửa Lab, bài tập Studio và Khung khóa học. Tiến độ và bài nộp hiện có của sinh viên vẫn được giữ nguyên cho tới khi bạn kích hoạt lại.",
                     )
-                  : t(
+                  : lifecycleAction === "activate"
+                    ? t(
+                        "The latest course draft will be published for students after its content is validated.",
+                        "Bản nháp khóa học mới nhất sẽ được công bố cho sinh viên sau khi nội dung được kiểm tra.",
+                      )
+                    : t(
                       "The class will return as Inactive. Students will remain unable to access it until you review the content and activate it.",
                       "Lớp sẽ trở về trạng thái Chưa hoạt động. Sinh viên vẫn chưa thể truy cập cho đến khi bạn kiểm tra nội dung và kích hoạt lớp.",
                     )}
@@ -397,7 +454,7 @@ export function WorkspaceControls({
               type="button"
               variant={lifecycleAction === "archive" ? "destructive" : "default"}
               disabled={archive.isPending || update.isPending}
-              onClick={() => {
+              onClick={async () => {
                 if (lifecycleAction === "archive") {
                   archive.mutate(
                     { workspaceId: workspace.id },
@@ -410,8 +467,18 @@ export function WorkspaceControls({
                   );
                   return;
                 }
+                if (lifecycleAction === "activate") {
+                  setActivationIssue(null);
+                  const course = await api<AuthoringCourse>(`workspaces/${workspace.id}/course`).catch(() => null);
+                  const incomplete = !course || course.modules.length === 0 || course.modules.some((module) => module.items.length === 0);
+                  if (incomplete) {
+                    setLifecycleAction(null);
+                    setActivationIssue(t("Complete the Course content and place at least one item in every Module before activation.", "Hãy hoàn tất nội dung và xếp ít nhất một nội dung vào mỗi Module trước khi kích hoạt."));
+                    return;
+                  }
+                }
                 update.mutate(
-                  { workspaceId: workspace.id, name: workspace.name, status: "INACTIVE" },
+                  { workspaceId: workspace.id, name: workspace.name, status: lifecycleAction === "activate" ? "ACTIVE" : "INACTIVE" },
                   {
                     onSuccess: () => {
                       setLifecycleAction(null);
@@ -425,9 +492,11 @@ export function WorkspaceControls({
                 ? t("Updating…", "Đang cập nhật…")
                 : lifecycleAction === "archive"
                   ? t("Archive class", "Lưu trữ lớp")
-                  : lifecycleAction === "deactivate"
-                    ? t("Switch to Inactive", "Chuyển về Chưa hoạt động")
-                    : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
+                    : lifecycleAction === "deactivate"
+                      ? t("Switch to Inactive", "Chuyển về Chưa hoạt động")
+                      : lifecycleAction === "activate"
+                        ? t("Activate class", "Kích hoạt lớp")
+                      : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
             </Button>
           </DialogFooter>
         </DialogContent>

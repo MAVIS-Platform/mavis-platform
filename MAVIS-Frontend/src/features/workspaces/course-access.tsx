@@ -6,26 +6,12 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
-  Ban,
-  CalendarClock,
   Check,
   Copy,
-  Dices,
-  History,
   KeyRound,
-  Plus,
-  RefreshCw,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { DetailPanel } from "@/components/shared/data";
 import { FormField } from "@/components/shared/forms";
@@ -34,7 +20,6 @@ import { ApiError as ProxyError, api } from "@/lib/mainflow-api";
 import { ApiError, backendErrorCode, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { formatCourseLabTitle } from "@/lib/format/course-display";
-import { formatLocalizedDate } from "@/lib/format/date-time";
 import type { Response } from "@/lib/api/contracts";
 
 type Lab = {
@@ -997,13 +982,13 @@ export function CourseEnrollment({
   });
   if (client.mode !== "backend") return null;
   const status = redeem.error instanceof ApiError ? redeem.error.status : undefined;
-  const formatInvalid = code.length > 0 && !/^[A-Za-z0-9_.-]{2,50}$/.test(code);
+  const formatInvalid = code.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(code);
   const body = (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t(
-          "Enter the class code (Passkey) provided by your Lecturer to enroll immediately.",
-          "Nhập mã lớp (Passkey) do Giảng viên cung cấp để ghi danh ngay vào lớp học.",
+          "Enter the 4–32 character class code issued by your Lecturer to enroll immediately.",
+          "Nhập mã lớp (4–32 ký tự) do Giảng viên cấp để ghi danh ngay vào lớp học.",
         )}
       </p>
       <form
@@ -1011,7 +996,7 @@ export function CourseEnrollment({
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (code.length < 2 || code.length > 50 || !/^[A-Za-z0-9_.-]{2,50}$/.test(code)) {
+          if (code.length < 4 || code.length > 32 || !/^[A-Za-z0-9_-]{4,32}$/.test(code)) {
             return;
           }
           const id = requestId ?? crypto.randomUUID();
@@ -1021,7 +1006,8 @@ export function CourseEnrollment({
       >
         <div className="min-w-[260px] flex-1 max-w-md">
           <FormField
-            label={t("Class code / Passkey", "Mã lớp / Passkey")}
+            label={t("Class code", "Mã lớp")}
+            hint={t("4–32 characters (letters, digits, - or _).", "Từ 4–32 ký tự (chữ cái, số, - hoặc _).")}
           >
             {(props) => (
               <Input
@@ -1029,14 +1015,14 @@ export function CourseEnrollment({
                 required
                 className="font-mono tracking-wider"
                 placeholder={t("Enter class code", "Nhập mã lớp")}
-                minLength={2}
-                maxLength={50}
+                minLength={4}
+                maxLength={32}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={redeem.isPending}
                 value={code}
                 onChange={(event) => {
-                  setCode(event.target.value.replace(/\s+/g, "").slice(0, 50));
+                  setCode(event.target.value.replace(/\s+/g, "").slice(0, 32));
                   setRequestId(undefined);
                   redeem.reset();
                 }}
@@ -1044,7 +1030,7 @@ export function CourseEnrollment({
             )}
           </FormField>
         </div>
-        <Button disabled={redeem.isPending || code.length < 2 || code.length > 50 || formatInvalid}>
+        <Button disabled={redeem.isPending || code.length < 4 || code.length > 32 || formatInvalid}>
           {redeem.isPending ? t("Joining…", "Đang tham gia…") : t("Join class", "Vào lớp")}
         </Button>
       </form>
@@ -1054,8 +1040,8 @@ export function CourseEnrollment({
           className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
         >
           {t(
-            "Class code must be 2–50 characters using only letters, numbers, dots (.), hyphens (-), or underscores (_).",
-            "Mã lớp phải gồm 2–50 ký tự và chỉ chứa chữ cái, chữ số, dấu chấm (.), gạch ngang (-) hoặc gạch dưới (_).",
+            "Class code must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
+            "Mã lớp phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
           )}
         </p>
       )}
@@ -1080,20 +1066,20 @@ export function CourseEnrollment({
             }
             if (errorCode === "PASSKEY_RATE_LIMITED" || status === 429) {
               return t(
-                "Too many invalid Passkey attempts. Please wait a moment before trying again.",
-                "Bạn đã nhập sai Passkey quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
+                "Too many invalid class-code attempts. Please wait a moment before trying again.",
+                "Bạn đã nhập sai mã lớp quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
               );
             }
             if (status === 403) {
               return t(
-                "Only student accounts can enroll with a Passkey.",
-                "Chỉ tài khoản Sinh viên mới có thể ghi danh bằng mã Passkey.",
+                "Only student accounts can enroll with a class code.",
+                "Chỉ tài khoản Sinh viên mới có thể ghi danh bằng mã lớp.",
               );
             }
             if (status === 400 || status === 422 || status === 404) {
               return t(
-                "This passkey is invalid, expired, revoked, or the class is not active. Please check with your Lecturer and try again.",
-                "Mã tham gia lớp không hợp lệ, đã hết hạn, bị thu hồi hoặc lớp chưa kích hoạt. Vui lòng kiểm tra lại với Giảng viên.",
+                "This class code is invalid or the class is not active. Please check with your Lecturer and try again.",
+                "Mã lớp không hợp lệ hoặc lớp chưa kích hoạt. Vui lòng kiểm tra lại với Giảng viên.",
               );
             }
             return t("Could not join the class. Please retry.", "Chưa thể tham gia lớp. Vui lòng thử lại.");
@@ -1104,7 +1090,7 @@ export function CourseEnrollment({
   );
   if (embedded) return body;
   return (
-    <DetailPanel title={t("Join a class with Passkey", "Tham gia lớp bằng Passkey")}>
+    <DetailPanel title={t("Join a class with a class code", "Tham gia lớp bằng mã lớp")}>
       {body}
     </DetailPanel>
   );
@@ -1260,74 +1246,28 @@ export function CourseRoadmap({
         })}
       </ol>
       {canManage && active && (
-        <div id="course-passkey">
-          <CoursePasskey workspaceId={workspaceId} />
+        <div id="course-class-code">
+          <CourseClassCode workspaceId={workspaceId} />
         </div>
       )}
     </DetailPanel>
   );
 }
 
-const PASSKEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-export function generateStructuredPasskey(): string {
-  let suffix = "";
-  for (let i = 0; i < 6; i += 1) {
-    suffix += PASSKEY_ALPHABET[Math.floor(Math.random() * PASSKEY_ALPHABET.length)];
-  }
-  return `MAVIS-${suffix}`;
-}
-
-function isUsablePasskey(item: PasskeyItem): boolean {
-  return (
-    item.active &&
-    Boolean(item.code) &&
-    !item.revokedAt &&
-    new Date(item.expiresAt).getTime() > Date.now() &&
-    (item.maxUses == null || item.usedCount < item.maxUses)
-  );
-}
-
-export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
-  const { locale } = useLocale();
+export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
   const t = useCourseText();
   const passkeys = useCoursePasskeys(workspaceId);
-  const createKey = useCreateCoursePasskey(workspaceId);
-  const revokeKey = useRevokeCoursePasskey(workspaceId);
   const status = useQuery({
     queryKey: passkeyKey(workspaceId),
     queryFn: ({ signal }) =>
       courseApi<KeyStatus>(`workspaces/${workspaceId}/course-passkey`, { signal }),
   });
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [customCode, setCustomCode] = useState("");
-  const [validHours, setValidHours] = useState(720);
-  const [maxUses, setMaxUses] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [historyPage, setHistoryPage] = useState(1);
 
   const list = [...(passkeys.data ?? [])].sort(
     (left, right) => new Date(right.createdAt).getTime() - new Date(left.createdAt).getTime(),
   );
-  const current = list.find(isUsablePasskey) ?? null;
-  const history = list.filter((item) => item.id !== current?.id);
-  const historyPageCount = Math.max(1, Math.ceil(history.length / 3));
-  const safeHistoryPage = Math.min(historyPage, historyPageCount);
-  const visibleHistory = history.slice((safeHistoryPage - 1) * 3, safeHistoryPage * 3);
-  const mutating = createKey.isPending || revokeKey.isPending;
-  const trimmedCode = customCode.trim();
-  const customCodeInvalid = trimmedCode !== "" && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedCode);
-  const maxUsesInvalid =
-    maxUses.trim() !== "" &&
-    (!Number.isInteger(Number(maxUses)) || Number(maxUses) < 1);
-
-  const openDialog = () => {
-    setCustomCode("");
-    setValidHours(720);
-    setMaxUses("");
-    createKey.reset();
-    setDialogOpen(true);
-  };
+  const current = list.find((item) => item.active && Boolean(item.code)) ?? null;
 
   const handleCopy = (item: PasskeyItem) => {
     if (!item.code) return;
@@ -1353,56 +1293,18 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  const submitDialog = async () => {
-    const parsedMaxUses = Number(maxUses);
-    if (maxUsesInvalid || customCodeInvalid) return;
-    const boundedHours = Math.min(8760, Math.max(1, validHours || 720));
-    const resolvedCode = trimmedCode || generateStructuredPasskey();
-    try {
-      await createKey.mutateAsync({
-        customCode: resolvedCode,
-        validHours: boundedHours,
-        ...(maxUses.trim() ? { maxUses: parsedMaxUses } : {}),
-      });
-      toast.success(t("A new Passkey is ready.", "Passkey mới đã sẵn sàng."));
-      setHistoryPage(1);
-      setDialogOpen(false);
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t("Could not update the Passkey.", "Không thể cập nhật Passkey."),
-      );
-    }
-  };
-
-  const handleRevokeCurrent = async () => {
-    try {
-      await revokeKey.mutateAsync();
-      toast.success(t("Passkey revoked.", "Đã thu hồi Passkey."));
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t("Could not revoke the Passkey.", "Không thể thu hồi Passkey."),
-      );
-    }
-  };
-
-  const mutationError = createKey.error ?? revokeKey.error;
-
   return (
     <section className="space-y-4 rounded-2xl border bg-card p-5 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <h3 className="flex items-center gap-2 text-base font-semibold">
             <KeyRound className="size-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-            {t("Class Passkey", "Passkey lớp học")}
+            {t("Class code", "Mã lớp học")}
           </h3>
           <p className="text-sm text-muted-foreground">
             {t(
-              "Share the current Passkey so students can enroll in this class.",
-              "Chia sẻ Passkey hiện tại để sinh viên ghi danh vào lớp.",
+              "This class code was set when the class was created. Share it with students so they can enroll.",
+              "Mã lớp này được thiết lập khi tạo lớp. Hãy chia sẻ mã với sinh viên để họ ghi danh.",
             )}
           </p>
         </div>
@@ -1416,7 +1318,7 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
 
       {passkeys.isPending ? (
         <p role="status" className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-          {t("Loading Passkey…", "Đang tải Passkey…")}
+          {t("Loading class code…", "Đang tải mã lớp…")}
         </p>
       ) : current ? (
         <div className="rounded-xl border bg-muted/15 p-4 sm:p-5">
@@ -1435,33 +1337,8 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
                     <Copy className="size-4" aria-hidden="true" />
                   )}
                 </button>
-                <Badge variant="success">{t("Valid", "Còn hạn")}</Badge>
+                <Badge variant="success">{t("Configured", "Đã thiết lập")}</Badge>
               </div>
-              <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <CalendarClock className="size-4" aria-hidden="true" />
-                  {t("Expires", "Hết hạn")}: {new Date(current.expiresAt).toLocaleString()}
-                </span>
-                <span>
-                  {t("Used", "Đã sử dụng")}: {current.usedCount}/
-                  {current.maxUses ?? t("Unlimited", "Không giới hạn")}
-                </span>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button type="button" onClick={openDialog} disabled={mutating}>
-                <RefreshCw className="mr-1.5 size-4" aria-hidden="true" />
-                {t("Create new Passkey", "Tạo Passkey mới")}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={mutating}
-                onClick={() => void handleRevokeCurrent()}
-              >
-                <Ban className="mr-1.5 size-4" aria-hidden="true" />
-                {t("Revoke passkey", "Thu hồi mã")}
-              </Button>
             </div>
           </div>
         </div>
@@ -1471,250 +1348,16 @@ export function CoursePasskey({ workspaceId }: { workspaceId: string }) {
             <KeyRound className="size-5" aria-hidden="true" />
           </span>
           <div>
-            <p className="font-semibold">{t("No current Passkey", "Chưa có Passkey")}</p>
+            <p className="font-semibold">{t("No class code configured", "Chưa thiết lập mã lớp")}</p>
             <p className="mt-1 text-sm text-muted-foreground">
               {t(
-                "Create a Passkey so students can enroll in this class.",
-                "Tạo Passkey để sinh viên có thể ghi danh vào lớp.",
+                "The class code is configured when a class is created and cannot be changed here.",
+                "Mã lớp được thiết lập khi tạo lớp và không thể thay đổi tại đây.",
               )}
             </p>
           </div>
-          <Button type="button" onClick={openDialog}>
-            <Plus className="mr-1.5 size-4" aria-hidden="true" />
-            {t("Create Passkey", "Tạo Passkey")}
-          </Button>
         </div>
       )}
-
-      {mutationError && (
-        <p role="alert" className="text-sm text-destructive">
-          {mutationError.message ||
-            t("Could not update the Passkey.", "Không thể cập nhật Passkey.")}
-        </p>
-      )}
-
-      {history.length > 0 && (
-        <details className="group rounded-xl border">
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 font-medium">
-            <span className="inline-flex items-center gap-2">
-              <History className="size-4 text-muted-foreground" aria-hidden="true" />
-              {t("Passkey history", "Lịch sử Passkey")} ({history.length})
-            </span>
-            <span className="text-xs text-muted-foreground group-open:hidden">
-              {t("Show", "Xem")}
-            </span>
-          </summary>
-          <div className="overflow-x-auto border-t">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-muted/40 text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-2 font-medium">{t("Passkey", "Mã Passkey")}</th>
-                  <th className="px-4 py-2 font-medium">{t("Period", "Thời gian sử dụng")}</th>
-                  <th className="px-4 py-2 font-medium">{t("Usage", "Đã dùng")}</th>
-                  <th className="px-4 py-2 font-medium">{t("Status", "Trạng thái")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {visibleHistory.map((item) => {
-                  const expired = new Date(item.expiresAt).getTime() <= Date.now();
-                  const exhausted = item.maxUses != null && item.usedCount >= item.maxUses;
-                  return (
-                    <tr key={item.id}>
-                      <td className="px-4 py-3 font-mono font-semibold">{item.code ?? "••••"}</td>
-                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
-                        {formatLocalizedDate(item.createdAt, locale)} – {formatLocalizedDate(item.expiresAt, locale)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-muted-foreground">
-                        {item.usedCount}/{item.maxUses ?? "∞"}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        {expired
-                          ? t("Expired", "Đã hết hạn")
-                          : exhausted
-                            ? t("Usage limit reached", "Đã hết lượt")
-                            : t("Replaced", "Đã thay thế")}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-            {historyPageCount > 1 && (
-              <div className="flex items-center justify-end gap-2 border-t px-4 py-3">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={safeHistoryPage === 1}
-                  onClick={() => setHistoryPage((page) => Math.max(1, page - 1))}
-                >
-                  {t("Previous", "Trước")}
-                </Button>
-                <span className="min-w-16 text-center text-xs text-muted-foreground">
-                  {safeHistoryPage}/{historyPageCount}
-                </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={safeHistoryPage === historyPageCount}
-                  onClick={() => setHistoryPage((page) => Math.min(historyPageCount, page + 1))}
-                >
-                  {t("Next", "Sau")}
-                </Button>
-              </div>
-            )}
-          </div>
-        </details>
-      )}
-
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
-              {current
-                ? t("Create new Passkey", "Tạo Passkey mới")
-                : t("Create Passkey", "Tạo Passkey")}
-            </DialogTitle>
-            <DialogDescription>
-              {current
-                ? t(
-                    "The current Passkey will stop working immediately. Students who have not enrolled must use the new code.",
-                    "Passkey hiện tại sẽ mất hiệu lực ngay. Sinh viên chưa ghi danh phải sử dụng mã mới.",
-                  )
-                : t(
-                    "Choose how long the Passkey remains valid and optionally limit enrollments.",
-                    "Chọn thời hạn sử dụng và giới hạn số lượt ghi danh nếu cần.",
-                  )}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-5 py-2">
-            <div className="space-y-2">
-              <FormField
-                label={t("Class join code (Passkey)", "Mã tham gia lớp (Passkey)")}
-                hint={t(
-                  "4–32 characters (letters, digits, - or _). Leave blank to generate automatically.",
-                  "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Để trống nếu muốn hệ thống tự tạo.",
-                )}
-              >
-                {(props) => (
-                  <div className="flex flex-wrap gap-2">
-                    <Input
-                      {...props}
-                      className="min-w-0 flex-1 font-mono tracking-wider"
-                      placeholder={t("e.g. SWD392-SE1801", "VD: SWD392-SE1801")}
-                      maxLength={32}
-                      autoComplete="off"
-                      spellCheck={false}
-                      aria-invalid={customCodeInvalid || undefined}
-                      value={customCode}
-                      onChange={(event) =>
-                        setCustomCode(event.target.value.replace(/\s+/g, "").slice(0, 32))
-                      }
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => setCustomCode(generateStructuredPasskey())}
-                    >
-                      <Dices className="mr-1.5 size-4" aria-hidden="true" />
-                      {t("Generate random", "Tạo mã ngẫu nhiên")}
-                    </Button>
-                  </div>
-                )}
-              </FormField>
-              {customCodeInvalid && (
-                <p role="alert" className="text-sm text-destructive">
-                  {t(
-                    "Passkey must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
-                    "Mã Passkey phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
-                  )}
-                </p>
-              )}
-            </div>
-            <div className="space-y-2">
-              <p className="text-sm font-medium">{t("Validity", "Thời hạn")}</p>
-              <div className="grid grid-cols-3 gap-2">
-                {[
-                  { hours: 24, label: t("24 hours", "24 giờ") },
-                  { hours: 168, label: t("7 days", "7 ngày") },
-                  { hours: 720, label: t("30 days", "30 ngày") },
-                ].map((option) => (
-                  <Button
-                    key={option.hours}
-                    type="button"
-                    variant={validHours === option.hours ? "default" : "outline"}
-                    onClick={() => setValidHours(option.hours)}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-              </div>
-              <FormField label={t("Custom duration (hours)", "Thời hạn tùy chỉnh (giờ)")}>
-                {(props) => (
-                  <Input
-                    {...props}
-                    type="number"
-                    min={1}
-                    max={8760}
-                    value={validHours}
-                    onChange={(event) => setValidHours(Number(event.target.value))}
-                  />
-                )}
-              </FormField>
-            </div>
-            <FormField label={t("Enrollment limit", "Giới hạn sinh viên")}>
-              {(props) => (
-                <Input
-                  {...props}
-                  type="number"
-                  min={1}
-                  max={10000}
-                  aria-invalid={maxUsesInvalid || undefined}
-                  className={
-                    maxUsesInvalid
-                      ? "border-destructive focus-visible:ring-destructive"
-                      : undefined
-                  }
-                  placeholder={t("Unlimited", "Không giới hạn")}
-                  value={maxUses}
-                  onChange={(event) => setMaxUses(event.target.value)}
-                />
-              )}
-            </FormField>
-            {maxUsesInvalid && (
-              <p role="alert" className="text-sm text-destructive">
-                {t(
-                  "Enter an integer of at least 1, or leave blank for unlimited.",
-                  "Nhập số nguyên từ 1 trở lên, hoặc để trống nếu không giới hạn.",
-                )}
-              </p>
-            )}
-            {mutationError && (
-              <p role="alert" className="text-sm text-destructive">
-                {mutationError.message ||
-                  t("Could not update the Passkey.", "Không thể cập nhật Passkey.")}
-              </p>
-            )}
-          </div>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
-              {t("Cancel", "Hủy")}
-            </Button>
-            <Button
-              type="button"
-              disabled={mutating || maxUsesInvalid || customCodeInvalid}
-              onClick={() => void submitDialog()}
-            >
-              {mutating
-                ? t("Creating…", "Đang tạo…")
-                : current
-                  ? t("Create new Passkey", "Tạo Passkey mới")
-                  : t("Create Passkey", "Tạo Passkey")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }
