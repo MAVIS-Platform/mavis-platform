@@ -259,8 +259,8 @@ export function selectDiagram(
       if (allServicesDoc) return ready(allServicesDoc);
     }
     const view = pack.views.find((v) => v.id === `components:${containerId}`);
-    return view
-      ? ready(view.document)
+    return view && containerId
+      ? ready(enrichSingleServiceComponentDocument(raw, view.document, containerId))
       : {
           key,
           document: null,
@@ -358,4 +358,88 @@ export function diagramMembers(doc: DiagramDocument, id: string, model: Architec
           (model.elements.some((n) => n.id === id) || model.edges.some((e) => e.id === id)),
       )
     : [];
+}
+
+const C3_INTERACTION_TYPES = new Set([
+  "SERVICE_HTTP_CALL",
+  "GATEWAY_ROUTE",
+  "DATABASE_ACCESS",
+  "DATABASE_QUERY",
+  "MESSAGE_PUBLISH",
+  "MESSAGE_SUBSCRIBE",
+  "CONFIGURED_ENDPOINT",
+]);
+
+export function enrichSingleServiceComponentDocument(
+  raw: DiagramDocument,
+  containerDoc: DiagramDocument,
+  containerId: string,
+): DiagramDocument {
+  const nodes = [...containerDoc.layoutJson.nodes];
+  const edges = [...containerDoc.layoutJson.edges];
+  const children = nodes.filter((n) => n.parentId === containerId);
+  if (children.length === 0) return containerDoc;
+
+  const entryComponent =
+    children.find(
+      (n) =>
+        (n["properties"] as Record<string, unknown> | undefined)?.["responsibility"] ===
+          "Exposes HTTP endpoints" || /(Controller|Resource|Endpoint|Handler)$/i.test(n.name),
+    ) ?? children[0]!;
+
+  const nodeIds = new Set(nodes.map((n) => n.id));
+  const rawById = new Map(raw.layoutJson.nodes.map((n) => [n.id, n]));
+  const childIds = new Set(children.map((c) => c.id));
+  const seenPairs = new Set<string>();
+  for (const e of edges) {
+    const type = e.relationType ?? e.type ?? "";
+    const neighbor = childIds.has(e.from ?? "") ? e.to : childIds.has(e.to ?? "") ? e.from : null;
+    if (neighbor && !childIds.has(neighbor)) {
+      seenPairs.add(`${e.from === neighbor ? "in" : "out"}:${neighbor}:${type}`);
+    }
+  }
+
+  for (const edge of raw.layoutJson.edges) {
+    const type = edge.relationType ?? edge.type ?? "";
+    if (!C3_INTERACTION_TYPES.has(type)) continue;
+    if (edge.originLayer === "DEPLOYMENT" || type === "DECLARED_COMPOSE" || type === "DECLARED_LINK") continue;
+    if (edge.from !== containerId && edge.to !== containerId) continue;
+
+    const neighborId = edge.from === containerId ? edge.to : edge.from;
+    if (!neighborId || neighborId === containerId) continue;
+    const neighborNode = rawById.get(neighborId);
+    if (!neighborNode) continue;
+
+    const direction = edge.to === containerId ? "in" : "out";
+    const pairKey = `${direction}:${neighborId}:${type}`;
+    if (seenPairs.has(pairKey)) continue;
+    seenPairs.add(pairKey);
+
+    if (!nodeIds.has(neighborId)) {
+      const { parentId: _dropParent, ...externalContainer } = neighborNode;
+      nodes.push(externalContainer);
+      nodeIds.add(neighborId);
+    }
+
+    const from = direction === "in" ? neighborId : entryComponent.id;
+    const to = direction === "in" ? entryComponent.id : neighborId;
+    edges.push({
+      ...edge,
+      id: `c3nb:${edge.id}`,
+      from,
+      to,
+      source: from,
+      target: to,
+      underlyingEdgeIds: Array.isArray(edge["underlyingEdgeIds"]) ? edge["underlyingEdgeIds"] : [edge.id],
+    });
+  }
+
+  return {
+    ...containerDoc,
+    layoutJson: {
+      ...containerDoc.layoutJson,
+      nodes,
+      edges,
+    },
+  };
 }

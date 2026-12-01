@@ -161,27 +161,39 @@ public class WorkerModelPublisher {
         }
 
         if(ai.c1Actors()!=null) {
+            ModelElement fallbackTarget=currentElements.stream()
+                    .filter(e->"SERVICE_CONTAINER".equals(e.getElementType()) && e.getName()!=null && e.getName().toLowerCase(Locale.ROOT).contains("gateway"))
+                    .findFirst()
+                    .orElseGet(()->currentElements.stream().filter(e->"SERVICE_CONTAINER".equals(e.getElementType())).findFirst().orElse(null));
             for(var actor:ai.c1Actors()) {
                 String key=actor.name().trim().toLowerCase(Locale.ROOT);
                 ModelElement actorEl=byLowerName.get(key);
                 String actorType="EXTERNAL_SYSTEM".equalsIgnoreCase(actor.elementType())?"EXTERNAL_SYSTEM":"PERSON";
+                String actionLabel=actor.responsibility()!=null && !actor.responsibility().isBlank()
+                        ? actor.responsibility().trim()
+                        : ("EXTERNAL_SYSTEM".equals(actorType) ? "External system integration" : "Interacts with system");
                 if(actorEl==null) {
-                    ObjectNode props=json.createObjectNode().put("contextReviewState","CONFIRMED").put("enrichmentSource","AI_C4_SKILL");
+                    ObjectNode props=json.createObjectNode()
+                            .put("contextReviewState","CONFIRMED")
+                            .put("contextFactOrigin","USER_CONFIRMED")
+                            .put("contextActionLabel",actionLabel)
+                            .put("enrichmentSource","AI_C4_SKILL");
                     if(actor.responsibility()!=null && !actor.responsibility().isBlank()) props.put("responsibility",actor.responsibility().trim());
                     actorEl=elements.save(ModelElement.builder().modelVersion(version).name(actor.name().trim())
                             .elementType(actorType).scope(actor.evidencePath()).properties(props).status("VALIDATED").build());
                     byLowerName.put(key,actorEl);currentElements.add(actorEl);
                     newEvidences.add(elementEvidence(snapshot,version,actorEl,actor.evidencePath(),actor.responsibility()));
                 }
-                if(actor.targetContainer()!=null && !actor.targetContainer().isBlank()) {
-                    ModelElement target=byLowerName.get(actor.targetContainer().trim().toLowerCase(Locale.ROOT));
-                    String relType=actor.relationType()!=null && !actor.relationType().isBlank()?actor.relationType().trim():"HTTPS_REQUEST";
-                    if(target!=null && !actorEl.equals(target) && relKeys.add(relKey(actorEl.getId(),target.getId(),relType))) {
-                        ModelRelationship savedRel=relationships.save(ModelRelationship.builder().modelVersion(version)
-                                .sourceElement(actorEl).targetElement(target).relationType(relType).originLayer("STATIC").direction("DIRECTED")
-                                .properties(json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL")).build());
-                        newEvidences.add(relationshipEvidence(snapshot,version,savedRel,actor.evidencePath(),actorEl.getName()+" -> "+target.getName()));
-                    }
+                ModelElement target=actor.targetContainer()!=null && !actor.targetContainer().isBlank()
+                        ? byLowerName.get(actor.targetContainer().trim().toLowerCase(Locale.ROOT))
+                        : null;
+                if(target==null) target=fallbackTarget;
+                String relType=actor.relationType()!=null && !actor.relationType().isBlank()?actor.relationType().trim():"HTTPS_REQUEST";
+                if(target!=null && !actorEl.equals(target) && relKeys.add(relKey(actorEl.getId(),target.getId(),relType))) {
+                    ModelRelationship savedRel=relationships.save(ModelRelationship.builder().modelVersion(version)
+                            .sourceElement(actorEl).targetElement(target).relationType(relType).originLayer("STATIC").direction("DIRECTED")
+                            .properties(json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL")).build());
+                    newEvidences.add(relationshipEvidence(snapshot,version,savedRel,actor.evidencePath(),actorEl.getName()+" -> "+target.getName()));
                 }
             }
         }

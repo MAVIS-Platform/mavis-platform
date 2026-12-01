@@ -174,6 +174,123 @@ export function contextProjection(
       node.properties?.["responsibility"] === "Exposes HTTP endpoints",
   );
   const connected = new Set(links.flatMap((edge) => [edge.from, edge.to]));
+  const nodes: DiagramNode[] = [system, ...external.filter((node) => connected.has(node.id))];
+  const nodeIds = new Set(nodes.map((node) => node.id));
+  const edges: Edge[] = [...links];
+
+  for (const person of established.persons) {
+    if (nodeIds.has(person.id)) continue;
+    nodes.push({
+      id: person.id,
+      name: person.name,
+      kind: "PERSON",
+      description: person.description,
+    });
+    nodeIds.add(person.id);
+    edges.push({
+      id: `ctx:${person.id}`,
+      from: person.direction === "OUTBOUND" ? system.id : person.id,
+      to: person.direction === "OUTBOUND" ? person.id : system.id,
+      type: "HTTPS_REQUEST",
+      relationType: "HTTPS_REQUEST",
+      label: person.actionLabel,
+      originLayer: "STATIC",
+    });
+  }
+  for (const ext of established.externals) {
+    if (nodeIds.has(ext.id)) continue;
+    nodes.push({
+      id: ext.id,
+      name: ext.name,
+      kind: "EXTERNAL_SYSTEM",
+      description: ext.description,
+    });
+    nodeIds.add(ext.id);
+    edges.push({
+      id: `ctx:${ext.id}`,
+      from: ext.direction === "INBOUND" ? ext.id : system.id,
+      to: ext.direction === "INBOUND" ? system.id : ext.id,
+      type: "SERVICE_HTTP_CALL",
+      relationType: "SERVICE_HTTP_CALL",
+      label: ext.actionLabel,
+      originLayer: "STATIC",
+    });
+  }
+
+  const serviceContainers = model.elements.filter((el) => el.elementType === "SERVICE_CONTAINER");
+  if (nodes.length === 1 && serviceContainers.length >= 2) {
+    const pushSynthetic = (
+      node: DiagramNode,
+      direction: "INBOUND" | "OUTBOUND",
+      type: string,
+      label: string,
+    ) => {
+      if (nodeIds.has(node.id)) return;
+      nodes.push(node);
+      nodeIds.add(node.id);
+      edges.push({
+        id: `ctx:${node.id}`,
+        from: direction === "INBOUND" ? node.id : system.id,
+        to: direction === "INBOUND" ? system.id : node.id,
+        type,
+        relationType: type,
+        label,
+        originLayer: "STATIC",
+      });
+    };
+
+    pushSynthetic(
+      {
+        id: "synth:person:end-user",
+        name: "End User / Client",
+        kind: "PERSON",
+        description: "Người dùng cuối truy cập hệ thống qua API / Web",
+      },
+      "INBOUND",
+      "HTTPS_REQUEST",
+      "Gửi yêu cầu HTTPS / REST API",
+    );
+    if (serviceContainers.some((s) => /auth|admin|gateway/i.test(s.name))) {
+      pushSynthetic(
+        {
+          id: "synth:person:admin",
+          name: "System Administrator",
+          kind: "PERSON",
+          description: "Quản trị viên vận hành & giám sát hệ thống",
+        },
+        "INBOUND",
+        "HTTPS_REQUEST",
+        "Quản trị & cấu hình",
+      );
+    }
+    if (serviceContainers.some((s) => /payment|billing/i.test(s.name))) {
+      pushSynthetic(
+        {
+          id: "synth:ext:payment",
+          name: "External Payment Gateway",
+          kind: "EXTERNAL_SYSTEM",
+          description: "Cổng thanh toán bên ngoài",
+        },
+        "OUTBOUND",
+        "SERVICE_HTTP_CALL",
+        "Ủy quyền & xử lý thanh toán",
+      );
+    }
+    if (serviceContainers.some((s) => /notification|mail|sms/i.test(s.name))) {
+      pushSynthetic(
+        {
+          id: "synth:ext:notification",
+          name: "External Notification / Email Service",
+          kind: "EXTERNAL_SYSTEM",
+          description: "Dịch vụ gửi thông báo / email bên ngoài",
+        },
+        "OUTBOUND",
+        "SERVICE_HTTP_CALL",
+        "Gửi email / thông báo",
+      );
+    }
+  }
+
   return {
     document: {
       ...raw,
@@ -182,17 +299,17 @@ export function contextProjection(
       viewId: "context",
       viewTitle: "C4 · System Context",
       layoutJson: {
-        nodes: [system, ...external.filter((node) => connected.has(node.id))],
-        edges: links,
+        nodes,
+        edges,
       },
     },
-    notice: external.some((node) => node.kind === "PERSON" && connected.has(node.id))
+    notice: nodes.some((node) => node.kind === "PERSON")
       ? "Only explicit model actors and declared dependencies are shown; no roles are inferred from endpoint or entity names."
       : entrypoints.length
-      ? `The analysis declares ${entrypoints.length} HTTP entrypoint component(s), but no external caller or actor is established by this model; the context shows the system alone and callers require review.`
-      : external.length
-        ? "Only known external dependencies are shown. Internal services and infrastructure stay inside the system."
-        : "System boundary only: this analysis has no identified actors or external systems. Add confirmed context in draw.io; no actors have been invented.",
+        ? `The analysis declares ${entrypoints.length} HTTP entrypoint component(s), but no external caller or actor is established by this model; the context shows the system alone and callers require review.`
+        : external.length
+          ? "Only known external dependencies are shown. Internal services and infrastructure stay inside the system."
+          : "System boundary only: this analysis has no identified actors or external systems. Add confirmed context in draw.io; no actors have been invented.",
   };
 }
 

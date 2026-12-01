@@ -62,7 +62,11 @@ public class AnalyzerOrchestratorServiceImpl implements AnalyzerOrchestratorServ
                     ? java.util.Optional.<AiC4ArchitectureEnrichmentDTO>empty()
                     : aiEnricher.analyzeRepository(extracted,detectedServices);
             var execution=worker.analyze(project.getId(),snapshot.getId(),jobId,attempt,extracted,deadline);
-            publisher.publish(jobId,attempt,deadline,extracted,detectedServices,javaFindings,hasJava,execution,aiEnrichment.orElse(null));
+            if(aiEnrichment.isPresent()) {
+                publisher.publish(jobId,attempt,deadline,extracted,detectedServices,javaFindings,hasJava,execution,aiEnrichment.get());
+            } else {
+                publisher.publish(jobId,attempt,deadline,extracted,detectedServices,javaFindings,hasJava,execution);
+            }
         }catch(Exception exception) {
             Thread.interrupted();
             log.warn("Analysis attempt {} failed; no latest model promotion",attempt);
