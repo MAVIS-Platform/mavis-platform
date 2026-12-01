@@ -478,7 +478,7 @@ export function MavisHomePage() {
                   onClick={() => setPasskeyOpen(true)}
                 >
                   <KeyRound className="mr-1.5 size-3.5" aria-hidden="true" />
-                  {t("Enter Class Passkey", "Nhập Mã Lớp (Passkey)")}
+                  {t("Enter Class code", "Nhập mã lớp")}
                 </Button>
               )}
               <Button asChild variant="link">
@@ -702,7 +702,7 @@ export function MavisCoursesPage() {
               className="gap-1.5"
             >
               <KeyRound className="size-4" aria-hidden="true" />
-              {t("Enter Class Passkey", "Nhập Mã Lớp (Passkey)")}
+              {t("Enter Class code", "Nhập mã lớp")}
             </Button>
           </div>
           <div className="mt-5 flex flex-wrap items-end gap-3">

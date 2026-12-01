@@ -75,7 +75,7 @@ export function StudentCoursesHero({
             <KeyRound className="mr-1.5 h-4 w-4" aria-hidden="true" />
             {passkeyOpen
               ? t("Close Passkey", "Đóng ô Passkey")
-              : t("Enter Class Passkey", "Nhập Mã Lớp (Passkey)")}
+              : t("Enter Class code", "Nhập mã lớp")}
           </Button>
           <Button
             asChild

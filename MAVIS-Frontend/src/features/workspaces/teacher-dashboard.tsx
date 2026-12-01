@@ -201,12 +201,12 @@ export function TeacherDashboard() {
                           </Badge>
                           <div className="flex items-center gap-1.5">
                             <Link
-                              href={`/members?workspace=${encodeURIComponent(workspace.id)}&tab=settings#class-passkey`}
+                              href={`/members?workspace=${encodeURIComponent(workspace.id)}&tab=settings#class-code`}
                               onClick={() => selection.setWorkspaceId(workspace.id)}
                               className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                             >
                               <KeyRound className="h-3 w-3" aria-hidden="true" />
-                              {t("Passkey", "Passkey")}
+                              {t("Class code", "Mã lớp")}
                             </Link>
                             <StatusBadge
                               status={workspace.status ?? "ACTIVE"}

@@ -44,7 +44,7 @@ function stepHref(stepId: string, data: CourseSetup, workspaceId: string) {
       : workspace;
   }
   if (stepId === "passkey") {
-    return `/members?workspace=${encodeURIComponent(workspaceId)}&tab=settings#class-passkey`;
+    return `/members?workspace=${encodeURIComponent(workspaceId)}&tab=settings#class-code`;
   }
   if (stepId === "preview")
     return data.previewAssignmentId

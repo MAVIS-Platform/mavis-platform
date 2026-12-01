@@ -17,7 +17,7 @@ export function LecturerCurriculumManager({
 }) {
   return (
     <div className="space-y-6">
-      {/* Passkey moved to CourseWorkspaceShell header next to ACTIVE badge (Active Class Passkeys: <CoursePasskey />) */}
+      {/* Class-code management lives in Class Settings, outside curriculum authoring. */}
       <CourseOutline
         workspaceId={workspaceId}
         canManage={editable}

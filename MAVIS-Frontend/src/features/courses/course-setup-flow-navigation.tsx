@@ -72,7 +72,11 @@ export function CourseSetupFlowFrame({
       : (contentStep ?? "lesson");
   const flowSteps = flowMode === "setup"
     ? steps
-    : steps.filter((step) => step.id === entryStep || step.id === "arrange" || step.id === "publish");
+    : entryStep === "repository"
+      // A repository is only a source for diagrams and Studio Live, so adding one
+      // to an existing course must not imply that it belongs in the curriculum.
+      ? steps.filter((step) => step.id === "repository")
+      : steps.filter((step) => step.id === entryStep || step.id === "arrange" || step.id === "publish");
   const currentIndex = flowSteps.findIndex((step) => step.id === currentStep);
   const previous = currentIndex > 0 ? flowSteps[currentIndex - 1] : null;
   const next = currentIndex < flowSteps.length - 1 ? flowSteps[currentIndex + 1] : null;

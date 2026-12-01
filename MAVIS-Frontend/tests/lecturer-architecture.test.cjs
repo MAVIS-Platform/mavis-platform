@@ -59,6 +59,8 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(flowNavigation, /Next:/);
   assert.match(flowNavigation, /flowMode: CourseSetupFlowMode = "content"/);
   assert.match(flowNavigation, /flowMode === "setup"/);
+  assert.match(flowNavigation, /entryStep === "repository"/);
+  assert.match(flowNavigation, /step\.id === "repository"/);
   assert.doesNotMatch(flowNavigation, /Course content flow|Add content and update your course/);
   assert.match(referenceManager, /onAnalysisStarted/);
   assert.match(referenceManager, /ReferenceImportProgress/);
@@ -196,10 +198,10 @@ test("Course Management filters Archived classes separately from Inactive classe
   assert.match(workspace, /statusFilter === "archived" && status !== "ARCHIVED"/);
   assert.match(workspace, /t\("Archived", "Đã lưu trữ"\)/);
   assert.match(workspace, /t\("Restore class", "Khôi phục lớp"\)/);
-  assert.match(workspace, /status: "INACTIVE"/);
+  assert.doesNotMatch(workspace, /<Switch/);
   assert.doesNotMatch(workspace, /Reopen this archived course/);
   assert.match(controls, /t\("Restore as Inactive", "Khôi phục về Chưa hoạt động"\)/);
-  assert.match(controls, /status: "INACTIVE"/);
+  assert.match(controls, /status: lifecycleAction === "activate" \? "ACTIVE" : "INACTIVE"/);
   assert.match(controls, /disabled=\{archived\}/);
   assert.doesNotMatch(controls, /window\.confirm\("Archive this workspace\?"\)/);
 });
@@ -238,17 +240,19 @@ test("opening a notification decrements unread count without removing notificati
   );
 });
 
-test("Lecturer course cards open directly and own an Active-Inactive lifecycle toggle", () => {
+test("Lecturer course cards open directly while Class settings own the Active-Inactive lifecycle", () => {
   const workspace = read("src/features/workspaces/screens.tsx");
+  const controls = read("src/features/workspaces/manage.tsx");
   assert.match(workspace, /role="link"/);
   assert.match(workspace, /onClick=\{\(\) => window\.location\.assign\(workspaceUrl\)\}/);
-  assert.match(workspace, /<Switch/);
-  assert.match(workspace, /updateWorkspace\.mutateAsync/);
+  assert.doesNotMatch(workspace, /<Switch/);
+  assert.doesNotMatch(workspace, /Activate this course\?/);
   assert.doesNotMatch(workspace, /t\("Open class", "Mở lớp"\)/);
   assert.doesNotMatch(workspace, /t\("Submissions", "Bài nộp"\)/);
   assert.doesNotMatch(workspace, /Active · read only/);
-  assert.match(workspace, /course\.modules\.some\(\(module\) => module\.items\.length === 0\)/);
-  assert.match(workspace, /Complete Course setup/);
+  assert.match(controls, /setLifecycleAction\("activate"\)/);
+  assert.match(controls, /course\.modules\.some\(\(module\) => module\.items\.length === 0\)/);
+  assert.match(controls, /Complete the Course content and place at least one item in every Module before activation/);
 });
 
 test("Course setup opens each repository's single Interactive Diagram and Lab source selection", () => {

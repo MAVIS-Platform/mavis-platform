@@ -1216,7 +1216,7 @@ test("Inline module quiz normalizes questions/IDs, Active class Settings shows P
     wsScreensSrc.indexOf('activeTab === "settings" && canManage'),
     wsScreensSrc.indexOf('activeTab === "settings" && canManage') + 2400,
   );
-  assert.ok(settingsBlock.includes("<CoursePasskey workspaceId={workspace.id} />"));
+  assert.ok(settingsBlock.includes("<CourseClassCode workspaceId={workspace.id} />"));
   assert.ok(settingsBlock.includes("<WorkspaceControls"));
   assert.ok(settingsBlock.includes("<Dialog"));
   assert.ok(settingsBlock.includes("<Settings2"));

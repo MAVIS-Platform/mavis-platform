@@ -59,11 +59,13 @@ test("Wave 2: Admin Accounts & RuntimeProfiles fix double-plus bug and localize 
   assert.match(screens, /t\("AI Quotas & Integrations", "Hạn mức AI & Tích hợp"\)/);
 });
 
-test("Wave 2: Passkey history stays single-line and creation uses one focused action", () => {
+test("Wave 2: Class code settings are display-only and class creation uses one focused action", () => {
   const courseAccess = read("src/features/workspaces/course-access.tsx");
-  assert.match(courseAccess, /className="whitespace-nowrap px-4 py-3"/);
-  assert.match(courseAccess, /t\("Create new Passkey", "Tạo Passkey mới"\)/);
-  assert.doesNotMatch(courseAccess, /openDialog\("renew"\)/);
+  const manage = read("src/features/workspaces/manage.tsx");
+  assert.match(courseAccess, /export function CourseClassCode/);
+  assert.match(courseAccess, /Mã lớp này được thiết lập khi tạo lớp/);
+  assert.doesNotMatch(courseAccess, /Create new Passkey|Revoke passkey|Passkey history/);
+  assert.doesNotMatch(manage, /Generate random/);
 });
 
 test("Wave 3: status labels normalize TIMED_OUT/TIMEDOUT without underscores while keeping formatStatusLabel intact", () => {
@@ -110,14 +112,14 @@ test("Wave 3: Announcements, inbox, AppShell avatar contrast, and nested main fi
   assert.doesNotMatch(labAuthoring, /<main\b/);
 });
 
-test("Bug #04: CourseWorkspaceShell header omits duplicate passkey pill, keeps localized status, and Settings default Passkey label is localized", () => {
+test("Bug #04: CourseWorkspaceShell header omits duplicate code pill, keeps localized status, and Settings labels the Class code", () => {
   const shell = read("src/features/courses/course-workspace-shell.tsx");
   const access = read("src/features/workspaces/course-access.tsx");
 
   assert.doesNotMatch(shell, /ClassHeaderPasskey/);
   assert.match(shell, /t\("Active", "Đang hoạt động"\)/);
   assert.match(shell, /t\("Archived", "Đã lưu trữ"\)/);
-  assert.match(access, /t\("Class Passkey", "Passkey lớp học"\)/);
+  assert.match(access, /t\("Class code", "Mã lớp học"\)/);
 });
 
 test("Bug #08: workspaces exposes an h1 landmark, singular/plural counts avoid '1 students'/'1 Labs', and Admin createdAt separates date/time", () => {
@@ -132,7 +134,7 @@ test("Bug #08: workspaces exposes an h1 landmark, singular/plural counts avoid '
   assert.match(admin, /formatLocalizedDate\(date, locale\)\}<\/span>\{" "\}/);
 });
 
-test("Bug #09: CourseBuilder uses single-scroll accordion with centered popup and Passkey table compacts padding with truncated labels", () => {
+test("Bug #09: CourseBuilder uses single-scroll accordion and Class code settings stay focused", () => {
   const builder = read("src/features/courses/course-builder.tsx");
   const access = read("src/features/workspaces/course-access.tsx");
 
@@ -140,8 +142,8 @@ test("Bug #09: CourseBuilder uses single-scroll accordion with centered popup an
   assert.match(builder, /max-h-\[min\(90svh,56rem\)\].*max-w-4xl.*rounded-2xl/);
   assert.match(builder, /role="dialog"/);
   assert.match(builder, /overflow-x-auto rounded-lg border bg-background p-4/);
-  assert.match(access, /className="whitespace-nowrap px-4 py-3 text-muted-foreground"/);
-  assert.match(access, /className="px-4 py-2 font-medium"/);
+  assert.match(access, /export function CourseClassCode/);
+  assert.doesNotMatch(access, /Passkey history/);
 });
 
 test("Bug #10: Admin Health diagnostics and Accounts filter controls are localized in EN/VI dictionary", () => {
