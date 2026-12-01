@@ -136,6 +136,7 @@ public class WorkerModelPublisher {
 
         if(ai.containers()!=null) {
             for(var item:ai.containers()) {
+                if(item==null || item.name()==null || item.name().isBlank()) continue;
                 String key=item.name().trim().toLowerCase(Locale.ROOT);
                 ModelElement existing=byLowerName.get(key);
                 String elType=normalizeContainerType(item.elementType());
@@ -166,6 +167,7 @@ public class WorkerModelPublisher {
                     .findFirst()
                     .orElseGet(()->currentElements.stream().filter(e->"SERVICE_CONTAINER".equals(e.getElementType())).findFirst().orElse(null));
             for(var actor:ai.c1Actors()) {
+                if(actor==null || actor.name()==null || actor.name().isBlank()) continue;
                 String key=actor.name().trim().toLowerCase(Locale.ROOT);
                 ModelElement actorEl=byLowerName.get(key);
                 String actorType="EXTERNAL_SYSTEM".equalsIgnoreCase(actor.elementType())?"EXTERNAL_SYSTEM":"PERSON";
@@ -202,6 +204,8 @@ public class WorkerModelPublisher {
 
         if(ai.components()!=null) {
             for(var comp:ai.components()) {
+                if(comp==null || comp.parentContainer()==null || comp.parentContainer().isBlank()
+                        || comp.name()==null || comp.name().isBlank()) continue;
                 ModelElement parent=byLowerName.get(comp.parentContainer().trim().toLowerCase(Locale.ROOT));
                 if(parent==null) continue;
                 boolean exists=currentElements.stream().anyMatch(e->"COMPONENT".equals(e.getElementType())
@@ -219,10 +223,13 @@ public class WorkerModelPublisher {
 
         if(ai.relationships()!=null) {
             for(var rel:ai.relationships()) {
+                if(rel==null || rel.source()==null || rel.source().isBlank()
+                        || rel.target()==null || rel.target().isBlank()) continue;
                 ModelElement src=byLowerName.get(rel.source().trim().toLowerCase(Locale.ROOT));
                 ModelElement tgt=byLowerName.get(rel.target().trim().toLowerCase(Locale.ROOT));
+                if(src==null || tgt==null || src.equals(tgt)) continue;
                 String relType=normalizeRelationType(rel.relationType(),"SERVICE_HTTP_CALL");
-                if(src==null || tgt==null || src.equals(tgt) || !relKeys.add(relKey(src.getId(),tgt.getId(),relType))) continue;
+                if(!relKeys.add(relKey(src.getId(),tgt.getId(),relType))) continue;
                 ObjectNode props=json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL");
                 if(rel.protocol()!=null && !rel.protocol().isBlank()) props.put("protocol",rel.protocol().trim());
                 ModelRelationship savedRel=relationships.save(ModelRelationship.builder().modelVersion(version)
@@ -255,10 +262,21 @@ public class WorkerModelPublisher {
         if(raw==null || raw.isBlank()) return fallback;
         String norm=raw.trim().toUpperCase(Locale.ROOT);
         if(ALLOWED_RELATION_TYPES.contains(norm)) return norm;
-        if(norm.contains("DATABASE") || norm.contains("SQL") || norm.contains("REDIS") || norm.contains("CACHE")) return "DATABASE_ACCESS";
-        if(norm.contains("PUBLISH") || norm.contains("PRODUCE") || norm.contains("EMIT")) return "MESSAGE_PUBLISH";
-        if(norm.contains("SUBSCRIBE") || norm.contains("CONSUME")) return "MESSAGE_SUBSCRIBE";
         if(norm.contains("GATEWAY") || norm.contains("ROUTE")) return "GATEWAY_ROUTE";
+        if(norm.contains("DATABASE") || norm.contains("SQL") || norm.contains("JDBC") || norm.contains("JPA")
+                || norm.contains("MONGO") || norm.contains("REDIS") || norm.contains("POSTGRES") || norm.contains("CACHE")) {
+            return "DATABASE_ACCESS";
+        }
+        if(norm.contains("SUBSCRIBE") || norm.contains("CONSUME") || norm.contains("LISTEN")) return "MESSAGE_SUBSCRIBE";
+        if(norm.contains("PUBLISH") || norm.contains("PRODUCE") || norm.contains("EMIT")
+                || norm.contains("KAFKA") || norm.contains("RABBIT") || norm.contains("EVENT") || norm.contains("BROKER")) {
+            return "MESSAGE_PUBLISH";
+        }
+        if(norm.contains("DISCOVER") || norm.contains("EUREKA") || norm.contains("CONSUL")) return "SERVICE_DISCOVERY";
+        if(norm.contains("TRACE") || norm.contains("OTEL") || norm.contains("OTLP")) return "TRACING_EXPORT";
+        if(norm.contains("CONFIG") || norm.contains("ENV")) return "CONFIGURATION_DEPENDENCY";
+        if(norm.contains("COMPOSE") || norm.contains("DOCKER")) return "DECLARED_COMPOSE";
+        if(norm.contains("CODE") || norm.contains("IMPORT")) return "CODE_DEPENDENCY";
         return fallback;
     }
 
@@ -267,7 +285,7 @@ public class WorkerModelPublisher {
         if(path==null || path.isBlank()) return "STATIC_CODE";
         String lower=path.trim().toLowerCase(Locale.ROOT);
         if(lower.contains("compose") && (lower.endsWith(".yml") || lower.endsWith(".yaml"))) return "DOCKER_COMPOSE";
-        if(lower.endsWith(".yml") || lower.endsWith(".yaml") || lower.endsWith(".properties")
+        if(lower.contains("dockerfile") || lower.endsWith(".yml") || lower.endsWith(".yaml") || lower.endsWith(".properties")
                 || lower.endsWith(".json") || lower.endsWith(".xml") || lower.endsWith(".md")
                 || lower.endsWith(".env") || lower.endsWith(".conf") || lower.endsWith(".toml")) {
             return "CONFIG_FILE";

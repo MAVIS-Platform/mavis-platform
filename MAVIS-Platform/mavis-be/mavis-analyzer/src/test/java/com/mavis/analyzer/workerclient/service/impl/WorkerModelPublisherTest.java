@@ -154,14 +154,23 @@ class WorkerModelPublisherTest {
         var ai = new AiC4ArchitectureEnrichmentDTO(
                 "HyperMesh",
                 "Enterprise commerce",
-                List.of(new AiC4ArchitectureEnrichmentDTO.C1ActorItem(
-                        "Storefront Customer", "PERSON", "Places orders", "api-gateway", "HTTPS_REQUEST", longJavaPath)),
+                List.of(
+                        new AiC4ArchitectureEnrichmentDTO.C1ActorItem(
+                                "Storefront Customer", "PERSON", "Places orders", "api-gateway", "HTTPS_REQUEST", longJavaPath),
+                        new AiC4ArchitectureEnrichmentDTO.C1ActorItem(
+                                " ", "PERSON", "Blank actor ignored", "api-gateway", "HTTPS_REQUEST", longJavaPath)),
                 List.of(new AiC4ArchitectureEnrichmentDTO.ContainerItem(
                         "order-service", "SERVICE_CONTAINER", "Java 21 / Spring Boot 3.4 / Spring Web / Spring Data JPA / OpenTelemetry", "Processes orders", longJavaPath)),
-                List.of(new AiC4ArchitectureEnrichmentDTO.ComponentItem(
-                        "OrderCheckoutController", "order-service", "CONTROLLER_COMPONENT", "REST entrypoint", longJavaPath)),
-                List.of(new AiC4ArchitectureEnrichmentDTO.RelationshipItem(
-                        "api-gateway", "order-service", "GRPC_STREAM", "gRPC", "docker-compose.yml"))
+                List.of(
+                        new AiC4ArchitectureEnrichmentDTO.ComponentItem(
+                                "OrderCheckoutController", "order-service", "CONTROLLER_COMPONENT", "REST entrypoint", longJavaPath),
+                        new AiC4ArchitectureEnrichmentDTO.ComponentItem(
+                                "OrphanComponent", null, "COMPONENT", "Ignored missing parent", longJavaPath)),
+                List.of(
+                        new AiC4ArchitectureEnrichmentDTO.RelationshipItem(
+                                "api-gateway", "order-service", "GRPC_STREAM", "gRPC", "docker-compose.yml"),
+                        new AiC4ArchitectureEnrichmentDTO.RelationshipItem(
+                                "order-service", null, "KAFKA_EVENT", "Kafka", "Dockerfile"))
         );
 
         var execution = new DotnetWorkerClientService.Execution(

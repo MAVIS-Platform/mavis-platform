@@ -181,12 +181,22 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Badge variant={project.status === "ready" ? "success" : "secondary"}>
-                    {project.status === "ready"
+                  <Badge
+                    variant={
+                      project.status === "ready" && Boolean(project.referenceSnapshotId)
+                        ? "success"
+                        : project.status === "processing"
+                          ? "secondary"
+                          : "warning"
+                    }
+                  >
+                    {project.status === "ready" && Boolean(project.referenceSnapshotId)
                       ? t("Ready", "Sẵn sàng")
                       : project.status === "processing"
                         ? t("Analyzing…", "Đang phân tích…")
-                        : t("Pending", "Đang chuẩn bị")}
+                        : project.status === "ready"
+                          ? t("Needs analysis", "Chưa phân tích")
+                          : t("Pending", "Đang chuẩn bị")}
                   </Badge>
                   <Button
                     type="button"
