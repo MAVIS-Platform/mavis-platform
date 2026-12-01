@@ -356,10 +356,13 @@ function CommunicationPanelContent({
 }
 
 function CommunicationPanelHydrated(props: CommunicationPanelProps) {
+  const isSelectedElement = Boolean(
+    props.selectedId && props.model.elements.some((el) => el.id === props.selectedId),
+  );
   const evidenceQuery = useApiQuery(
     "elementEvidenceContext",
     { modelId: props.model.id, elementId: props.selectedId ?? "" },
-    { enabled: Boolean(props.projectId && props.model.id && props.selectedId) },
+    { enabled: Boolean(props.projectId && props.model.id && isSelectedElement) },
   );
 
   const modelWithHydratedEvidence = useMemo(() => {

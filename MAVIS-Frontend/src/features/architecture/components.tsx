@@ -352,8 +352,8 @@ function summarizeSwdRole(
   }
   if (type.includes("DATABASE")) {
     return t(
-      "Dedicated persistent datastore (Database-per-Service pattern in SWD) storing domain entities.",
-      "Cơ sở dữ liệu lưu trữ bền vững cho dịch vụ (theo nguyên tắc Database-per-Service trong SWD).",
+      "Dedicated persistent datastore (Database-per-Service pattern) storing domain entities.",
+      "Cơ sở dữ liệu lưu trữ bền vững cho dịch vụ (theo nguyên tắc Database-per-Service).",
     );
   }
   if (type.includes("BROKER") || type.includes("CHANNEL") || type.includes("QUEUE")) {
@@ -557,7 +557,7 @@ export function ElementDetailsPanel({
           ? t("Relationship details", "Chi tiết quan hệ kết nối")
           : element
             ? t("Element details", "Chi tiết thành phần kiến trúc")
-            : t("Architecture Inspector", "Kiểm tra Kiến trúc SWD")
+            : t("Architecture Inspector", "Kiểm tra Kiến trúc")
       }
     >
       {detailTabs.length > 0 && (

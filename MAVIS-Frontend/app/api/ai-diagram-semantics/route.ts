@@ -244,7 +244,14 @@ export async function POST(request: NextRequest) {
   if (!token) return fail(401);
   let userId: string;
   try {
-    const session = await currentSession(token, request.signal);
+    let session;
+    try {
+      session = await currentSession(token, request.signal);
+    } catch (firstErr) {
+      if (request.signal.aborted) throw firstErr;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      session = await currentSession(token, request.signal);
+    }
     if (!session.user) return fail(401);
     userId = session.user.id;
   } catch {

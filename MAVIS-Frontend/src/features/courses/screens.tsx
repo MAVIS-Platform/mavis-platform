@@ -1760,7 +1760,10 @@ function StepContent({
   const normalizedSelectedId = selectedGraphId?.replace(/^projection:/, "") ?? selectedGraphId;
   const selectedElement =
     activeModel?.elements.find((item) => item.id === selectedGraphId) ??
-    activeModel?.elements.find((item) => item.id === normalizedSelectedId);
+    activeModel?.elements.find((item) => item.id === normalizedSelectedId) ??
+    (activeModel && normalizedSelectedId
+      ? resolveModelElementByName(activeModel, normalizedSelectedId)
+      : undefined);
   const step1FocusedName =
     selectedElement?.name ??
     activeModel?.elements.find((item) => item.id === inlineC3Service)?.name;
@@ -1963,8 +1966,8 @@ function StepContent({
               const subjectName =
                 selectedArchitectureLabel ?? selectedTutorElement?.name ?? "this architecture";
               const promptText = t(
-                `Explain the SWD role, dependencies, and source evidence of ${subjectName}.`,
-                `Giải thích vai trò SWD, các phụ thuộc và bằng chứng mã nguồn của ${subjectName}.`,
+                `Explain the architectural role, dependencies, and source evidence of ${subjectName}.`,
+                `Giải thích vai trò kiến trúc, các phụ thuộc và bằng chứng mã nguồn của ${subjectName}.`,
               );
               setTutorInput(promptText);
               void askAiTutor(promptText);

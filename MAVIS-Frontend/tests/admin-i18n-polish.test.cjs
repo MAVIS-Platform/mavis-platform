@@ -555,3 +555,12 @@ test("Admin Studio Setup uses compact 1-line runner bar, unified profile setting
   assert.match(screens, /useApiMutation\("adminSweepOrphans"\)/);
   assert.doesNotMatch(screens, /<input type="checkbox" checked=\{enabled\}/);
 });
+
+test("CommunicationPanel guards edge evidence queries and architecture inspector omits hardcoded SWD labels", () => {
+  const comm = read("src/features/architecture/communication-panel.tsx");
+  const archComp = read("src/features/architecture/components.tsx");
+  const courses = read("src/features/courses/screens.tsx");
+  assert.match(comm, /isSelectedElement/);
+  assert.doesNotMatch(archComp, /Kiểm tra Kiến trúc SWD|trong SWD|pattern in SWD/);
+  assert.doesNotMatch(courses, /vai trò SWD|SWD role/);
+});
