@@ -149,7 +149,7 @@ export default function LoginPage() {
                 </span>
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground">{item.title}</p>
-                  <p className="truncate text-[11px] text-foreground/75">{item.text}</p>
+                  <p className="text-[11px] leading-snug text-foreground/75">{item.text}</p>
                 </div>
               </div>
             ))}

@@ -241,12 +241,12 @@ export function SocialSignIn({
         <div className="flex flex-col items-center gap-1">
           {googleEnabled ? (
             <div
-              className={`${circleButtonClass} isolate overflow-hidden [clip-path:circle(50%)] focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-card ${
-                googleReady ? "border-border/80 bg-white dark:border-white/80" : ""
-              } ${busy ? "pointer-events-none opacity-40" : "cursor-pointer"}`}
+              className={`${circleButtonClass} isolate overflow-hidden [clip-path:circle(50%)] bg-white focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-card dark:border-white/80 ${
+                busy ? "pointer-events-none opacity-40" : "cursor-pointer"
+              }`}
               title={t("Continue with Google", "Tiếp tục với Google")}
             >
-              {!googleReady && <GoogleMark />}
+              <GoogleMark />
               <div
                 ref={googleOverlay}
                 data-no-translate
@@ -254,7 +254,7 @@ export function SocialSignIn({
                 style={{ colorScheme: "light" }}
                 className={
                   googleReady
-                    ? "flex size-full items-center justify-center overflow-hidden rounded-full"
+                    ? "absolute inset-0 flex items-center justify-center overflow-hidden rounded-full opacity-[0.01]"
                     : "pointer-events-none sr-only"
                 }
               />
