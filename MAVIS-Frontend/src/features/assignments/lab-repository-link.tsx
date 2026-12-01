@@ -26,7 +26,7 @@ export function LabRepositoryLink({
   workspaceId: string;
   submitting?: boolean | undefined;
   onContinue: (selection: LabRepositorySelection) => void;
-  onBack: () => void;
+  onBack?: (() => void) | undefined;
 }) {
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
@@ -54,7 +54,11 @@ export function LabRepositoryLink({
       {references.length === 0 ? (
         <div className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
           <p>{t("No ready reference repository is available in this class.", "Lớp này chưa có repository tham chiếu ở trạng thái sẵn sàng.")}</p>
-          <Button type="button" variant="outline" className="mt-4" onClick={onBack}>{t("Back to Add content", "Quay lại Thêm nội dung")}</Button>
+          {onBack && (
+            <Button type="button" variant="outline" className="mt-4" onClick={onBack}>
+              {t("Back to Add content", "Quay lại Thêm nội dung")}
+            </Button>
+          )}
         </div>
       ) : (
         <div className="space-y-5">
@@ -76,8 +80,12 @@ export function LabRepositoryLink({
           {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 && <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">{t("This repository is not ready for Studio Live yet.", "Repository này chưa sẵn sàng cho Studio Live.")}</p>}
           {versions.isError && <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />}
 
-          <div className="flex flex-wrap justify-between gap-3 border-t pt-5">
-            <Button type="button" variant="outline" onClick={onBack}>{t("Back to Add content", "Quay lại Thêm nội dung")}</Button>
+          <div className={`flex flex-wrap gap-3 border-t pt-5 ${onBack ? "justify-between" : "justify-end"}`}>
+            {onBack && (
+              <Button type="button" variant="outline" onClick={onBack}>
+                {t("Back to Add content", "Quay lại Thêm nội dung")}
+              </Button>
+            )}
             <Button type="button" disabled={submitting || !selectedModel} onClick={() => selectedModel && onContinue({ projectId, runtimeSourceModelId: selectedModel.id })}>
               {submitting ? t("Linking repository…", "Đang liên kết repository…") : t("Continue to Studio Live", "Tiếp tục đến Studio Live")}
               <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />

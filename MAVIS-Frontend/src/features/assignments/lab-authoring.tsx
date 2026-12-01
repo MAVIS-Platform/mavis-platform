@@ -184,7 +184,11 @@ export function LabAuthoring() {
           workspaceId={workspaceId}
           submitting={createDraftLab.isPending}
           onContinue={createLinkedStudioLab}
-          onBack={() => router.push(`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`)}
+          onBack={
+            flowMode === "content"
+              ? () => router.push(`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`)
+              : undefined
+          }
         />
       ) : !assignment ? (
         <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-card px-6 py-14 text-center shadow-sm dark:border-border">
