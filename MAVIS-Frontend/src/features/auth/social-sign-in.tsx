@@ -80,7 +80,13 @@ export function SocialSignIn({
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [googleReady, setGoogleReady] = useState(false);
   const [googleFailed, setGoogleFailed] = useState(false);
+  const [googleEngaged, setGoogleEngaged] = useState(false);
+  const [supportsHover, setSupportsHover] = useState(true);
   const [githubPending, setGithubPending] = useState(false);
+
+  useEffect(() => {
+    setSupportsHover(window.matchMedia?.("(hover: hover)")?.matches ?? true);
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -108,12 +114,55 @@ export function SocialSignIn({
     const clientId = config?.googleClientId;
     if (!clientId) return;
     let live = true;
+    let observer: MutationObserver | null = null;
+    let boundIframe: HTMLIFrameElement | null = null;
 
     const getReadyGoogleId = () => {
       const api = (window as unknown as { google?: Partial<GoogleApi> }).google?.accounts?.id;
       return api && typeof api.initialize === "function" && typeof api.renderButton === "function"
         ? api
         : null;
+    };
+
+    const clampOverlay = (container: HTMLElement) => {
+      for (const child of Array.from(container.children)) {
+        if (child instanceof HTMLElement) {
+          child.style.width = "40px";
+          child.style.height = "40px";
+          child.style.margin = "0";
+          child.style.overflow = "hidden";
+          child.style.opacity = "0";
+        }
+      }
+      const iframe = container.querySelector("iframe");
+      if (iframe) {
+        iframe.style.width = "40px";
+        iframe.style.height = "40px";
+        iframe.style.maxWidth = "40px";
+        iframe.style.maxHeight = "40px";
+        iframe.style.margin = "0";
+        iframe.style.border = "0";
+        iframe.style.opacity = "0";
+        iframe.style.background = "transparent";
+        iframe.style.colorScheme = "light";
+        if (boundIframe !== iframe) {
+          boundIframe = iframe;
+          iframe.addEventListener(
+            "load",
+            () => {
+              if (live) setGoogleReady(true);
+            },
+            { once: true },
+          );
+          iframe.addEventListener(
+            "error",
+            () => {
+              if (live) setGoogleFailed(true);
+            },
+            { once: true },
+          );
+        }
+      }
     };
 
     const mountGoogle = () => {
@@ -149,38 +198,17 @@ export function SocialSignIn({
           size: "large",
           theme: "outline",
         });
-        for (const child of Array.from(googleOverlay.current.children)) {
-          if (child instanceof HTMLElement) {
-            child.style.width = "40px";
-            child.style.height = "40px";
-            child.style.overflow = "hidden";
-            child.style.opacity = "0";
-          }
-        }
-        const iframe = googleOverlay.current.querySelector("iframe");
-        if (iframe) {
-          iframe.style.width = "40px";
-          iframe.style.height = "40px";
-          iframe.style.margin = "0";
-          iframe.style.opacity = "0";
-          iframe.style.background = "transparent";
-          iframe.addEventListener(
-            "load",
-            () => {
-              if (live) setGoogleReady(true);
-            },
-            { once: true },
-          );
-          iframe.addEventListener(
-            "error",
-            () => {
-              if (live) setGoogleFailed(true);
-            },
-            { once: true },
-          );
-        } else {
-          setGoogleReady(true);
-        }
+        clampOverlay(googleOverlay.current);
+        observer?.disconnect();
+        observer = new MutationObserver(() => {
+          if (live && googleOverlay.current) clampOverlay(googleOverlay.current);
+        });
+        observer.observe(googleOverlay.current, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["style"],
+        });
       } catch {
         if (live) setGoogleFailed(true);
       }
@@ -210,6 +238,7 @@ export function SocialSignIn({
       script.addEventListener("error", onError, { once: true });
       return () => {
         live = false;
+        observer?.disconnect();
         script?.removeEventListener("load", onLoad);
         script?.removeEventListener("error", onError);
         try {
@@ -222,6 +251,7 @@ export function SocialSignIn({
 
     return () => {
       live = false;
+      observer?.disconnect();
       try {
         getReadyGoogleId()?.cancel();
       } catch {
@@ -233,6 +263,7 @@ export function SocialSignIn({
   const googleEnabled = Boolean(config?.googleClientId);
   const githubEnabled = Boolean(config?.githubClientId);
   const busy = googleLogin.isPending || githubPending;
+  const showGoogleOverlay = googleReady && !googleFailed && (!supportsHover || googleEngaged);
   const githubHref = nextPath
     ? `/api/auth/github/start?next=${encodeURIComponent(nextPath)}`
     : "/api/auth/github/start";
@@ -259,6 +290,15 @@ export function SocialSignIn({
                 busy ? "pointer-events-none opacity-40" : "cursor-pointer"
               }`}
               title={t("Continue with Google", "Tiếp tục với Google")}
+              tabIndex={0}
+              onPointerEnter={() => setGoogleEngaged(true)}
+              onPointerLeave={() => setGoogleEngaged(false)}
+              onFocus={() => setGoogleEngaged(true)}
+              onBlur={(event) => {
+                if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setGoogleEngaged(false);
+                }
+              }}
             >
               <GoogleMark />
               <div
@@ -267,9 +307,9 @@ export function SocialSignIn({
                 aria-label={t("Continue with Google", "Tiếp tục với Google")}
                 style={{ colorScheme: "light" }}
                 className={
-                  googleReady && !googleFailed
-                    ? "absolute inset-0 flex size-10 items-center justify-center overflow-hidden rounded-full opacity-0"
-                    : "pointer-events-none invisible absolute inset-0 size-10 overflow-hidden opacity-0"
+                  showGoogleOverlay
+                    ? "absolute inset-0 flex size-10 items-center justify-center overflow-hidden rounded-full opacity-0 [&>div]:!m-0 [&>div]:!h-10 [&>div]:!w-10 [&>div]:!overflow-hidden [&_iframe]:!m-0 [&_iframe]:!h-10 [&_iframe]:!w-10 [&_iframe]:!max-h-10 [&_iframe]:!max-w-10 [&_iframe]:!border-0 [&_iframe]:!bg-transparent [&_iframe]:!opacity-0"
+                    : "pointer-events-none invisible absolute inset-0 size-10 overflow-hidden opacity-0 [&>div]:!m-0 [&>div]:!h-10 [&>div]:!w-10 [&_iframe]:!m-0 [&_iframe]:!h-10 [&_iframe]:!w-10 [&_iframe]:!opacity-0"
                 }
               />
             </div>

@@ -114,6 +114,68 @@ function ReferenceImportProgress({
   );
 }
 
+function ReferenceProjectRow({
+  project,
+  onDelete,
+}: {
+  project: Project;
+  onDelete: (project: Project) => void;
+}) {
+  const { t } = useLocale();
+  const versions = useApiQuery(
+    "modelVersions",
+    { projectId: project.id },
+    { enabled: project.status === "ready" && !project.referenceSnapshotId },
+  );
+  const hasModel =
+    Boolean(project.referenceSnapshotId) || (versions.data?.length ?? 0) > 0;
+  const checkingModels =
+    project.status === "ready" && !project.referenceSnapshotId && versions.isPending;
+  const badgeVariant =
+    project.status === "ready" && hasModel
+      ? "success"
+      : project.status === "processing" || checkingModels
+        ? "secondary"
+        : "warning";
+  const badgeLabel =
+    project.status === "ready" && hasModel
+      ? t("Ready", "Sẵn sàng")
+      : project.status === "processing"
+        ? t("Analyzing…", "Đang phân tích…")
+        : checkingModels
+          ? t("Checking…", "Đang kiểm tra…")
+          : project.status === "ready"
+            ? t("Needs analysis", "Chưa phân tích")
+            : t("Pending", "Đang chuẩn bị");
+
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
+      <div className="min-w-0 space-y-0.5">
+        <p className="truncate font-semibold">{referenceProjectName(project)}</p>
+        <p className="truncate font-mono text-xs text-muted-foreground">
+          {project.repository ||
+            (project.status !== "ready"
+              ? t("Importing source…", "Đang nhập mã nguồn…")
+              : t("Uploaded ZIP archive", "Tệp nén ZIP"))}
+        </p>
+      </div>
+      <div className="flex items-center gap-2">
+        <Badge variant={badgeVariant}>{badgeLabel}</Badge>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+          onClick={() => onDelete(project)}
+        >
+          <Trash2 className="mr-1.5 size-3.5" aria-hidden="true" />
+          {t("Delete", "Xóa")}
+        </Button>
+      </div>
+    </li>
+  );
+}
+
 export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const allowed = usePermission("workspace:manage");
   const { t } = useLocale();
@@ -167,52 +229,14 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
           </div>
           <ul className="divide-y rounded-xl border">
             {existingRefs.map((project) => (
-              <li
+              <ReferenceProjectRow
                 key={project.id}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="truncate font-semibold">{referenceProjectName(project)}</p>
-                  <p className="truncate font-mono text-xs text-muted-foreground">
-                    {project.repository ||
-                      (project.status !== "ready"
-                        ? t("Importing source…", "Đang nhập mã nguồn…")
-                        : t("Uploaded ZIP archive", "Tệp nén ZIP"))}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge
-                    variant={
-                      project.status === "ready" && Boolean(project.referenceSnapshotId)
-                        ? "success"
-                        : project.status === "processing"
-                          ? "secondary"
-                          : "warning"
-                    }
-                  >
-                    {project.status === "ready" && Boolean(project.referenceSnapshotId)
-                      ? t("Ready", "Sẵn sàng")
-                      : project.status === "processing"
-                        ? t("Analyzing…", "Đang phân tích…")
-                        : project.status === "ready"
-                          ? t("Needs analysis", "Chưa phân tích")
-                          : t("Pending", "Đang chuẩn bị")}
-                  </Badge>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => {
-                      deleteReference.reset();
-                      setDeleteTarget(project);
-                    }}
-                  >
-                    <Trash2 className="mr-1.5 size-3.5" aria-hidden="true" />
-                    {t("Delete", "Xóa")}
-                  </Button>
-                </div>
-              </li>
+                project={project}
+                onDelete={(target) => {
+                  deleteReference.reset();
+                  setDeleteTarget(target);
+                }}
+              />
             ))}
           </ul>
         </div>
