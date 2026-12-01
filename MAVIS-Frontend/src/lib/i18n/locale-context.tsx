@@ -465,6 +465,7 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Architecture graph": "Đồ thị kiến trúc",
   "Architecture layer": "Tầng kiến trúc",
   "Back to analysis jobs": "Quay lại tiến trình phân tích",
+  "Back to runtime summary": "Quay lại tổng quan Runtime",
   "Evidence records": "Bản ghi bằng chứng",
   "Uncertain relationships": "Quan hệ chưa chắc chắn",
   "Analysis result summary": "Tổng quan kết quả phân tích",

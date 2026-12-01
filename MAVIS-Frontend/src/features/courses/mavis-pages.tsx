@@ -4,13 +4,15 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  LIST_RETURN_SCOPES,
+  appendReturnTo,
   buildUrlWithParams,
   parsePositiveIntParam,
   readListReturnUrl,
   rememberListReturnUrl,
   replaceBrowserUrl,
-  resolveBackHref,
-} from "@/lib/navigation/list-state";
+  resolveBackHrefFromScopes,
+} from "@/lib/list-return-state";
 import {
   ArrowLeft,
   ArrowRight,
@@ -136,8 +138,8 @@ function priorityLabel(priority: string, t: Translate) {
   }
 }
 
-function courseHref(workspaceId: string) {
-  return `/roadmap?workspace=${encodeURIComponent(workspaceId)}`;
+function courseHref(workspaceId: string, returnTo?: string | null) {
+  return appendReturnTo(`/roadmap?workspace=${encodeURIComponent(workspaceId)}`, returnTo);
 }
 
 export function isArchivedOrQaCourse(
@@ -146,7 +148,17 @@ export function isArchivedOrQaCourse(
   return workspace.status === "ARCHIVED";
 }
 
-function CourseCard({ workspace, compact = false }: { workspace: Workspace; compact?: boolean }) {
+function CourseCard({
+  workspace,
+  compact = false,
+  returnTo,
+  listScope,
+}: {
+  workspace: Workspace;
+  compact?: boolean;
+  returnTo?: string | undefined;
+  listScope?: string | undefined;
+}) {
   const { t } = useLocale();
   return (
     <article className="group flex h-full flex-col rounded-2xl border bg-card p-5 shadow-[var(--shadow-low)]">
@@ -172,7 +184,12 @@ function CourseCard({ workspace, compact = false }: { workspace: Workspace; comp
         </p>
       </div>
       <Button asChild className="mt-5 w-full">
-        <Link href={courseHref(workspace.id)}>
+        <Link
+          href={courseHref(workspace.id, returnTo)}
+          onClick={() => {
+            if (listScope && returnTo) rememberListReturnUrl(listScope, returnTo);
+          }}
+        >
           {workspace.status === "ARCHIVED"
             ? t("View archived course", "Xem khóa học đã lưu trữ")
             : t("Continue learning", "Tiếp tục học")}{" "}
@@ -194,7 +211,17 @@ function PageTitle({ title, description }: { title: string; description?: string
   );
 }
 
-function CoursesGrid({ workspaces, view }: { workspaces: Workspace[]; view: "card" | "list" }) {
+function CoursesGrid({
+  workspaces,
+  view,
+  returnTo,
+  listScope,
+}: {
+  workspaces: Workspace[];
+  view: "card" | "list";
+  returnTo?: string | undefined;
+  listScope?: string | undefined;
+}) {
   return (
     <div
       className={cn(
@@ -203,7 +230,13 @@ function CoursesGrid({ workspaces, view }: { workspaces: Workspace[]; view: "car
       )}
     >
       {workspaces.map((workspace) => (
-        <CourseCard key={workspace.id} workspace={workspace} compact={view === "list"} />
+        <CourseCard
+          key={workspace.id}
+          workspace={workspace}
+          compact={view === "list"}
+          returnTo={returnTo}
+          listScope={listScope}
+        />
       ))}
     </div>
   );
@@ -211,13 +244,18 @@ function CoursesGrid({ workspaces, view }: { workspaces: Workspace[]; view: "car
 
 export function MavisHomePage() {
   const { t } = useLocale();
+  const searchParams = useSearchParams();
   const announcements = useApiQuery("announcements", {});
   const courses = useApiQuery("workspaces", {});
   const session = useSession();
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [courseFilter, setCourseFilter] = useState<"active" | "archived">("active");
-  const [coursePage, setCoursePage] = useState(0);
+  const [courseFilter, setCourseFilter] = useState<"active" | "archived">(() =>
+    searchParams.get("filter") === "archived" ? "archived" : "active",
+  );
+  const [coursePage, setCoursePage] = useState(() =>
+    parsePositiveIntParam(searchParams.get("page"), 1) - 1,
+  );
   const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
   const isStudent = session.data?.user?.role?.toLowerCase() === "student";
@@ -241,11 +279,51 @@ export function MavisHomePage() {
     [allCourses, search],
   );
   const courseItems = courseFilter === "archived" ? archivedCourses : activeCourses;
-  const shown = courseItems.slice(
-    coursePage * COURSES_PER_PAGE,
-    (coursePage + 1) * COURSES_PER_PAGE,
+  const homeTotalPages = Math.max(1, Math.ceil(courseItems.length / COURSES_PER_PAGE));
+  const safeCoursePage = courses.isSuccess ? Math.min(coursePage, homeTotalPages - 1) : coursePage;
+  const syncHomeUrl = (
+    nextPageZeroBased: number,
+    nextFilter: "active" | "archived",
+    nextSearch: string,
+  ) => {
+    const nextHref = buildUrlWithParams(
+      "/home",
+      searchParams,
+      {
+        page: nextPageZeroBased + 1,
+        filter: nextFilter,
+        q: nextSearch.trim(),
+      },
+      { page: 1, filter: "active", q: "" },
+    );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.HOME, nextHref);
+    replaceBrowserUrl(nextHref);
+  };
+  useEffect(() => {
+    if (courses.isSuccess && coursePage > homeTotalPages - 1) {
+      const clamped = Math.max(0, homeTotalPages - 1);
+      setCoursePage(clamped);
+      syncHomeUrl(clamped, courseFilter, search);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courses.isSuccess, homeTotalPages]);
+  const currentHomeHref = buildUrlWithParams(
+    "/home",
+    searchParams,
+    {
+      page: safeCoursePage + 1,
+      filter: courseFilter,
+      q: search.trim(),
+    },
+    { page: 1, filter: "active", q: "" },
   );
-  useEffect(() => setCoursePage(0), [courseFilter, search]);
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.HOME, currentHomeHref);
+  }, [currentHomeHref]);
+  const shown = courseItems.slice(
+    safeCoursePage * COURSES_PER_PAGE,
+    (safeCoursePage + 1) * COURSES_PER_PAGE,
+  );
   const allCoursesSearchHref = `/all-courses?q=${encodeURIComponent(trimmedSearch)}`;
   return (
     <MavisShell>
@@ -328,7 +406,12 @@ export function MavisHomePage() {
               <Input
                 ref={searchInputRef}
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(event) => {
+                  const nextSearch = event.target.value;
+                  setSearch(nextSearch);
+                  setCoursePage(0);
+                  syncHomeUrl(0, courseFilter, nextSearch);
+                }}
                 className="pl-9 pr-9"
                 placeholder={t(
                   "Search enrolled classes by name, code, or lecturer",
@@ -340,6 +423,8 @@ export function MavisHomePage() {
                   type="button"
                   onClick={() => {
                     setSearch("");
+                    setCoursePage(0);
+                    syncHomeUrl(0, courseFilter, "");
                     searchInputRef.current?.focus();
                   }}
                   aria-label={t("Clear search", "Xóa tìm kiếm")}
@@ -411,7 +496,11 @@ export function MavisHomePage() {
                 role="tab"
                 aria-selected={courseFilter === "active"}
                 variant={courseFilter === "active" ? "default" : "outline"}
-                onClick={() => setCourseFilter("active")}
+                onClick={() => {
+                  setCourseFilter("active");
+                  setCoursePage(0);
+                  syncHomeUrl(0, "active", search);
+                }}
               >
                 {t("Active", "Đang học")} ({activeCourses.length})
               </Button>
@@ -421,7 +510,11 @@ export function MavisHomePage() {
                 role="tab"
                 aria-selected={courseFilter === "archived"}
                 variant={courseFilter === "archived" ? "default" : "outline"}
-                onClick={() => setCourseFilter("archived")}
+                onClick={() => {
+                  setCourseFilter("archived");
+                  setCoursePage(0);
+                  syncHomeUrl(0, "archived", search);
+                }}
               >
                 {t("Archived", "Đã lưu trữ")} ({archivedCourses.length})
               </Button>
@@ -430,11 +523,19 @@ export function MavisHomePage() {
           <RequestState query={courses} empty={false}>
             {shown.length ? (
               <div className="space-y-4">
-                <CoursesGrid workspaces={shown} view="card" />
+                <CoursesGrid
+                  workspaces={shown}
+                  view="card"
+                  returnTo={currentHomeHref}
+                  listScope={LIST_RETURN_SCOPES.HOME}
+                />
                 <CoursePagination
-                  page={coursePage}
+                  page={safeCoursePage}
                   totalItems={courseItems.length}
-                  onPageChange={setCoursePage}
+                  onPageChange={(nextPage) => {
+                    setCoursePage(nextPage);
+                    syncHomeUrl(nextPage, courseFilter, search);
+                  }}
                   t={t}
                 />
               </div>
@@ -458,6 +559,8 @@ export function MavisHomePage() {
                       variant="outline"
                       onClick={() => {
                         setSearch("");
+                        setCoursePage(0);
+                        syncHomeUrl(0, courseFilter, "");
                         searchInputRef.current?.focus();
                       }}
                     >
@@ -558,6 +661,20 @@ export function MavisCoursesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courses.isSuccess, totalPages]);
   const pagedCourses = sorted.slice(safePage * COURSES_PER_PAGE, (safePage + 1) * COURSES_PER_PAGE);
+  const currentCoursesHref = buildUrlWithParams(
+    "/courses",
+    searchParams,
+    {
+      page: safePage + 1,
+      filter: courseFilter,
+      q: query.trim(),
+      sort,
+    },
+    { page: 1, filter: "active", q: "", sort: "ASC" },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.COURSES, currentCoursesHref);
+  }, [currentCoursesHref]);
   return (
     <MavisShell>
       <div className="space-y-6">
@@ -705,7 +822,12 @@ export function MavisCoursesPage() {
           <RequestState query={courses} empty={false}>
             {sorted.length ? (
               <div className="space-y-4">
-                <CoursesGrid workspaces={pagedCourses} view={view} />
+                <CoursesGrid
+                  workspaces={pagedCourses}
+                  view={view}
+                  returnTo={currentCoursesHref}
+                  listScope={LIST_RETURN_SCOPES.COURSES}
+                />
                 <CoursePagination
                   page={safePage}
                   totalItems={sorted.length}
@@ -767,11 +889,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
   const [backToMyCoursesHref, setBackToMyCoursesHref] = useState("/courses");
   useEffect(() => {
     setBackToMyCoursesHref(
-      resolveBackHref({
+      resolveBackHrefFromScopes({
         returnTo: searchParams.get("returnTo"),
-        storedUrl: readListReturnUrl("courses"),
+        scopes: [LIST_RETURN_SCOPES.COURSES, LIST_RETURN_SCOPES.HOME],
         fallback: "/courses",
-        allowedPrefixes: ["/courses"],
+        allowedPrefixes: ["/courses", "/home"],
       }),
     );
   }, [searchParams]);
@@ -794,9 +916,24 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
       },
       { page: 1, q: "", sort: "NEWEST" },
     );
-    rememberListReturnUrl("all-courses", nextHref);
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ALL_COURSES, nextHref);
     replaceBrowserUrl(nextHref);
   };
+  const currentAllCoursesHref = buildUrlWithParams(
+    "/all-courses",
+    searchParams,
+    {
+      page: page + 1,
+      q: query.trim(),
+      category: category ?? null,
+      difficulty: difficulty ?? null,
+      sort,
+    },
+    { page: 1, q: "", sort: "NEWEST" },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ALL_COURSES, currentAllCoursesHref);
+  }, [currentAllCoursesHref]);
   const catalog = useApiQuery("catalogCourses", {
     q: query,
     category,
@@ -1008,7 +1145,15 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                       </p>
                       {course.enrolled ? (
                         <Button asChild className="mt-5 w-full">
-                          <Link href={courseHref(course.workspaceId)}>
+                          <Link
+                            href={courseHref(course.workspaceId, currentAllCoursesHref)}
+                            onClick={() =>
+                              rememberListReturnUrl(
+                                LIST_RETURN_SCOPES.ALL_COURSES,
+                                currentAllCoursesHref,
+                              )
+                            }
+                          >
                             {t("Continue learning", "Tiếp tục học")}{" "}
                             <ArrowRight className="size-4" />
                           </Link>

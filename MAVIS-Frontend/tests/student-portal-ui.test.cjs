@@ -80,7 +80,7 @@ test("Student Courses & Syllabus portals use theme-adaptive mavis-hero-surface w
   assert.match(syllabus, /mavis-hero-surface[^"]*text-white/);
   assert.match(
     submissions,
-    /href=\{`\/roadmap\?workspace=\$\{encodeURIComponent\(workspace\.id\)\}`\}/,
+    /fallback:\s*`\/roadmap\?workspace=\$\{encodeURIComponent\(workspace\.id\)\}`/,
   );
   assert.match(access, /border-destructive\/30 bg-destructive\/10/);
   assert.match(access, /border-l-emerald-500/);

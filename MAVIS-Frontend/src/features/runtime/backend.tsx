@@ -3,6 +3,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Zap,
+  ArrowLeft,
   ArrowRight,
   ExternalLink,
   Activity,
@@ -43,6 +44,14 @@ import { AdminToolbar } from "@/features/administration/operations";
 import { Button } from "@/components/ui/button";
 import { StudioControls } from "./studio-controls";
 import { PreparedTopologyEditor } from "./prepared-topology-editor";
+import {
+  LIST_RETURN_SCOPES,
+  buildUrlWithParams,
+  readListReturnUrl,
+  rememberListReturnUrl,
+  replaceBrowserUrl,
+  resolveBackHref,
+} from "@/lib/list-return-state";
 
 const active = new Set([
   "NOT_STARTED",
@@ -1663,9 +1672,42 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
     { projectId: administrative ? "*" : projectId },
     { enabled: administrative || !!projectId, poll: true },
   );
+  const params = useSearchParams();
   const [selected, setSelected] = useState("");
-  const [search, setSearch] = useState(""),
-    [status, setStatus] = useState("all");
+  const [search, setSearch] = useState(() => (administrative ? (params.get("q") ?? "") : ""));
+  const [status, setStatus] = useState(() =>
+    administrative ? (params.get("status") ?? "all") : "all",
+  );
+  const [adminBackHref, setAdminBackHref] = useState(() =>
+    resolveBackHref({
+      returnTo: administrative ? params.get("returnTo") : null,
+      storedUrl: null,
+      fallback: "/administration/runtime-summary",
+      allowedPrefixes: ["/administration/runtime-summary", "/administration/profiles"],
+    }),
+  );
+  useEffect(() => {
+    if (!administrative) return;
+    setAdminBackHref(
+      resolveBackHref({
+        returnTo: params.get("returnTo"),
+        storedUrl: readListReturnUrl(LIST_RETURN_SCOPES.ADMIN_RUNTIME_SUMMARY),
+        fallback: "/administration/runtime-summary",
+        allowedPrefixes: ["/administration/runtime-summary", "/administration/profiles"],
+      }),
+    );
+  }, [administrative, params]);
+  const syncAdminSessionsUrl = (nextSearch: string, nextStatus: string) => {
+    if (!administrative) return;
+    const nextUrl = buildUrlWithParams(
+      "/administration/admin-sessions",
+      params,
+      { q: nextSearch.trim(), status: nextStatus },
+      { q: "", status: "all" },
+    );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_SESSIONS, nextUrl);
+    replaceBrowserUrl(nextUrl);
+  };
   const visible = administrative
     ? (list.data ?? []).filter(
         (s) =>
@@ -1673,7 +1715,6 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
           (status === "all" || s.executionStatus === status),
       )
     : (list.data ?? []);
-  const params = useSearchParams();
   const assignmentId = params.get("assignment") ?? "";
   const requestedSession = params.get("session") ?? "";
   const selectedId =
@@ -2658,6 +2699,14 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
 
       {administrative && (
         <>
+          <div>
+            <Button asChild variant="outline" size="sm">
+              <Link href={adminBackHref}>
+                <ArrowLeft className="mr-1.5 size-3.5" aria-hidden="true" />
+                {t("Back to runtime summary")}
+              </Link>
+            </Button>
+          </div>
           <AdminToolbar
             fetching={list.isFetching}
             updatedAt={list.dataUpdatedAt}
@@ -2668,11 +2717,21 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
             </span>
           </AdminToolbar>
           <div className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[2fr_1fr]">
-            <SearchInput label="Search session or scenario" value={search} onChange={setSearch} />
+            <SearchInput
+              label="Search session or scenario"
+              value={search}
+              onChange={(nextSearch) => {
+                setSearch(nextSearch);
+                syncAdminSessionsUrl(nextSearch, status);
+              }}
+            />
             <SelectField
               label="Execution status"
               value={status}
-              onChange={setStatus}
+              onChange={(nextStatus) => {
+                setStatus(nextStatus);
+                syncAdminSessionsUrl(search, nextStatus);
+              }}
               options={[
                 { value: "all", label: "All statuses" },
                 ...Array.from(new Set((list.data ?? []).map((s) => s.executionStatus)))

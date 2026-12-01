@@ -7,12 +7,16 @@ import { ArrowLeft, Download } from "lucide-react";
 import { useApiQuery, usePermission, useSelection } from "@/hooks/use-api";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  LIST_RETURN_SCOPES,
+  appendReturnTo,
   buildUrlWithParams,
   parsePositiveIntParam,
   readListReturnUrl,
   rememberListReturnUrl,
+  replaceBrowserUrl,
   resolveBackHref,
-} from "@/lib/navigation/list-state";
+  resolveBackHrefFromScopes,
+} from "@/lib/list-return-state";
 import { SelectField, SearchInput, Pagination } from "@/components/shared/forms";
 import { WorkspaceSelector } from "@/features/workspaces/components";
 import {
@@ -63,7 +67,10 @@ function MySubmissions() {
   const selection = useSelection();
   const assignmentId = params?.get("assignment") || "";
   const urlWorkspaceId = params?.get("workspace") || "";
-  const [selectedClassFilter, setSelectedClassFilter] = useState("");
+  const [selectedClassFilter, setSelectedClassFilter] = useState(
+    () => params?.get("class") ?? "",
+  );
+  const [page, setPage] = useState(() => parsePositiveIntParam(params?.get("page"), 1));
   const workspaceId = urlWorkspaceId || selectedClassFilter || "";
   const workspaces = useApiQuery("workspaces", {});
   const assignments = useApiQuery(
@@ -79,6 +86,60 @@ function MySubmissions() {
     assignmentId || undefined,
     classAssignmentIds,
   );
+  const pageCount = Math.max(1, Math.ceil(rows.length / 10));
+  const currentPage = query.isSuccess ? Math.min(page, pageCount) : page;
+  const pagedRows = rows.slice((currentPage - 1) * 10, currentPage * 10);
+  const syncMySubmissionsUrl = (nextPage: number, nextClass: string) => {
+    const nextHref = buildUrlWithParams(
+      "/submissions",
+      params,
+      { page: nextPage, class: nextClass },
+      { page: 1, class: "" },
+    );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, nextHref);
+    replaceBrowserUrl(nextHref);
+  };
+  useEffect(() => {
+    if (query.isSuccess && page > pageCount) {
+      setPage(pageCount);
+      syncMySubmissionsUrl(pageCount, selectedClassFilter);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.isSuccess, pageCount]);
+  const currentMySubmissionsHref = buildUrlWithParams(
+    "/submissions",
+    params,
+    { page: currentPage, class: selectedClassFilter },
+    { page: 1, class: "" },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, currentMySubmissionsHref);
+  }, [currentMySubmissionsHref]);
+  const returnToParam = params?.get("returnTo") ?? null;
+  const [backToCoursesHref, setBackToCoursesHref] = useState(() =>
+    resolveBackHrefFromScopes({
+      returnTo: returnToParam,
+      scopes: [],
+      fallback: "/courses",
+      allowedPrefixes: ["/courses", "/all-courses", "/home"],
+    }),
+  );
+  useEffect(() => {
+    setBackToCoursesHref(
+      resolveBackHrefFromScopes({
+        returnTo: returnToParam,
+        scopes: [
+          LIST_RETURN_SCOPES.COURSES,
+          LIST_RETURN_SCOPES.ALL_COURSES,
+          LIST_RETURN_SCOPES.HOME,
+        ],
+        fallback: "/courses",
+        allowedPrefixes: ["/courses", "/all-courses", "/home"],
+      }),
+    );
+  }, [returnToParam]);
+  const submissionReviewHref = (submissionId: string) =>
+    appendReturnTo(`/submissions/${encodeURIComponent(submissionId)}`, currentMySubmissionsHref);
   const workspace = workspaces.data?.find((item) => item.id === (urlWorkspaceId || workspaceId));
   const list = (
     <div className="min-w-0 space-y-4">
@@ -87,14 +148,21 @@ function MySubmissions() {
           <div className="mb-2">
             {workspace ? (
               <Button asChild size="sm" variant="outline">
-                <Link href={`/roadmap?workspace=${encodeURIComponent(workspace.id)}`}>
+                <Link
+                  href={resolveBackHref({
+                    returnTo: returnToParam,
+                    storedUrl: null,
+                    fallback: `/roadmap?workspace=${encodeURIComponent(workspace.id)}`,
+                    allowedPrefixes: ["/roadmap"],
+                  })}
+                >
                   <ArrowLeft className="mr-1.5 size-3.5" aria-hidden="true" />
                   {t("Back to class", "Quay lại lớp")}
                 </Link>
               </Button>
             ) : (
               <Button asChild size="sm" variant="outline">
-                <Link href="/courses">
+                <Link href={backToCoursesHref}>
                   <ArrowLeft className="mr-1.5 size-3.5" aria-hidden="true" />
                   {t("Back to My Courses", "Quay lại Khóa học của tôi")}
                 </Link>
@@ -117,7 +185,11 @@ function MySubmissions() {
               <SelectField
                 label={t("Class filter", "Lọc theo lớp")}
                 value={selectedClassFilter}
-                onChange={setSelectedClassFilter}
+                onChange={(nextClass) => {
+                  setSelectedClassFilter(nextClass);
+                  setPage(1);
+                  syncMySubmissionsUrl(1, nextClass);
+                }}
                 options={[
                   { value: "", label: t("All classes", "Tất cả lớp học") },
                   ...(workspaces.data ?? []).map((w) => ({
@@ -146,7 +218,7 @@ function MySubmissions() {
         }
       >
         <div className="space-y-3 sm:hidden">
-          {rows.map((s) => (
+          {pagedRows.map((s) => (
             <article key={s.id} className="space-y-2.5 rounded-xl border bg-card p-3.5 shadow-xs">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0 space-y-0.5">
@@ -157,13 +229,21 @@ function MySubmissions() {
                   )}
                   <Link
                     className="block font-medium text-foreground underline underline-offset-4 hover:text-primary"
-                    href={`/submissions/${encodeURIComponent(s.id)}`}
+                    href={submissionReviewHref(s.id)}
+                    onClick={() =>
+                      rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, currentMySubmissionsHref)
+                    }
                   >
                     {formatCourseLabTitle(s.assignmentTitle, s.labOrder, s.assignmentId)}
                   </Link>
                 </div>
                 <Button asChild size="sm" variant="outline" className="shrink-0">
-                  <Link href={`/submissions/${encodeURIComponent(s.id)}`}>
+                  <Link
+                    href={submissionReviewHref(s.id)}
+                    onClick={() =>
+                      rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, currentMySubmissionsHref)
+                    }
+                  >
                     {t("View dossier", "Xem hồ sơ")}
                   </Link>
                 </Button>
@@ -182,7 +262,7 @@ function MySubmissions() {
         <div className="hidden sm:block">
         <DataTable
           caption={t("My Submissions", "Bài nộp của tôi")}
-          rows={rows}
+          rows={pagedRows}
           rowKey={(s) => s.id}
           columns={[
             ...(workspaceId
@@ -203,7 +283,10 @@ function MySubmissions() {
                 <div className="space-y-0.5">
                   <Link
                     className="font-medium text-foreground underline underline-offset-4 hover:text-primary"
-                    href={`/submissions/${encodeURIComponent(s.id)}`}
+                    href={submissionReviewHref(s.id)}
+                    onClick={() =>
+                      rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, currentMySubmissionsHref)
+                    }
                   >
                     {formatCourseLabTitle(s.assignmentTitle, s.labOrder, s.assignmentId)}
                   </Link>
@@ -263,7 +346,12 @@ function MySubmissions() {
               label: t("Action", "Thao tác"),
               render: (s: Submission) => (
                 <Button asChild size="sm" variant="outline">
-                  <Link href={`/submissions/${encodeURIComponent(s.id)}`}>
+                  <Link
+                    href={submissionReviewHref(s.id)}
+                    onClick={() =>
+                      rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, currentMySubmissionsHref)
+                    }
+                  >
                     {t("View dossier", "Xem hồ sơ")}
                   </Link>
                 </Button>
@@ -272,6 +360,16 @@ function MySubmissions() {
           ]}
         />
         </div>
+        {pageCount > 1 && (
+          <Pagination
+            page={currentPage}
+            pageCount={pageCount}
+            onPageChange={(nextPage) => {
+              setPage(nextPage);
+              syncMySubmissionsUrl(nextPage, selectedClassFilter);
+            }}
+          />
+        )}
       </RequestState>
     </div>
   );
@@ -311,6 +409,7 @@ function TeachingSubmissions() {
       { ...updates, page: 1 },
       { assignment: "ALL", view: "queue", status: "ALL", outcome: "ALL", page: 1 },
     );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, nextUrl);
     router.replace(nextUrl, { scroll: false });
   };
   const assignments = useApiQuery("assignments", { workspaceId }, { enabled: !!workspaceId });
@@ -747,7 +846,6 @@ function SubmissionList({
   const { locale, t } = useLocale();
   const params = useSearchParams();
   const pathname = usePathname() || "/submissions";
-  const router = useRouter();
   const [search, setSearch] = useState(params.get("q") ?? ""),
     [page, setPage] = useState(() => parsePositiveIntParam(params.get("page"), 1));
   const syncListUrl = (nextPage: number, nextSearch: string) => {
@@ -757,7 +855,8 @@ function SubmissionList({
       { page: nextPage, q: nextSearch.trim() },
       { page: 1, q: "" },
     );
-    router.replace(nextUrl, { scroll: false });
+    rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, nextUrl);
+    replaceBrowserUrl(nextUrl);
   };
   const filtered = rows.filter((s) =>
     [s.studentName, s.studentEmail, s.studentId, s.assignmentTitle, s.assignmentId, s.id].some(
@@ -779,6 +878,9 @@ function SubmissionList({
     { page: current, q: search.trim() },
     { page: 1, q: "" },
   );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.SUBMISSIONS, currentSubmissionsHref);
+  }, [currentSubmissionsHref]);
   const reviewHrefFor = (submissionId: string) =>
     `/submissions/${encodeURIComponent(submissionId)}?returnTo=${encodeURIComponent(currentSubmissionsHref)}`;
   return (

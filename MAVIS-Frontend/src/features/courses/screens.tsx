@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/sheet";
 
 import { useLocale } from "@/lib/i18n/locale-context";
+import { LIST_RETURN_SCOPES, resolveBackHrefFromScopes } from "@/lib/list-return-state";
 import {
   buildDeterministicThreeESimplified,
   buildThreeEAiContext,
@@ -537,6 +538,29 @@ export function CourseRoadmap() {
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const [studentPreview, setStudentPreview] = useState(false);
+  const returnToParam = params.get("returnTo");
+  const [backToCoursesHref, setBackToCoursesHref] = useState(() =>
+    resolveBackHrefFromScopes({
+      returnTo: returnToParam,
+      scopes: [],
+      fallback: "/courses",
+      allowedPrefixes: ["/courses", "/all-courses", "/home"],
+    }),
+  );
+  useEffect(() => {
+    setBackToCoursesHref(
+      resolveBackHrefFromScopes({
+        returnTo: returnToParam,
+        scopes: [
+          LIST_RETURN_SCOPES.COURSES,
+          LIST_RETURN_SCOPES.ALL_COURSES,
+          LIST_RETURN_SCOPES.HOME,
+        ],
+        fallback: "/courses",
+        allowedPrefixes: ["/courses", "/all-courses", "/home"],
+      }),
+    );
+  }, [returnToParam]);
 
   useEffect(() => {
     if (workspaceId && workspaceId !== selection.workspaceId) selection.setWorkspaceId(workspaceId);
@@ -559,7 +583,9 @@ export function CourseRoadmap() {
                   variant="outline"
                   className="border-white/30 bg-white/10 text-white hover:bg-white/20 hover:text-white"
                 >
-                  <Link href="/courses">← {t("Back to courses", "Quay lại khóa học")}</Link>
+                  <Link href={backToCoursesHref}>
+                    ← {t("Back to courses", "Quay lại khóa học")}
+                  </Link>
                 </Button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-4">
@@ -990,7 +1016,20 @@ export function LabWorkspace() {
           )}
         </p>
         <Button asChild variant="outline" size="sm">
-          <Link href="/courses">{t("Back to My Courses", "Quay lại Khóa học của tôi")}</Link>
+          <Link
+            href={resolveBackHrefFromScopes({
+              returnTo: params.get("returnTo"),
+              scopes: [
+                LIST_RETURN_SCOPES.COURSES,
+                LIST_RETURN_SCOPES.ALL_COURSES,
+                LIST_RETURN_SCOPES.HOME,
+              ],
+              fallback: "/courses",
+              allowedPrefixes: ["/courses", "/all-courses", "/home"],
+            })}
+          >
+            {t("Back to My Courses", "Quay lại Khóa học của tôi")}
+          </Link>
         </Button>
       </div>
     );

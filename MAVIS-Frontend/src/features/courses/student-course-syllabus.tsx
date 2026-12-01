@@ -58,7 +58,14 @@ import {
 } from "./module-steps";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import { CurriculumLibrary } from "./curriculum";
-import { buildUrlWithParams } from "@/lib/navigation/list-state";
+import {
+  LIST_RETURN_SCOPES,
+  appendReturnTo,
+  buildUrlWithParams,
+  rememberListReturnUrl,
+  resolveBackHrefFromScopes,
+  safeInternalReturnTo,
+} from "@/lib/list-return-state";
 import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
 import {
   ArchitectureGraph,
@@ -495,6 +502,35 @@ export function StudentCourseSyllabus({
     if (inlineQuizGateItemFor(item)) return true;
     return Boolean(lockedLabForItem(item));
   };
+  const returnToParam = searchParams.get("returnTo");
+  const safeCourseReturnTo = safeInternalReturnTo(returnToParam, [
+    "/courses",
+    "/all-courses",
+    "/home",
+  ]);
+  const roadmapBackScope = `roadmap-back:${workspaceId}`;
+  const [backToCoursesHref, setBackToCoursesHref] = useState(
+    () => safeCourseReturnTo ?? "/courses",
+  );
+  useEffect(() => {
+    if (safeCourseReturnTo) {
+      rememberListReturnUrl(roadmapBackScope, safeCourseReturnTo);
+    }
+    setBackToCoursesHref(
+      resolveBackHrefFromScopes({
+        returnTo: safeCourseReturnTo,
+        scopes: [
+          roadmapBackScope,
+          LIST_RETURN_SCOPES.COURSES,
+          LIST_RETURN_SCOPES.ALL_COURSES,
+          LIST_RETURN_SCOPES.HOME,
+        ],
+        fallback: "/courses",
+        allowedPrefixes: ["/courses", "/all-courses", "/home"],
+      }),
+    );
+  }, [safeCourseReturnTo, roadmapBackScope]);
+
   const selectCurriculumItem = (item: OutlineItemData) => {
     if (isItemLocked(item)) {
       return;
@@ -514,7 +550,10 @@ export function StudentCourseSyllabus({
             workspaceId,
             assignmentId: item.assignmentId,
             mode: "student",
-            returnTo: `/roadmap?workspace=${encodeURIComponent(workspaceId)}`,
+            returnTo: appendReturnTo(
+              `/roadmap?workspace=${encodeURIComponent(workspaceId)}`,
+              safeCourseReturnTo,
+            ),
           }),
         );
         return;
@@ -664,7 +703,9 @@ export function StudentCourseSyllabus({
                 variant="outline"
                 className="border-white/30 bg-white/12 text-white hover:bg-white/20 hover:text-white"
               >
-                <Link href="/courses">← {t("Back to courses", "Danh sách khóa học")}</Link>
+                <Link href={backToCoursesHref}>
+                  ← {t("Back to courses", "Danh sách khóa học")}
+                </Link>
               </Button>
               {resumeLabHref && (
                 <Button asChild className="bg-white text-slate-950 shadow-sm hover:bg-sky-50">

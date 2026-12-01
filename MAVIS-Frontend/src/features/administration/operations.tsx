@@ -2,7 +2,13 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { buildUrlWithParams, parsePositiveIntParam } from "@/lib/navigation/list-state";
+import {
+  LIST_RETURN_SCOPES,
+  appendReturnTo,
+  buildUrlWithParams,
+  parsePositiveIntParam,
+  rememberListReturnUrl,
+} from "@/lib/list-return-state";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -704,10 +710,9 @@ export function AdminRuntimeSummary() {
   const forceStop = useApiMutation("forceStopRuntimeSession");
   const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1));
   const syncRuntimeUrl = (nextPage: number) => {
-    router.replace(
-      buildUrlWithParams(pathname, searchParams, { page: nextPage }, { page: 1 }),
-      { scroll: false },
-    );
+    const nextUrl = buildUrlWithParams(pathname, searchParams, { page: nextPage }, { page: 1 });
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_RUNTIME_SUMMARY, nextUrl);
+    router.replace(nextUrl, { scroll: false });
   };
   const rows = q.data ?? [],
     runtimePageCount = Math.max(1, Math.ceil(rows.length / 10)),
@@ -717,6 +722,15 @@ export function AdminRuntimeSummary() {
         r.executionStatus,
       ),
     );
+  const currentRuntimeHref = buildUrlWithParams(
+    pathname,
+    searchParams,
+    { page: activePage },
+    { page: 1 },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_RUNTIME_SUMMARY, currentRuntimeHref);
+  }, [currentRuntimeHref]);
   useEffect(() => {
     if (q.isSuccess && page > runtimePageCount) {
       setPage(runtimePageCount);
@@ -742,7 +756,12 @@ export function AdminRuntimeSummary() {
         refresh={() => void q.refetch()}
       >
         <Button asChild variant="outline" size="sm">
-          <Link href="/administration/admin-sessions">
+          <Link
+            href={appendReturnTo("/administration/admin-sessions", currentRuntimeHref)}
+            onClick={() =>
+              rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_RUNTIME_SUMMARY, currentRuntimeHref)
+            }
+          >
             {t("Inspect session details", "Xem chi tiết phiên")} <ArrowUpRight className="size-4" />
           </Link>
         </Button>

@@ -1,7 +1,7 @@
 "use client";
 import { ArchitectureLoading } from "@/features/architecture/architecture-loading";
 import { ArchitecturePresentation } from "@/features/architecture/architecture-presentation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   canonicalDiagramCatalog,
@@ -19,6 +19,7 @@ import { ModelVersionSelector } from "@/features/architecture/components";
 import { useModel } from "@/features/architecture/use-model";
 import { useApi, useApiQuery, useSession } from "@/hooks/use-api";
 import { adminJobsReturnHref } from "@/lib/navigation/admin-job-review";
+import { LIST_RETURN_SCOPES, readListReturnUrl, resolveBackHref } from "@/lib/list-return-state";
 import { FlowFrame } from "@/components/mainflow/shell";
 import { ModelFlow } from "@/components/mainflow/model-flow";
 import { useCourseRoadmap } from "@/features/workspaces/course-access";
@@ -41,7 +42,20 @@ export function ArchitectureWorkspace({
   const params = useSearchParams();
   const session = useSession();
   const isAdmin = session.data?.user?.role === "admin";
-  const returnHref = adminJobsReturnHref(params);
+  const initialReturnHref = adminJobsReturnHref(params);
+  const [returnHref, setReturnHref] = useState(initialReturnHref);
+  useEffect(() => {
+    setReturnHref(
+      params.get("returnTo")
+        ? initialReturnHref
+        : resolveBackHref({
+            returnTo: null,
+            storedUrl: readListReturnUrl(LIST_RETURN_SCOPES.ADMIN_JOBS),
+            fallback: initialReturnHref,
+            allowedPrefixes: ["/administration/jobs", "/administration/audit"],
+          }),
+    );
+  }, [params, initialReturnHref]);
   const reviewContext = isAdmin ? { returnTo: returnHref } : {};
   const { t } = useLocale();
   const activeKind = resolveDiagramKind(params.get("kind"));

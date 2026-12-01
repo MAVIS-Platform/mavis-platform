@@ -3,7 +3,12 @@ import Link from "next/link";
 import { AdminCommandHeader, AdminRuntimeSummary, AdminToolbar, PageResults, Notice } from "./operations";
 import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { buildUrlWithParams, parsePositiveIntParam } from "@/lib/navigation/list-state";
+import {
+  LIST_RETURN_SCOPES,
+  buildUrlWithParams,
+  parsePositiveIntParam,
+  rememberListReturnUrl,
+} from "@/lib/list-return-state";
 import {
   Activity,
   ArrowUpRight,
@@ -108,15 +113,14 @@ export function Accounts() {
     [state, setState] = useState(() => searchParams.get("status") ?? "all"),
     [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1));
   const syncAccountsUrl = (nextPage: number, nextSearch: string, nextRole: string, nextStatus: string) => {
-    router.replace(
-      buildUrlWithParams(
-        pathname,
-        searchParams,
-        { page: nextPage, q: nextSearch.trim(), role: nextRole, status: nextStatus },
-        { page: 1, q: "", role: "all", status: "all" },
-      ),
-      { scroll: false },
+    const nextUrl = buildUrlWithParams(
+      pathname,
+      searchParams,
+      { page: nextPage, q: nextSearch.trim(), role: nextRole, status: nextStatus },
+      { page: 1, q: "", role: "all", status: "all" },
     );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_USERS, nextUrl);
+    router.replace(nextUrl, { scroll: false });
   };
   const rows = (query.data ?? []).filter(
     (a) =>
@@ -126,6 +130,15 @@ export function Accounts() {
   );
   const pageCount = Math.max(1, Math.ceil(rows.length / 10));
   const activePage = query.isSuccess ? Math.min(page, pageCount) : page;
+  const currentAccountsHref = buildUrlWithParams(
+    pathname,
+    searchParams,
+    { page: activePage, q: search.trim(), role, status: state },
+    { page: 1, q: "", role: "all", status: "all" },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_USERS, currentAccountsHref);
+  }, [currentAccountsHref]);
   useEffect(() => {
     if (query.isSuccess && page > pageCount) {
       setPage(pageCount);
@@ -1567,7 +1580,10 @@ function AdminJobDetails({ job, returnTo }: { job: Response<"adminJobs">[number]
         </div>}
       </RequestState> : <p className="text-sm text-muted-foreground">{t("No architecture model is available for this job.", "Chưa có mô hình kiến trúc cho tác vụ này.")}</p>}
       {job.modelId && <Button asChild variant="outline" size="sm">
-        <Link href={`/architecture?${new URLSearchParams({ project: job.projectId, model: job.modelId, returnTo })}`}>
+        <Link
+          href={`/architecture?${new URLSearchParams({ project: job.projectId, model: job.modelId, returnTo })}`}
+          onClick={() => rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_JOBS, returnTo)}
+        >
           {t("Open architecture", "Mở sơ đồ kiến trúc")}
         </Link>
       </Button>}
@@ -1601,15 +1617,14 @@ export function AdminAnalysisJobs() {
     [page, setPage] = useState(Math.max(1, parseInt(params.get("page") ?? "1", 10) || 1));
   const selected = params.get("job") ?? "";
   const syncJobsUrl = (nextPage: number, nextSearch: string, nextStatus: string) => {
-    router.replace(
-      buildUrlWithParams(
-        pathname,
-        params,
-        { page: nextPage, search: nextSearch.trim(), status: nextStatus },
-        { page: 1, search: "", status: "all" },
-      ),
-      { scroll: false },
+    const nextUrl = buildUrlWithParams(
+      pathname,
+      params,
+      { page: nextPage, search: nextSearch.trim(), status: nextStatus },
+      { page: 1, search: "", status: "all" },
     );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_JOBS, nextUrl);
+    router.replace(nextUrl, { scroll: false });
   };
   useEffect(() => {
     setSearch(params.get("search") ?? "");
@@ -1633,6 +1648,15 @@ export function AdminAnalysisJobs() {
         .includes(search.toLowerCase()) && (status === "all" || j.status === status),
   );
   const activePage = Math.min(page, Math.max(1, Math.ceil(rows.length / 10)));
+  const currentJobsHref = buildUrlWithParams(
+    pathname,
+    params,
+    { page: activePage, search: search.trim(), status },
+    { page: 1, search: "", status: "all" },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_JOBS, currentJobsHref);
+  }, [currentJobsHref]);
   return (
     <div className="space-y-5">
       <AdminToolbar
@@ -1833,20 +1857,19 @@ export function AuditRecords() {
     nextSearch: string,
     nextAction: string,
   ) => {
-    router.replace(
-      buildUrlWithParams(
-        "/administration/audit",
-        searchParams,
-        {
-          tab: nextTab,
-          page: nextTab === "jobs" ? 1 : nextPage,
-          q: nextSearch.trim(),
-          action: nextAction,
-        },
-        { tab: "audit", page: 1, q: "", action: "all" },
-      ),
-      { scroll: false },
+    const nextUrl = buildUrlWithParams(
+      "/administration/audit",
+      searchParams,
+      {
+        tab: nextTab,
+        page: nextTab === "jobs" ? 1 : nextPage,
+        q: nextSearch.trim(),
+        action: nextAction,
+      },
+      { tab: "audit", page: 1, q: "", action: "all" },
     );
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_AUDIT, nextUrl);
+    router.replace(nextUrl, { scroll: false });
   };
   const rows = (q.data ?? []).filter(
     (a) =>
@@ -1857,6 +1880,20 @@ export function AuditRecords() {
         .includes(search.toLowerCase()) && (action === "all" || a.action === action),
   );
   const activePage = q.isSuccess ? Math.min(page, Math.max(1, Math.ceil(rows.length / 10))) : page;
+  const currentAuditHref = buildUrlWithParams(
+    "/administration/audit",
+    searchParams,
+    {
+      tab,
+      page: tab === "jobs" ? 1 : activePage,
+      q: search.trim(),
+      action,
+    },
+    { tab: "audit", page: 1, q: "", action: "all" },
+  );
+  useEffect(() => {
+    rememberListReturnUrl(LIST_RETURN_SCOPES.ADMIN_AUDIT, currentAuditHref);
+  }, [currentAuditHref]);
   return (
     <div className="space-y-5">
       <AdminCommandHeader
