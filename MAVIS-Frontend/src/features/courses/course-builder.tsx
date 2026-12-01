@@ -402,7 +402,7 @@ function collectPublishIssues(
       issues.push(
         t(
           `${moduleLabel} has no learning content. Add a Lesson, Quiz, or Practice, or remove this Module.`,
-          `${moduleLabel} chưa có nội dung học. Hãy thêm Lesson, Quiz hoặc Practice, hoặc xóa học phần này.`,
+          `${moduleLabel} chưa có nội dung học. Hãy thêm bài học, Quiz hoặc bài thực hành, hoặc xóa học phần này.`,
         ),
       );
       continue;
@@ -780,12 +780,12 @@ function AddContentDialog({
     mode === "edit"
       ? t("Save changes", "Lưu thay đổi")
       : contentKind === "LESSON"
-        ? t("Add Lesson to milestone", "Thêm Lesson vào mốc")
+        ? t("Add Lesson to milestone", "Thêm bài học vào mốc")
         : contentKind === "DIAGRAM"
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
-            : t("Add Practice to milestone", "Thêm Practice vào mốc");
+            : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
 
   const selectKind = (kind: "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE") => {
     if (kind === "LESSON") {

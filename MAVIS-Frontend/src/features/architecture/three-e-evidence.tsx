@@ -4,6 +4,7 @@ import type { Evidence } from "@/types/domain";
 import { sourceLabel, shortLocator, explainEvidenceSnippetSimply } from "./three-e-content";
 import { Button } from "@/components/ui/button";
 import { communicationEvidenceRole } from "./communication-evidence";
+import { useLocale } from "@/lib/i18n/locale-context";
 import { Copy, FileCode2 } from "lucide-react";
 
 export function ThreeEEvidence({
@@ -17,6 +18,7 @@ export function ThreeEEvidence({
   snippetNotes?: Record<string, string> | undefined;
   defaultOpen?: boolean | undefined;
 }) {
+  const { t } = useLocale();
   const [limit, setLimit] = useState(5);
   const [copyStatus, setCopyStatus] = useState<{ id: string; text: string } | null>(null);
   if (!evidence.length)
@@ -70,7 +72,9 @@ export function ThreeEEvidence({
             )}
             <details className="mt-2.5" open={defaultOpen}>
               <summary className="cursor-pointer break-words text-xs font-medium text-primary select-none">
-                {item.origin === "preview" ? "View metadata reconstruction" : "View source snippet"}
+                {item.origin === "preview"
+                  ? t("View metadata reconstruction", "Xem tái dựng từ siêu dữ liệu")
+                  : t("View source snippet", "Xem đoạn mã nguồn")}
               </summary>
               {item.snippet.trim() ? (
                 <pre

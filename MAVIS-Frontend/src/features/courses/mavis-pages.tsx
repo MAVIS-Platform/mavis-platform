@@ -163,11 +163,17 @@ function CourseCard({
   return (
     <article className="group flex h-full flex-col rounded-2xl border bg-card p-5 shadow-[var(--shadow-low)]">
       <CourseCover courseId={workspace.id} className="rounded-xl" />
-      <div className="mt-4 flex items-start justify-between gap-3">
-        <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">
-          {workspace.code || "COURSE"}
+      <div className="mt-4 flex items-start justify-between gap-2">
+        <Badge
+          variant="outline"
+          title={workspace.code || undefined}
+          className="min-w-0 max-w-[58%] truncate border-primary/20 bg-primary/5 text-primary"
+        >
+          <span className="truncate">{workspace.code || "COURSE"}</span>
         </Badge>
-        <Badge variant="outline">{workspaceStatusLabel(workspace.status, t)}</Badge>
+        <Badge variant="outline" className="shrink-0 whitespace-nowrap">
+          {workspaceStatusLabel(workspace.status, t)}
+        </Badge>
       </div>
       <div className="mt-4 flex-1">
         <h2 className="text-lg font-semibold tracking-tight">{workspace.name}</h2>
@@ -705,8 +711,8 @@ export function MavisCoursesPage() {
               {t("Enter Class code", "Nhập mã lớp")}
             </Button>
           </div>
-          <div className="mt-5 flex flex-wrap items-end gap-3">
-            <label className="grid min-w-64 flex-1 gap-1 text-sm font-medium">
+          <div className="mt-5 flex flex-wrap items-end gap-3 md:flex-nowrap">
+            <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium md:min-w-64">
               {t("Search Courses", "Tìm kiếm khóa học")}
               <div className="relative">
                 <Input
@@ -973,7 +979,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
           <h2 id="course-search" className="sr-only">
             {t("Course Search & Filters", "Tìm kiếm và lọc khóa học")}
           </h2>
-          <div className="grid items-end gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_12.5rem_11rem_10.5rem]">
+          <div className="grid items-end gap-3 sm:grid-cols-2 md:grid-cols-[minmax(0,1fr)_11.5rem_9.5rem_9.5rem] lg:grid-cols-[minmax(0,1fr)_12.5rem_11rem_10.5rem]">
             <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
               {t("Search courses", "Tìm kiếm khóa học")}
               <div className="relative">

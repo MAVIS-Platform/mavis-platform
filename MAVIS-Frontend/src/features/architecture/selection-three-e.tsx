@@ -101,7 +101,7 @@ export function SelectionThreeE({
   onInspectServiceC3?: ((serviceId: string) => void) | undefined;
 }) {
   const api = useApi();
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const [activeTab, setActiveTab] = useState("explain");
   const [ai3E, setAi3E] = useState<ThreeEAiSimplifiedExplanation | null>(null),
     [ai3ELoading, setAi3ELoading] = useState(false),
@@ -379,10 +379,11 @@ export function SelectionThreeE({
                 : "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300")
             }
           >
-            {isModelOnly ? "Model context only" : "Source context attached"}
+            {isModelOnly ? t("Model context only") : t("Source context attached")}
           </span>
           <span className="text-muted-foreground">
-            {savedEvidenceCount} saved · {previewCount} preview{previewCount === 1 ? "" : "s"}
+            {savedEvidenceCount} {t("saved")} · {previewCount}{" "}
+            {t(previewCount === 1 ? "preview" : "previews")}
           </span>
         </div>
       </header>

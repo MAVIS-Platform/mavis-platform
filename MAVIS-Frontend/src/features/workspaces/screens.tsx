@@ -381,11 +381,14 @@ export function Workspaces() {
                       courseId={workspace.id}
                       className="flex items-start justify-between gap-2 p-3"
                     >
-                      <span className="relative rounded bg-white px-2 py-1 text-xs font-semibold text-slate-900">
+                      <span
+                        title={workspace.code || undefined}
+                        className="relative min-w-0 max-w-[55%] truncate rounded bg-white px-2 py-1 text-xs font-semibold text-slate-900"
+                      >
                         {workspace.code || t("CLASS", "LỚP")}
                       </span>
                       <div
-                        className="relative flex items-center gap-2 rounded-lg bg-white/95 px-2.5 py-1.5 shadow-sm"
+                        className="relative flex shrink-0 items-center gap-2 whitespace-nowrap rounded-lg bg-white/95 px-2.5 py-1.5 shadow-sm"
                         onClick={(event) => event.stopPropagation()}
                         onKeyDown={(event) => event.stopPropagation()}
                       >

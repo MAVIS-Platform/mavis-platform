@@ -65,8 +65,8 @@ function MySubmissions() {
   const { locale, t } = useLocale();
   const params = useSearchParams();
   const selection = useSelection();
-  const assignmentId = params?.get("assignment") || "";
-  const urlWorkspaceId = params?.get("workspace") || "";
+  const assignmentId = (params?.get("assignment") ?? "").trim();
+  const urlWorkspaceId = (params?.get("workspace") ?? "").trim();
   const [selectedClassFilter, setSelectedClassFilter] = useState(
     () => params?.get("class") ?? "",
   );

@@ -582,3 +582,22 @@ test("AppShell strips pagination/filter params from sidebar links and Admin/Noti
   assert.match(notify, /INACTIVE:\s*"Chưa hoạt động"/);
   assert.match(dict, /"GitHub Source Provider":\s*"Nhà cung cấp mã nguồn GitHub"/);
 });
+
+test("Course builder, 3E evidence, Course/Workspace cards and Studio Live polish VI labels and layout", () => {
+  const builder = read("src/features/courses/course-builder.tsx");
+  const depNet = read("src/features/architecture/dependency-network.tsx");
+  const threeE = read("src/features/architecture/three-e-evidence.tsx");
+  const sel3E = read("src/features/architecture/selection-three-e.tsx");
+  const mavisPages = read("src/features/courses/mavis-pages.tsx");
+  const workspaces = read("src/features/workspaces/screens.tsx");
+  const studioLive = read("src/features/runtime/standalone-studio-live.tsx");
+
+  assert.match(builder, /Thêm bài học vào mốc/);
+  assert.match(builder, /Thêm bài thực hành vào mốc/);
+  assert.match(depNet, /Mũi tên có hướng & nhãn giao thức/);
+  assert.match(threeE, /t\("View source snippet", "Xem đoạn mã nguồn"\)/);
+  assert.match(sel3E, /t\("Source context attached"\)/);
+  assert.match(mavisPages, /md:flex-nowrap/);
+  assert.match(workspaces, /max-w-\[55%\] truncate/);
+  assert.ok(studioLive.indexOf(") : initialLoadError ? (") < studioLive.indexOf(") : isInitialLoading ? ("));
+});

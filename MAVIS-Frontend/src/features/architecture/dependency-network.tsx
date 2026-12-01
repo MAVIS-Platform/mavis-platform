@@ -1067,8 +1067,14 @@ export function DependencyNetwork({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
           <span>
             {guidedStatic
-              ? "Directed arrows & protocol labels · click a node or edge for 3E evidence"
-              : "One plain line per pair · select for direction, source & evidence"}
+              ? t(
+                  "Directed arrows & protocol labels · click a node or edge for 3E evidence",
+                  "Mũi tên có hướng & nhãn giao thức · nhấp vào phần tử hoặc kết nối để xem bằng chứng 3E",
+                )
+              : t(
+                  "One plain line per pair · select for direction, source & evidence",
+                  "Một đường nối cho mỗi cặp · chọn để xem hướng, mã nguồn & bằng chứng",
+                )}
           </span>
         </div>
       </div>

@@ -1931,10 +1931,7 @@ function StandaloneStudioContent() {
   const showAuthorCanvas =
     isRuntimeReady || Boolean(previewTopology) || canvasOpened || sessionList.length > 0;
   const isInitialLoading =
-    workspaces.isPending ||
-    (isAuthorMode
-      ? assignments.isPending || (!projectId && setup.isPending)
-      : studentContext.isPending || (!canManage && Boolean(workspaceId && assignmentId) && publishedCourse.isPending));
+    workspaces.isPending || (isAuthorMode ? assignments.isPending || (!projectId && setup.isPending) : studentContext.isPending);
   const initialLoadError =
     workspaces.error ??
     (isAuthorMode ? assignments.error : studentContext.error) ??
@@ -2274,10 +2271,6 @@ function StandaloneStudioContent() {
               </Link>
             </Button>
           </div>
-        ) : isInitialLoading ? (
-          <div className="m-auto p-6">
-            <LoadingState label={t("Loading Studio Live…", "Đang tải Studio Live…")} />
-          </div>
         ) : initialLoadError ? (
           <div className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
             {initialLoadError instanceof ApiError && initialLoadError.status === 403 ? (
@@ -2315,6 +2308,10 @@ function StandaloneStudioContent() {
                 </Button>
               </>
             )}
+          </div>
+        ) : isInitialLoading ? (
+          <div className="m-auto p-6">
+            <LoadingState label={t("Loading Studio Live…", "Đang tải Studio Live…")} />
           </div>
         ) : studentQuizLocked ? (
           <div className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
