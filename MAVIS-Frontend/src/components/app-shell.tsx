@@ -108,6 +108,18 @@ export function AppShell(props: AppShellProps) {
   );
 }
 
+const STRUCTURAL_NAVIGATION_PARAMS = new Set(["workspace", "project", "model", "assignment"]);
+
+function buildStructuralNavigationQuery(params: { get(key: string): string | null }): string {
+  const filtered = new URLSearchParams();
+  for (const key of STRUCTURAL_NAVIGATION_PARAMS) {
+    const value = params.get(key);
+    if (value) filtered.set(key, value);
+  }
+  const encoded = filtered.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
 function ManagedShellChrome(props: AppShellProps) {
   const { role: previewRole, onPreviewNavigate } = props;
   const params = useSearchParams();
@@ -194,7 +206,7 @@ function ManagedShellChrome(props: AppShellProps) {
       contextName={contextName}
       workspaces={workspaceQuery.data ?? []}
       selectedWorkspaceId={selection.workspaceId}
-      navigationQuery={props.navigationQuery ?? (params.toString() ? `?${params}` : "")}
+      navigationQuery={props.navigationQuery ?? buildStructuralNavigationQuery(params)}
       displayName={session.data?.user?.name ?? "Design preview"}
       displayEmail={session.data?.user?.email ?? undefined}
       avatarUrl={session.data?.user?.avatarUrl ?? undefined}
@@ -289,6 +301,7 @@ function ShellChrome({
           navigationQuery &&
           item.id !== "workspaces" &&
           !item.href.includes("?") &&
+          !item.href.startsWith("/administration") &&
           !["/design-system", "/login"].includes(item.href)
         )
           return { ...item, href: `${item.href}${navigationQuery}` };

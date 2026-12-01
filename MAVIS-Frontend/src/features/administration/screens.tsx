@@ -249,7 +249,7 @@ export function Accounts() {
               key={pill.key}
               type="button"
               size="sm"
-              variant={activePill ? "default" : "ghost"}
+              variant={activePill ? "default" : "outline"}
               onClick={() => {
                 setRole(pill.r);
                 setState(pill.s);
@@ -318,7 +318,7 @@ export function Accounts() {
                 key: "name",
                 label: t("Account", "Tài khoản"),
                 render: (a) => (
-                  <div className="flex min-w-0 max-w-[158px] items-center gap-2">
+                  <div className="flex min-w-0 max-w-[260px] items-center gap-2">
                     <UserAvatar name={a.name} avatarUrl={a.avatarUrl} size="sm" />
                     <div className="min-w-0 space-y-0.5">
                       <p className="truncate font-semibold text-foreground">{a.name}</p>
@@ -507,7 +507,7 @@ export function Integrations() {
             const tested = probeResults[item.id];
             const verified = tested ? tested.reachable : item.connectionVerified;
             return (
-              <DetailPanel key={item.id} title={item.name}>
+              <DetailPanel key={item.id} title={t(item.name)}>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={item.enabled ? t("Enabled", "Đang bật") : t("Disabled", "Đang tắt")} />
                   {tested && (
@@ -1102,10 +1102,10 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
               />
             </label>
 
-            <label className="w-[82px] space-y-1">
-              <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+            <label className="w-[110px] space-y-1">
+              <span className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-muted-foreground">
                 <Clock className="size-3 shrink-0 opacity-75" aria-hidden="true" />
-                {t("Timeout", "Hết giờ")} (s)
+                {t("Timeout", "Thời gian chờ")} (s)
               </span>
               <Input
                 type="number"
@@ -1739,7 +1739,7 @@ export function AdminAnalysisJobs() {
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {j.workspaceName ? `${j.workspaceName} · ` : ""}
-                      <span className="font-mono">Job {j.id.slice(0, 8)}</span>
+                      <span className="font-mono">{t("Job", "Tác vụ")} {j.id.slice(0, 8)}</span>
                     </p>
                   </div>
                 ),
@@ -1803,10 +1803,20 @@ const AUDIT_ACTION_LABELS: Record<string, { en: string; vi: string }> = {
   WORKSPACE_CREATE: { en: "Create class", vi: "Tạo lớp học" },
   WORKSPACE_UPDATE: { en: "Update class", vi: "Cập nhật lớp học" },
   WORKSPACE_ARCHIVE: { en: "Archive class", vi: "Lưu trữ lớp học" },
+  WORKSPACE_STATUS_UPDATED: { en: "Update class status", vi: "Cập nhật trạng thái lớp" },
+  WORKSPACE_MEMBER_ADDED: { en: "Add class member", vi: "Thêm thành viên lớp" },
+  WORKSPACE_MEMBER_REMOVED: { en: "Remove class member", vi: "Xóa thành viên lớp" },
   COURSE_ENROLLED: { en: "Enrolled in course", vi: "Ghi danh khóa học" },
   COURSE_LAB_PUBLISHED: { en: "Publish Lab", vi: "Công bố bài Lab" },
   COURSE_PUBLISHED: { en: "Publish course", vi: "Công bố khóa học" },
   COURSE_QUIZ_PUBLISHED: { en: "Publish Quiz", vi: "Công bố bài Quiz" },
+  COURSE_QUIZ_SUBMITTED: { en: "Course Quiz Submitted", vi: "Nộp bài trắc nghiệm" },
+  PROJECT_CREATED: { en: "Create project", vi: "Tạo dự án" },
+  PROJECT_DELETED: { en: "Project Deleted", vi: "Xóa dự án" },
+  SOURCE_IMPORTED: { en: "Import repository", vi: "Nhập mã nguồn" },
+  ANALYSIS_STARTED: { en: "Start analysis", vi: "Bắt đầu phân tích" },
+  ANALYSIS_COMPLETED: { en: "Analysis completed", vi: "Phân tích hoàn tất" },
+  ANALYSIS_FAILED: { en: "Analysis failed", vi: "Phân tích thất bại" },
   COURSE_PASSKEY_CREATED: { en: "Create Passkey", vi: "Tạo Passkey lớp học" },
   COURSE_PASSKEY_UPDATED: { en: "Update Passkey", vi: "Cập nhật Passkey" },
   COURSE_PASSKEY_DELETED: { en: "Delete Passkey", vi: "Xóa Passkey" },

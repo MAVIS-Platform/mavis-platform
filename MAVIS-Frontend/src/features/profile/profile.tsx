@@ -335,7 +335,7 @@ export function ProfileDetails({ user }: { user: User }) {
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
               <span className="shrink-0 font-medium">{t("Account ID:")}</span>
-              <code className="min-w-0 flex-1 truncate font-mono text-[11px]" title={user.id}>
+              <code className="min-w-0 flex-1 break-all font-mono text-[11px]" title={user.id}>
                 {user.id}
               </code>
               <Button

@@ -564,3 +564,21 @@ test("CommunicationPanel guards edge evidence queries and architecture inspector
   assert.doesNotMatch(archComp, /Kiểm tra Kiến trúc SWD|trong SWD|pattern in SWD/);
   assert.doesNotMatch(courses, /vai trò SWD|SWD role/);
 });
+
+test("AppShell strips pagination/filter params from sidebar links and Admin/Notification VI polish is complete", () => {
+  const shell = read("src/components/app-shell.tsx");
+  const adminScreens = read("src/features/administration/screens.tsx");
+  const adminOps = read("src/features/administration/operations.tsx");
+  const notify = read("src/features/notifications/localize.ts");
+  const dict = read("src/lib/i18n/locale-context.tsx");
+
+  assert.match(shell, /buildStructuralNavigationQuery/);
+  assert.match(shell, /!item\.href\.startsWith\("\/administration"\)/);
+  assert.doesNotMatch(adminScreens, /t\("Timeout", "Hết giờ"\)/);
+  assert.match(adminScreens, /COURSE_QUIZ_SUBMITTED:/);
+  assert.match(adminScreens, /PROJECT_DELETED:/);
+  assert.match(adminScreens, /title=\{t\(item\.name\)\}/);
+  assert.match(adminOps, /max-w-72 break-words/);
+  assert.match(notify, /INACTIVE:\s*"Chưa hoạt động"/);
+  assert.match(dict, /"GitHub Source Provider":\s*"Nhà cung cấp mã nguồn GitHub"/);
+});

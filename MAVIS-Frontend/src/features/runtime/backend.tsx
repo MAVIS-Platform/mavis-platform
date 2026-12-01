@@ -719,13 +719,13 @@ function RuntimeWorkflowTopologyCanvas({
         <div>
           <p className="text-xs font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
             <Network className="h-3.5 w-3.5" />
-            {planned ? "Planned" : "Observed"} Service Call Topology ({nodes.length} Nodes ·{" "}
-            {edges.length} Channels)
+            {planned ? t("Planned Service Call Topology") : t("Observed Service Call Topology")} ({nodes.length}{" "}
+            {t("Nodes")} · {edges.length} {t("Channels")})
           </p>
           <p className="text-[11px] text-slate-400 mt-0.5">
             {planned
-              ? "PLANNED: built from your Step 2 requests and real model edges. Select an application service to run a new Studio experiment."
-              : "OBSERVED: built from captured trace spans. Select an application service to run a new Studio experiment."}
+              ? t("PLANNED: built from your Step 2 requests and real model edges. Select an application service to run a new Studio experiment.")
+              : t("OBSERVED: built from captured trace spans. Select an application service to run a new Studio experiment.")}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -2713,7 +2713,7 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
             refresh={() => void list.refetch()}
           >
             <span className="text-sm text-muted-foreground">
-              Latest 50 sessions · inspect or force-stop active runs
+              {t("Latest 50 sessions · inspect or force-stop active runs")}
             </span>
           </AdminToolbar>
           <div className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-[2fr_1fr]">
@@ -2814,7 +2814,7 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
       )}
 
       {/* Main Visualization & Session Workspace */}
-      <DetailPanel title="1. Runtime Workflow Visualization">
+      <DetailPanel title={t("1. Runtime Workflow Visualization")}>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex flex-wrap items-center rounded-lg border bg-muted/30 p-0.5 gap-0.5">

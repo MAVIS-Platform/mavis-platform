@@ -808,9 +808,9 @@ export function AdminRuntimeSummary() {
                   key: "session",
                   label: t("Session", "Phiên"),
                   render: (r) => (
-                    <div className="max-w-60 break-all">
+                    <div className="max-w-72 break-words">
                       <p className="font-medium">{r.scenarioName ?? t("Runtime session", "Phiên Runtime")}</p>
-                      <span className="text-xs text-muted-foreground">{r.id}</span>
+                      <span className="break-all text-xs text-muted-foreground">{r.id}</span>
                     </div>
                   ),
                 },

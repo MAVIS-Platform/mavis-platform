@@ -952,6 +952,19 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
     "50 tiến trình phân tích gần nhất · tự động làm mới mỗi 30 giây",
   "Latest 50 sessions · inspect before stopping a run":
     "50 phiên chạy gần nhất · kiểm tra trước khi dừng chạy",
+  "Latest 50 sessions · inspect or force-stop active runs":
+    "50 phiên chạy gần nhất · kiểm tra hoặc dừng khẩn cấp phiên đang chạy",
+  "1. Runtime Workflow Visualization": "1. Trực quan hóa luồng thực thi Runtime",
+  "Runtime Workflow Visualization": "Trực quan hóa luồng thực thi Runtime",
+  "Planned Service Call Topology": "Sơ đồ gọi dịch vụ dự kiến",
+  "Observed Service Call Topology": "Sơ đồ gọi dịch vụ thực tế",
+  Nodes: "Nút",
+  Channels: "Kênh",
+  "GitHub Source Provider": "Nhà cung cấp mã nguồn GitHub",
+  "PLANNED: built from your Step 2 requests and real model edges. Select an application service to run a new Studio experiment.":
+    "DỰ KIẾN: dựng từ yêu cầu Bước 2 và cạnh mô hình thực. Chọn một service ứng dụng để chạy thí nghiệm Studio mới.",
+  "OBSERVED: built from captured trace spans. Select an application service to run a new Studio experiment.":
+    "QUAN SÁT THỰC TẾ: dựng từ các span trace thu được. Chọn một service ứng dụng để chạy thí nghiệm Studio mới.",
   "Latest Revision": "Bản sửa đổi mới nhất",
   Layer: "Tầng kiến trúc",
   "Learning & analysis": "Học tập & phân tích",
