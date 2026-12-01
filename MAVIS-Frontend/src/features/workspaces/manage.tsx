@@ -1,8 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Dices } from "lucide-react";
+import { Archive, ArchiveRestore } from "lucide-react";
 import { useApiMutation, useSession } from "@/hooks/use-api";
-import { generateStructuredPasskey } from "./course-access";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,21 +17,16 @@ import { FormField, SelectField } from "@/components/shared/forms";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "@/lib/i18n/locale-context";
 
-function createInternalWorkspaceCode() {
-  const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  return `course-${id}`.slice(0, 50);
-}
-
 export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
   const session = useSession(),
     create = useApiMutation("createWorkspace");
   const { t } = useLocale();
-  const [passkey, setPasskey] = useState(""),
+  const [code, setCode] = useState(""),
     [name, setName] = useState(""),
     [description, setDescription] = useState("");
   if (!["lecturer", "admin"].includes(session.data?.user?.role ?? "")) return null;
-  const trimmedPasskey = passkey.trim();
-  const passkeyInvalid = trimmedPasskey.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedPasskey);
+  const trimmedCode = code.trim();
+  const trimmedName = name.trim();
   return (
     <Dialog
       open
@@ -43,27 +37,26 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle id="create-class-title">
-            {t("Create a class", "Tạo lớp học mới")}
+            {t("Create a new class", "Tạo lớp học mới")}
           </DialogTitle>
           <DialogDescription className="sr-only">
-            {t("Create a class", "Tạo lớp học mới")}
+            {t("Create a new class", "Tạo lớp học mới")}
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (passkeyInvalid) return;
+            if (!trimmedCode || !trimmedName) return;
             create.mutate(
               {
-                code: createInternalWorkspaceCode(),
-                ...(trimmedPasskey ? { passkey: trimmedPasskey } : {}),
-                name: name.trim(),
+                code: trimmedCode,
+                name: trimmedName,
                 ...(description.trim() ? { description: description.trim() } : {}),
               },
               {
                 onSuccess: () => {
-                  setPasskey("");
+                  setCode("");
                   setName("");
                   setDescription("");
                   onClose?.();
@@ -72,51 +65,21 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
             );
           }}
         >
-          <FormField
-            label={t("Class join code (Passkey)", "Mã tham gia lớp (Passkey)")}
-            hint={t(
-              "4–32 characters (letters, digits, - or _). Students enter this code when joining the class.",
-              "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Sinh viên nhập mã này để vào lớp.",
-            )}
-          >
+          <FormField label={t("Class code", "Mã lớp")}>
             {(props) => (
-              <div className="flex flex-wrap gap-2">
-                <Input
-                  {...props}
-                  autoFocus
-                  aria-label="Class passkey"
-                  className="min-w-0 flex-1 font-mono tracking-wider"
-                  placeholder={t("e.g. SWD392-SE1801", "VD: SWD392-SE1801")}
-                  maxLength={32}
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-invalid={passkeyInvalid || undefined}
-                  value={passkey}
-                  onChange={(e) => {
-                    setPasskey(e.target.value.replace(/\s+/g, "").slice(0, 32));
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    setPasskey(generateStructuredPasskey());
-                  }}
-                >
-                  <Dices className="mr-1.5 size-4" aria-hidden="true" />
-                  {t("Generate random", "Tạo mã ngẫu nhiên")}
-                </Button>
-              </div>
+              <Input
+                {...props}
+                autoFocus
+                aria-label="Class code"
+                required
+                maxLength={50}
+                autoComplete="off"
+                spellCheck={false}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\s+/g, "").slice(0, 50))}
+              />
             )}
           </FormField>
-          {passkeyInvalid && (
-            <p role="alert" className="text-xs font-medium text-destructive">
-              {t(
-                "Passkey must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
-                "Mã Passkey phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
-              )}
-            </p>
-          )}
           <FormField label={t("Class name", "Tên lớp học")}>
             {(props) => (
               <Input
@@ -147,7 +110,7 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                 {t("Cancel", "Hủy")}
               </Button>
             )}
-            <Button type="submit" disabled={create.isPending || !name.trim() || passkeyInvalid}>
+            <Button type="submit" disabled={create.isPending || !trimmedCode || !trimmedName}>
               {create.isPending
                 ? t("Creating class…", "Đang tạo lớp…")
                 : t("Create class", "Tạo lớp")}

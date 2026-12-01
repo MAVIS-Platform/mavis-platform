@@ -997,13 +997,13 @@ export function CourseEnrollment({
   });
   if (client.mode !== "backend") return null;
   const status = redeem.error instanceof ApiError ? redeem.error.status : undefined;
-  const formatInvalid = code.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(code);
+  const formatInvalid = code.length > 0 && !/^[A-Za-z0-9_.-]{2,50}$/.test(code);
   const body = (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t(
-          "Enter the 4–32 character Passkey issued by your Lecturer to enroll immediately.",
-          "Nhập mã Passkey (4–32 ký tự) do Giảng viên cấp để ghi danh ngay vào lớp học.",
+          "Enter the class code (Passkey) provided by your Lecturer to enroll immediately.",
+          "Nhập mã lớp (Passkey) do Giảng viên cung cấp để ghi danh ngay vào lớp học.",
         )}
       </p>
       <form
@@ -1011,7 +1011,7 @@ export function CourseEnrollment({
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (code.length < 4 || code.length > 32 || !/^[A-Za-z0-9_-]{4,32}$/.test(code)) {
+          if (code.length < 2 || code.length > 50 || !/^[A-Za-z0-9_.-]{2,50}$/.test(code)) {
             return;
           }
           const id = requestId ?? crypto.randomUUID();
@@ -1021,23 +1021,22 @@ export function CourseEnrollment({
       >
         <div className="min-w-[260px] flex-1 max-w-md">
           <FormField
-            label="Passkey"
-            hint={t("4–32 characters (letters, digits, - or _).", "Từ 4–32 ký tự (chữ cái, số, - hoặc _).")}
+            label={t("Class code / Passkey", "Mã lớp / Passkey")}
           >
             {(props) => (
               <Input
                 {...props}
                 required
                 className="font-mono tracking-wider"
-                placeholder={t("Enter class passkey", "Nhập mã Passkey của lớp")}
-                minLength={4}
-                maxLength={32}
+                placeholder={t("Enter class code", "Nhập mã lớp")}
+                minLength={2}
+                maxLength={50}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={redeem.isPending}
                 value={code}
                 onChange={(event) => {
-                  setCode(event.target.value.replace(/\s+/g, "").slice(0, 32));
+                  setCode(event.target.value.replace(/\s+/g, "").slice(0, 50));
                   setRequestId(undefined);
                   redeem.reset();
                 }}
@@ -1045,7 +1044,7 @@ export function CourseEnrollment({
             )}
           </FormField>
         </div>
-        <Button disabled={redeem.isPending || code.length < 4 || code.length > 32 || formatInvalid}>
+        <Button disabled={redeem.isPending || code.length < 2 || code.length > 50 || formatInvalid}>
           {redeem.isPending ? t("Joining…", "Đang tham gia…") : t("Join class", "Vào lớp")}
         </Button>
       </form>
@@ -1055,8 +1054,8 @@ export function CourseEnrollment({
           className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
         >
           {t(
-            "Passkey must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
-            "Mã Passkey phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
+            "Class code must be 2–50 characters using only letters, numbers, dots (.), hyphens (-), or underscores (_).",
+            "Mã lớp phải gồm 2–50 ký tự và chỉ chứa chữ cái, chữ số, dấu chấm (.), gạch ngang (-) hoặc gạch dưới (_).",
           )}
         </p>
       )}

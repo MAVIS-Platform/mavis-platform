@@ -75,26 +75,30 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         AuthorizationRequestCache.evictMembership(workspace.getId(), currentUserId);
         String requestedPasskey = request.getPasskey() != null && !request.getPasskey().isBlank()
                 ? request.getPasskey().trim()
-                : null;
-        String customPasskey = requestedPasskey;
-        boolean implicitCodeSuggestion = false;
-        if (customPasskey == null && code.matches("[A-Za-z0-9_-]{4,32}")) {
-            customPasskey = code;
-            implicitCodeSuggestion = true;
-        }
-        CourseAccessService.PasskeyItem createdPasskey;
-        try {
-            createdPasskey = courseAccessService.createPasskey(
-                    workspace.getId(),
-                    new CourseAccessService.CreatePasskeyRequest(customPasskey, null, 720, null));
-        } catch (BusinessException ex) {
-            if (implicitCodeSuggestion && ex.getErrorCode() == ErrorCode.CONFLICT) {
+                : code;
+        boolean explicitPasskey = request.getPasskey() != null && !request.getPasskey().isBlank();
+        CourseAccessService.PasskeyItem createdPasskey = null;
+        String effectivePasskey = code;
+        if (requestedPasskey.matches("[A-Za-z0-9_-]{4,32}")) {
+            try {
                 createdPasskey = courseAccessService.createPasskey(
                         workspace.getId(),
-                        new CourseAccessService.CreatePasskeyRequest(null, null, 720, null));
-            } else {
-                throw ex;
+                        new CourseAccessService.CreatePasskeyRequest(requestedPasskey, null, 720, null));
+                if (createdPasskey != null && createdPasskey.code() != null) {
+                    effectivePasskey = createdPasskey.code();
+                }
+            } catch (BusinessException ex) {
+                if (!explicitPasskey && ex.getErrorCode() == ErrorCode.CONFLICT) {
+                    log.warn("Could not create duplicate passkey entry for class code {}, keeping class code as active code", code);
+                    workspace.setCourseMode(true);
+                    workspace = workspaceRepository.save(workspace);
+                } else {
+                    throw ex;
+                }
             }
+        } else {
+            workspace.setCourseMode(true);
+            workspace = workspaceRepository.save(workspace);
         }
 
         log.info("Workspace created: id={}, code={}, createdBy={}", workspace.getId(), workspace.getCode(), currentUser.getEmail());
@@ -110,7 +114,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(currentUser.getId())
                 .createdByName(currentUser.getFullName())
                 .status(workspace.getStatus())
-                .activePasskey(createdPasskey != null ? createdPasskey.code() : null)
+                .activePasskey(effectivePasskey)
                 .memberCount(1L)
                 .assignmentCount(0L)
                 .myRoleInWorkspace("LECTURER")

@@ -2791,20 +2791,19 @@ test("Commit #01: Lecturer login routes directly to /workspaces without JAVA-MS-
   assert.equal(await loginDestination(null, "admin", fakeApi), "/administration/health");
 });
 
-test("Commit #02: CreateWorkspace uses Passkey as the only instructor-facing code, CoursePasskey allows custom code & revoke, and CourseEnrollment distinguishes 409 capacity vs duplicate vs 429 rate-limit", () => {
+test("Commit #01: CreateWorkspace restores clean 3-field modal with Class code as Passkey, removes redundant card Passkey row, and CourseEnrollment preserves 409/429 handling", () => {
   const manage = read("src/features/workspaces/manage.tsx");
   const access = read("src/features/workspaces/course-access.tsx");
   const screens = read("src/features/workspaces/screens.tsx");
   const apiErrors = read("src/lib/errors/api-error.ts");
   const contracts = read("src/lib/api/contracts.ts");
 
-  assert.match(contracts, /passkey:\s*z\.string\(\)/);
-  assert.match(manage, /Class join code \(Passkey\)/);
-  assert.match(manage, /generateStructuredPasskey\(\)/);
-  assert.match(manage, /function createInternalWorkspaceCode/);
-  assert.match(manage, /code:\s*createInternalWorkspaceCode\(\)/);
-  assert.doesNotMatch(manage, /label=\{t\("Class code", "Mã lớp"\)\}/);
-  assert.match(manage, /passkey:\s*trimmedPasskey/);
+  assert.match(contracts, /code:\s*z\.string\(\)\.trim\(\)\.min\(1\)\.max\(50\)/);
+  assert.match(manage, /t\("Class code", "Mã lớp"\)/);
+  assert.match(manage, /t\("Class name", "Tên lớp học"\)/);
+  assert.match(manage, /t\("Description", "Mô tả"\)/);
+  assert.match(manage, /code:\s*trimmedCode/);
+  assert.doesNotMatch(manage, /generateStructuredPasskey|VD: SWD392-SE18|Tạo mã ngẫu nhiên|createInternalWorkspaceCode/);
 
   assert.match(access, /useRevokeCoursePasskey/);
   assert.match(access, /customCode:\s*resolvedCode/);
@@ -2813,8 +2812,7 @@ test("Commit #02: CreateWorkspace uses Passkey as the only instructor-facing cod
   assert.match(access, /errorCode === "PASSKEY_RATE_LIMITED"/);
   assert.ok(apiErrors.includes("PASSKEY_RATE_LIMITED:"));
 
-  assert.match(screens, /PasskeyQuickCopyButton/);
-  assert.match(screens, /workspace\.activePasskey/);
+  assert.doesNotMatch(screens, /PasskeyQuickCopyButton/);
 });
 
 test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (never step=3) and renders Prev/Next navigation", () => {

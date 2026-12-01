@@ -634,7 +634,7 @@ public class CourseAccessService {
         }
         passkeyRateCheck(actor.getId());
         String normalizedCode = code == null ? "" : code.trim();
-        if (!normalizedCode.matches("[A-Za-z0-9_-]{4,32}")) {
+        if (!normalizedCode.matches("[A-Za-z0-9_.-]{2,50}")) {
             passkeyFailures.record(digest(actor.getId().toString()));
             throw invalidKey();
         }
@@ -657,20 +657,45 @@ public class CourseAccessService {
                 keyDigest = upperDigest;
             }
         }
-        UUID workspaceId = foundWorkspaces.stream().findFirst().orElseThrow(() -> { passkeyFailures.record(digest(actor.getId().toString())); return invalidKey(); });
+        boolean matchedViaWorkspaceCode = false;
+        UUID workspaceId = foundWorkspaces.stream().findFirst().orElse(null);
+        if (workspaceId == null) {
+            List<UUID> matchedByWorkspaceCode = jdbc.queryForList(
+                    "SELECT id FROM workspaces WHERE UPPER(BTRIM(code)) = UPPER(?)",
+                    UUID.class, normalizedCode);
+            if (!matchedByWorkspaceCode.isEmpty()) {
+                workspaceId = matchedByWorkspaceCode.get(0);
+                matchedViaWorkspaceCode = true;
+            }
+        }
+        if (workspaceId == null) {
+            passkeyFailures.record(digest(actor.getId().toString()));
+            throw invalidKey();
+        }
         Workspace workspace = lock(workspaceId);
         prior = replay(actor.getId(), requestId, keyDigest);
         if (prior != null) {
             return new Enrollment(prior);
         }
-        boolean valid = Boolean.TRUE.equals(jdbc.queryForObject("""
-                SELECT EXISTS (SELECT 1 FROM course_passkeys WHERE workspace_id = ? AND digest = ?
-                AND is_active = TRUE AND revoked_at IS NULL AND expires_at > statement_timestamp()
-                AND (max_uses IS NULL OR used_count < max_uses))
-                """, Boolean.class, workspaceId, keyDigest));
-        if (!valid || !workspace.isCourseMode() || !"ACTIVE".equals(workspace.getStatus())) {
-            passkeyFailures.record(digest(actor.getId().toString()));
-            throw invalidKey();
+        if (matchedViaWorkspaceCode) {
+            if (!"ACTIVE".equals(workspace.getStatus())) {
+                passkeyFailures.record(digest(actor.getId().toString()));
+                throw invalidKey();
+            }
+            if (!workspace.isCourseMode()) {
+                workspace.setCourseMode(true);
+                workspaces.save(workspace);
+            }
+        } else {
+            boolean valid = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM course_passkeys WHERE workspace_id = ? AND digest = ?
+                    AND is_active = TRUE AND revoked_at IS NULL AND expires_at > statement_timestamp()
+                    AND (max_uses IS NULL OR used_count < max_uses))
+                    """, Boolean.class, workspaceId, keyDigest));
+            if (!valid || !workspace.isCourseMode() || !"ACTIVE".equals(workspace.getStatus())) {
+                passkeyFailures.record(digest(actor.getId().toString()));
+                throw invalidKey();
+            }
         }
         Integer capacity = workspace.getMaxStudents();
         if (capacity != null && jdbc.queryForObject("SELECT count(*) FROM workspace_members WHERE workspace_id=? AND member_role='STUDENT'", Integer.class, workspaceId) >= capacity)
@@ -684,8 +709,10 @@ public class CourseAccessService {
         if (added == 0) {
             throw new BusinessException(ErrorCode.CONFLICT, "ALREADY_ENROLLED", "Already enrolled in this course");
         }
-        jdbc.update("UPDATE course_passkeys SET used_count = used_count + 1 WHERE workspace_id = ? AND digest = ?",
-                workspaceId, keyDigest);
+        if (!matchedViaWorkspaceCode) {
+            jdbc.update("UPDATE course_passkeys SET used_count = used_count + 1 WHERE workspace_id = ? AND digest = ?",
+                    workspaceId, keyDigest);
+        }
         AuthorizationRequestCache.evictMembership(workspaceId, actor.getId());
         jdbc.update("DELETE FROM auth_rate_limits WHERE scope='PASSKEY' AND subject_digest=?", digest(actor.getId().toString()));
         audit("COURSE_ENROLLED", "WORKSPACE", workspaceId);

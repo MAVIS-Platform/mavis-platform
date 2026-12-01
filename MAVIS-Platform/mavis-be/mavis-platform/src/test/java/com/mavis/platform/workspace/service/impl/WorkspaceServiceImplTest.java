@@ -680,4 +680,40 @@ class WorkspaceServiceImplTest {
         assertThat(lecturerView.getActivePasskey()).isEqualTo("MAVIS-1113");
         assertThat(studentView.getActivePasskey()).isNull();
     }
+
+    @Test
+    @DisplayName("Should use class code 1113 directly as Passkey without generating random MAVIS-XXXXXX fallback")
+    void shouldUseClassCodeDirectlyAsPasskeyOnCreate() {
+        WorkspaceCreateRequest request = WorkspaceCreateRequest.builder()
+                .code("1113")
+                .name("Java Architecture 1113")
+                .description("Unified class code passkey")
+                .build();
+
+        when(userRepository.findById(currentUserId)).thenReturn(Optional.of(currentUser));
+        when(workspaceRepository.existsByCodeIgnoreCase("1113")).thenReturn(false);
+
+        UUID createdId = UUID.randomUUID();
+        Workspace savedWorkspace = Workspace.builder()
+                .id(createdId)
+                .code("1113")
+                .name("Java Architecture 1113")
+                .description("Unified class code passkey")
+                .createdBy(currentUser)
+                .status("INACTIVE")
+                .build();
+        when(workspaceRepository.save(any(Workspace.class))).thenReturn(savedWorkspace);
+        when(workspaceMemberRepository.save(any(WorkspaceMember.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(courseAccessService.createPasskey(eq(createdId), argThat(req -> "1113".equals(req.customCode()))))
+                .thenReturn(new com.mavis.platform.workspace.service.CourseAccessService.PasskeyItem(
+                        UUID.randomUUID(), createdId, "1113", "Mã ghi danh lớp học",
+                        java.time.OffsetDateTime.now().plusDays(30), null, true, null, 0,
+                        java.time.OffsetDateTime.now()));
+
+        WorkspaceResponseDTO created = workspaceService.createWorkspace(request);
+
+        assertThat(created.getCode()).isEqualTo("1113");
+        assertThat(created.getActivePasskey()).isEqualTo("1113");
+        verify(courseAccessService, never()).createPasskey(eq(createdId), argThat(req -> req.customCode() == null));
+    }
 }

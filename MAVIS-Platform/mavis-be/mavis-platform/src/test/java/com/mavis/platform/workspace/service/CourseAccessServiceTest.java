@@ -601,4 +601,37 @@ class CourseAccessServiceTest {
                 new CourseAccessService.CreatePasskeyRequest("swd392-se1801", null, 720, null)));
         assertEquals("PASSKEY_ALREADY_EXISTS", duplicate.getStableCode());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void redeemByActiveWorkspaceCodeSucceedsAndBlocksInactiveOrArchived() {
+        UUID studentId = UUID.randomUUID();
+        Role studentRole = Role.builder().code("STUDENT").build();
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(studentId).role(studentRole).build());
+        when(jdbc.queryForObject(contains("FROM auth_rate_limits"), eq(Boolean.class), any())).thenReturn(false);
+        when(jdbc.queryForList(contains("SELECT workspace_id FROM course_passkeys WHERE digest = ?"),
+                eq(UUID.class), any())).thenReturn(List.of());
+        when(jdbc.queryForList(contains("SELECT id FROM workspaces WHERE UPPER(BTRIM(code)) = UPPER(?)"),
+                eq(UUID.class), eq("1113"))).thenReturn(List.of(workspaceId));
+
+        Workspace activeClass = Workspace.builder().id(workspaceId).code("1113").status("ACTIVE").courseMode(false).build();
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(activeClass));
+        when(jdbc.update(contains("INSERT INTO workspace_members"), eq(workspaceId), eq(studentId),
+                any(), any())).thenReturn(1);
+
+        var enrolled = courses.redeem("1113", UUID.randomUUID());
+        assertEquals(workspaceId, enrolled.workspaceId());
+        assertTrue(activeClass.isCourseMode());
+        verify(jdbc, never()).update(contains("UPDATE course_passkeys SET used_count"), eq(workspaceId), any());
+
+        Workspace inactiveClass = Workspace.builder().id(workspaceId).code("1113").status("INACTIVE").courseMode(true).build();
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(inactiveClass));
+        var inactiveEx = assertThrows(BusinessException.class, () -> courses.redeem("1113", UUID.randomUUID()));
+        assertEquals(ErrorCode.BAD_REQUEST, inactiveEx.getErrorCode());
+
+        Workspace archivedClass = Workspace.builder().id(workspaceId).code("1113").status("ARCHIVED").courseMode(true).build();
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(archivedClass));
+        var archivedEx = assertThrows(BusinessException.class, () -> courses.redeem("1113", UUID.randomUUID()));
+        assertEquals(ErrorCode.BAD_REQUEST, archivedEx.getErrorCode());
+    }
 }
