@@ -99,4 +99,43 @@ class CourseCatalogControllerTest {
         var htmlTagName = controller.list("strong", null, null, "NAME", 0, 24);
         assertEquals(0L, htmlTagName.getData().total());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void catalogExcludesQaCoursesUsesFixedTopicsAndPaginatesNinePerPage() throws Exception {
+        ResultSet rowJava = mockCourseRow(
+                UUID.randomUUID(), "JAVA-MS-2026", "Java 21 Spring Microservices",
+                "Spring Boot 3 and Docker", "Thầy Hoàng", false, "ignored", "INTERMEDIATE", 5L,
+                Instant.parse("2026-11-29T10:00:00Z"));
+        ResultSet rowCsharp = mockCourseRow(
+                UUID.randomUUID(), "CSHARP-2026", "C# & .NET 8 Microservices",
+                "ASP.NET Core architecture", "Cô Lan", false, "ignored", "BEGINNER", 4L,
+                Instant.parse("2026-11-28T10:00:00Z"));
+        ResultSet rowQaAuto = mockCourseRow(
+                UUID.randomUUID(), "QA-REPO-123", "[QA-AUTO] Pinned curated repository analysis",
+                "Temporary QA", "QA Bot", false, "ignored", null, 1L,
+                Instant.parse("2026-11-30T10:00:00Z"));
+
+        when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class))).thenAnswer(inv -> {
+            RowMapper<CourseCatalogController.CatalogCourse> mapper = inv.getArgument(1);
+            return List.of(mapper.mapRow(rowJava, 0), mapper.mapRow(rowCsharp, 1), mapper.mapRow(rowQaAuto, 2));
+        });
+
+        var all = controller.list("", null, null, "NEWEST", 0, 9);
+        assertEquals(2L, all.getData().total());
+        assertEquals(CourseCatalogController.FIXED_TOPICS, all.getData().categories());
+        assertEquals(List.of("JAVA-MS-2026", "CSHARP-2026"),
+                all.getData().items().stream().map(CourseCatalogController.CatalogCourse::code).toList());
+
+        var javaOnly = controller.list("", "JAVA_SPRING", null, "NEWEST", 0, 9);
+        assertEquals(1L, javaOnly.getData().total());
+        assertEquals("JAVA-MS-2026", javaOnly.getData().items().getFirst().code());
+
+        var csharpOnly = controller.list("", "CSHARP_DOTNET", null, "NEWEST", 0, 9);
+        assertEquals(1L, csharpOnly.getData().total());
+        assertEquals("CSHARP-2026", csharpOnly.getData().items().getFirst().code());
+
+        var msBoth = controller.list("", "MICROSERVICES_C4", null, "NEWEST", 0, 9);
+        assertEquals(2L, msBoth.getData().total());
+    }
 }

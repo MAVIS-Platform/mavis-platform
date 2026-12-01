@@ -2855,3 +2855,13 @@ test("Commit #02: Vietnamese diacritics-insensitive search normalizer and in-pla
   assert.match(mavisPages, /replaceBrowserUrl\(nextHref\)/);
   assert.match(workspaces, /matchesSearchQuery/);
 });
+
+test("Commit #03: AllCoursesPage removes category pill wall, uses single-row fixed-topic toolbar, and paginates 9 per page", () => {
+  const mavisPages = read("src/features/courses/mavis-pages.tsx");
+  assert.match(mavisPages, /const ALL_COURSES_PER_PAGE = 9;/);
+  assert.doesNotMatch(mavisPages, /aria-labelledby="course-categories"/);
+  assert.match(mavisPages, /JAVA_SPRING/);
+  assert.match(mavisPages, /CSHARP_DOTNET/);
+  assert.match(mavisPages, /MICROSERVICES_C4/);
+  assert.match(mavisPages, /pageSize=\{ALL_COURSES_PER_PAGE\}/);
+});

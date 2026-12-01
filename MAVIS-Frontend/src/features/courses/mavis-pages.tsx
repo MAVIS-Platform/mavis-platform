@@ -17,8 +17,6 @@ import {
   KeyRound,
   List,
   Search,
-  SlidersHorizontal,
-  Sparkles,
   TableProperties,
   X,
 } from "lucide-react";
@@ -39,19 +37,35 @@ import { matchesSearchQuery } from "@/lib/format/search-normalize";
 type Workspace = Response<"workspaces">[number];
 type Translate = (english: string, vietnamese: string) => string;
 const COURSES_PER_PAGE = 6;
+const ALL_COURSES_PER_PAGE = 9;
+
+const FIXED_TOPIC_FILTERS = [
+  { value: "JAVA_SPRING", en: "Java & Spring", vi: "Java & Spring" },
+  { value: "CSHARP_DOTNET", en: "C# & .NET", vi: "C# & .NET" },
+  { value: "MICROSERVICES_C4", en: "Microservices & C4", vi: "Microservices & C4" },
+] as const;
+
+type FixedTopicCode = (typeof FIXED_TOPIC_FILTERS)[number]["value"];
+
+function topicLabel(topic: string, t: Translate): string {
+  const match = FIXED_TOPIC_FILTERS.find((item) => item.value === topic);
+  return match ? t(match.en, match.vi) : topic;
+}
 
 function CoursePagination({
   page,
   totalItems,
   onPageChange,
   t,
+  pageSize = COURSES_PER_PAGE,
 }: {
   page: number;
   totalItems: number;
   onPageChange: (page: number) => void;
   t: Translate;
+  pageSize?: number;
 }) {
-  const totalPages = Math.max(1, Math.ceil(totalItems / COURSES_PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   if (totalPages <= 1) return null;
   return (
     <nav
@@ -723,8 +737,13 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
   const [query, setQuery] = useState(() => searchParams.get("q") ?? initialQuery);
   const queryInputRef = useRef<HTMLInputElement>(null);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
-  const [category, setCategory] = useState<string | undefined>(
-    () => searchParams.get("category") || undefined,
+  const rawCategory = searchParams.get("category")?.toUpperCase();
+  const [category, setCategory] = useState<FixedTopicCode | undefined>(
+    rawCategory === "JAVA_SPRING" ||
+      rawCategory === "CSHARP_DOTNET" ||
+      rawCategory === "MICROSERVICES_C4"
+      ? rawCategory
+      : undefined,
   );
   const rawDifficulty = searchParams.get("difficulty");
   const [difficulty, setDifficulty] = useState<
@@ -737,7 +756,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
       : undefined,
   );
   const [sort, setSort] = useState<"NAME" | "NEWEST">(() =>
-    searchParams.get("sort") === "NEWEST" ? "NEWEST" : "NAME",
+    searchParams.get("sort") === "NAME" ? "NAME" : "NEWEST",
   );
   const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1);
   const searchParamsString = searchParams.toString();
@@ -759,7 +778,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
   const syncAllCoursesUrl = (
     nextPageZeroBased: number,
     nextQuery: string,
-    nextCategory: string | undefined,
+    nextCategory: FixedTopicCode | undefined,
     nextDifficulty: "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | undefined,
     nextSort: "NAME" | "NEWEST",
   ) => {
@@ -773,8 +792,9 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
         difficulty: nextDifficulty ?? null,
         sort: nextSort,
       },
-      { page: 1, q: "", sort: "NAME" },
+      { page: 1, q: "", sort: "NEWEST" },
     );
+    rememberListReturnUrl("all-courses", nextHref);
     replaceBrowserUrl(nextHref);
   };
   const catalog = useApiQuery("catalogCourses", {
@@ -783,8 +803,16 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
     difficulty,
     sort,
     page,
-    size: COURSES_PER_PAGE,
+    size: ALL_COURSES_PER_PAGE,
   });
+  const hasActiveFilter = Boolean(query.trim() || category || difficulty);
+  const resetFilters = () => {
+    setQuery("");
+    setCategory(undefined);
+    setDifficulty(undefined);
+    setPage(0);
+    syncAllCoursesUrl(0, "", undefined, undefined, sort);
+  };
   return (
     <MavisShell>
       <div className="space-y-6">
@@ -800,17 +828,17 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
         <PageTitle
           title={t("All Courses", "Tất cả khóa học")}
           description={t(
-            "Explore available courses and learning opportunities.",
-            "Khám phá các khóa học hiện có và bắt đầu lộ trình học tập của bạn.",
+            "Browse public classes, filter by topic or level, and join with a class code.",
+            "Khám phá các khóa học đang mở, lọc theo chủ đề hoặc cấp độ và tham gia bằng mã lớp.",
           )}
         />
-        <section aria-labelledby="course-search" className="rounded-2xl border bg-card p-4">
+        <section aria-labelledby="course-search" className="rounded-2xl border bg-card p-4 shadow-[var(--shadow-low)]">
           <h2 id="course-search" className="sr-only">
             {t("Course Search & Filters", "Tìm kiếm và lọc khóa học")}
           </h2>
-          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_12rem_12rem]">
-            <label className="grid gap-1 text-sm font-medium">
-              {t("Search Courses", "Tìm kiếm khóa học")}
+          <div className="grid items-end gap-3 md:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_12.5rem_11rem_10.5rem]">
+            <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+              {t("Search courses", "Tìm kiếm khóa học")}
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -822,8 +850,8 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                     setPage(0);
                     syncAllCoursesUrl(0, nextQuery, category, difficulty, sort);
                   }}
-                  className="pl-9 pr-9"
-                  placeholder={t("Search courses", "Tìm kiếm khóa học")}
+                  className="h-10 pl-9 pr-9 text-foreground"
+                  placeholder={t("Search by name, code, or lecturer", "Tìm theo tên, mã lớp hoặc giảng viên")}
                 />
                 {query.length > 0 && (
                   <button
@@ -842,10 +870,32 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                 )}
               </div>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
-              {t("Difficulty Level", "Mức độ khó")}
+            <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+              {t("Topic", "Chủ đề")}
               <select
-                className="h-11 rounded-md border bg-card px-3 text-sm"
+                aria-label={t("Topic", "Chủ đề")}
+                className="h-10 rounded-md border bg-card px-3 text-sm text-foreground"
+                value={category ?? ""}
+                onChange={(event) => {
+                  const nextCat = (event.target.value || undefined) as FixedTopicCode | undefined;
+                  setCategory(nextCat);
+                  setPage(0);
+                  syncAllCoursesUrl(0, query, nextCat, difficulty, sort);
+                }}
+              >
+                <option value="">{t("All topics", "Tất cả chủ đề")}</option>
+                {FIXED_TOPIC_FILTERS.map((topic) => (
+                  <option key={topic.value} value={topic.value}>
+                    {t(topic.en, topic.vi)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+              {t("Level", "Cấp độ")}
+              <select
+                aria-label={t("Level", "Cấp độ")}
+                className="h-10 rounded-md border bg-card px-3 text-sm text-foreground"
                 value={difficulty ?? ""}
                 onChange={(event) => {
                   const nextDiff = (event.target.value || undefined) as typeof difficulty;
@@ -860,13 +910,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                 <option value="ADVANCED">{t("Advanced", "Nâng cao")}</option>
               </select>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
-              <span className="inline-flex items-center gap-1.5">
-                <SlidersHorizontal className="size-4" />
-                {t("Sort By", "Sắp xếp theo")}
-              </span>
+            <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
+              {t("Sort", "Sắp xếp")}
               <select
-                className="h-11 rounded-md border bg-card px-3 text-sm"
+                aria-label={t("Sort", "Sắp xếp")}
+                className="h-10 rounded-md border bg-card px-3 text-sm text-foreground"
                 value={sort}
                 onChange={(event) => {
                   const nextSort = event.target.value as "NAME" | "NEWEST";
@@ -875,110 +923,82 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                   syncAllCoursesUrl(0, query, category, difficulty, nextSort);
                 }}
               >
-                <option value="NAME">{t("Course name", "Tên khóa học")}</option>
                 <option value="NEWEST">{t("Newest", "Mới nhất")}</option>
+                <option value="NAME">{t("Name A–Z", "Tên A–Z")}</option>
               </select>
             </label>
           </div>
-        </section>
-        <section aria-labelledby="course-categories" className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Sparkles className="size-5 text-primary" />
-            <h2 id="course-categories" className="text-xl font-semibold">
-              {t("Course Categories", "Danh mục khóa học")}
-            </h2>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant={!category ? "default" : "outline"}
-              onClick={() => {
-                setCategory(undefined);
-                setPage(0);
-                syncAllCoursesUrl(0, query, undefined, difficulty, sort);
-              }}
-            >
-              {t("All Categories", "Tất cả danh mục")}
-            </Button>
-            {(catalog.data?.categories ?? [])
-              .filter(
-                (item) =>
-                  item.trim().length >= 3 &&
-                  item.trim().length <= 42 &&
-                  !/^\d+$/.test(item.trim()) &&
-                  !/^(abc|test|qa\b|\[qa)/i.test(item.trim()),
-              )
-              .slice(0, 10)
-              .map((item) => (
-                <Button
-                  key={item}
-                  type="button"
-                  size="sm"
-                  variant={category === item ? "default" : "outline"}
-                  onClick={() => {
-                    setCategory(item);
-                    setPage(0);
-                    syncAllCoursesUrl(0, query, item, difficulty, sort);
-                  }}
-                >
-                  {item}
-                </Button>
-              ))}
-          </div>
+          {hasActiveFilter && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs text-muted-foreground">
+              <span>
+                {catalog.data
+                  ? query.trim()
+                    ? t(
+                        `${catalog.data.total} course(s) matching "${query.trim()}"`,
+                        `${catalog.data.total} khóa học khớp "${query.trim()}"`,
+                      )
+                    : t(`${catalog.data.total} filtered course(s)`, `${catalog.data.total} khóa học phù hợp`)
+                  : ""}
+              </span>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={resetFilters}>
+                <X className="mr-1 size-3" aria-hidden="true" />
+                {t("Reset filters", "Đặt lại bộ lọc")}
+              </Button>
+            </div>
+          )}
         </section>
         <section aria-labelledby="all-courses" className="space-y-4">
           <div className="flex items-end justify-between">
             <div>
               <h2 id="all-courses" className="text-xl font-semibold">
-                {t("All Courses", "Tất cả khóa học")}
+                {t("Available courses", "Danh sách khóa học")}
               </h2>
               <p className="text-sm text-muted-foreground">
                 {t(
-                  "Course description, difficulty level and learning path.",
-                  "Mô tả khóa học, mức độ khó và lộ trình học tập.",
+                  "Select a course to continue or enter your class code to enroll.",
+                  "Chọn khóa học để tiếp tục học hoặc nhập mã lớp để ghi danh.",
                 )}
               </p>
             </div>
             {catalog.data && (
-              <p className="text-sm text-muted-foreground">
-                {query.trim()
-                  ? t(
-                      `${catalog.data.total} courses matching "${query.trim()}"`,
-                      `${catalog.data.total} khóa học khớp "${query.trim()}"`,
-                    )
-                  : `${catalog.data.total} ${t("courses", "khóa học")}`}
+              <p className="text-sm font-medium text-muted-foreground">
+                {catalog.data.total} {t("courses", "khóa học")}
               </p>
             )}
           </div>
           <RequestState query={catalog} empty={false}>
             {catalog.data?.items.length ? (
-              <div className="space-y-4">
+              <div className="space-y-5">
                 <div className="grid gap-5 md:grid-cols-2 xl:grid-cols-3">
                   {catalog.data.items.map((course) => (
                     <article
                       key={course.workspaceId}
-                      className="group flex flex-col rounded-2xl border bg-card p-5 shadow-[var(--shadow-low)]"
+                      className="group flex flex-col rounded-2xl border bg-card p-5 shadow-[var(--shadow-low)] transition-all hover:border-primary/40 hover:shadow-md"
                     >
                       <CourseCover courseId={course.workspaceId} className="rounded-xl" />
                       <div className="mt-4 flex flex-wrap gap-1.5">
                         {course.code && (
-                          <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">
+                          <Badge variant="outline" className="border-primary/25 bg-primary/5 font-mono text-primary">
                             {course.code}
                           </Badge>
                         )}
+                        {course.categories.slice(0, 1).map((topic) => (
+                          <Badge key={topic} variant="secondary">
+                            {topicLabel(topic, t)}
+                          </Badge>
+                        ))}
                         {course.difficulties.map((level) => (
                           <Badge key={level} variant="outline">
                             {difficultyLabel(level, t)}
                           </Badge>
                         ))}
                       </div>
-                      <h3 className="mt-4 text-lg font-semibold">{course.title}</h3>
+                      <h3 className="mt-3 text-lg font-semibold tracking-tight">{course.title}</h3>
                       <p className="mt-2 line-clamp-3 flex-1 text-sm leading-6 text-muted-foreground">
                         {decodePlainTextEntities(course.description) ||
                           t(
-                            "Learning path provided by lecturer-created Labs.",
-                            "Lộ trình học tập được xây dựng từ các Lab do giảng viên tạo.",
+                            "Structured architecture path with theory and hands-on Labs.",
+                            "Lộ trình học kiến trúc gồm lý thuyết và bài thực hành Lab.",
                           )}
                       </p>
                       <p className="mt-3 text-xs text-muted-foreground">
@@ -1008,6 +1028,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                 </div>
                 <CoursePagination
                   page={page}
+                  pageSize={ALL_COURSES_PER_PAGE}
                   totalItems={catalog.data.total}
                   onPageChange={(nextPage) => {
                     setPage(nextPage);
@@ -1024,19 +1045,9 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                     "Không có khóa học phù hợp với bộ lọc đã chọn.",
                   )}
                 </p>
-                {query.trim() && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setQuery("");
-                      setPage(0);
-                      syncAllCoursesUrl(0, "", category, difficulty, sort);
-                      queryInputRef.current?.focus();
-                    }}
-                  >
-                    {t("Clear search", "Xóa tìm kiếm")}
+                {hasActiveFilter && (
+                  <Button type="button" size="sm" variant="outline" onClick={resetFilters}>
+                    {t("Reset filters", "Đặt lại bộ lọc")}
                   </Button>
                 )}
               </div>

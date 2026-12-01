@@ -27,6 +27,7 @@ import java.util.*;
 public class CourseCatalogController {
     private static final Set<String> DIFFICULTIES = Set.of("BEGINNER", "INTERMEDIATE", "ADVANCED");
     private static final Set<String> SORTS = Set.of("NAME", "NEWEST");
+    static final List<String> FIXED_TOPICS = List.of("JAVA_SPRING", "CSHARP_DOTNET", "MICROSERVICES_C4");
     private static final String COURSE_DIFFICULTY = """
             CASE
               WHEN lower(w.name) LIKE '%advanced%' OR lower(w.name) LIKE '%nâng cao%' THEN 'ADVANCED'
@@ -57,7 +58,7 @@ public class CourseCatalogController {
         String normalizedDifficulty = optionalDifficulty(difficulty);
         String normalizedSort = optionalSort(sort);
         String normalizedQuery = normalizeText(q, false);
-        String selectedCategory = category == null ? "" : category.trim();
+        String selectedCategory = category == null ? "" : category.trim().toUpperCase(Locale.ROOT);
 
         List<Object> filterArgs = new ArrayList<>();
         filterArgs.add(user.getId());
@@ -66,10 +67,6 @@ public class CourseCatalogController {
                 JOIN users lecturer ON lecturer.id = w.created_by
                 WHERE w.course_mode = true AND w.status = 'ACTIVE'
                 """);
-        if (!selectedCategory.isEmpty()) {
-            where.append(" AND lower(btrim(w.name)) = lower(?)");
-            filterArgs.add(selectedCategory);
-        }
         if (normalizedDifficulty != null) {
             where.append(" AND (").append(COURSE_DIFFICULTY).append(") = ?");
             filterArgs.add(normalizedDifficulty);
@@ -86,6 +83,9 @@ public class CourseCatalogController {
                        (SELECT count(*) FROM assignments a WHERE a.workspace_id = w.id AND a.lab_order IS NOT NULL) AS lab_count
                 """ + where + " ORDER BY " + order;
         List<CatalogCourse> allMatching = jdbc.query(itemSql, this::map, filterArgs.toArray()).stream()
+                .filter(course -> !isQaOrInternalCourse(course))
+                .filter(course -> selectedCategory.isEmpty()
+                        || course.categories().stream().anyMatch(c -> c.equalsIgnoreCase(selectedCategory)))
                 .filter(course -> matchesQuery(normalizedQuery, course))
                 .toList();
 
@@ -94,14 +94,50 @@ public class CourseCatalogController {
         int toIndex = Math.min(fromIndex + size, allMatching.size());
         List<CatalogCourse> items = allMatching.subList(fromIndex, toIndex);
 
-        List<String> categories = jdbc.queryForList("""
-                SELECT DISTINCT btrim(w.name) AS category
-                FROM workspaces w
-                WHERE w.course_mode = true AND w.status = 'ACTIVE'
-                  AND btrim(w.name) <> ''
-                ORDER BY category
-                """, String.class);
-        return ApiResponse.success(new CatalogResponse(items, total, page, size, categories));
+        return ApiResponse.success(new CatalogResponse(items, total, page, size, FIXED_TOPICS));
+    }
+
+    static boolean isQaOrInternalCourse(CatalogCourse course) {
+        String title = course.title() == null ? "" : course.title().trim().toLowerCase(Locale.ROOT);
+        String code = course.code() == null ? "" : course.code().trim().toLowerCase(Locale.ROOT);
+        return title.startsWith("[qa")
+                || title.startsWith("qa-")
+                || title.startsWith("qa ")
+                || code.startsWith("qa-repo-")
+                || code.startsWith("qa-bm")
+                || code.startsWith("qapass")
+                || code.startsWith("[qa");
+    }
+
+    static List<String> classifyTopics(String title, String code, String description) {
+        String raw = String.join(" ",
+                title == null ? "" : title,
+                code == null ? "" : code,
+                description == null ? "" : description.replaceAll("<[^>]+>", " "))
+                .toLowerCase(Locale.ROOT);
+        String normalized = normalizeText(raw, true);
+        List<String> topics = new ArrayList<>();
+        if (containsAny(normalized, "java", "spring", "maven", "gradle", "jvm", "hibernate", "moc huong")) {
+            topics.add("JAVA_SPRING");
+        }
+        if (raw.contains("c#") || raw.contains(".net")
+                || containsAny(normalized, "csharp", "dotnet", "aspnet", "ef core", "blazor", "bookstore", "eshop")) {
+            topics.add("CSHARP_DOTNET");
+        }
+        if (containsAny(normalized, "microservice", "c4", "c1", "c2", "c3", "ddd", "saga", "kafka",
+                "gateway", "docker", "otel", "opentelemetry", "architecture", "kien truc", "swd", "hypermesh", "omnishop", "modulith")) {
+            topics.add("MICROSERVICES_C4");
+        }
+        return topics;
+    }
+
+    private static boolean containsAny(String text, String... keywords) {
+        for (String keyword : keywords) {
+            if (text.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static String normalizeSearchText(String value) {
@@ -155,10 +191,14 @@ public class CourseCatalogController {
 
     private CatalogCourse map(ResultSet rs, int row) throws SQLException {
         String difficulty = rs.getString("difficulty_level");
+        String code = rs.getString("code");
+        String title = rs.getString("name");
+        String description = rs.getString("description");
         return new CatalogCourse(
-                rs.getObject("id", UUID.class), rs.getString("code"), rs.getString("name"),
-                rs.getString("description"), rs.getString("lecturer_name"), rs.getBoolean("enrolled"),
-                List.of(rs.getString("category")), difficulty == null ? List.of() : List.of(difficulty), rs.getLong("lab_count"),
+                rs.getObject("id", UUID.class), code, title,
+                description, rs.getString("lecturer_name"), rs.getBoolean("enrolled"),
+                classifyTopics(title, code, description),
+                difficulty == null ? List.of() : List.of(difficulty), rs.getLong("lab_count"),
                 rs.getTimestamp("created_at").toInstant().toString());
     }
 
