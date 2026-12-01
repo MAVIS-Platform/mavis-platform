@@ -77,54 +77,55 @@ export default function LoginPage() {
     await signInWith(email, password);
   }
   return (
-    <div className="relative isolate flex min-h-svh flex-col bg-background text-foreground">
+    <div className="relative isolate flex min-h-dvh flex-col bg-[#E8EEF5] text-foreground dark:bg-background">
       <LoginBackground />
-      <header className="mx-auto flex w-full max-w-7xl shrink-0 items-center justify-between gap-4 px-4 py-3 sm:px-8">
+      <header className="mx-auto flex w-full max-w-7xl shrink-0 items-center justify-between gap-4 px-4 py-2 sm:px-8">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href="/"
-            className="flex min-w-0 items-center gap-3 rounded-lg transition-opacity hover:opacity-90"
+            className="flex shrink-0 items-center gap-2 rounded-lg transition-opacity hover:opacity-90"
             aria-label={t("MAVIS home", "Trang chủ MAVIS")}
           >
-            <MavisLogo className="h-11 w-11 shrink-0" />
-            <div className="min-w-0 max-w-sm">
-              <span className="block text-xs font-semibold leading-5 text-foreground sm:text-sm">
-                {t(
-                  "AI-Assisted Microservices Architecture Visualization and Change Impact Analysis",
-                  "Nền tảng Trực quan hóa Kiến trúc Microservices & Phân tích Tác động Thay đổi ứng dụng AI",
-                )}
-              </span>
-            </div>
+            <MavisLogo className="h-9 w-9 shrink-0" />
+            <span className="hidden text-sm font-bold tracking-widest text-foreground sm:inline">
+              MAVIS
+            </span>
           </Link>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <Button asChild variant="ghost" size="sm" className="hidden gap-1.5 sm:inline-flex">
+          <span className="h-4 w-px shrink-0 bg-slate-300 dark:bg-border" aria-hidden="true" />
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 rounded-lg border-slate-300 bg-white/90 px-2.5 text-xs font-medium text-foreground shadow-2xs hover:bg-white dark:border-border dark:bg-card/80 dark:hover:bg-card"
+          >
             <Link href="/">
               <ArrowLeft className="size-3.5" aria-hidden="true" />
               {t("Back to home", "Quay lại trang chủ")}
             </Link>
           </Button>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
           <LocaleSwitchButton />
           <AppearanceSelector />
         </div>
       </header>
-      <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-6 px-4 py-3 sm:px-8 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-12">
+      <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-6 px-4 py-1.5 sm:px-8 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-10">
         <section className="hidden self-center lg:block">
-          <h1 className="max-w-lg text-4xl font-bold leading-[1.15] tracking-tight text-foreground">
+          <h1 className="max-w-lg text-[1.75rem] font-bold leading-[1.12] tracking-tight text-foreground xl:text-[2.05rem]">
             {t("Visualize services in 3D.", "Trực quan hóa hệ thống 3D.")}
             <br />
             <span className="text-primary">
               {t("Prove real change impact.", "Kiểm chứng tác động thực.")}
             </span>
           </h1>
-          <p className="mt-3.5 max-w-lg text-sm leading-6 text-foreground/80">
+          <p className="mt-2 max-w-lg text-[13px] leading-5 text-foreground/80">
             {t(
               "Run real Docker microservice stacks, stream live OpenTelemetry traces, and verify fault propagation directly on an interactive 3D stage.",
               "Vận hành cụm microservice trên Docker thật, quan sát OpenTelemetry trực tiếp và kiểm chứng lan truyền sự cố ngay trên sân khấu 3D tương tác.",
             )}
           </p>
           <StudioStagePreview />
-          <div className="mt-6 grid grid-cols-3 gap-4 border-t border-border pt-5">
+          <div className="mt-3 grid grid-cols-3 gap-3 border-t border-slate-300/80 pt-3 dark:border-border">
             {[
               {
                 icon: Layers3,
@@ -142,25 +143,27 @@ export default function LoginPage() {
                 text: t("Live Docker Studio", "MAVIS Studio Docker thật"),
               },
             ].map((item) => (
-              <div key={item.title}>
-                <span className="mb-2 inline-flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                  <item.icon className="size-4" />
+              <div key={item.title} className="flex items-start gap-2.5">
+                <span className="mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                  <item.icon className="size-3.5" />
                 </span>
-                <p className="text-sm font-semibold text-foreground">{item.title}</p>
-                <p className="mt-0.5 text-[13px] text-foreground/75">{item.text}</p>
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                  <p className="truncate text-[11px] text-foreground/75">{item.text}</p>
+                </div>
               </div>
             ))}
           </div>
         </section>
         <section
-          className="mx-auto w-full min-w-0 max-w-md rounded-2xl border border-border bg-card p-6 shadow-md sm:p-8"
+          className="mx-auto w-full min-w-0 max-w-md rounded-2xl border border-slate-300 bg-white p-5 shadow-[0_14px_38px_-14px_rgba(15,23,42,0.18)] dark:border-slate-700/80 dark:bg-card dark:shadow-[0_20px_48px_-20px_rgba(0,0,0,0.65)] sm:p-6"
           aria-labelledby="login-title"
         >
-          <div className="mb-6">
-            <h2 id="login-title" className="text-balance text-2xl font-bold tracking-tight text-foreground">
+          <div className="mb-3.5">
+            <h2 id="login-title" className="text-balance text-xl font-bold tracking-tight text-foreground sm:text-2xl">
               {t("Sign in", "Đăng nhập")}
             </h2>
-            <p className="mt-1.5 text-sm text-foreground/75">
+            <p className="mt-0.5 text-xs text-foreground/75 sm:text-sm">
               {t("Continue to MAVIS.", "Tiếp tục vào MAVIS.")}
             </p>
           </div>
@@ -238,15 +241,15 @@ export default function LoginPage() {
           ) : (
             <form
               method="post"
-              className="space-y-4"
+              className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!real.isPending) void signIn();
               }}
               aria-busy={real.isPending}
             >
-              <div className="space-y-2">
-                <label htmlFor="login-email" className="text-sm font-semibold text-foreground">
+              <div className="space-y-1">
+                <label htmlFor="login-email" className="text-xs font-semibold text-foreground sm:text-sm">
                   Email 
                 </label>
                 <div className="relative">
@@ -258,17 +261,25 @@ export default function LoginPage() {
                     autoComplete="username"
                     required
                     placeholder="you@example.com"
-                    className="h-11 border-border bg-background/60 pl-10 text-foreground"
+                    className="h-10 border-slate-300 bg-slate-50/70 pl-10 text-foreground dark:border-border dark:bg-background/60"
                     value={email}
                     disabled={real.isPending}
                     onChange={(e) => setEmail(e.target.value)}
                   />
                 </div>
               </div>
-              <div className="space-y-2">
-                <label htmlFor="login-password" className="text-sm font-semibold text-foreground">
-                  {t("Password", "Mật khẩu")}
-                </label>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="login-password" className="text-xs font-semibold text-foreground sm:text-sm">
+                    {t("Password", "Mật khẩu")}
+                  </label>
+                  <Link
+                    href="/auth/forgot-password"
+                    className="text-xs font-semibold text-primary hover:underline"
+                  >
+                    {t("Forgot password?", "Quên mật khẩu?")}
+                  </Link>
+                </div>
                 <div className="relative">
                   <Input
                     id="login-password"
@@ -277,14 +288,14 @@ export default function LoginPage() {
                     autoComplete="current-password"
                     required
                     placeholder={t("Enter your password", "Nhập mật khẩu của bạn")}
-                    className="h-11 border-border bg-background/60 pr-12 text-foreground"
+                    className="h-10 border-slate-300 bg-slate-50/70 pr-11 text-foreground dark:border-border dark:bg-background/60"
                     value={password}
                     disabled={real.isPending}
                     onChange={(e) => setPassword(e.target.value)}
                   />
                   <button
                     type="button"
-                    className="absolute right-1 top-1/2 flex size-10 -translate-y-1/2 items-center justify-center rounded-md text-foreground/65 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="absolute right-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-md text-foreground/65 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={
                       showPassword
                         ? t("Hide password", "Ẩn mật khẩu")
@@ -294,23 +305,15 @@ export default function LoginPage() {
                     disabled={real.isPending}
                     onClick={() => setShowPassword((v) => !v)}
                   >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
-              </div>
-              <div className="flex justify-end">
-                <Link
-                  href="/auth/forgot-password"
-                  className="text-[13px] font-semibold text-primary hover:underline"
-                >
-                  {t("Forgot password?", "Quên mật khẩu?")}
-                </Link>
               </div>
               {real.isError && (
                 <div className="space-y-2">
                   <ErrorState error={real.error} />
                   {normalizeError(real.error).code === "LOGIN_VERIFICATION" && (
-                    <p className="text-center text-[13px] text-foreground/75">
+                    <p className="text-center text-xs text-foreground/75">
                       <Link
                         href={
                           email.trim()
@@ -326,7 +329,7 @@ export default function LoginPage() {
                 </div>
               )}
               <Button
-                className="h-11 w-full rounded-xl text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
+                className="mt-1 h-10 w-full rounded-xl text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
                 disabled={real.isPending}
                 type="submit"
               >
@@ -346,8 +349,8 @@ export default function LoginPage() {
           )}
           {api.mode === "backend" && (
             <>
-              <SocialSignIn onSignedIn={finish} nextPath={params.get("next")} />
-              <p className="mt-6 text-center text-[13px] text-foreground/75">
+              <SocialSignIn compact onSignedIn={finish} nextPath={params.get("next")} />
+              <p className="mt-3 text-center text-xs text-foreground/75 sm:text-[13px]">
                 {t("No account?", "Chưa có tài khoản?")}{" "}
                 <Link href="/auth/register" className="font-semibold text-primary hover:underline">
                   {t("Sign up", "Đăng ký")}
@@ -357,7 +360,7 @@ export default function LoginPage() {
           )}
         </section>
       </main>
-      <footer className="shrink-0 px-4 py-3 text-center text-xs font-medium text-foreground/65">
+      <footer className="shrink-0 px-4 py-1.5 text-center text-[11px] font-medium text-foreground/65">
         {t(
           "MAVIS · Microservices Architecture Visualization",
           "MAVIS · Trực quan hóa Kiến trúc Microservices",
@@ -369,23 +372,23 @@ export default function LoginPage() {
 function StudioStagePreview() {
   const { t } = useLocale();
   return (
-    <figure className="mt-5 overflow-hidden rounded-2xl border border-border/90 bg-card/95 shadow-lg">
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/40 px-3.5 py-2">
+    <figure className="mt-3.5 overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-md dark:border-border/90 dark:bg-card/95">
+      <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-1.5 dark:border-border/70 dark:bg-muted/40">
         <div className="flex items-center gap-2 text-xs font-semibold text-foreground/90">
           <span className="size-2 rounded-full bg-emerald-500" aria-hidden="true" />
           <span>{t("MAVIS Studio 3D · Live Runtime", "MAVIS Studio 3D · Thực hành trực tiếp")}</span>
         </div>
         <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold text-foreground/70">
-          <span className="rounded border border-border bg-background/70 px-1.5 py-0.5">Docker</span>
-          <span className="rounded border border-border bg-background/70 px-1.5 py-0.5">OTel</span>
+          <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 dark:border-border dark:bg-background/70">Docker</span>
+          <span className="rounded border border-slate-300 bg-white px-1.5 py-0.5 dark:border-border dark:bg-background/70">OTel</span>
           <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-primary">
             SHA-256
           </span>
         </div>
       </div>
 
-      {/* Real MAVIS Studio 3D stage (Gateway -> Services -> Database), tag-free and enlarged */}
-      <div className="relative aspect-[16/10.5] w-full overflow-hidden bg-slate-100 dark:bg-[#070d1a]">
+      {/* Real MAVIS Studio 3D stage (Gateway -> Services -> Database), tag-free and compact for 1366x768 fit */}
+      <div className="relative aspect-[16/8.6] w-full overflow-hidden bg-slate-100 dark:bg-[#070d1a]">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src="/homepage/login-studio-light.webp"

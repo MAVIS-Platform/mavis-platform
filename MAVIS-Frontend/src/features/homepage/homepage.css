@@ -1,27 +1,27 @@
 .mavis-v2 {
-  --v2-bg: #f7f9fc;
+  --v2-bg: #e8eef5;
   --v2-surface: #ffffff;
-  --v2-surface-subtle: #f1f5fb;
-  --v2-surface-inset: #eef3fa;
-  --v2-hairline: rgba(15, 23, 42, 0.09);
-  --v2-hairline-strong: rgba(15, 23, 42, 0.16);
+  --v2-surface-subtle: #dfe7f1;
+  --v2-surface-inset: #eef3f9;
+  --v2-hairline: #c4d1e0;
+  --v2-hairline-strong: #a7bacf;
   --v2-ink: #0b1324;
-  --v2-muted: #475569;
+  --v2-muted: #425268;
   --v2-accent: #0056d2;
   --v2-accent-hover: #0043a8;
-  --v2-accent-soft: rgba(0, 86, 210, 0.09);
-  --v2-accent-border: rgba(0, 86, 210, 0.28);
+  --v2-accent-soft: rgba(0, 86, 210, 0.1);
+  --v2-accent-border: rgba(0, 86, 210, 0.34);
   --v2-signal: #057a55;
-  --v2-signal-soft: rgba(5, 122, 85, 0.1);
+  --v2-signal-soft: rgba(5, 122, 85, 0.12);
   --v2-amber: #b45309;
-  --v2-amber-soft: rgba(217, 119, 6, 0.12);
+  --v2-amber-soft: rgba(217, 119, 6, 0.14);
   --v2-fault: #be123c;
-  --v2-fault-soft: rgba(225, 29, 72, 0.1);
-  --v2-connector: #94a3b8;
-  --v2-dots: rgba(15, 23, 42, 0.11);
-  --v2-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --v2-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 20px 44px -26px rgba(15, 23, 42, 0.18);
-  --v2-shadow-lift: 0 4px 12px -4px rgba(15, 23, 42, 0.08), 0 22px 42px -24px rgba(0, 86, 210, 0.16);
+  --v2-fault-soft: rgba(225, 29, 72, 0.12);
+  --v2-connector: #64748b;
+  --v2-dots: rgba(15, 23, 42, 0.14);
+  --v2-shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.06);
+  --v2-shadow-card: 0 2px 8px rgba(15, 23, 42, 0.07), 0 18px 38px -18px rgba(15, 23, 42, 0.18);
+  --v2-shadow-lift: 0 6px 16px -4px rgba(15, 23, 42, 0.11), 0 20px 40px -20px rgba(0, 86, 210, 0.22);
   --v2-ease: cubic-bezier(0.22, 1, 0.36, 1);
   background: var(--v2-bg);
   color: var(--v2-ink);
@@ -30,17 +30,17 @@
 
 :root[data-appearance="dark"] .mavis-v2 {
   --v2-bg: #070d1a;
-  --v2-surface: #0e1729;
-  --v2-surface-subtle: #0a1222;
-  --v2-surface-inset: #132038;
-  --v2-hairline: rgba(148, 163, 184, 0.14);
-  --v2-hairline-strong: rgba(148, 163, 184, 0.24);
+  --v2-surface: #0f172a;
+  --v2-surface-subtle: #0b1325;
+  --v2-surface-inset: #162238;
+  --v2-hairline: rgba(148, 163, 184, 0.2);
+  --v2-hairline-strong: rgba(148, 163, 184, 0.34);
   --v2-ink: #f1f5f9;
   --v2-muted: #94a3b8;
   --v2-accent: #5fa0ff;
   --v2-accent-hover: #7bb2ff;
-  --v2-accent-soft: rgba(95, 160, 255, 0.14);
-  --v2-accent-border: rgba(95, 160, 255, 0.38);
+  --v2-accent-soft: rgba(95, 160, 255, 0.15);
+  --v2-accent-border: rgba(95, 160, 255, 0.42);
   --v2-signal: #34d399;
   --v2-signal-soft: rgba(52, 211, 153, 0.14);
   --v2-amber: #fbbf24;
@@ -48,9 +48,9 @@
   --v2-fault: #fb7185;
   --v2-fault-soft: rgba(251, 113, 133, 0.14);
   --v2-connector: #475569;
-  --v2-dots: rgba(148, 163, 184, 0.14);
+  --v2-dots: rgba(148, 163, 184, 0.16);
   --v2-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --v2-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 24px 52px -28px rgba(0, 0, 0, 0.72);
+  --v2-shadow-card: 0 2px 6px rgba(0, 0, 0, 0.42), 0 24px 52px -28px rgba(0, 0, 0, 0.72);
   --v2-shadow-lift: 0 12px 32px -14px rgba(0, 0, 0, 0.65);
 }
 
@@ -326,7 +326,7 @@
   transition: transform 200ms var(--v2-ease);
 }
 .v2-primary:hover svg {
-  transform: translateY(2px);
+  transform: translateX(3px);
 }
 
 .v2-secondary {
@@ -1063,10 +1063,11 @@
   margin-top: 1.35rem;
 }
 .v2-drill-card {
-  padding: 1.1rem 1.15rem;
-  border: 1px solid var(--v2-hairline);
+  padding: 1.15rem 1.2rem;
+  border: 1px solid var(--v2-hairline-strong);
   border-radius: 0.85rem;
   background: var(--v2-surface);
+  box-shadow: var(--v2-shadow-sm);
   transition: transform 220ms var(--v2-ease), border-color 220ms var(--v2-ease), box-shadow 220ms var(--v2-ease);
 }
 .v2-drill-card:hover {
@@ -1104,6 +1105,7 @@
 .v2-milestones {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
   gap: 1rem;
   padding: 0;
   margin: 0;
@@ -1112,8 +1114,9 @@
 .v2-milestones li {
   display: flex;
   flex-direction: column;
+  height: 100%;
   padding: 1.25rem;
-  border: 1px solid var(--v2-hairline);
+  border: 1px solid var(--v2-hairline-strong);
   border-radius: 0.9rem;
   background: var(--v2-surface);
   box-shadow: var(--v2-shadow-sm);
@@ -1153,15 +1156,18 @@
   font-size: 0.87rem;
 }
 .v2-milestones strong {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.45rem;
+  width: 100%;
   margin-top: 1rem;
   padding-top: 0.75rem;
   border-top: 1px solid var(--v2-hairline);
   color: var(--v2-accent);
   font-size: 0.78rem;
   font-weight: 650;
+  line-height: 1.4;
+  text-wrap: balance;
 }
 .v2-milestones strong svg {
   flex: none;
@@ -1196,7 +1202,7 @@
   flex-direction: column;
   align-items: start;
   padding: 1.35rem;
-  border: 1px solid var(--v2-hairline);
+  border: 1px solid var(--v2-hairline-strong);
   border-radius: 0.95rem;
   background: var(--v2-surface);
   box-shadow: var(--v2-shadow-sm);
@@ -1282,6 +1288,33 @@
   padding: 0 1.5rem 1.05rem 0.2rem;
   font-size: 0.91rem;
   animation: v2-panel-in 200ms var(--v2-ease) both;
+}
+
+/* Bottom CTA Banner */
+.v2-cta-wrap {
+  padding-bottom: clamp(2.5rem, 5vw, 4rem);
+}
+.v2-cta-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.25rem 2rem;
+  padding: clamp(1.5rem, 3vw, 2.25rem);
+  border: 1px solid var(--v2-hairline-strong);
+  border-radius: 1rem;
+  background: linear-gradient(135deg, var(--v2-surface) 0%, var(--v2-surface-inset) 100%);
+  box-shadow: var(--v2-shadow-card);
+}
+.v2-cta-banner h2 {
+  margin: 0;
+  font-size: clamp(1.35rem, 2.2vw, 1.85rem);
+  line-height: 1.2;
+}
+.v2-cta-banner p {
+  margin: 0.45rem 0 0;
+  color: var(--v2-muted);
+  font-size: 0.92rem;
 }
 
 /* Footer */

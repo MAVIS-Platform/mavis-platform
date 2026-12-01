@@ -26,6 +26,8 @@ test("Public Homepage aligns 4-stage pipeline with BM04 and removes Studio Sandb
   assert.match(requestDemo, /mavis-packet-edge/);
   assert.match(homepageCss, /position:\s*sticky/);
   assert.match(homepageCss, /backdrop-filter:\s*blur\(12px\)/);
+  assert.match(homepageCss, /--v2-bg:\s*#e8eef5/);
+  assert.doesNotMatch(homepage, /mở Lab kế/);
 });
 
 test("Login page enforces full VI/EN localization, back-to-home navigation, and 3E pillars", () => {
@@ -36,6 +38,12 @@ test("Login page enforces full VI/EN localization, back-to-home navigation, and 
   assert.match(login, /href="\/"/);
   assert.match(login, /Back to home/);
   assert.match(login, /Quay lại trang chủ/);
+  assert.match(login, /#E8EEF5/);
+  const headerSlice = login.slice(login.indexOf("<header"), login.indexOf("</header>"));
+  assert.ok(
+    headerSlice.indexOf("Back to home") < headerSlice.indexOf("<LocaleSwitchButton />"),
+    "Back to home link must sit on the top-left before the right locale/theme controls",
+  );
   assert.match(login, /t\("You’re signed out\.", "Bạn đã đăng xuất\."\)/);
   assert.match(login, /t\("Explore", "Khám phá"\)/);
   assert.match(login, /t\("Explain", "Giải thích"\)/);

@@ -4,7 +4,6 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import {
-  ArrowDown,
   ArrowRight,
   ArrowUpRight,
   BookOpen,
@@ -61,7 +60,7 @@ const milestones = [
   {
     icon: Check,
     title: ["MAVIS Studio & 4-Stage Submission", "MAVIS Studio & Nộp bài 4 bước"],
-    result: ["Signed RuntimeReceipt & > 5.0/10 grade", "Biên nhận HMAC & chấm > 5.0/10 mở Lab kế"],
+    result: ["Signed receipt & > 5.0/10 unlocks next Lab", "Biên nhận SHA-256 · > 5.0/10 mở Lab tiếp"],
     text: [
       "Execute real Stop/Start and Scale (1–3) actions, compare Before vs. After impact, freeze your 4-stage SHA-256 package, and unlock the next Lab.",
       "Thực thi Stop/Start và Scale (1–3) thật, so sánh Trước/Sau, đóng băng gói minh chứng 4 bước SHA-256 và mở khóa bài Lab kế tiếp.",
@@ -304,12 +303,12 @@ export function PublicHomepage() {
                 )}
               </p>
               <div className="v2-hero-actions v2-enter" style={{ animationDelay: "140ms" }}>
-                <a className="v2-primary" href="#demo">
-                  {t("Try interactive simulation", "Thử mô phỏng trực tiếp")}
-                  <ArrowDown aria-hidden="true" />
-                </a>
+                <Link className="v2-primary" href="/login">
+                  {t("Start learning", "Bắt đầu học ngay")}
+                  <ArrowRight aria-hidden="true" />
+                </Link>
                 <Link id="course-passkey" className="v2-secondary" href={joinPath}>
-                  {t("Have a Passkey? Join a class", "Có Passkey? Vào lớp")}
+                  {t("Enter class code", "Nhập mã lớp")}
                   <ArrowRight aria-hidden="true" />
                 </Link>
               </div>
@@ -545,6 +544,35 @@ export function PublicHomepage() {
                 <p>{t(answer[0], answer[1])}</p>
               </details>
             ))}
+          </div>
+        </section>
+
+        <section className="v2-container v2-cta-wrap" data-reveal aria-label={t("Get started", "Bắt đầu học")}>
+          <div className="v2-cta-banner">
+            <div>
+              <h2>
+                {t(
+                  "Ready to practice microservices on real Docker?",
+                  "Sẵn sàng thực hành kiến trúc Microservices trên Docker thật?",
+                )}
+              </h2>
+              <p>
+                {t(
+                  "Sign in to open your classes or enter a class code to join immediately.",
+                  "Đăng nhập để mở lớp học hoặc nhập mã lớp từ Giảng viên để bắt đầu ngay.",
+                )}
+              </p>
+            </div>
+            <div className="v2-hero-actions">
+              <Link className="v2-primary" href="/login">
+                {t("Start learning", "Bắt đầu học ngay")}
+                <ArrowRight aria-hidden="true" />
+              </Link>
+              <Link className="v2-secondary" href={joinPath}>
+                {t("Enter class code", "Nhập mã lớp")}
+                <ArrowRight aria-hidden="true" />
+              </Link>
+            </div>
           </div>
         </section>
       </main>

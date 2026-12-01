@@ -56,14 +56,16 @@ function GithubMark() {
 }
 
 const circleButtonClass =
-  "relative flex size-12 items-center justify-center rounded-full border border-border/80 bg-background/60 text-foreground transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-foreground/30 hover:bg-muted/80 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none disabled:opacity-40";
+  "relative flex size-10 items-center justify-center rounded-full border border-slate-300 bg-white text-foreground shadow-2xs transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-slate-400 hover:bg-slate-50 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card disabled:pointer-events-none disabled:opacity-40 dark:border-border/80 dark:bg-background/60 dark:hover:border-foreground/30 dark:hover:bg-muted/80";
 
 export function SocialSignIn({
   onSignedIn,
   nextPath,
+  compact = false,
 }: {
   onSignedIn: (session: { user: { role: AppRole } | null }) => Promise<void>;
   nextPath?: string | null;
+  compact?: boolean;
 }) {
   const { t } = useLocale();
   const googleOverlay = useRef<HTMLDivElement>(null);
@@ -228,15 +230,15 @@ export function SocialSignIn({
   }
 
   return (
-    <div className="mt-6 space-y-4">
+    <div className={compact ? "mt-3.5 space-y-2.5" : "mt-6 space-y-4"}>
       <div className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
-        <span className="h-px flex-1 bg-border/70" />
+        <span className="h-px flex-1 bg-slate-300 dark:bg-border/70" />
         <span>{t("Or continue with", "Hoặc tiếp tục với")}</span>
-        <span className="h-px flex-1 bg-border/70" />
+        <span className="h-px flex-1 bg-slate-300 dark:bg-border/70" />
       </div>
 
-      <div className="flex items-start justify-center gap-6">
-        <div className="flex flex-col items-center gap-2">
+      <div className="flex items-start justify-center gap-5">
+        <div className="flex flex-col items-center gap-1">
           {googleEnabled ? (
             <div
               className={`${circleButtonClass} isolate overflow-hidden [clip-path:circle(50%)] focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-card ${
@@ -271,7 +273,7 @@ export function SocialSignIn({
           <span className="text-xs font-medium text-muted-foreground">Google</span>
         </div>
 
-        <div className="flex flex-col items-center gap-2">
+        <div className="flex flex-col items-center gap-1">
           <button
             type="button"
             className={circleButtonClass}
