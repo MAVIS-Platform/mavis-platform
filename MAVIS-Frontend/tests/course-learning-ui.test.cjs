@@ -2812,8 +2812,8 @@ test("Commit #02: CreateWorkspace requires a fixed Class code and CourseEnrollme
   assert.match(access, /errorCode === "PASSKEY_RATE_LIMITED"/);
   assert.ok(apiErrors.includes("PASSKEY_RATE_LIMITED:"));
 
-  assert.match(screens, /ClassCodeQuickCopyButton/);
-  assert.match(screens, /workspace\.activePasskey/);
+  assert.match(screens, /<CourseClassCode workspaceId=\{workspace\.id\} \/>/);
+  assert.match(access, /copiedId === current\.id/);
 });
 
 test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (never step=3) and renders Prev/Next navigation", () => {
