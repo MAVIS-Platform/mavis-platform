@@ -2837,3 +2837,21 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
     /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo:\s*submitHref/,
   );
 });
+
+test("Commit #02: Vietnamese diacritics-insensitive search normalizer and in-place /home, /courses, /all-courses, /workspaces search", () => {
+  const { normalizeSearchText, matchesSearchQuery } = require("../src/lib/format/search-normalize.ts");
+  assert.equal(normalizeSearchText("Kiến trúc & Phát triển Đám mây"), "kien truc & phat trien dam may");
+  assert.equal(normalizeSearchText("<strong>Lập trình</strong> Java"), "lap trinh java");
+  assert.equal(matchesSearchQuery("swd", ["Lớp SWD392", "SWD392"]), true);
+  assert.equal(matchesSearchQuery("swd", ["Kiến trúc microservices", "JAVA-MS-2026"]), false);
+  assert.equal(matchesSearchQuery("kien truc thay hoang", ["Kiến trúc", "JAVA", "Thầy Hoàng"]), true);
+  assert.equal(matchesSearchQuery("strong", ["<p><strong>Khóa học</strong></p>"]), false);
+
+  const mavisPages = read("src/features/courses/mavis-pages.tsx");
+  const workspaces = read("src/features/workspaces/screens.tsx");
+  assert.doesNotMatch(mavisPages, /window\.location\.assign\(`\/all-courses\?q=/);
+  assert.match(mavisPages, /matchesSearchQuery/);
+  assert.match(mavisPages, /allCoursesSearchHref/);
+  assert.match(mavisPages, /replaceBrowserUrl\(nextHref\)/);
+  assert.match(workspaces, /matchesSearchQuery/);
+});

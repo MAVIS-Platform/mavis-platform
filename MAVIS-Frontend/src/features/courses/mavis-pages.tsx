@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildUrlWithParams,
   parsePositiveIntParam,
   readListReturnUrl,
   rememberListReturnUrl,
+  replaceBrowserUrl,
   resolveBackHref,
 } from "@/lib/navigation/list-state";
 import {
@@ -19,6 +20,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   TableProperties,
+  X,
 } from "lucide-react";
 import { useApiQuery, useSession } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
@@ -32,6 +34,7 @@ import type { Response } from "@/lib/api/contracts";
 import { PasskeyEnrollmentModal } from "@/features/courses/student-courses-dashboard";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { decodePlainTextEntities } from "@/lib/format/course-display";
+import { matchesSearchQuery } from "@/lib/format/search-normalize";
 
 type Workspace = Response<"workspaces">[number];
 type Translate = (english: string, vietnamese: string) => string;
@@ -198,26 +201,38 @@ export function MavisHomePage() {
   const courses = useApiQuery("workspaces", {});
   const session = useSession();
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [courseFilter, setCourseFilter] = useState<"active" | "archived">("active");
   const [coursePage, setCoursePage] = useState(0);
   const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
   const isStudent = session.data?.user?.role?.toLowerCase() === "student";
   const allCourses = courses.data ?? [];
+  const trimmedSearch = search.trim();
+  const matchesCourseSearch = (course: Workspace) =>
+    matchesSearchQuery(search, [
+      course.name,
+      course.code,
+      decodePlainTextEntities(course.description),
+      course.createdByName,
+    ]);
   const activeCourses = useMemo(
-    () => allCourses.filter((c) => !isArchivedOrQaCourse(c)),
-    [allCourses],
+    () => allCourses.filter((c) => !isArchivedOrQaCourse(c) && matchesCourseSearch(c)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allCourses, search],
   );
   const archivedCourses = useMemo(
-    () => allCourses.filter((c) => isArchivedOrQaCourse(c)),
-    [allCourses],
+    () => allCourses.filter((c) => isArchivedOrQaCourse(c) && matchesCourseSearch(c)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [allCourses, search],
   );
   const courseItems = courseFilter === "archived" ? archivedCourses : activeCourses;
   const shown = courseItems.slice(
     coursePage * COURSES_PER_PAGE,
     (coursePage + 1) * COURSES_PER_PAGE,
   );
-  useEffect(() => setCoursePage(0), [courseFilter]);
+  useEffect(() => setCoursePage(0), [courseFilter, search]);
+  const allCoursesSearchHref = `/all-courses?q=${encodeURIComponent(trimmedSearch)}`;
   return (
     <MavisShell>
       <div className="space-y-8">
@@ -289,7 +304,6 @@ export function MavisHomePage() {
             className="flex max-w-2xl gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              window.location.assign(`/all-courses?q=${encodeURIComponent(search)}`);
             }}
           >
             <div className="relative flex-1">
@@ -298,14 +312,50 @@ export function MavisHomePage() {
                 aria-hidden="true"
               />
               <Input
+                ref={searchInputRef}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                className="pl-9"
-                placeholder={t("Search courses", "Tìm kiếm khóa học")}
+                className="pl-9 pr-9"
+                placeholder={t(
+                  "Search enrolled classes by name, code, or lecturer",
+                  "Tìm lớp đã ghi danh theo tên, mã lớp hoặc giảng viên",
+                )}
               />
+              {search.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label={t("Clear search", "Xóa tìm kiếm")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
             <Button type="submit">{t("Search", "Tìm kiếm")}</Button>
           </form>
+          {trimmedSearch.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
+              <span className="text-muted-foreground">
+                {t(
+                  `Found ${courseItems.length} enrolled course(s) matching "${trimmedSearch}".`,
+                  `Tìm thấy ${courseItems.length} khóa học đã ghi danh khớp "${trimmedSearch}".`,
+                )}
+              </span>
+              <Link
+                href={allCoursesSearchHref}
+                className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+              >
+                {t(
+                  `Search "${trimmedSearch}" in All Courses →`,
+                  `Tìm "${trimmedSearch}" trong Tất cả khóa học →`,
+                )}
+              </Link>
+            </div>
+          )}
         </section>
         <section aria-labelledby="my-courses-preview" className="space-y-4">
           <div className="flex items-end justify-between gap-3">
@@ -339,7 +389,7 @@ export function MavisHomePage() {
               </Button>
             </div>
           </div>
-          {archivedCourses.length > 0 && (
+          {(allCourses.some(isArchivedOrQaCourse) || archivedCourses.length > 0) && (
             <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={t("Course status filter", "Lọc trạng thái khóa học")}>
               <Button
                 type="button"
@@ -375,11 +425,41 @@ export function MavisHomePage() {
                 />
               </div>
             ) : (
-              <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
-                {courseFilter === "archived"
-                  ? t("No archived courses found.", "Chưa có khóa học đã lưu trữ.")
-                  : t("No active enrolled courses right now.", "Hiện chưa có khóa học đang học nào.")}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-5 text-sm text-muted-foreground">
+                <p>
+                  {trimmedSearch
+                    ? t(
+                        `No enrolled courses match "${trimmedSearch}".`,
+                        `Không có khóa học đã ghi danh nào khớp "${trimmedSearch}".`,
+                      )
+                    : courseFilter === "archived"
+                      ? t("No archived courses found.", "Chưa có khóa học đã lưu trữ.")
+                      : t("No active enrolled courses right now.", "Hiện chưa có khóa học đang học nào.")}
+                </p>
+                {trimmedSearch && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setSearch("");
+                        searchInputRef.current?.focus();
+                      }}
+                    >
+                      {t("Clear search", "Xóa tìm kiếm")}
+                    </Button>
+                    <Button asChild size="sm">
+                      <Link href={allCoursesSearchHref}>
+                        {t(
+                          `Search "${trimmedSearch}" in All Courses →`,
+                          `Tìm "${trimmedSearch}" trong Tất cả khóa học →`,
+                        )}
+                      </Link>
+                    </Button>
+                  </div>
+                )}
+              </div>
             )}
           </RequestState>
         </section>
@@ -390,7 +470,6 @@ export function MavisHomePage() {
 
 export function MavisCoursesPage() {
   const { t } = useLocale();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const courses = useApiQuery("workspaces", {});
   const [passkeyOpen, setPasskeyOpen] = useState(false);
@@ -398,6 +477,7 @@ export function MavisCoursesPage() {
     searchParams.get("filter") === "archived" ? "archived" : "active",
   );
   const [query, setQuery] = useState(() => searchParams.get("q") ?? "");
+  const queryInputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<"card" | "list">("card");
   const [sort, setSort] = useState<"ASC" | "DESC">(() =>
     searchParams.get("sort") === "DESC" ? "DESC" : "ASC",
@@ -421,7 +501,7 @@ export function MavisCoursesPage() {
       { page: 1, filter: "active", q: "", sort: "ASC" },
     );
     rememberListReturnUrl("courses", nextHref);
-    router.replace(nextHref, { scroll: false });
+    replaceBrowserUrl(nextHref);
   };
   const allCourses = courses.data ?? [];
   const activeCount = useMemo(
@@ -441,7 +521,12 @@ export function MavisCoursesPage() {
             : !isArchivedOrQaCourse(course),
         )
         .filter((course) =>
-          `${course.name} ${course.code ?? ""}`.toLowerCase().includes(query.trim().toLowerCase()),
+          matchesSearchQuery(query, [
+            course.name,
+            course.code,
+            decodePlainTextEntities(course.description),
+            course.createdByName,
+          ]),
         )
         .sort((a, b) =>
           sort === "ASC" ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name),
@@ -492,16 +577,35 @@ export function MavisCoursesPage() {
           <div className="mt-5 flex flex-wrap items-end gap-3">
             <label className="grid min-w-64 flex-1 gap-1 text-sm font-medium">
               {t("Search Courses", "Tìm kiếm khóa học")}
-              <Input
-                value={query}
-                onChange={(event) => {
-                  const nextQuery = event.target.value;
-                  setQuery(nextQuery);
-                  setPage(0);
-                  syncCoursesUrl(0, courseFilter, nextQuery, sort);
-                }}
-                placeholder={t("Search enrolled courses", "Tìm trong khóa học đã ghi danh")}
-              />
+              <div className="relative">
+                <Input
+                  ref={queryInputRef}
+                  value={query}
+                  onChange={(event) => {
+                    const nextQuery = event.target.value;
+                    setQuery(nextQuery);
+                    setPage(0);
+                    syncCoursesUrl(0, courseFilter, nextQuery, sort);
+                  }}
+                  className={query ? "pr-9" : undefined}
+                  placeholder={t("Search enrolled courses", "Tìm trong khóa học đã ghi danh")}
+                />
+                {query.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setPage(0);
+                      syncCoursesUrl(0, courseFilter, "", sort);
+                      queryInputRef.current?.focus();
+                    }}
+                    aria-label={t("Clear search", "Xóa tìm kiếm")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             </label>
             <label className="grid gap-1 text-sm font-medium">
               {t("Sort by Course Name", "Sắp xếp theo tên khóa học")}
@@ -615,9 +719,9 @@ export function MavisCoursesPage() {
 
 export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string }) {
   const { t } = useLocale();
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [query, setQuery] = useState(() => searchParams.get("q") ?? initialQuery);
+  const queryInputRef = useRef<HTMLInputElement>(null);
   const [passkeyOpen, setPasskeyOpen] = useState(false);
   const [category, setCategory] = useState<string | undefined>(
     () => searchParams.get("category") || undefined,
@@ -636,6 +740,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
     searchParams.get("sort") === "NEWEST" ? "NEWEST" : "NAME",
   );
   const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1);
+  const searchParamsString = searchParams.toString();
+  useEffect(() => {
+    const urlQuery = searchParams.get("q") ?? initialQuery;
+    setQuery((current) => (current === urlQuery ? current : urlQuery));
+  }, [searchParamsString, searchParams, initialQuery]);
   const [backToMyCoursesHref, setBackToMyCoursesHref] = useState("/courses");
   useEffect(() => {
     setBackToMyCoursesHref(
@@ -666,7 +775,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
       },
       { page: 1, q: "", sort: "NAME" },
     );
-    router.replace(nextHref, { scroll: false });
+    replaceBrowserUrl(nextHref);
   };
   const catalog = useApiQuery("catalogCourses", {
     q: query,
@@ -705,6 +814,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
               <div className="relative">
                 <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  ref={queryInputRef}
                   value={query}
                   onChange={(event) => {
                     const nextQuery = event.target.value;
@@ -712,9 +822,24 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                     setPage(0);
                     syncAllCoursesUrl(0, nextQuery, category, difficulty, sort);
                   }}
-                  className="pl-9"
+                  className="pl-9 pr-9"
                   placeholder={t("Search courses", "Tìm kiếm khóa học")}
                 />
+                {query.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery("");
+                      setPage(0);
+                      syncAllCoursesUrl(0, "", category, difficulty, sort);
+                      queryInputRef.current?.focus();
+                    }}
+                    aria-label={t("Clear search", "Xóa tìm kiếm")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </div>
             </label>
             <label className="grid gap-1 text-sm font-medium">
@@ -817,7 +942,12 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
             </div>
             {catalog.data && (
               <p className="text-sm text-muted-foreground">
-                {catalog.data.total} {t("courses", "khóa học")}
+                {query.trim()
+                  ? t(
+                      `${catalog.data.total} courses matching "${query.trim()}"`,
+                      `${catalog.data.total} khóa học khớp "${query.trim()}"`,
+                    )
+                  : `${catalog.data.total} ${t("courses", "khóa học")}`}
               </p>
             )}
           </div>
@@ -832,6 +962,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                     >
                       <CourseCover courseId={course.workspaceId} className="rounded-xl" />
                       <div className="mt-4 flex flex-wrap gap-1.5">
+                        {course.code && (
+                          <Badge variant="outline" className="border-primary/20 bg-primary/5 text-primary">
+                            {course.code}
+                          </Badge>
+                        )}
                         {course.difficulties.map((level) => (
                           <Badge key={level} variant="outline">
                             {difficultyLabel(level, t)}
@@ -882,12 +1017,29 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                 />
               </div>
             ) : (
-              <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
-                {t(
-                  "No courses match the selected filters.",
-                  "Không có khóa học phù hợp với bộ lọc đã chọn.",
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-5 text-sm text-muted-foreground">
+                <p>
+                  {t(
+                    "No courses match the selected filters.",
+                    "Không có khóa học phù hợp với bộ lọc đã chọn.",
+                  )}
+                </p>
+                {query.trim() && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setQuery("");
+                      setPage(0);
+                      syncAllCoursesUrl(0, "", category, difficulty, sort);
+                      queryInputRef.current?.focus();
+                    }}
+                  >
+                    {t("Clear search", "Xóa tìm kiếm")}
+                  </Button>
                 )}
-              </p>
+              </div>
             )}
           </RequestState>
         </section>

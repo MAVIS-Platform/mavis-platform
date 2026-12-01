@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   buildUrlWithParams,
   parsePositiveIntParam,
@@ -18,6 +18,7 @@ import {
   Search,
   Settings2,
   Users,
+  X,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { CourseCover } from "@/components/course-cover";
@@ -65,6 +66,7 @@ import {
   formatTenScaleScore,
   toTenScaleScore,
 } from "@/lib/format/course-display";
+import { matchesSearchQuery } from "@/lib/format/search-normalize";
 import {
   canEditLecturerCourse,
   lecturerCourseAccess,
@@ -85,6 +87,7 @@ export function Workspaces() {
       ? rawUrlStatus
       : "all";
   const [search, setSearch] = useState(urlParams?.get("q") ?? "");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive" | "archived">(
     initialStatus,
   );
@@ -114,17 +117,17 @@ export function Workspaces() {
   const submissions = useApiQuery("submissions", {}, { enabled: isLecturerRole });
   const selected = query.data?.find((w) => w.id === workspaceId);
   const visibleWorkspaces = useMemo(() => {
-    const term = search.trim().toLowerCase();
     return (query.data ?? []).filter((workspace) => {
       const status = (workspace.status ?? "ACTIVE").toUpperCase();
       if (statusFilter === "active" && status !== "ACTIVE") return false;
       if (statusFilter === "inactive" && status !== "INACTIVE") return false;
       if (statusFilter === "archived" && status !== "ARCHIVED") return false;
-      return (
-        !term ||
-        workspace.name.toLowerCase().includes(term) ||
-        (workspace.code ?? "").toLowerCase().includes(term)
-      );
+      return matchesSearchQuery(search, [
+        workspace.name,
+        workspace.code,
+        decodePlainTextEntities(workspace.description),
+        workspace.createdByName,
+      ]);
     });
   }, [query.data, search, statusFilter]);
   const statusCounts = useMemo(() => {
@@ -278,7 +281,8 @@ export function Workspaces() {
                 aria-hidden="true"
               />
               <Input
-                className="h-9 w-full pl-8"
+                ref={searchInputRef}
+                className="h-9 w-full pl-8 pr-8"
                 value={search}
                 placeholder={t("Search by class name or code", "Tìm theo tên hoặc mã lớp")}
                 aria-label={t("Search classes", "Tìm lớp")}
@@ -289,6 +293,21 @@ export function Workspaces() {
                   syncWorkspacesUrl(1, statusFilter, nextSearch);
                 }}
               />
+              {search.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setPage(1);
+                    syncWorkspacesUrl(1, statusFilter, "");
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label={t("Clear search", "Xóa tìm kiếm")}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              )}
             </div>
             <div
               role="group"

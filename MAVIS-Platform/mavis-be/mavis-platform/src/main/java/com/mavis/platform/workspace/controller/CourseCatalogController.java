@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.text.Normalizer;
 import java.util.*;
 
 /** Public-to-authenticated-users course listing for MAVIS All Courses.
@@ -55,20 +56,16 @@ public class CourseCatalogController {
         User user = access.requireCurrentActiveUser();
         String normalizedDifficulty = optionalDifficulty(difficulty);
         String normalizedSort = optionalSort(sort);
-        String keyword = q == null ? "" : q.trim().toLowerCase(Locale.ROOT);
+        String normalizedQuery = normalizeText(q, false);
         String selectedCategory = category == null ? "" : category.trim();
 
         List<Object> filterArgs = new ArrayList<>();
+        filterArgs.add(user.getId());
         StringBuilder where = new StringBuilder("""
                 FROM workspaces w
                 JOIN users lecturer ON lecturer.id = w.created_by
                 WHERE w.course_mode = true AND w.status = 'ACTIVE'
                 """);
-        if (!keyword.isEmpty()) {
-            where.append(" AND (lower(w.name) LIKE ? OR lower(coalesce(w.code, '')) LIKE ? OR lower(coalesce(w.description, '')) LIKE ?)");
-            String query = "%" + keyword + "%";
-            filterArgs.add(query); filterArgs.add(query); filterArgs.add(query);
-        }
         if (!selectedCategory.isEmpty()) {
             where.append(" AND lower(btrim(w.name)) = lower(?)");
             filterArgs.add(selectedCategory);
@@ -78,11 +75,7 @@ public class CourseCatalogController {
             filterArgs.add(normalizedDifficulty);
         }
 
-        Long total = jdbc.queryForObject("SELECT count(*) " + where, Long.class, filterArgs.toArray());
         String order = normalizedSort.equals("NEWEST") ? "w.created_at DESC, w.id DESC" : "lower(w.name) ASC, w.id ASC";
-        List<Object> rowArgs = new ArrayList<>(List.of(user.getId()));
-        rowArgs.addAll(filterArgs);
-        rowArgs.add(size); rowArgs.add(page * size);
         String itemSql = """
                 SELECT w.id, w.code, w.name, w.description, w.created_at,
                        lecturer.full_name AS lecturer_name,
@@ -91,8 +84,15 @@ public class CourseCatalogController {
                        """ + COURSE_DIFFICULTY + """
                        AS difficulty_level,
                        (SELECT count(*) FROM assignments a WHERE a.workspace_id = w.id AND a.lab_order IS NOT NULL) AS lab_count
-                """ + where + " ORDER BY " + order + " LIMIT ? OFFSET ?";
-        List<CatalogCourse> items = jdbc.query(itemSql, this::map, rowArgs.toArray());
+                """ + where + " ORDER BY " + order;
+        List<CatalogCourse> allMatching = jdbc.query(itemSql, this::map, filterArgs.toArray()).stream()
+                .filter(course -> matchesQuery(normalizedQuery, course))
+                .toList();
+
+        long total = allMatching.size();
+        int fromIndex = Math.min(page * size, allMatching.size());
+        int toIndex = Math.min(fromIndex + size, allMatching.size());
+        List<CatalogCourse> items = allMatching.subList(fromIndex, toIndex);
 
         List<String> categories = jdbc.queryForList("""
                 SELECT DISTINCT btrim(w.name) AS category
@@ -101,7 +101,56 @@ public class CourseCatalogController {
                   AND btrim(w.name) <> ''
                 ORDER BY category
                 """, String.class);
-        return ApiResponse.success(new CatalogResponse(items, total == null ? 0 : total, page, size, categories));
+        return ApiResponse.success(new CatalogResponse(items, total, page, size, categories));
+    }
+
+    static String normalizeSearchText(String value) {
+        return normalizeText(value, true);
+    }
+
+    static String normalizeText(String value, boolean stripHtml) {
+        if (value == null || value.isBlank()) {
+            return "";
+        }
+        String prepared = value
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&#39;", "'")
+                .replace("&#x27;", "'");
+        if (stripHtml) {
+            prepared = prepared.replaceAll("<[^>]+>", " ");
+        }
+        String decomposed = Normalizer.normalize(prepared, Normalizer.Form.NFD);
+        String noMarks = decomposed.replaceAll("\\p{M}+", "");
+        return noMarks.replace('đ', 'd').replace('Đ', 'D')
+                .toLowerCase(Locale.ROOT)
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    static boolean matchesQuery(String normalizedQuery, CatalogCourse course) {
+        if (normalizedQuery == null || normalizedQuery.isBlank()) {
+            return true;
+        }
+        String haystack = String.join(" ",
+                normalizeSearchText(course.title()),
+                normalizeSearchText(course.code()),
+                normalizeSearchText(course.description()),
+                normalizeSearchText(course.lecturerName()))
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (haystack.isEmpty()) {
+            return false;
+        }
+        for (String token : normalizedQuery.split(" ")) {
+            if (!token.isEmpty() && !haystack.contains(token)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private CatalogCourse map(ResultSet rs, int row) throws SQLException {
