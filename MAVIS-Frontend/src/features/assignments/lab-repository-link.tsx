@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, GitBranch } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRight, GitBranch, LoaderCircle, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingState } from "@/components/shared/request-state";
-import { useApiQuery } from "@/hooks/use-api";
+import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 
 export type LabRepositorySelection = {
@@ -31,7 +31,26 @@ export function LabRepositoryLink({
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
   const [projectId, setProjectId] = useState("");
-  const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
+  const [retryingJobId, setRetryingJobId] = useState("");
+  const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId), staleTime: 0 });
+  const needsAnalysis = Boolean(projectId) && !versions.isPending && (versions.data?.length ?? 0) === 0;
+  const snapshots = useApiQuery("snapshots", { projectId }, { enabled: needsAnalysis });
+  const retryAnalysis = useApiMutation("startAnalysis");
+  const retryJob = useApiQuery("analysisJob", { jobId: retryingJobId }, { enabled: Boolean(retryingJobId), poll: true });
+
+  const latestSnapshot = snapshots.data?.[0];
+  const retryRunning =
+    Boolean(retryingJobId) &&
+    (!retryJob.data || ["queued", "processing", "running"].includes(retryJob.data.status)) &&
+    !retryJob.isError;
+  const retryFailed = ["failed", "cancelled", "timed-out"].includes(retryJob.data?.status ?? "");
+
+  useEffect(() => {
+    if (retryJob.data?.status === "completed" || retryJob.data?.status === "partial") {
+      setRetryingJobId("");
+      void versions.refetch();
+    }
+  }, [retryJob.data?.status, versions]);
 
   const references = (projects.data ?? []).filter(
     (project) =>
@@ -69,6 +88,8 @@ export function LabRepositoryLink({
               value={projectId}
               onChange={(event) => {
                 setProjectId(event.target.value);
+                setRetryingJobId("");
+                retryAnalysis.reset();
               }}
             >
               <option value="">{t("Select a ready repository…", "Chọn repository sẵn sàng…")}</option>
@@ -76,8 +97,47 @@ export function LabRepositoryLink({
             </select>
           </label>
 
-          {projectId && versions.isPending && <p role="status" className="text-sm text-muted-foreground">{t("Preparing repository for Studio Live…", "Đang chuẩn bị repository cho Studio Live…")}</p>}
-          {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 && <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">{t("This repository is not ready for Studio Live yet.", "Repository này chưa sẵn sàng cho Studio Live.")}</p>}
+          {projectId && (versions.isPending || retryRunning) && (
+            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+              <LoaderCircle className="size-4 animate-spin text-primary" aria-hidden="true" />
+              {retryRunning
+                ? t("Re-analyzing repository for Studio Live…", "Đang phân tích lại repository cho Studio Live…")
+                : t("Preparing repository for Studio Live…", "Đang chuẩn bị repository cho Studio Live…")}
+            </p>
+          )}
+          {needsAnalysis && !retryRunning && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-900 dark:text-amber-200">
+              <span>
+                {retryFailed
+                  ? t("Repository analysis failed. Please re-analyze or re-import this repository.", "Phân tích repository thất bại. Hãy chạy phân tích lại hoặc nhập lại repository.")
+                  : t("This repository is not ready for Studio Live yet.", "Repository này chưa sẵn sàng cho Studio Live.")}
+              </span>
+              {latestSnapshot && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={retryAnalysis.isPending}
+                  onClick={() => {
+                    retryAnalysis.mutate(
+                      {
+                        projectId,
+                        snapshotId: latestSnapshot.id,
+                        idempotencyKey: crypto.randomUUID(),
+                      },
+                      {
+                        onSuccess: (nextJob) => setRetryingJobId(nextJob.id),
+                      },
+                    );
+                  }}
+                >
+                  <RotateCcw className="mr-1.5 size-3.5" aria-hidden="true" />
+                  {t("Re-analyze", "Phân tích lại")}
+                </Button>
+              )}
+            </div>
+          )}
+          {retryAnalysis.isError && <ErrorState error={retryAnalysis.error} />}
           {versions.isError && <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />}
 
           <div className={`flex flex-wrap gap-3 border-t pt-5 ${onBack ? "justify-between" : "justify-end"}`}>

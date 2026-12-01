@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, GitBranch, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { AssignmentSourcePicker, CURATED_SAMPLE_REPOS } from "@/features/assignments/source-picker";
@@ -116,6 +117,7 @@ function ReferenceImportProgress({
 export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const allowed = usePermission("workspace:manage");
   const { t } = useLocale();
+  const cache = useQueryClient();
   const params = useSearchParams();
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const [importOpen, setImportOpen] = useState(false);
@@ -139,6 +141,8 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
 
   const finishPendingImport = () => {
     setPendingImport(null);
+    void cache.invalidateQueries({ queryKey: ["api", "modelVersions"] });
+    void cache.invalidateQueries({ queryKey: ["api", "workspaceProjects"] });
     void projects.refetch();
   };
 

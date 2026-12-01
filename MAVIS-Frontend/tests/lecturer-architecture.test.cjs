@@ -301,4 +301,7 @@ test("Course setup opens each repository's single Interactive Diagram and Lab so
   assert.match(labRepositoryLink, /Select repository for Studio Live/);
   assert.match(labRepositoryLink, /function repositoryName/);
   assert.doesNotMatch(labRepositoryLink, /Analyzed revision|Select a revision/);
+  assert.match(labRepositoryLink, /staleTime:\s*0/);
+  assert.match(labRepositoryLink, /Re-analyze/);
+  assert.match(refManage, /invalidateQueries\(\{\s*queryKey:\s*\["api",\s*"modelVersions"\]\s*\}\)/);
 });

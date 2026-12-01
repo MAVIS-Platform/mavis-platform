@@ -142,14 +142,14 @@ public class WorkerModelPublisher {
                 if(existing==null) {
                     ObjectNode props=json.createObjectNode().put("enrichmentSource","AI_C4_SKILL");
                     if(item.responsibility()!=null && !item.responsibility().isBlank()) props.put("responsibility",item.responsibility().trim());
-                    ModelElement saved=elements.save(ModelElement.builder().modelVersion(version).name(item.name().trim())
-                            .elementType(elType).languageStack(item.languageStack()).scope(item.evidencePath()).properties(props).status("VALIDATED").build());
+                    ModelElement saved=elements.save(ModelElement.builder().modelVersion(version).name(truncate(item.name().trim(),255))
+                            .elementType(elType).languageStack(truncate(item.languageStack(),50)).scope(truncate(item.evidencePath(),100)).properties(props).status("VALIDATED").build());
                     byLowerName.put(key,saved);currentElements.add(saved);
                     newEvidences.add(elementEvidence(snapshot,version,saved,item.evidencePath(),item.responsibility()));
                 } else {
                     boolean changed=false;
                     if((existing.getLanguageStack()==null || existing.getLanguageStack().isBlank()) && item.languageStack()!=null && !item.languageStack().isBlank()) {
-                        existing.setLanguageStack(item.languageStack().trim());changed=true;
+                        existing.setLanguageStack(truncate(item.languageStack().trim(),50));changed=true;
                     }
                     if(item.responsibility()!=null && !item.responsibility().isBlank()) {
                         ObjectNode props=existing.getProperties() instanceof ObjectNode o?o.deepCopy():json.createObjectNode();
@@ -179,8 +179,8 @@ public class WorkerModelPublisher {
                             .put("contextActionLabel",actionLabel)
                             .put("enrichmentSource","AI_C4_SKILL");
                     if(actor.responsibility()!=null && !actor.responsibility().isBlank()) props.put("responsibility",actor.responsibility().trim());
-                    actorEl=elements.save(ModelElement.builder().modelVersion(version).name(actor.name().trim())
-                            .elementType(actorType).scope(actor.evidencePath()).properties(props).status("VALIDATED").build());
+                    actorEl=elements.save(ModelElement.builder().modelVersion(version).name(truncate(actor.name().trim(),255))
+                            .elementType(actorType).scope(truncate(actor.evidencePath(),100)).properties(props).status("VALIDATED").build());
                     byLowerName.put(key,actorEl);currentElements.add(actorEl);
                     newEvidences.add(elementEvidence(snapshot,version,actorEl,actor.evidencePath(),actor.responsibility()));
                 }
@@ -188,11 +188,13 @@ public class WorkerModelPublisher {
                         ? byLowerName.get(actor.targetContainer().trim().toLowerCase(Locale.ROOT))
                         : null;
                 if(target==null) target=fallbackTarget;
-                String relType=actor.relationType()!=null && !actor.relationType().isBlank()?actor.relationType().trim():"HTTPS_REQUEST";
+                String relType=normalizeRelationType(actor.relationType(),"SERVICE_HTTP_CALL");
                 if(target!=null && !actorEl.equals(target) && relKeys.add(relKey(actorEl.getId(),target.getId(),relType))) {
+                    ObjectNode relProps=json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL");
+                    if(actor.relationType()!=null && !actor.relationType().isBlank()) relProps.put("protocol",actor.relationType().trim());
                     ModelRelationship savedRel=relationships.save(ModelRelationship.builder().modelVersion(version)
                             .sourceElement(actorEl).targetElement(target).relationType(relType).originLayer("STATIC").direction("DIRECTED")
-                            .properties(json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL")).build());
+                            .properties(relProps).build());
                     newEvidences.add(relationshipEvidence(snapshot,version,savedRel,actor.evidencePath(),actorEl.getName()+" -> "+target.getName()));
                 }
             }
@@ -208,8 +210,8 @@ public class WorkerModelPublisher {
                 if(exists) continue;
                 ObjectNode props=json.createObjectNode().put("enrichmentSource","AI_C4_SKILL").put("componentBasis",comp.elementType()!=null?comp.elementType():"COMPONENT");
                 if(comp.responsibility()!=null && !comp.responsibility().isBlank()) props.put("responsibility",comp.responsibility().trim());
-                ModelElement saved=elements.save(ModelElement.builder().modelVersion(version).parentElement(parent).name(comp.name().trim())
-                        .elementType("COMPONENT").languageStack(parent.getLanguageStack()).scope(comp.evidencePath()).properties(props).status("VALIDATED").build());
+                ModelElement saved=elements.save(ModelElement.builder().modelVersion(version).parentElement(parent).name(truncate(comp.name().trim(),255))
+                        .elementType("COMPONENT").languageStack(truncate(parent.getLanguageStack(),50)).scope(truncate(comp.evidencePath(),100)).properties(props).status("VALIDATED").build());
                 currentElements.add(saved);
                 newEvidences.add(elementEvidence(snapshot,version,saved,comp.evidencePath(),comp.responsibility()));
             }
@@ -219,7 +221,7 @@ public class WorkerModelPublisher {
             for(var rel:ai.relationships()) {
                 ModelElement src=byLowerName.get(rel.source().trim().toLowerCase(Locale.ROOT));
                 ModelElement tgt=byLowerName.get(rel.target().trim().toLowerCase(Locale.ROOT));
-                String relType=rel.relationType().trim();
+                String relType=normalizeRelationType(rel.relationType(),"SERVICE_HTTP_CALL");
                 if(src==null || tgt==null || src.equals(tgt) || !relKeys.add(relKey(src.getId(),tgt.getId(),relType))) continue;
                 ObjectNode props=json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL");
                 if(rel.protocol()!=null && !rel.protocol().isBlank()) props.put("protocol",rel.protocol().trim());
@@ -234,6 +236,13 @@ public class WorkerModelPublisher {
         }
     }
 
+    private static final Set<String> ALLOWED_RELATION_TYPES = Set.of(
+            "SERVICE_HTTP_CALL","CODE_DEPENDENCY","DATABASE_ACCESS","RUNTIME_OBSERVED",
+            "DECLARED_COMPOSE","MESSAGE_PUBLISH","MESSAGE_SUBSCRIBE","DECLARED_LINK",
+            "CONFIGURATION_DEPENDENCY","SERVICE_DISCOVERY","TRACING_EXPORT","GATEWAY_ROUTE",
+            "CONFIGURED_ENDPOINT"
+    );
+
     private static String normalizeContainerType(String raw) {
         if(raw==null) return "SERVICE_CONTAINER";
         return switch(raw.trim().toUpperCase(Locale.ROOT)) {
@@ -242,17 +251,48 @@ public class WorkerModelPublisher {
         };
     }
 
+    private static String normalizeRelationType(String raw,String fallback) {
+        if(raw==null || raw.isBlank()) return fallback;
+        String norm=raw.trim().toUpperCase(Locale.ROOT);
+        if(ALLOWED_RELATION_TYPES.contains(norm)) return norm;
+        if(norm.contains("DATABASE") || norm.contains("SQL") || norm.contains("REDIS") || norm.contains("CACHE")) return "DATABASE_ACCESS";
+        if(norm.contains("PUBLISH") || norm.contains("PRODUCE") || norm.contains("EMIT")) return "MESSAGE_PUBLISH";
+        if(norm.contains("SUBSCRIBE") || norm.contains("CONSUME")) return "MESSAGE_SUBSCRIBE";
+        if(norm.contains("GATEWAY") || norm.contains("ROUTE")) return "GATEWAY_ROUTE";
+        return fallback;
+    }
+
+    // Must stay within evidences_source_type_check (V1__Init_Database.sql).
+    private static String inferEvidenceSourceType(String path) {
+        if(path==null || path.isBlank()) return "STATIC_CODE";
+        String lower=path.trim().toLowerCase(Locale.ROOT);
+        if(lower.contains("compose") && (lower.endsWith(".yml") || lower.endsWith(".yaml"))) return "DOCKER_COMPOSE";
+        if(lower.endsWith(".yml") || lower.endsWith(".yaml") || lower.endsWith(".properties")
+                || lower.endsWith(".json") || lower.endsWith(".xml") || lower.endsWith(".md")
+                || lower.endsWith(".env") || lower.endsWith(".conf") || lower.endsWith(".toml")) {
+            return "CONFIG_FILE";
+        }
+        return "STATIC_CODE";
+    }
+
+    private static String truncate(String value,int maxLen) {
+        if(value==null) return null;
+        String trimmed=value.trim();
+        return trimmed.length()<=maxLen ? trimmed : trimmed.substring(0,maxLen);
+    }
+
     private static String relKey(UUID src,UUID tgt,String type){return src+":"+tgt+":"+(type==null?"":type.toUpperCase(Locale.ROOT));}
 
     private static Evidence elementEvidence(SourceSnapshot snapshot,ModelVersion version,ModelElement el,String path,String excerpt) {
-        String loc=path!=null && !path.isBlank()?path:"repository";
-        return Evidence.builder().sourceSnapshot(snapshot).modelVersion(version).element(el).sourceType("AI_SKILL_GROUNDED")
+        String loc=truncate(path!=null && !path.isBlank()?path:"repository",500);
+        return Evidence.builder().sourceSnapshot(snapshot).modelVersion(version).element(el).sourceType(inferEvidenceSourceType(loc))
                 .locator(loc).adapterVersion("DEEPSEEK_C4_SKILL").excerpt(excerpt!=null && !excerpt.isBlank()?excerpt:el.getName()).build();
     }
 
     private Evidence relationshipEvidence(SourceSnapshot snapshot,ModelVersion version,ModelRelationship rel,String path,String excerpt) {
-        String loc=path!=null && !path.isBlank()?(path.matches(".*:\\d+.*")?path:path+":1"):"repository:1";
-        return Evidence.builder().sourceSnapshot(snapshot).modelVersion(version).relationship(rel).sourceType("STATIC_CODE")
+        String base=path!=null && !path.isBlank()?path:"repository";
+        String loc=truncate(base.matches(".*:\\d+.*")?base:base+":1",500);
+        return Evidence.builder().sourceSnapshot(snapshot).modelVersion(version).relationship(rel).sourceType(inferEvidenceSourceType(base))
                 .locator(loc).adapterVersion("DEEPSEEK_C4_SKILL")
                 .provenance(json.createObjectNode().put("communicationRole","CALL_SITE"))
                 .excerpt(excerpt!=null && !excerpt.isBlank()?excerpt:"AI_C4_SKILL").build();

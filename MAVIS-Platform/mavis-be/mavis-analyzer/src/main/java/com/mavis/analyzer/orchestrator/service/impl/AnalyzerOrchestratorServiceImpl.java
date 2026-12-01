@@ -69,7 +69,7 @@ public class AnalyzerOrchestratorServiceImpl implements AnalyzerOrchestratorServ
             }
         }catch(Exception exception) {
             Thread.interrupted();
-            log.warn("Analysis attempt {} failed; no latest model promotion",attempt);
+            log.warn("Analysis attempt {} failed; no latest model promotion",attempt,exception);
             if(started && jobId!=null)publisher.fail(jobId,attempt,"ANALYSIS_OR_PUBLICATION_FAILED");
         }finally{
             if(started&&jobId!=null){Thread.interrupted();executions.unregister(jobId);publisher.acknowledgeCancellation(jobId,attempt);}
