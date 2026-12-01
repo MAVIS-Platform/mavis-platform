@@ -2823,7 +2823,7 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
   assert.match(studioLive, /const courseBackHref =/);
   assert.match(studioLive, /t\("Back to course", "Quay lại khóa học"\)/);
   assert.match(studioLive, /href=\{isAuthorMode \? returnHref : courseBackHref\}/);
-  assert.match(studioLive, /t\("Prev", "Trước"\)/);
+  assert.match(studioLive, /t\("Previous", "Trước"\)/);
   assert.match(studioLive, /t\("Next", "Tiếp theo"\)/);
   assert.match(studioLive, /step=3#lab-submit/);
   assert.ok(!studioLive.includes("step=2"));
@@ -2864,4 +2864,63 @@ test("Commit #03: AllCoursesPage removes category pill wall, uses single-row fix
   assert.match(mavisPages, /CSHARP_DOTNET/);
   assert.match(mavisPages, /MICROSERVICES_C4/);
   assert.match(mavisPages, /pageSize=\{ALL_COURSES_PER_PAGE\}/);
+});
+
+test("Commit #01: Lab module footer uses uniform Previous/Next labels and resolves exact module-order neighbors without skipping Quiz", () => {
+  const screens = read("src/features/courses/screens.tsx");
+  const moduleSteps = require("../src/features/courses/module-steps.ts");
+
+  const startIdx = screens.indexOf("title={modulePrevNav.label}");
+  const footerSlice = screens.slice(startIdx, screens.indexOf("</>", startIdx));
+  assert.match(footerSlice, /t\("Previous", "Trước"\)/);
+  assert.match(footerSlice, /t\("Next", "Tiếp theo"\)/);
+  assert.doesNotMatch(footerSlice, /Open MAVIS Studio Live|Mở MAVIS Studio Live/);
+
+  const rawItems = [
+    { id: "theory-1", type: "THEORY", title: "Chapter 1", position: 1, required: true },
+    { id: "static-1", type: "STATIC_LAB", title: "Static Audit", position: 2, assignmentId: "a1", required: true },
+    { id: "quiz-1", type: "QUIZ", title: "Quiz Module 1", position: 3, assignmentId: "a1", required: true },
+    { id: "runtime-1", type: "RUNTIME_LAB", title: "MAVIS Studio Lab", position: 4, assignmentId: "a1", required: true },
+  ];
+  const expanded = moduleSteps.expandModuleFlowItems(rawItems, [{ id: "a1", title: "Lab 01" }], "vi");
+
+  const step1Neighbors = moduleSteps.resolveLabModuleNeighbors(expanded, {
+    assignmentId: "a1",
+    displayedStep: 1,
+    requiresRuntime: true,
+  });
+  assert.equal(step1Neighbors.prevItem?.id, "theory-1");
+  assert.equal(step1Neighbors.nextItem?.id, "quiz-1");
+
+  const step2Neighbors = moduleSteps.resolveLabModuleNeighbors(expanded, {
+    assignmentId: "a1",
+    displayedStep: 2,
+    requiresRuntime: true,
+  });
+  assert.equal(step2Neighbors.prevItem?.id, "quiz-1");
+  assert.equal(step2Neighbors.nextItem?.id, "module-submit:a1");
+
+  const step3Neighbors = moduleSteps.resolveLabModuleNeighbors(expanded, {
+    assignmentId: "a1",
+    displayedStep: 3,
+    requiresRuntime: true,
+  });
+  assert.equal(step3Neighbors.prevItem?.id, "runtime-1");
+
+  const withoutStatic = moduleSteps.expandModuleFlowItems(
+    [
+      { id: "theory-1", type: "THEORY", title: "Chapter 1", position: 1, required: true },
+      { id: "quiz-1", type: "QUIZ", title: "Quiz Module 1", position: 2, required: true },
+      { id: "runtime-1", type: "RUNTIME_LAB", title: "MAVIS Studio Lab", position: 3, assignmentId: "a1", required: true },
+    ],
+    [{ id: "a1", title: "Lab 01" }],
+    "vi",
+  );
+  const fallbackStep1 = moduleSteps.resolveLabModuleNeighbors(withoutStatic, {
+    assignmentId: "a1",
+    displayedStep: 1,
+    requiresRuntime: true,
+  });
+  assert.equal(fallbackStep1.prevItem?.id, "theory-1");
+  assert.equal(fallbackStep1.nextItem?.id, "quiz-1");
 });

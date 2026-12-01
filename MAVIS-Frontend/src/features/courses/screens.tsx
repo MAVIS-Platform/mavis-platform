@@ -88,7 +88,11 @@ import { CourseSetupPanel } from "./course-setup";
 import { CurriculumLibrary } from "./curriculum";
 import { Step2StaticImpact } from "./step2-static-impact";
 import { LabSubmissionV2 } from "./lab-submission-v2";
-import { expandModuleFlowItems, resolveLabStepForItem } from "./module-steps";
+import {
+  expandModuleFlowItems,
+  resolveLabModuleNeighbors,
+  resolveLabStepForItem,
+} from "./module-steps";
 import type { OutlineItemData } from "./java-coursera-curriculum-data";
 import { TeacherDashboard } from "@/features/workspaces/teacher-dashboard";
 import {
@@ -933,17 +937,14 @@ export function LabWorkspace() {
     }
     return `/roadmap?workspace=${encodeURIComponent(workspaceId)}&item=${encodeURIComponent(item.id)}`;
   };
-  const activeFlowIndex = expandedModuleItems.findIndex(
-    (item) =>
-      ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type) &&
-      (!item.assignmentId || item.assignmentId === assignmentId) &&
-      resolveLabStepForItem(item, requiresRuntime) === displayedStep,
+  const { prevItem: prevFlowItem, nextItem: nextFlowItem } = resolveLabModuleNeighbors(
+    expandedModuleItems,
+    {
+      assignmentId,
+      displayedStep,
+      requiresRuntime,
+    },
   );
-  const prevFlowItem = activeFlowIndex > 0 ? expandedModuleItems[activeFlowIndex - 1] : undefined;
-  const nextFlowItem =
-    activeFlowIndex >= 0 && activeFlowIndex < expandedModuleItems.length - 1
-      ? expandedModuleItems[activeFlowIndex + 1]
-      : undefined;
   const modulePrevNav = prevFlowItem
     ? { label: prevFlowItem.title, href: flowItemHref(prevFlowItem) }
     : {
@@ -2618,9 +2619,15 @@ function StepContent({
             <Button
               asChild
               size="sm"
-              title={nextModuleTitle ?? t("Course Syllabus", "Lộ trình khóa học")}
+              title={moduleNextNav?.label ?? nextModuleTitle ?? t("Course Syllabus", "Lộ trình khóa học")}
             >
-              <Link href={nextModuleHref ?? `/roadmap?workspace=${encodeURIComponent(workspaceId)}`}>
+              <Link
+                href={
+                  moduleNextNav?.href ??
+                  nextModuleHref ??
+                  `/roadmap?workspace=${encodeURIComponent(workspaceId)}`
+                }
+              >
                 <span>{t("Next", "Tiếp theo")}</span>
                 <ChevronRight className="ml-1 h-4 w-4 shrink-0" aria-hidden="true" />
               </Link>
@@ -2642,11 +2649,7 @@ function StepContent({
                     : `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(labId)}&step=${nextStep}${previewParam}`)
                 }
               >
-                <span>
-                  {step === 1 && requiresRuntime && !preview
-                    ? t("Open MAVIS Studio Live", "Mở MAVIS Studio Live")
-                    : t("Next", "Tiếp theo")}
-                </span>
+                <span>{t("Next", "Tiếp theo")}</span>
                 <ChevronRight className="ml-1 h-4 w-4 shrink-0" aria-hidden="true" />
               </Link>
             ) : (

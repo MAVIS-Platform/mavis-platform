@@ -2079,7 +2079,12 @@ test("Follow-up polish: submission BFF timeout/fast-submit, multi-lab step-3 pre
     javaOps,
     /if \(Array\.isArray\(input\["theoryAnswers"\]\)\)[\s\S]*?,\s*false,\s*false,\s*\);/,
   );
-  assert.ok(screens.includes("(!item.assignmentId || item.assignmentId === assignmentId)"));
+  const moduleSteps = fs.readFileSync(
+    path.join(__dirname, "../src/features/courses/module-steps.ts"),
+    "utf8",
+  );
+  assert.ok(screens.includes("resolveLabModuleNeighbors("));
+  assert.ok(moduleSteps.includes("!assignmentId || !item.assignmentId || item.assignmentId === assignmentId"));
   assert.ok(screens.includes("const isSameAssignment = targetAssignmentId === assignmentId;"));
   assert.ok(screens.includes("const isSameLabItem = !item.assignmentId || item.assignmentId === assignmentId;"));
   assert.match(

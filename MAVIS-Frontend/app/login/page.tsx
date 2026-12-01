@@ -80,18 +80,7 @@ export default function LoginPage() {
     <div className="relative isolate flex min-h-dvh flex-col bg-[#E8EEF5] text-foreground dark:bg-background">
       <LoginBackground />
       <header className="mx-auto flex w-full max-w-7xl shrink-0 items-center justify-between gap-4 px-4 py-2 sm:px-8">
-        <div className="flex min-w-0 items-center gap-3">
-          <Link
-            href="/"
-            className="flex shrink-0 items-center gap-2 rounded-lg transition-opacity hover:opacity-90"
-            aria-label={t("MAVIS home", "Trang chủ MAVIS")}
-          >
-            <MavisLogo className="h-9 w-9 shrink-0" />
-            <span className="hidden text-sm font-bold tracking-widest text-foreground sm:inline">
-              MAVIS
-            </span>
-          </Link>
-          <span className="h-4 w-px shrink-0 bg-slate-300 dark:bg-border" aria-hidden="true" />
+        <div className="flex min-w-0 items-center gap-3.5">
           <Button
             asChild
             variant="outline"
@@ -103,13 +92,24 @@ export default function LoginPage() {
               {t("Back to home", "Quay lại trang chủ")}
             </Link>
           </Button>
+          <span className="h-4 w-px shrink-0 bg-slate-300 dark:bg-border" aria-hidden="true" />
+          <Link
+            href="/"
+            className="flex shrink-0 items-center gap-2 rounded-lg transition-opacity hover:opacity-90"
+            aria-label={t("MAVIS home", "Trang chủ MAVIS")}
+          >
+            <MavisLogo className="h-9 w-9 shrink-0" />
+            <span className="hidden text-sm font-bold tracking-widest text-foreground sm:inline">
+              MAVIS
+            </span>
+          </Link>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <LocaleSwitchButton />
           <AppearanceSelector />
         </div>
       </header>
-      <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-6 px-4 py-1.5 sm:px-8 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-10">
+      <main className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-6 px-4 py-1 sm:px-8 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-10">
         <section className="hidden self-center lg:block">
           <h1 className="max-w-lg text-[1.75rem] font-bold leading-[1.12] tracking-tight text-foreground xl:text-[2.05rem]">
             {t("Visualize services in 3D.", "Trực quan hóa hệ thống 3D.")}
@@ -125,7 +125,7 @@ export default function LoginPage() {
             )}
           </p>
           <StudioStagePreview />
-          <div className="mt-3 grid grid-cols-3 gap-3 border-t border-slate-300/80 pt-3 dark:border-border">
+          <div className="mt-2.5 grid grid-cols-3 gap-3 border-t border-slate-300/80 pt-2.5 dark:border-border">
             {[
               {
                 icon: Layers3,

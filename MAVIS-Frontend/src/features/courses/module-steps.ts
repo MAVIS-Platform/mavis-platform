@@ -174,3 +174,88 @@ export function expandModuleFlowItems(
 
   return ordered;
 }
+
+/**
+ * Resolves the exact previous and next items within a module's ordered flow for a given Lab step.
+ * Falls back cleanly when a module omits an explicit STATIC_LAB entry so Quiz items are never skipped.
+ */
+export function resolveLabModuleNeighbors(
+  expandedItems: ReadonlyArray<OutlineItemData>,
+  options: {
+    assignmentId?: string | null | undefined;
+    displayedStep: 1 | 2 | 3;
+    requiresRuntime?: boolean | undefined;
+  },
+): {
+  activeFlowIndex: number;
+  prevItem: OutlineItemData | undefined;
+  nextItem: OutlineItemData | undefined;
+} {
+  const { assignmentId, displayedStep, requiresRuntime = true } = options;
+  const targetFlowKind: ModuleFlowStepKind =
+    displayedStep === 1
+      ? "STATIC_DIAGRAM"
+      : displayedStep === 2
+        ? "STUDIO_RUNTIME"
+        : "MODULE_SUBMIT";
+
+  const matchesAssignment = (item: OutlineItemData) =>
+    !assignmentId || !item.assignmentId || item.assignmentId === assignmentId;
+
+  let activeFlowIndex = expandedItems.findIndex(
+    (item) => resolveModuleFlowKind(item) === targetFlowKind && matchesAssignment(item),
+  );
+  if (activeFlowIndex < 0 && displayedStep === 3) {
+    activeFlowIndex = expandedItems.findIndex(
+      (item) =>
+        matchesAssignment(item) &&
+        resolveLabStepForItem(item, requiresRuntime) === 3,
+    );
+  }
+
+  if (activeFlowIndex >= 0) {
+    return {
+      activeFlowIndex,
+      prevItem: activeFlowIndex > 0 ? expandedItems[activeFlowIndex - 1] : undefined,
+      nextItem:
+        activeFlowIndex < expandedItems.length - 1 ? expandedItems[activeFlowIndex + 1] : undefined,
+    };
+  }
+
+  if (displayedStep === 1) {
+    const studioIndex = expandedItems.findIndex(
+      (item) =>
+        resolveModuleFlowKind(item) === "STUDIO_RUNTIME" && matchesAssignment(item),
+    );
+    const quizIndexBeforeStudio =
+      studioIndex > 0
+        ? expandedItems
+            .slice(0, studioIndex)
+            .findIndex((item) => resolveModuleFlowKind(item) === "QUIZ")
+        : expandedItems.findIndex((item) => resolveModuleFlowKind(item) === "QUIZ");
+    const nextItem =
+      quizIndexBeforeStudio >= 0
+        ? expandedItems[quizIndexBeforeStudio]
+        : studioIndex >= 0
+          ? expandedItems[studioIndex]
+          : undefined;
+    const prevBound = quizIndexBeforeStudio >= 0 ? quizIndexBeforeStudio : studioIndex;
+    const prevCandidates =
+      prevBound > 0
+        ? expandedItems
+            .slice(0, prevBound)
+            .filter((item) => resolveModuleFlowKind(item) === "THEORY")
+        : [];
+    return {
+      activeFlowIndex: -1,
+      prevItem: prevCandidates[prevCandidates.length - 1],
+      nextItem,
+    };
+  }
+
+  return {
+    activeFlowIndex: -1,
+    prevItem: undefined,
+    nextItem: undefined,
+  };
+}

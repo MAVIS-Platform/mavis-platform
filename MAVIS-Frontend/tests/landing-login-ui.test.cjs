@@ -41,6 +41,10 @@ test("Login page enforces full VI/EN localization, back-to-home navigation, and 
   assert.match(login, /#E8EEF5/);
   const headerSlice = login.slice(login.indexOf("<header"), login.indexOf("</header>"));
   assert.ok(
+    headerSlice.indexOf("Back to home") < headerSlice.indexOf("<MavisLogo"),
+    "Back to home button must sit outermost left before the MAVIS logo",
+  );
+  assert.ok(
     headerSlice.indexOf("Back to home") < headerSlice.indexOf("<LocaleSwitchButton />"),
     "Back to home link must sit on the top-left before the right locale/theme controls",
   );

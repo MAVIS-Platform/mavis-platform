@@ -2001,8 +2001,17 @@ function StandaloneStudioContent() {
       if (neighbor.id.startsWith("module-submit:") && neighbor.assignmentId) {
         return `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(neighbor.assignmentId)}&step=3#lab-submit`;
       }
-      if (neighbor.assignmentId && neighbor.type === "STATIC_LAB") {
+      const neighborKind = resolveModuleFlowKind(neighbor);
+      if (neighbor.assignmentId && neighborKind === "STATIC_DIAGRAM") {
         return `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(neighbor.assignmentId)}&step=1`;
+      }
+      if (neighbor.assignmentId && neighborKind === "STUDIO_RUNTIME") {
+        return buildStudioLiveHref({
+          workspaceId,
+          assignmentId: neighbor.assignmentId,
+          mode: "student",
+          returnTo: `/roadmap?workspace=${encodeURIComponent(workspaceId)}`,
+        });
       }
       return `/roadmap?workspace=${encodeURIComponent(workspaceId)}&item=${encodeURIComponent(neighbor.id)}`;
     };
@@ -2138,7 +2147,7 @@ function StandaloneStudioContent() {
             >
               <Link href={studioModuleNav.prev.href}>
                 <ChevronLeft className="mr-0.5 size-3.5" aria-hidden="true" />
-                {t("Prev", "Trước")}
+                {t("Previous", "Trước")}
               </Link>
             </Button>
           )}
