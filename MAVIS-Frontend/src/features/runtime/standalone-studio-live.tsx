@@ -1436,6 +1436,7 @@ function StandaloneStudioContent() {
           },
           onSetReplicaTarget: (service, count) => {
             const clamped = Math.max(1, Math.min(3, Math.round(count)));
+            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
             const nextTopology = previewTopology
               ? {
                   ...previewTopology,
@@ -1446,7 +1447,7 @@ function StandaloneStudioContent() {
               : undefined;
             saveVisualExercise.mutate({
               minReplicas: clamped >= 2 ? [{ service, count: clamped }] : [],
-              ...(clamped >= 2
+              ...(clamped >= 2 && !isCustomMode
                 ? {
                     exerciseType: "SCALE_UNDER_LOAD" as const,
                     targetChangeAction: { action: "SCALE" as const, service, replicas: clamped },

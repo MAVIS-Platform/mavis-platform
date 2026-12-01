@@ -3334,8 +3334,8 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };"));
 
   // Strict per-goal scoping: zero cross-exercise control leaks across Author & Student views
-  assert.ok(workbenchSrc.includes('const showImpactBlast = activeGoalId === "change-impact";'));
-  assert.ok(workbenchSrc.includes('{staticBlastRadius.target && activeGoalId === "change-impact" && ('));
+  assert.ok(workbenchSrc.includes('const showImpactBlast = activeGoalId === "change-impact" || hasCustomImpact;'));
+  assert.ok(workbenchSrc.includes('{staticBlastRadius.target &&') && workbenchSrc.includes('(activeGoalId === "change-impact" ||'));
   assert.ok(workbenchSrc.includes('{(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && ('));
   assert.ok(workbenchSrc.includes('{activeGoalId !== "scale" && ('));
   assert.ok(workbenchSrc.includes('{activeGoalId === null && ('));
@@ -3402,4 +3402,30 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(!workbenchSrc.includes('t("Boot load (RPS)"'), "Duplicate Boot load row in Scale-Out Step 2 must be removed");
   assert.ok(!workbenchSrc.includes('t("Require student prediction first"'), "Duplicate prediction checkbox in Change Impact Step 2 must be removed");
   assert.ok(standaloneSrc.includes("const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === \"CIRCUIT_BREAKER\";"));
+
+  // Hard (CUSTOM) mode flexes all 4 forms (0x + CPU + Scale-Out + Change Impact) without losing CUSTOM mode, plus live busy hint
+  assert.ok(workbenchSrc.includes('data-testid="hard-4form-composer"'));
+  assert.ok(workbenchSrc.includes('data-testid="hard-scale-setup"'));
+  assert.ok(workbenchSrc.includes('data-testid="hard-impact-setup"'));
+  assert.ok(workbenchSrc.includes('{(activeGoalId === "scale" || activeGoalId === null) && ('));
+  assert.ok(workbenchSrc.includes('data-testid="studio-actions-busy-hint"'));
+  assert.ok(standaloneSrc.includes('const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";'));
+  const hardVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    stoppedServices: ["payment-service"],
+    initialCpuLimits: { "catalog-service": 25 },
+    minReplicas: [{ service: "order-service", count: 2 }],
+    targetAction: { action: "PAUSE", service: "cart-service" },
+    initialLoadRps: 15,
+    maxActions: 6,
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    maxErrorRatePercent: 0,
+    maxP95Ms: 1500,
+    locale: "vi",
+  });
+  assert.match(hardVi, /mở rộng order-service lên >= 2x/);
+  assert.match(hardVi, /tạm dừng \(PAUSE\) cart-service/);
+  assert.match(hardVi, /6 lượt thao tác Docker/);
 });

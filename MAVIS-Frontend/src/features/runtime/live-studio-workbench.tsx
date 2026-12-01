@@ -2031,7 +2031,11 @@ export function LiveStudioWorkbench({
   const authoringRequiredEdge = authoring?.requiredTraceEdge ?? null;
   const authorHighlights = useMemo<StudioAuthorHighlights | undefined>(() => {
     if (!authoringStoppedServices || !authoringScalable) return undefined;
-    const showImpactBlast = activeGoalId === "change-impact";
+    const hasCustomImpact =
+      activeGoalId === null &&
+      (authoring?.targetChangeAction?.action === "PAUSE" ||
+        authoring?.targetChangeAction?.action === "STOP");
+    const showImpactBlast = activeGoalId === "change-impact" || hasCustomImpact;
     return {
       authorStoppedServices: new Set(authoringStoppedServices),
       impactTarget: showImpactBlast ? authoringTargetService : null,
@@ -2042,6 +2046,7 @@ export function LiveStudioWorkbench({
     };
   }, [
     activeGoalId,
+    authoring?.targetChangeAction?.action,
     authoringStoppedServices,
     authoringTargetService,
     authoringRequiredEdge,
@@ -5969,6 +5974,15 @@ export function LiveStudioWorkbench({
                                   ? t("Lock diagnosis first", "Khóa chẩn đoán trước")
                                   : t("Lock prediction first", "Khóa dự đoán trước")}
                               </span>
+                            ) : busy ? (
+                              <span
+                                data-testid="studio-actions-busy-hint"
+                                className={`text-[11px] font-medium ${isLight ? "text-amber-700" : "text-amber-300"}`}
+                              >
+                                {waiting || action.isPending
+                                  ? t("Running Docker action…", "Đang chạy lệnh Docker…")
+                                  : t("Reconnecting…", "Đang kết nối lại…")}
+                              </span>
                             ) : null}
                           </div>
                         </div>
@@ -6562,8 +6576,8 @@ export function LiveStudioWorkbench({
                         </div>
                       )}
 
-                      {/* Scale-Out Replica Threshold */}
-                      {activeGoalId === "scale" && (
+                      {/* Scale-Out Replica Threshold (Scale-Out & Compound/Custom Hard) */}
+                      {(activeGoalId === "scale" || activeGoalId === null) && (
                         <div data-testid="advanced-scale" className="grid grid-cols-2 gap-2">
                           <div className="space-y-1">
                             <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
@@ -6994,7 +7008,8 @@ export function LiveStudioWorkbench({
                         : t("2. Compound / Custom Setup", "2. Cấu hình Tổng hợp / Tự do");
               const isCompoundActive =
                 activeGoalId === null &&
-                (authoring.predictionMode === "ROOT_CAUSE" ||
+                (authoring.exerciseType === "CUSTOM" ||
+                  authoring.predictionMode === "ROOT_CAUSE" ||
                   Object.keys(authoring.initialCpuLimits ?? {}).length > 0 ||
                   authoring.maxActions != null);
 
@@ -7155,8 +7170,8 @@ export function LiveStudioWorkbench({
                               className={isCompoundActive ? themeActiveMuted : themeSubtleText}
                             >
                               {t(
-                                "CPU throttle + 0x outage · Root Cause F1 · 4 actions",
-                                "Bóp CPU + tắt 0x · Chẩn đoán gốc F1 · Giới hạn 4 lượt",
+                                "Flex all 4 forms: 0x + CPU + Scale 2x + Impact · 6 actions",
+                                "Ghép cả 4 dạng: 0x + CPU + Scale 2x + Ảnh hưởng · 6 lượt",
                               )}
                             </span>
                           </div>
@@ -7698,21 +7713,152 @@ export function LiveStudioWorkbench({
                           );
                         })()}
 
-                        {!activeGoalId && (
-                          <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
-                            {authoring.predictionMode === "ROOT_CAUSE" ||
-                            Object.keys(authoring.initialCpuLimits ?? {}).length > 0 ||
-                            authoring.initialStoppedServices.length > 0
-                              ? t(
-                                  "Compound faults painted — continue to Step 3 to tune endpoint, load, or rules.",
-                                  "Đã cài xong sự cố tổng hợp — bấm Tiếp để chỉnh endpoint, tải nền và luật chơi.",
-                                )
-                              : t(
-                                  "Paint faults on 3D blocks above, or go back to Step 1 to pick a template.",
-                                  "Cài sự cố trên khối 3D phía trên, hoặc quay lại Bước 1 để chọn dạng bài mẫu.",
+                        {!activeGoalId && (() => {
+                          const activeScaleSvc = replicaSvcDraft || authoring.replicaService || "";
+                          const activeScaleCnt = Math.max(
+                            2,
+                            Number(replicaCountDraft || authoring.replicaCount || 2),
+                          );
+                          const isSelScaleTarget = Boolean(svc && activeScaleSvc === svc);
+                          const activeImpact =
+                            authoring.targetChangeAction?.action === "PAUSE" ||
+                            authoring.targetChangeAction?.action === "STOP"
+                              ? authoring.targetChangeAction
+                              : null;
+                          const isSelImpactTarget = Boolean(svc && activeImpact?.service === svc);
+                          return (
+                            <div data-testid="hard-4form-composer" className="space-y-2.5">
+                              {/* Scale-Out Requirement (optional) */}
+                              <div data-testid="hard-scale-setup" className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Scale-Out target (optional)", "Yêu cầu Scale (tuỳ chọn)")}
+                                  </span>
+                                  {svc && (
+                                    <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                      {([0, 2, 3] as const).map((cnt) => {
+                                        const on =
+                                          cnt === 0
+                                            ? !isSelScaleTarget
+                                            : isSelScaleTarget && activeScaleCnt === cnt;
+                                        return (
+                                          <button
+                                            key={cnt}
+                                            type="button"
+                                            disabled={authoring.busy || authoring.frozen}
+                                            onClick={() => {
+                                              if (cnt === 0) {
+                                                setReplicaSvcDraft("");
+                                                authoring.onUpdateGoalRule?.({ minReplicas: [] });
+                                              } else {
+                                                setReplicaSvcDraft(svc);
+                                                setReplicaCountDraft(String(cnt));
+                                                authoring.onSetReplicaTarget?.(svc, cnt);
+                                              }
+                                            }}
+                                            style={{ fontSize: 11 }}
+                                            className={`px-2 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                              on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                            }`}
+                                          >
+                                            {cnt === 0 ? t("Off", "Tắt") : `>= ${cnt}x`}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                                {activeScaleSvc && (
+                                  <div className="flex flex-wrap gap-1">
+                                    <span
+                                      className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                        isLight
+                                          ? "border-sky-300 bg-sky-50 text-sky-800"
+                                          : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                                      }`}
+                                    >
+                                      {activeScaleSvc} · &gt;= {activeScaleCnt}x
+                                      <button
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        aria-label={`Clear ${activeScaleSvc} scale requirement`}
+                                        onClick={() => {
+                                          setReplicaSvcDraft("");
+                                          authoring.onUpdateGoalRule?.({ minReplicas: [] });
+                                        }}
+                                        className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  </div>
                                 )}
-                          </p>
-                        )}
+                              </div>
+
+                              {/* Change Impact Action Target (optional) */}
+                              <div data-testid="hard-impact-setup" className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Change Impact target (optional)", "Mục tiêu Ảnh hưởng (tuỳ chọn)")}
+                                  </span>
+                                  {svc && (
+                                    <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                      {(["OFF", "PAUSE", "STOP"] as const).map((act) => {
+                                        const on =
+                                          act === "OFF"
+                                            ? !isSelImpactTarget
+                                            : isSelImpactTarget && activeImpact?.action === act;
+                                        return (
+                                          <button
+                                            key={act}
+                                            type="button"
+                                            disabled={authoring.busy || authoring.frozen}
+                                            onClick={() =>
+                                              authoring.onUpdateGoalRule?.({
+                                                targetChangeAction:
+                                                  act === "OFF" ? null : { action: act, service: svc },
+                                              })
+                                            }
+                                            style={{ fontSize: 11 }}
+                                            className={`px-2 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                              on ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                            }`}
+                                          >
+                                            {act === "OFF" ? t("Off", "Tắt") : act}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                                {activeImpact && (
+                                  <div className="flex flex-wrap gap-1">
+                                    <span
+                                      className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                        isLight
+                                          ? "border-amber-300 bg-amber-50 text-amber-800"
+                                          : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                      }`}
+                                    >
+                                      {activeImpact.service} · {activeImpact.action}
+                                      <button
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        aria-label={`Clear ${activeImpact.service} impact target`}
+                                        onClick={() =>
+                                          authoring.onUpdateGoalRule?.({ targetChangeAction: null })
+                                        }
+                                        className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Goal-Scoped Live Docker Test Controls while Running */}
                         {isLiveDemoMode && svc && (() => {
@@ -7839,8 +7985,12 @@ export function LiveStudioWorkbench({
                         })()}
                       </div>
 
-                      {/* Static Reverse BFS Blast Radius Preview — strictly scoped to Change Impact */}
-                      {staticBlastRadius.target && activeGoalId === "change-impact" && (
+                      {/* Static Reverse BFS Blast Radius Preview — Change Impact & Hard mode with PAUSE/STOP target */}
+                      {staticBlastRadius.target &&
+                        (activeGoalId === "change-impact" ||
+                          (activeGoalId === null &&
+                            (authoring.targetChangeAction?.action === "PAUSE" ||
+                              authoring.targetChangeAction?.action === "STOP"))) && (
                         <div className={`space-y-1 p-2.5 ${themeBox}`}>
                           <p
                             style={{ fontSize: 11 }}

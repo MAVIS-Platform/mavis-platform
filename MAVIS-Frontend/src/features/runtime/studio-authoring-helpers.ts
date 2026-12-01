@@ -619,6 +619,11 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         ? ` within at most ${maxActions} Docker actions`
         : "";
     const isRootCause = predictionMode === "ROOT_CAUSE" || (predictionRequired && (hasDownTrap || hasCpuTrap));
+    const scaleItems = minReplicas.filter((r) => r.service && r.count >= 2);
+    const impactTarget =
+      targetAction && (targetAction.action === "PAUSE" || targetAction.action === "STOP")
+        ? targetAction
+        : null;
 
     if (isVi) {
       const symptomVi =
@@ -632,7 +637,18 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
           ? "1. Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM từng container để xác định service nguyên nhân gốc, sau đó chọn nguyên nhân và bấm Khóa chẩn đoán trước khi sửa."
           : "1. Quan sát sơ đồ 3D và Log & Trace để xác định các service bị ảnh hưởng, sau đó bấm Khóa dự đoán trước khi thao tác."
         : "1. Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM từng container để truy vết đúng service nguyên nhân gốc đang gây lỗi hoặc nghẽn cổ chai.";
-      const extraVi = extraRulesNote ? ` Yêu cầu bổ sung: ${extraRulesNote}.` : "";
+      const compoundExtrasVi = [
+        ...(scaleItems.length > 0
+          ? [scaleItems.map((r) => `mở rộng ${r.service} lên >= ${r.count}x`).join(", ")]
+          : []),
+        ...(impactTarget
+          ? [
+              `thực hiện ${impactTarget.action === "STOP" ? "dừng (STOP)" : "tạm dừng (PAUSE)"} ${impactTarget.service} để kiểm chứng ảnh hưởng rồi khôi phục`,
+            ]
+          : []),
+        ...(extraRulesNote ? [extraRulesNote] : []),
+      ];
+      const extraVi = compoundExtrasVi.length > 0 ? ` Yêu cầu bổ sung: ${compoundExtrasVi.join("; ")}.` : "";
       const step2 = `2. Khắc phục chính xác nguyên nhân gốc (Khởi động service dừng, gỡ giới hạn CPU 100% hoặc Scale replica)${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi ${errText}${p95Vi}).${extraVi}`;
       const step3 =
         "3. Quan sát biểu đồ lỗi & độ trễ p95 sau khi xử lý, chụp Snapshot Trước/Sau làm minh chứng rồi bấm Kết thúc Studio để nộp bài chờ Giảng viên chấm.";
@@ -650,7 +666,17 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         ? "1. Inspect the 3D topology, Logs & Traces, and per-container CPU/RAM stats to pinpoint the root-cause service(s), then click Lock Diagnosis before making any changes."
         : "1. Inspect the 3D topology and Logs & Traces to identify impacted services, then lock your prediction before acting."
       : "1. Inspect the 3D topology, Logs & Traces, and per-container CPU/RAM stats to isolate the root-cause service(s).";
-    const extraEn = extraRulesNote ? ` Additional requirements: ${extraRulesNote}.` : "";
+    const compoundExtrasEn = [
+      ...(scaleItems.length > 0
+        ? [scaleItems.map((r) => `scale ${r.service} to >= ${r.count}x`).join(", ")]
+        : []),
+      ...(impactTarget
+        ? [`run ${impactTarget.action} on ${impactTarget.service} to verify blast radius then recover`]
+        : []),
+      ...(extraRulesNote ? [extraRulesNote] : []),
+    ];
+    const extraEn =
+      compoundExtrasEn.length > 0 ? ` Additional requirements: ${compoundExtrasEn.join("; ")}.` : "";
     const step2 = `2. Remediate the root cause(s) (Start stopped services, restore 100% CPU, or Scale replicas)${budgetEn} to restore SLA (error rate ${errText}${p95En}).${extraEn}`;
     const step3 =
       "3. Observe error rate and p95 latency after remediation, capture Before/After Snapshots as evidence, and click Finish Studio to submit for Lecturer grading.";
