@@ -8,19 +8,14 @@ import {
   rememberListReturnUrl,
   replaceBrowserUrl,
 } from "@/lib/navigation/list-state";
-import { toast } from "sonner";
 import {
   Archive,
   ArchiveRestore,
-  Check,
   CheckCircle2,
   Clock3,
   ClipboardCheck,
-  Copy,
-  KeyRound,
   Plus,
   Search,
-  Settings2,
   Users,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -72,65 +67,6 @@ import {
 } from "@/features/lecturer/application/course-access-policy";
 
 const WORKSPACES_PER_PAGE = 6;
-
-function ClassCodeQuickCopyButton({
-  code,
-  className = "",
-}: {
-  code: string;
-  className?: string;
-}) {
-  const { t } = useLocale();
-  const [copied, setCopied] = useState(false);
-
-  const copyCode = () => {
-    const markCopied = () => {
-      setCopied(true);
-      toast.success(t("Class code copied.", "Đã sao chép mã lớp."));
-      window.setTimeout(() => setCopied(false), 2000);
-    };
-    const fallback = () => {
-      const textarea = document.createElement("textarea");
-      textarea.value = code;
-      textarea.style.position = "fixed";
-      textarea.style.opacity = "0";
-      document.body.appendChild(textarea);
-      textarea.select();
-      document.execCommand("copy");
-      document.body.removeChild(textarea);
-      markCopied();
-    };
-    if (navigator.clipboard?.writeText) {
-      void navigator.clipboard.writeText(code).then(markCopied, fallback);
-    } else {
-      fallback();
-    }
-  };
-
-  return (
-    <button
-      type="button"
-      onClick={(event) => {
-        event.stopPropagation();
-        event.preventDefault();
-        copyCode();
-      }}
-      onKeyDown={(event) => event.stopPropagation()}
-      title={t(`Copy class code ${code}`, `Sao chép mã lớp ${code}`)}
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-md border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 font-mono text-xs font-semibold text-teal-800 transition-colors hover:bg-teal-500/20 dark:text-teal-300 ${className}`}
-    >
-      <KeyRound className="size-3 shrink-0" aria-hidden="true" />
-      <span className="truncate">
-        {t("Class code", "Mã lớp")}: {copied ? t("Copied!", "Đã chép!") : code}
-      </span>
-      {copied ? (
-        <Check className="size-3 shrink-0" aria-hidden="true" />
-      ) : (
-        <Copy className="size-3 shrink-0" aria-hidden="true" />
-      )}
-    </button>
-  );
-}
 
 export function Workspaces() {
   const { t } = useLocale();
@@ -511,11 +447,6 @@ export function Workspaces() {
                           </span>
                         )}
                       </div>
-                      {!archived && workspace.activePasskey && (
-                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                          <ClassCodeQuickCopyButton code={workspace.activePasskey} />
-                        </div>
-                      )}
                       {archived && (
                         <Button
                           type="button"
@@ -767,7 +698,6 @@ export function WorkspaceMembers() {
   const query = useApiQuery("workspaces", {});
   const remove = useApiMutation("removeWorkspaceMember");
   const [search, setSearch] = useState("");
-  const [classSettingsOpen, setClassSettingsOpen] = useState(false);
   const workspace = query.data?.find((w) => w.id === workspaceId);
   const canManage =
     workspace?.myRole?.toUpperCase() === "LECTURER" || session.data?.user?.role === "admin";
@@ -802,37 +732,21 @@ export function WorkspaceMembers() {
         <CourseWorkspaceShell workspace={workspace} active={activeTab}>
           {activeTab === "settings" && canManage ? (
             <div className="space-y-5">
-              <div className="flex justify-end">
-                <Button type="button" onClick={() => setClassSettingsOpen(true)}>
-                  <Settings2 className="mr-2 size-4" aria-hidden="true" />
-                  {t("Class settings", "Cài đặt lớp học")}
-                </Button>
-              </div>
+              <WorkspaceControls
+                key={`${workspace.id}-details`}
+                workspace={workspace}
+                mode="overview"
+                section="details"
+              />
               <div id="class-code">
                 <CourseClassCode workspaceId={workspace.id} />
               </div>
-              <Dialog open={classSettingsOpen} onOpenChange={setClassSettingsOpen}>
-                <DialogContent className="max-w-2xl">
-                  <DialogHeader>
-                    <DialogTitle className="flex items-center gap-2">
-                      <Settings2 className="size-5 text-primary" aria-hidden="true" />
-                      {t("Class settings", "Cài đặt lớp học")}
-                    </DialogTitle>
-                    <DialogDescription>
-                      {t(
-                        "Update the class name and description, or archive this class when the term ends.",
-                        "Cập nhật tên và mô tả, hoặc lưu trữ lớp học khi kết thúc học kỳ.",
-                      )}
-                    </DialogDescription>
-                  </DialogHeader>
-                  <WorkspaceControls
-                    key={`${workspace.id}-settings`}
-                    workspace={workspace}
-                    mode="overview"
-                    onSaved={() => setClassSettingsOpen(false)}
-                  />
-                </DialogContent>
-              </Dialog>
+              <WorkspaceControls
+                key={`${workspace.id}-lifecycle`}
+                workspace={workspace}
+                mode="overview"
+                section="lifecycle"
+              />
             </div>
           ) : (
             <div className="space-y-4">

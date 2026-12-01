@@ -1218,8 +1218,9 @@ test("Inline module quiz normalizes questions/IDs, Active class Settings shows P
   );
   assert.ok(settingsBlock.includes("<CourseClassCode workspaceId={workspace.id} />"));
   assert.ok(settingsBlock.includes("<WorkspaceControls"));
-  assert.ok(settingsBlock.includes("<Dialog"));
-  assert.ok(settingsBlock.includes("<Settings2"));
+  assert.ok(settingsBlock.includes('section="details"'));
+  assert.ok(settingsBlock.includes('section="lifecycle"'));
+  assert.ok(!settingsBlock.includes("<Dialog"));
   assert.ok(!settingsBlock.includes("{canEdit &&"), "Active class Settings tab must stay visible without canEdit guard");
 
   const courseScreensSrc = fs.readFileSync(

@@ -210,11 +210,6 @@ export function CourseWorkspaceShell({
             )}
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-bold tracking-tight sm:text-2xl">{workspace.name}</h1>
-              {workspace.code && (
-                <Badge className="border-white/25 bg-white/15 font-mono text-white hover:bg-white/20">
-                  {workspace.code}
-                </Badge>
-              )}
               <Badge
                 className={
                   workspace.status === "ACTIVE"

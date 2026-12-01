@@ -63,7 +63,7 @@ test("Wave 2: Class code settings are display-only and class creation uses one f
   const courseAccess = read("src/features/workspaces/course-access.tsx");
   const manage = read("src/features/workspaces/manage.tsx");
   assert.match(courseAccess, /export function CourseClassCode/);
-  assert.match(courseAccess, /Mã lớp này được thiết lập khi tạo lớp/);
+  assert.match(courseAccess, /t\("Class code", "Mã lớp học"\)/);
   assert.doesNotMatch(courseAccess, /Create new Passkey|Revoke passkey|Passkey history/);
   assert.doesNotMatch(manage, /Generate random/);
 });

@@ -1296,17 +1296,11 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
   return (
     <section className="space-y-4 rounded-2xl border bg-card p-5 shadow-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
+        <div>
           <h3 className="flex items-center gap-2 text-base font-semibold">
             <KeyRound className="size-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
             {t("Class code", "Mã lớp học")}
           </h3>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "This class code was set when the class was created. Share it with students so they can enroll.",
-              "Mã lớp này được thiết lập khi tạo lớp. Hãy chia sẻ mã với sinh viên để họ ghi danh.",
-            )}
-          </p>
         </div>
         {status.data && (
           <span className="rounded-full border bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground">
@@ -1349,12 +1343,6 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
           </span>
           <div>
             <p className="font-semibold">{t("No class code configured", "Chưa thiết lập mã lớp")}</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {t(
-                "The class code is configured when a class is created and cannot be changed here.",
-                "Mã lớp được thiết lập khi tạo lớp và không thể thay đổi tại đây.",
-              )}
-            </p>
           </div>
         </div>
       )}

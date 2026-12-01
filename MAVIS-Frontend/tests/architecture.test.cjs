@@ -5239,17 +5239,9 @@ test("My Workspaces is a compact LMS class list with tabs and a module outline",
   assert.match(membersHtml, /Settings/);
   const settingsHtml = renderComp(WorkspaceMembers, "ws-swd", "tab=settings");
   assert.match(settingsHtml, /Class code/);
-  assert.match(
-    settingsHtml,
-    /Class settings/,
-    "Class settings opens from the dedicated Settings tab",
-  );
-  assert.match(settingsHtml, /lucide-settings-2/);
-  assert.doesNotMatch(
-    settingsHtml,
-    /Archive workspace/,
-    "Destructive class controls stay hidden until the Class settings dialog opens",
-  );
+  assert.match(settingsHtml, /Class details/);
+  assert.match(settingsHtml, /Danger zone/);
+  assert.match(settingsHtml, /Archive class/);
   const { WorkspaceSelector } = require("../src/features/workspaces/components.tsx");
   assert.equal(
     renderComp(WorkspaceSelector, "ws-swd"),

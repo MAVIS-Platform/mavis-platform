@@ -239,7 +239,7 @@ test("Class code is configured during class creation and Settings only displays 
   const manage = read("src/features/workspaces/manage.tsx");
 
   assert.match(access, /export function CourseClassCode/);
-  assert.match(access, /This class code was set when the class was created/);
+  assert.match(access, /t\("Class code", "Mã lớp học"\)/);
   assert.doesNotMatch(access, /Create new Passkey|Revoke passkey|Generate random|Passkey history/);
   assert.match(manage, /label=\{t\("Class code", "Mã lớp học"\)\}/);
   assert.match(manage, /required/);

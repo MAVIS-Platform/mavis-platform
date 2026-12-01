@@ -153,10 +153,12 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
 export function WorkspaceControls({
   workspace,
   mode = "all",
+  section = "all",
   onSaved,
 }: {
   workspace: import("@/lib/api/contracts").Response<"workspaces">[number];
   mode?: "overview" | "members" | "all";
+  section?: "all" | "details" | "lifecycle";
   onSaved?: () => void;
 }) {
   const { t } = useLocale();
@@ -183,12 +185,15 @@ export function WorkspaceControls({
   if (workspace.myRole !== "LECTURER" && session.data?.user?.role !== "admin") return null;
   const showOverview = mode === "overview" || mode === "all";
   const showMembers = mode === "members" || mode === "all";
+  const showDetails = showOverview && section !== "lifecycle";
+  const showLifecycle = showOverview && section !== "details";
   return (
     <div className="space-y-3 mt-4">
-      {showOverview && (
-        <>
+      {showDetails && (
+        <section className="rounded-2xl border bg-card p-5 shadow-xs">
+          <h2 className="text-base font-semibold">{t("Class details", "Thông tin lớp học")}</h2>
           <form
-            className="space-y-4"
+            className="mt-4 space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
               update.mutate(
@@ -231,7 +236,7 @@ export function WorkspaceControls({
               </Button>
             </div>
           </form>
-        </>
+        </section>
       )}
       {showMembers && (
         <>
@@ -305,19 +310,19 @@ export function WorkspaceControls({
           </details>
         </>
       )}
-      {showOverview && activeClass && (
+      {showLifecycle && activeClass && (
         <section className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">{t("Class status", "Trạng thái lớp học")}</h2>
+            <span className="rounded-full border border-sky-500/30 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-sky-700 dark:text-sky-300">
+              {t("Active", "Đang hoạt động")}
+            </span>
+          </div>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="font-semibold">
                 {t("Switch to Inactive (Edit mode)", "Chuyển về Chưa hoạt động (Chế độ chỉnh sửa)")}
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t(
-                  "Temporarily pause student access so you can edit Labs, Studio exercises, Quizzes, or Course modules, then publish again.",
-                  "Tạm dừng truy cập sinh viên để chỉnh sửa Lab, bài tập Studio, Quiz hoặc các chương, sau đó công bố lại.",
-                )}
-              </p>
             </div>
             <Button
               type="button"
@@ -331,17 +336,17 @@ export function WorkspaceControls({
           </div>
         </section>
       )}
-      {showOverview && inactiveClass && (
+      {showLifecycle && inactiveClass && (
         <section className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-semibold">{t("Class status", "Trạng thái lớp học")}</h2>
+            <span className="rounded-full border border-emerald-500/30 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              {t("Inactive", "Chưa hoạt động")}
+            </span>
+          </div>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="font-semibold">{t("Activate class", "Kích hoạt lớp học")}</div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t(
-                  "Make the reviewed course available to enrolled students.",
-                  "Mở khóa học đã kiểm tra cho sinh viên đã ghi danh.",
-                )}
-              </p>
             </div>
             <Button type="button" className="shrink-0" disabled={update.isPending} onClick={() => setLifecycleAction("activate")}>
               {t("Activate class", "Kích hoạt lớp")}
@@ -350,25 +355,20 @@ export function WorkspaceControls({
         </section>
       )}
       {activationIssue && <p role="alert" className="text-sm text-destructive">{activationIssue}</p>}
-      {showOverview && !archived && (
-        <section className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+      {showLifecycle && !archived && (
+        <section className="rounded-2xl border border-destructive/30 bg-destructive/5 p-5">
+          <h2 className="mb-3 text-base font-semibold text-destructive">{t("Danger zone", "Vùng thao tác nguy hiểm")}</h2>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <div className="flex items-center gap-2 font-semibold">
-                <Archive className="size-4 text-amber-600" aria-hidden="true" />
+                <Archive className="size-4 text-destructive" aria-hidden="true" />
                 {t("Archive class", "Lưu trữ lớp học")}
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t(
-                  "Move a completed class out of the active workspace list. Its content and history are preserved, and you can restore it later.",
-                  "Đưa lớp đã kết thúc khỏi danh sách đang sử dụng. Nội dung và lịch sử vẫn được giữ nguyên, và bạn có thể khôi phục sau.",
-                )}
-              </p>
             </div>
             <Button
               type="button"
               variant="outline"
-              className="shrink-0 border-amber-500/50 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+              className="shrink-0 border-destructive/50 text-destructive hover:bg-destructive/10"
               disabled={archive.isPending}
               onClick={() => setLifecycleAction("archive")}
             >
@@ -378,20 +378,15 @@ export function WorkspaceControls({
           </div>
         </section>
       )}
-      {showOverview && archived && (
+      {showLifecycle && archived && (
         <section className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
+          <h2 className="mb-3 text-base font-semibold">{t("Class status", "Trạng thái lớp học")}</h2>
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <div className="flex items-center gap-2 font-semibold">
                 <Archive className="size-4 text-sky-600" aria-hidden="true" />
                 {t("This class is archived", "Lớp học đang được lưu trữ")}
               </div>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {t(
-                  "Restore it as Inactive to review and update the content before making it available to students again.",
-                  "Khôi phục lớp về trạng thái Chưa hoạt động để kiểm tra và cập nhật nội dung trước khi mở lại cho sinh viên.",
-                )}
-              </p>
             </div>
             <Button
               type="button"
