@@ -171,16 +171,18 @@ test("guided Lab launches standalone full-screen Runtime Studio without external
   assert.ok(!stepContentSource.includes("href={`/assignments?"));
 });
 
-test("lecturer Lab authoring keeps only Lab information and Studio Live phases", () => {
+test("lecturer Lab authoring selects a repository before entering Studio Live", () => {
   const authoring = read("src/features/assignments/lab-authoring.tsx");
-  const info = read("src/features/assignments/lab-info-form.tsx");
+  const repositoryLink = read("src/features/assignments/lab-repository-link.tsx");
   const assignments = read("src/features/assignments/screens.tsx");
 
-  for (const label of ["Lab information", "Studio Live"])
-    assert.ok(authoring.includes(label), label);
-  assert.doesNotMatch(authoring, /LabSourceSection|LabPublishSection|Reference source|Check & add to class/);
-  assert.ok(info.includes('t("Next Step 2: Studio Live", "Sang Bước 2: Studio Live")'));
-  assert.ok(info.includes("Studio Live is configured next."));
+  assert.ok(authoring.includes("LabRepositoryLink"));
+  assert.ok(authoring.includes('query.set("start", "repository")'));
+  assert.ok(authoring.includes("referenceModelId: reference.modelId"));
+  assert.doesNotMatch(authoring, /LabInfoForm|Lab information|LabSourceSection|LabPublishSection|Check & add to class/);
+  assert.ok(repositoryLink.includes("Select repository for Studio Live"));
+  assert.ok(repositoryLink.includes("Analyzed revision"));
+  assert.ok(repositoryLink.includes("Continue to Studio Live"));
   assert.ok(assignments.includes('t("Create a Lab", "Tạo Lab")'));
   assert.match(assignments, /lab-authoring\?workspace=/);
   assert.doesNotMatch(assignments, /CreateAssignment/);

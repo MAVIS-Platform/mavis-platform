@@ -106,6 +106,7 @@ const STUDENT_TABS: Array<{
 function resolveStaffTab(pathname: string | null, active: CourseWorkspaceTab): UnifiedStaffTab {
   if (
     pathname === "/theory-library" ||
+    pathname === "/interactive-diagrams" ||
     pathname === "/lab-authoring" ||
     pathname === "/assignments"
   ) {

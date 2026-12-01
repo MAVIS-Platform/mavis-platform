@@ -21,20 +21,15 @@ function referenceProjectName(project: Project) {
 }
 
 function ReferenceImportProgress({
-  workspaceId,
   pending,
   onFinished,
 }: {
-  workspaceId: string;
   pending: PendingReferenceImport;
   onFinished: () => void;
 }) {
   const { t } = useLocale();
   const job = useApiQuery("analysisJob", { jobId: pending.jobId }, { poll: true });
-  const publishReference = useApiMutation("publishReference");
-  const publishedSnapshot = useRef("");
   const failureNotified = useRef(false);
-  const [publicationFailed, setPublicationFailed] = useState(false);
   const [displayProgress, setDisplayProgress] = useState(1);
   const [completionVisible, setCompletionVisible] = useState(false);
   const completed = job.data?.status === "completed" || job.data?.status === "partial";
@@ -61,38 +56,15 @@ function ReferenceImportProgress({
   }, [completed]);
 
   useEffect(() => {
-    if (
-      !completed ||
-      !completionVisible ||
-      !job.data?.modelId ||
-      publicationFailed ||
-      publishedSnapshot.current === pending.snapshotId
-    )
-      return;
-    publishedSnapshot.current = pending.snapshotId;
-    publishReference.mutate(
-      { workspaceId, projectId: pending.projectId, snapshotId: pending.snapshotId },
-      {
-        onSuccess: () => {
-          toast.success(t("Repository analyzed and ready.", "Đã phân tích xong repository."));
-          onFinished();
-        },
-        onError: () => {
-          setPublicationFailed(true);
-        },
-      },
+    if (!completed || !completionVisible || !job.data?.modelId) return;
+    toast.success(
+      t(
+        "Repository analyzed. Review its interactive diagram before adding it to the Course.",
+        "Đã phân tích repository. Hãy xem sơ đồ tương tác trước khi thêm vào khóa học.",
+      ),
     );
-  }, [
-    completed,
-    completionVisible,
-    job.data?.modelId,
-    pending,
-    publicationFailed,
-    publishReference,
-    t,
-    workspaceId,
-    onFinished,
-  ]);
+    onFinished();
+  }, [completed, completionVisible, job.data?.modelId, onFinished, t]);
 
   useEffect(() => {
     if (!failed || failureNotified.current) return;
@@ -137,25 +109,6 @@ function ReferenceImportProgress({
           </div>
         </div>
       </div>
-      {publicationFailed ? (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            publishedSnapshot.current = "";
-            setPublicationFailed(false);
-            publishReference.reset();
-          }}
-        >
-          {t("Retry saving", "Thử lưu lại")}
-        </Button>
-      ) : publishReference.isPending ? (
-        <LoaderCircle
-          className="size-5 animate-spin text-primary"
-          aria-label={t("Saving", "Đang lưu")}
-        />
-      ) : null}
     </div>
   );
 }
@@ -193,7 +146,6 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
     <section className="space-y-6">
       {pendingImport ? (
         <ReferenceImportProgress
-          workspaceId={workspaceId}
           pending={pendingImport}
           onFinished={finishPendingImport}
         />

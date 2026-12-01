@@ -2,19 +2,16 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ArrowUpRight,
-  CheckCircle2,
   Eye,
   FilePlus2,
-  Info,
   Plus,
   type LucideIcon,
 } from "lucide-react";
-import { api } from "@/lib/mainflow-api";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingState, RequestState } from "@/components/shared/request-state";
@@ -22,28 +19,15 @@ import { useApiMutation, useApiQuery, useSelection, useSession } from "@/hooks/u
 import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
-import { useCourseAuthoring, useCourseSetup } from "@/features/workspaces/course-access";
+import { useCourseSetup } from "@/features/workspaces/course-access";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import { Assignments } from "./screens";
 import { type Assignment } from "./requirements";
 import { lecturerCourseAccess } from "@/features/lecturer/application/course-access-policy";
-import { LabInfoForm } from "./lab-info-form";
+import { LabRepositoryLink, type LabReferenceSelection } from "./lab-repository-link";
 import { LabStudioSection } from "./lab-studio-section";
 
-type Tab = "info" | "studio";
 type LabWorkspaceSection = "create" | "library";
-
-const TAB_LABELS: Record<Tab, { en: string; vi: string; icon: LucideIcon }> = {
-  info: { en: "Lab information", vi: "Thông tin Lab", icon: Info },
-  studio: { en: "Studio Live", vi: "Studio Live", icon: Activity },
-};
-
-function isTab(value: string | null): value is Tab {
-  return (
-    value === "info" ||
-    value === "studio"
-  );
-}
 
 export function LabAuthoring() {
   const { t } = useLocale();
@@ -62,20 +46,8 @@ export function LabAuthoring() {
           ? "library"
           : "create";
   const requestedAssignmentId = params?.get("assignment") || "";
-  const [createdAssignmentId, setCreatedAssignmentId] = useState("");
-  const prevRequestedAssignmentIdRef = useRef(requestedAssignmentId);
-  useEffect(() => {
-    if (prevRequestedAssignmentIdRef.current && !requestedAssignmentId) {
-      setCreatedAssignmentId("");
-    }
-    prevRequestedAssignmentIdRef.current = requestedAssignmentId;
-  }, [requestedAssignmentId]);
-  const requestedTab = params?.get("tab") ?? params?.get("step") ?? null;
-  const activeAssignmentId = requestedAssignmentId || createdAssignmentId;
-  const [tab, setTab] = useState<Tab>(
-    activeAssignmentId && isTab(requestedTab) ? requestedTab : "info",
-  );
-  const [infoDirty, setInfoDirty] = useState(false);
+  const startAtRepository = params?.get("start") === "repository";
+  const activeAssignmentId = requestedAssignmentId;
 
   const workspaces = useApiQuery("workspaces", {});
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
@@ -88,7 +60,6 @@ export function LabAuthoring() {
   const assignment = allLabs.find((item) => item.id === activeAssignmentId);
   const setup = useCourseSetup(workspaceId);
   const setupLab = setup.data?.labs?.find((item) => item.assignmentId === activeAssignmentId);
-  const course = useCourseAuthoring(workspaceId, Boolean(workspace));
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const courseAccess = lecturerCourseAccess(workspace?.status);
   const isPublished = Boolean(setupLab?.published || assignment?.labOrder != null);
@@ -97,9 +68,18 @@ export function LabAuthoring() {
   const autoLaunchedRef = useRef(false);
 
   const launchNewStudioLab = () => {
+    if (!workspaceId || !courseAccess.canCreateLabs) return;
+    const query = new URLSearchParams(params?.toString() ?? "");
+    query.set("workspace", workspaceId);
+    query.set("section", "create");
+    query.set("start", "repository");
+    query.delete("assignment");
+    router.push(`/lab-authoring?${query.toString()}`);
+  };
+
+  const createLinkedStudioLab = (reference: LabReferenceSelection) => {
     if (!workspaceId || !courseAccess.canCreateLabs || createDraftLab.isPending) return;
     const nextNumber = String(allLabs.length + 1).padStart(2, "0");
-    const referenceModelId = setup.data?.reference?.modelId;
     const payload: Record<string, unknown> = {
       workspaceId,
       title: `Studio Lab ${nextNumber}`,
@@ -113,7 +93,7 @@ export function LabAuthoring() {
       },
       requiredDiagramTypes: [],
       clearReferenceSource: false,
-      ...(referenceModelId ? { referenceModelId } : {}),
+      referenceModelId: reference.modelId,
     };
     createDraftLab.mutate(payload as Parameters<typeof createDraftLab.mutate>[0], {
       onSuccess: (saved: Assignment) => {
@@ -135,6 +115,7 @@ export function LabAuthoring() {
     if (
       section !== "create" ||
       activeAssignmentId ||
+      startAtRepository ||
       flowMode !== "setup" ||
       !canManage ||
       !courseAccess.canCreateLabs ||
@@ -151,58 +132,6 @@ export function LabAuthoring() {
     autoLaunchedRef.current = true;
     launchNewStudioLab();
   });
-
-  useEffect(() => {
-    if (!activeAssignmentId) {
-      if (tab !== "info") setTab("info");
-      return;
-    }
-    if (isTab(requestedTab) && requestedTab !== tab) {
-      setTab(requestedTab);
-    }
-  }, [activeAssignmentId, requestedTab, tab]);
-
-  const navigate = (next: Tab) => {
-    if (
-      tab === "info" &&
-      next !== "info" &&
-      infoDirty &&
-      !window.confirm(
-        t(
-          "You have unsaved changes to Lab information. Discard them and switch tabs?",
-          "Bạn có thay đổi chưa lưu ở Thông tin Lab. Bỏ thay đổi và chuyển tab?",
-        ),
-      )
-    ) {
-      return;
-    }
-    setTab(next);
-    const query = new URLSearchParams(params?.toString() ?? "");
-    if (activeAssignmentId) query.set("assignment", activeAssignmentId);
-    query.delete("step");
-    query.set("tab", next);
-    router.replace(`/lab-authoring?${query.toString()}`);
-  };
-
-  const onSaved = (saved: Assignment) => {
-    const nextTab: Tab = "studio";
-    setCreatedAssignmentId(saved.id);
-    setTab(nextTab);
-    const query = new URLSearchParams(params?.toString() ?? "");
-    query.set("assignment", saved.id);
-    query.delete("step");
-    query.set("tab", nextTab);
-    router.replace(`/lab-authoring?${query.toString()}`);
-  };
-
-  const navItems: Array<{ id: Tab; done: boolean; enabled: boolean; skipped?: boolean }> = [
-    { id: "info", done: Boolean(assignment), enabled: true },
-    {
-      id: "studio",
-      done: Boolean(assignment && (setupLab?.topologyFrozen || setupLab?.studioReady)),
-      enabled: Boolean(assignment),
-    },
-  ];
 
   if (!workspaceId) {
     return (
@@ -250,7 +179,14 @@ export function LabAuthoring() {
 
   const content = (
     <div className="min-w-0">
-      {!assignment ? (
+      {startAtRepository && !assignment ? (
+        <LabRepositoryLink
+          workspaceId={workspaceId}
+          submitting={createDraftLab.isPending}
+          onContinue={createLinkedStudioLab}
+          onBack={() => router.push(`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`)}
+        />
+      ) : !assignment ? (
         <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-card px-6 py-14 text-center shadow-sm dark:border-border">
           <Button
             type="button"
@@ -258,9 +194,7 @@ export function LabAuthoring() {
             disabled={createDraftLab.isPending || !courseAccess.canCreateLabs}
             onClick={launchNewStudioLab}
           >
-            {createDraftLab.isPending
-              ? t("Opening Studio 3D…", "Đang mở Studio 3D…")
-              : t("Open Studio 3D", "Mở Studio 3D")}
+            {t("Select repository for Studio Live", "Chọn repository cho Studio Live")}
             <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
           </Button>
           {createDraftLab.error && (
@@ -269,14 +203,6 @@ export function LabAuthoring() {
             </div>
           )}
         </section>
-      ) : tab === "info" ? (
-        <LabInfoForm
-          key={assignment.id}
-          workspaceId={workspaceId}
-          assignment={assignment}
-          onSaved={onSaved}
-          onDirtyChange={setInfoDirty}
-        />
       ) : (
         <LabStudioSection
           key={assignment.id}
@@ -337,7 +263,7 @@ export function LabAuthoring() {
                     const nextId = event.target.value;
                     if (!nextId) return;
                     router.push(
-                      `/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(nextId)}&tab=info`,
+                      `/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(nextId)}`,
                     );
                   }}
                   className="h-9 w-72 sm:w-96 xl:w-[440px] max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-lg border border-slate-300 bg-card px-2.5 text-xs font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-border"
@@ -387,66 +313,6 @@ export function LabAuthoring() {
           )}
         </div>
 
-        {section === "create" && courseAccess.isEditable && assignment && (
-          <nav
-            aria-label={t("Lab creation steps", "Các bước tạo Lab")}
-            className="flex flex-wrap items-center gap-1.5 border-t border-slate-200 pt-2.5 dark:border-border"
-          >
-            {navItems.map((item, index) => {
-              const meta = TAB_LABELS[item.id];
-              const active = tab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  disabled={!item.enabled}
-                  title={
-                    !item.enabled
-                      ? t("Save Lab information first", "Hãy lưu thông tin Lab trước")
-                      : undefined
-                  }
-                  onClick={() => navigate(item.id)}
-                  aria-current={active ? "step" : undefined}
-                  className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
-                    active
-                      ? "border-primary bg-primary text-primary-foreground shadow-xs"
-                      : !item.enabled
-                        ? "border-slate-200 bg-slate-50 text-foreground/65 dark:border-border dark:bg-muted/30"
-                        : item.skipped
-                          ? "border-slate-200 bg-card text-foreground/75 hover:border-primary/40 hover:text-primary dark:border-border"
-                          : "border-slate-300 bg-card text-foreground hover:border-primary/50 hover:bg-primary/5 hover:text-primary dark:border-border"
-                  } disabled:cursor-not-allowed`}
-                >
-                  {item.done ? (
-                    <CheckCircle2
-                      className={`size-4 shrink-0 ${
-                        active
-                          ? "text-primary-foreground"
-                          : "text-emerald-600 dark:text-emerald-400"
-                      }`}
-                      aria-hidden="true"
-                    />
-                  ) : (
-                    <span
-                      className={`grid size-5 shrink-0 place-items-center rounded-full text-[11px] font-bold ${
-                        active
-                          ? "bg-white/20 text-primary-foreground"
-                          : "bg-slate-200/80 text-foreground dark:bg-muted"
-                      }`}
-                      aria-hidden="true"
-                    >
-                      {index + 1}
-                    </span>
-                  )}
-                  <span className="truncate">
-                    {t(meta.en, meta.vi)}
-                    {item.skipped && !item.done ? ` (${t("Optional", "Tùy chọn")})` : ""}
-                  </span>
-                </button>
-              );
-            })}
-          </nav>
-        )}
       </div>
       {!courseAccess.isEditable && section === "create" && (
         <div

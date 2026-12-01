@@ -48,6 +48,7 @@ import {
   useWorkspaceGradebook,
 } from "./course-access";
 import { ReferenceManagement } from "./reference-manage";
+import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { LecturerCurriculumManager } from "@/features/courses/lecturer-curriculum-manager";
 import { Courses, CourseRoadmap as CourseRoadmapScreen } from "@/features/courses/screens";
@@ -717,6 +718,7 @@ export function WorkspaceOverview() {
   const requestedContentStep = params.get("contentStep");
   const contentStep: CourseContentStep =
     requestedContentStep === "repository" ||
+    requestedContentStep === "interactive-diagram" ||
     requestedContentStep === "lesson" ||
     requestedContentStep === "quiz" ||
     requestedContentStep === "lab"
@@ -1158,4 +1160,16 @@ export function WorkspaceMembers() {
 export function ReferenceVersions() {
   const { workspaceId } = useSelection();
   return workspaceId ? <ReferenceManagement key={workspaceId} workspaceId={workspaceId} /> : null;
+}
+
+export function InteractiveDiagrams() {
+  const { workspaceId } = useSelection();
+  const params = useSearchParams();
+  return workspaceId ? (
+    <InteractiveDiagramPreview
+      key={workspaceId}
+      workspaceId={workspaceId}
+      flowMode={params.get("flow") === "setup" ? "setup" : "content"}
+    />
+  ) : null;
 }

@@ -360,6 +360,7 @@ function ShellChrome({
         ? "course-authoring"
         : "workspace-overview"
       : pathname === "/theory-library" ||
+          pathname === "/interactive-diagrams" ||
           pathname === "/assignments" ||
           pathname === "/lab-authoring"
         ? "lab-authoring"

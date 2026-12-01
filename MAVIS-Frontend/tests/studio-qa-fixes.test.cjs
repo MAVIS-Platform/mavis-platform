@@ -148,7 +148,9 @@ test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, V
   assert.ok(manage.includes('t("Switch to Inactive", "Chuyển sang Chưa hoạt động")'));
 
   const labAuth = read("src/features/assignments/lab-authoring.tsx");
-  assert.ok(labAuth.includes("onDirtyChange={setInfoDirty}"));
+  assert.ok(labAuth.includes("LabRepositoryLink"));
+  assert.ok(labAuth.includes('query.set("start", "repository")'));
+  assert.ok(!labAuth.includes("onDirtyChange={setInfoDirty}"));
 
   const threeE = read("src/features/architecture/three-e-evidence.tsx");
   assert.ok(threeE.includes("shortLocator(item.location)"));

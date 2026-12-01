@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, Boxes, FileQuestion, GitBranch, Plus } from "lucide-react";
+import { BookOpen, Boxes, FileQuestion, GitBranch, Network, Plus } from "lucide-react";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { courseSetupStepHref } from "./course-setup-flow-navigation";
 
@@ -11,9 +11,18 @@ const actions = [
     icon: GitBranch,
     en: "Add Repository",
     vi: "Thêm Repository",
-    detailEn: "Import a repository or ZIP and generate C1–C3 architecture evidence.",
-    detailVi: "Nhập repository hoặc ZIP và tạo dữ liệu kiến trúc C1–C3.",
+    detailEn: "Import a repository for Interactive Diagrams and MAVIS Studio Live Labs.",
+    detailVi: "Nhập repository dùng cho Sơ đồ tương tác và Lab MAVIS Studio Live.",
     href: (workspaceId: string) => courseSetupStepHref(workspaceId, "repository"),
+  },
+  {
+    id: "interactive-diagram",
+    icon: Network,
+    en: "Add Interactive Diagram",
+    vi: "Thêm sơ đồ tương tác",
+    detailEn: "Review C1–C3 and the dependency graph before adding a revision to the Course.",
+    detailVi: "Xem C1–C3 và đồ thị phụ thuộc trước khi thêm revision vào khóa học.",
+    href: (workspaceId: string) => courseSetupStepHref(workspaceId, "interactive-diagram"),
   },
   {
     id: "lesson",

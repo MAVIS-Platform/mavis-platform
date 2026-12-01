@@ -338,14 +338,14 @@ export function QuizBuilder({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {onImportQuiz && (
-            <Button type="button" size="sm" variant="outline" onClick={onImportQuiz}>
+            <Button type="button" size="sm" variant="default" onClick={onImportQuiz}>
               {t("Import Quiz", "Nhập Quiz")}
             </Button>
           )}
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="default"
             disabled={generateFromTheory.isPending}
             onClick={() => setGenerationOpen(true)}
           >
@@ -775,7 +775,7 @@ export function QuizBuilder({
             {t("Cancel", "Hủy")}
           </Button>
         )}
-        <Button type="button" size="sm" variant="outline" disabled={saveDraft.isPending} onClick={saveDraftNow}>
+        <Button type="button" size="sm" variant="default" disabled={saveDraft.isPending} onClick={saveDraftNow}>
           <Save className="mr-1 size-4" aria-hidden="true" />
           {saveDraft.isPending
             ? t("Saving…", "Đang lưu…")

@@ -52,13 +52,13 @@ export function LabStudioSection({
   const setup = useCourseSetup(workspaceId);
   const courseReference = setup.data?.reference;
   const projectId =
-    courseReference?.projectId ??
     assignment.referenceSource?.projectId ??
+    courseReference?.projectId ??
     exercise.data?.runtimeProjectId ??
     null;
   const snapshotId =
-    courseReference?.snapshotId ??
     assignment.referenceSource?.snapshotId ??
+    courseReference?.snapshotId ??
     exercise.data?.runtimeSnapshotId ??
     undefined;
   const svgPrefix = useId().replace(/:/g, "");
@@ -71,9 +71,9 @@ export function LabStudioSection({
     { enabled: Boolean(projectId) },
   );
   const modelId =
+    assignment.referenceSource?.modelId ??
     runtimeConfig.data?.modelId ??
     courseReference?.modelId ??
-    assignment.referenceSource?.modelId ??
     exercise.data?.runtimeModelId ??
     null;
   const referenceModel = useApiQuery(

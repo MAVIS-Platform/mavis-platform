@@ -914,12 +914,12 @@ function AddContentDialog({
               <div className="space-y-4">
                 <p className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-xs leading-5 text-muted-foreground">
                   {t(
-                    "C1–C3 Architecture Theory & Interactive Diagram: pick an analyzed Repository snapshot or link a Lab so Students inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
-                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn phiên bản Repository đã phân tích hoặc gắn với bài Lab để Sinh viên xem trực tiếp trên lộ trình.",
+                    "C1–C3 Architecture Theory & Interactive Diagram: pick a revision prepared in Interactive Diagram Preview, or link a Lab, so Students inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
+                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn revision đã được chuẩn bị ở phần Xem trước sơ đồ tương tác, hoặc gắn với bài Lab, để Sinh viên xem trực tiếp trên lộ trình.",
                   )}
                 </p>
                 <label className="block space-y-1.5 text-sm font-medium">
-                  <span>{t("Select analyzed Repository version", "Chọn phiên bản Repository đã phân tích")}</span>
+                  <span>{t("Select prepared Repository revision", "Chọn revision Repository đã chuẩn bị")}</span>
                   <select
                     className="w-full rounded-md border bg-background px-3 py-2.5"
                     value={draft.referenceVersionId || selectedReference?.id || ""}
@@ -942,10 +942,10 @@ function AddContentDialog({
                       });
                     }}
                   >
-                    <option value="">{t("Choose an analyzed version…", "Chọn phiên bản đã phân tích…")}</option>
+                    <option value="">{t("Choose a prepared revision…", "Chọn revision đã chuẩn bị…")}</option>
                     {referenceVersions.map((version) => (
                       <option key={version.id} value={version.id}>
-                        {version.model.label} · r{version.model.revision} · {version.snapshot.branchName || version.snapshot.name}
+                        {version.model.label} · {t("Revision", "Revision")} {version.model.revision}
                       </option>
                     ))}
                   </select>
@@ -983,8 +983,8 @@ function AddContentDialog({
                 {!loading && referenceVersions.length === 0 && assignments.length === 0 && (
                   <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
                     {t(
-                      "No analyzed C1–C3 model or Lab is available yet. Analyze a Reference Repository first.",
-                      "Chưa có mô hình C1–C3 được phân tích hoặc bài Lab khả dụng. Hãy phân tích Repository tham chiếu trước.",
+                      "No prepared C1–C3 model or Lab is available yet. Review a Reference Repository in Interactive Diagram Preview first.",
+                      "Chưa có mô hình C1–C3 đã chuẩn bị hoặc bài Lab khả dụng. Hãy xem Repository tham chiếu ở phần Xem trước sơ đồ tương tác trước.",
                     )}
                   </p>
                 )}

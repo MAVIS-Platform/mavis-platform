@@ -7,6 +7,7 @@ import { useLocale } from "@/lib/i18n/locale-context";
 
 export type CourseSetupStep =
   | "repository"
+  | "interactive-diagram"
   | "lesson"
   | "quiz"
   | "lab"
@@ -15,12 +16,13 @@ export type CourseSetupStep =
 
 export type CourseContentStep = Extract<
   CourseSetupStep,
-  "repository" | "lesson" | "quiz" | "lab"
+  "repository" | "interactive-diagram" | "lesson" | "quiz" | "lab"
 >;
 export type CourseSetupFlowMode = "setup" | "content";
 
 const steps: Array<{ id: CourseSetupStep; en: string; vi: string }> = [
   { id: "repository", en: "Repository", vi: "Repository" },
+  { id: "interactive-diagram", en: "Interactive Diagram", vi: "Sơ đồ tương tác" },
   { id: "lesson", en: "Lesson", vi: "Bài học" },
   { id: "quiz", en: "Quiz", vi: "Quiz" },
   { id: "lab", en: "MAVIS Studio Lab", vi: "Lab MAVIS Studio" },
@@ -37,6 +39,7 @@ export function courseSetupStepHref(
   const workspace = encodeURIComponent(workspaceId);
   const flow = flowMode === "setup" ? "setup" : "content";
   if (step === "repository") return `/references?workspace=${workspace}&flow=${flow}`;
+  if (step === "interactive-diagram") return `/interactive-diagrams?workspace=${workspace}&flow=${flow}`;
   if (step === "lesson") return `/theory-library?workspace=${workspace}&flow=${flow}`;
   if (step === "quiz")
     return `/workspace-overview?workspace=${workspace}&view=quiz-library&flow=${flow}`;
@@ -61,6 +64,7 @@ export function CourseSetupFlowFrame({
   const { t } = useLocale();
   const entryStep: CourseContentStep =
     currentStep === "repository" ||
+    currentStep === "interactive-diagram" ||
     currentStep === "lesson" ||
     currentStep === "quiz" ||
     currentStep === "lab"

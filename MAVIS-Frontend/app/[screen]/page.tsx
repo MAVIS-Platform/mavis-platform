@@ -17,6 +17,7 @@ import {
   WorkspaceOverview,
   WorkspaceMembers,
   ReferenceVersions,
+  InteractiveDiagrams,
 } from "@/features/workspaces/screens";
 import { WorkspaceSelector } from "@/features/workspaces/components";
 import { Assignments } from "@/features/assignments/screens";
@@ -121,6 +122,12 @@ const screens: Record<
     component: ReferenceVersions,
     selector: "workspace",
   },
+  "interactive-diagrams": {
+    title: "Interactive Diagram Preview",
+    scope: "workspace",
+    component: InteractiveDiagrams,
+    selector: "workspace",
+  },
   submissions: {
     title: "My Submissions / Assignment Submissions",
     scope: "global",
@@ -172,6 +179,7 @@ export default async function FeaturePage({ params }: { params: Promise<{ screen
     "theory-library",
     "assignments",
     "lab-authoring",
+    "interactive-diagrams",
     "submissions",
     "members",
     "lab",

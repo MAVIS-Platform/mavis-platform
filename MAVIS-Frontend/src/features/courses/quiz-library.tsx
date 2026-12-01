@@ -75,7 +75,7 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="quiz-library-title" className="text-2xl font-bold">{t("Quizzes", "Danh sách Quiz")}</h2>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant={catalogOpen ? "default" : "outline"} onClick={() => setCatalogOpen((previous) => !previous)}><Library className="mr-1.5 size-4" aria-hidden="true" />{t("Quiz Library", "Thư viện Quiz")}</Button>
+        <Button type="button" variant="default" onClick={() => setCatalogOpen((previous) => !previous)}><Library className="mr-1.5 size-4" aria-hidden="true" />{t("Quiz Library", "Thư viện Quiz")}</Button>
       </div>
     </div>
 

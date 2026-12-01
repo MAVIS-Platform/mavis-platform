@@ -251,13 +251,14 @@ test("Lecturer course cards open directly and own an Active-Inactive lifecycle t
   assert.match(workspace, /Complete Course setup/);
 });
 
-test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz libraries and studio essay config", () => {
+test("Course setup separates repository analysis from Interactive Diagram approval and Lab source selection", () => {
   const sourcePicker = read("src/features/assignments/source-picker.tsx");
   const refManage = read("src/features/workspaces/reference-manage.tsx");
   const theoryLib = read("src/features/workspaces/theory-library.tsx");
   const quizLib = read("src/features/courses/quiz-library.tsx");
   const labAuthoring = read("src/features/assignments/lab-authoring.tsx");
-  const labInfo = read("src/features/assignments/lab-info-form.tsx");
+  const diagramPreview = read("src/features/architecture/interactive-diagram-preview.tsx");
+  const labRepositoryLink = read("src/features/assignments/lab-repository-link.tsx");
 
   for (const repoName of [
     "Moc-Huong-Shop",
@@ -270,10 +271,12 @@ test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz
   }
   assert.match(sourcePicker, /otherWorkspaceProjects/);
   assert.match(refManage, /CURATED_SAMPLE_REPOS/);
-  assert.match(refManage, /useApiMutation\("publishReference"\)/);
   assert.match(refManage, /onAnalysisStarted=\{\(pending\) =>/);
   assert.match(refManage, /setPendingImport\(pending\)/);
-  assert.match(refManage, /publishReference\.mutate/);
+  assert.doesNotMatch(refManage, /publishReference\.mutate/);
+  assert.match(diagramPreview, /useApiMutation\("publishReference"\)/);
+  assert.match(diagramPreview, /ArchitecturePresentation/);
+  assert.match(diagramPreview, /Use in Update Course/);
   assert.match(theoryLib, /theory-assets\/reusable/);
   assert.match(theoryLib, /Lesson Library/);
   assert.match(theoryLib, /Add lesson/);
@@ -288,6 +291,9 @@ test("Commit #05 completes 6-step Lecturer setup with curated repos, lesson/quiz
   assert.doesNotMatch(quizLib, /staticDiagramQuizTemplate|Add to Module/);
   assert.match(quizLib, /<QuizBuilder/);
   assert.doesNotMatch(labAuthoring, /LabQuizSection|id: "quiz"|LabTheorySection/);
-  assert.doesNotMatch(labInfo, /essayPrompts|Essay & Rubric Prompts|Due date/);
-  assert.match(labInfo, /Description \(optional, Markdown\)/);
+  assert.doesNotMatch(labAuthoring, /LabInfoForm|Lab information/);
+  assert.match(labAuthoring, /LabRepositoryLink/);
+  assert.match(labAuthoring, /referenceModelId: reference\.modelId/);
+  assert.match(labRepositoryLink, /Select repository for Studio Live/);
+  assert.match(labRepositoryLink, /Analyzed revision/);
 });
