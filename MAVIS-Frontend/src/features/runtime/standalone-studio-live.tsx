@@ -1266,8 +1266,13 @@ function StandaloneStudioContent() {
               pool.find((s) => s !== cpuCulprit && /fraud|payment|billing|notification|order/i.test(s)) ??
               pool.find((s) => s !== cpuCulprit) ??
               null;
+            const scaleTarget =
+              pool.find((s) => s !== cpuCulprit && s !== downCulprit && /order|catalog|cart|product/i.test(s)) ??
+              pool.find((s) => s !== cpuCulprit && s !== downCulprit) ??
+              cpuCulprit;
             const nextStopped = downCulprit ? [downCulprit] : [];
             const nextCpuLimits: Record<string, number> = { [cpuCulprit]: 25 };
+            const nextMinReplicas = scaleTarget ? [{ service: scaleTarget, count: 2 }] : [];
             const verifiedPaths = endpointOptions
               .filter((ep) => ep.verified)
               .map((ep) => ep.path)
@@ -1280,7 +1285,7 @@ function StandaloneStudioContent() {
                   blocks: previewTopology.blocks.map((b) => ({
                     ...b,
                     initiallyStopped: nextStopped.includes(b.service),
-                    canScale: b.service === cpuCulprit ? true : b.canScale,
+                    canScale: b.service === cpuCulprit || b.service === scaleTarget ? true : b.canScale,
                   })),
                   connections: (previewTopology.connections ?? []).map((c) => ({
                     ...c,
@@ -1294,13 +1299,13 @@ function StandaloneStudioContent() {
               predictionRequired: true,
               predictionMode: "ROOT_CAUSE",
               minImpactF1: "0.7",
-              maxActions: 4,
+              maxActions: 6,
               stoppedServices: nextStopped,
               stoppedControllers: [],
               cpuLimits: nextCpuLimits,
               initialLoadRps: 15,
               targetChangeAction: null,
-              minReplicas: [],
+              minReplicas: nextMinReplicas,
               maxErrorRatePercent: "0",
               maxP95Ms: "1500",
               baselinePath: examPaths[0] ?? defaultBaselinePath,
@@ -1314,7 +1319,8 @@ function StandaloneStudioContent() {
                 stoppedServices: nextStopped,
                 initialCpuLimits: nextCpuLimits,
                 initialLoadRps: 15,
-                maxActions: 4,
+                minReplicas: nextMinReplicas,
+                maxActions: 6,
                 maxErrorRatePercent: 0,
                 maxP95Ms: 1500,
                 locale,
