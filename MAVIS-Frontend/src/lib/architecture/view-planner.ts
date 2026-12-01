@@ -566,7 +566,7 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
     }
   }
 
-  const candidateEdges = model.layoutJson.edges
+  const candidateEdges = [...model.layoutJson.edges
     .filter((edge) => !deployment(edge))
     .filter((edge) => {
       const { from, to } = ends(edge);
@@ -580,7 +580,55 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
       const toIsChannel = ["MESSAGE_CHANNEL", "QUEUE_BROKER"].includes(kindOf(toEl));
       return (fromIsComp && toIsChannel) || (fromIsChannel && toIsComp);
     })
-    .slice(0, 180);
+    .slice(0, 180)];
+
+  const entryByContainer = new Map<string, string>();
+  const ownerByComponent = new Map<string, string>();
+  for (const container of populatedContainers) {
+    const children = nodes.filter((n) => n.parentId === container.id && componentIds.has(n.id));
+    for (const child of children) {
+      ownerByComponent.set(child.id, container.id);
+    }
+    const entry =
+      children.find(
+        (n) =>
+          (n["properties"] as Record<string, unknown> | undefined)?.["responsibility"] ===
+            "Exposes HTTP endpoints" || /(Controller|Resource|Endpoint|Handler)$/i.test(n.name),
+      ) ?? children[0];
+    if (entry) entryByContainer.set(container.id, entry.id);
+  }
+
+  const seenContainerPairs = new Set<string>();
+  for (const edge of candidateEdges) {
+    const { from, to } = ends(edge);
+    const srcOwner = ownerByComponent.get(from);
+    const dstOwner = ownerByComponent.get(to);
+    if (srcOwner && dstOwner && srcOwner !== dstOwner) {
+      const pair = srcOwner < dstOwner ? `${srcOwner}::${dstOwner}` : `${dstOwner}::${srcOwner}`;
+      seenContainerPairs.add(pair);
+    }
+  }
+
+  for (const edge of model.layoutJson.edges) {
+    const edgeType = edge.relationType ?? edge.type ?? "";
+    if (!["SERVICE_HTTP_CALL", "GATEWAY_ROUTE", "CONFIGURED_ENDPOINT"].includes(edgeType)) continue;
+    const { from, to } = ends(edge);
+    const srcComp = entryByContainer.get(from);
+    const dstComp = entryByContainer.get(to);
+    if (!srcComp || !dstComp || from === to) continue;
+    const pair = from < to ? `${from}::${to}` : `${to}::${from}`;
+    if (seenContainerPairs.has(pair)) continue;
+    seenContainerPairs.add(pair);
+    candidateEdges.push({
+      ...edge,
+      id: `c3all:${edge.id}`,
+      from: srcComp,
+      to: dstComp,
+      source: srcComp,
+      target: dstComp,
+      underlyingEdgeIds: Array.isArray(edge["underlyingEdgeIds"]) ? edge["underlyingEdgeIds"] : [edge.id],
+    });
+  }
 
   for (const edge of candidateEdges) {
     const { from, to } = ends(edge);
@@ -588,7 +636,22 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
     if (byId.has(to)) selectedIds.add(to);
   }
 
-  const selectedNodes = nodes.filter((node) => selectedIds.has(node.id));
+  const containerGridIndex = new Map<string, number>();
+  populatedContainers.forEach((c, idx) => containerGridIndex.set(c.id, idx));
+  const selectedNodes = nodes
+    .filter((node) => selectedIds.has(node.id))
+    .map((node) => {
+      const idx = containerGridIndex.get(node.id);
+      if (idx === undefined) return node;
+      const x = (idx % 3) * 360;
+      const y = Math.floor(idx / 3) * 240;
+      return {
+        ...node,
+        x,
+        y,
+        position: { x, y },
+      };
+    });
   const includedEdges = new Set(candidateEdges.map((edge) => edge.id));
 
   return {

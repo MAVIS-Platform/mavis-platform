@@ -2,6 +2,7 @@ package com.mavis.analyzer.aiexplain.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.mavis.analyzer.aiexplain.config.ApiKeyProvider;
 import com.mavis.analyzer.aiexplain.dto.AiC4ArchitectureEnrichmentDTO;
 import com.mavis.analyzer.runtime.util.SecretRedactor;
 import lombok.extern.slf4j.Slf4j;
@@ -45,17 +46,23 @@ public class DeepSeekArchitectureEnricherService {
 
     private final ObjectMapper objectMapper;
 
+    @Autowired(required = false)
+    private ApiKeyProvider apiKeyProvider;
+
     @Value("${mavis.ai.deepseek.enabled:true}")
     private boolean enabled = true;
 
     @Value("${mavis.ai.deepseek.api-key:${MAVIS_DEEPSEEK_API_KEY:}}")
     private String configuredApiKey = "";
 
-    @Value("${mavis.ai.deepseek.base-url:${MAVIS_DEEPSEEK_BASE_URL:https://api.deepseek.com/chat/completions}}")
-    private String baseUrl = "https://api.deepseek.com/chat/completions";
+    @Value("${mavis.ai.endpoint-url:}")
+    private String customEndpointUrl = "";
 
-    @Value("${mavis.ai.deepseek.model:${MAVIS_DEEPSEEK_MODEL:deepseek-chat}}")
-    private String model = "deepseek-chat";
+    @Value("${mavis.ai.deepseek.base-url:${MAVIS_DEEPSEEK_BASE_URL:}}")
+    private String baseUrl = "";
+
+    @Value("${mavis.ai.deepseek.model:${MAVIS_DEEPSEEK_MODEL:}}")
+    private String model = "";
 
     @Value("${mavis.ai.deepseek.timeout-seconds:35}")
     private int timeoutSeconds = 35;
@@ -91,41 +98,64 @@ public class DeepSeekArchitectureEnricherService {
                 return Optional.empty();
             }
 
-            Map<String, Object> payload = Map.of(
-                    "model", model,
-                    "temperature", 0.1,
-                    "response_format", Map.of("type", "json_object"),
-                    "messages", List.of(
-                            Map.of("role", "system", "content", skillPrompt),
-                            Map.of("role", "user", "content", skeleton.prompt())
-                    )
-            );
-            String requestBody = objectMapper.writeValueAsString(payload);
+            boolean isDeepSeek = apiKey.matches("^sk-[0-9a-f]{32}$");
+            String endpoint = resolveEndpointUrl(isDeepSeek);
+            List<String> candidateModels = resolveCandidateModels(isDeepSeek);
+
             Duration timeout = Duration.ofSeconds(Math.max(5, timeoutSeconds));
             HttpClient client = HttpClient.newBuilder().connectTimeout(timeout).build();
-            HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl))
-                    .timeout(timeout)
-                    .header("Authorization", "Bearer " + apiKey)
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
-                    .build();
 
-            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.warn("DeepSeek architecture enrichment returned HTTP {}; falling back to static analysis", response.statusCode());
-                return Optional.empty();
+            for (int i = 0; i < candidateModels.size(); i++) {
+                String targetModel = candidateModels.get(i);
+                log.info("DeepSeek C4 Enricher: resolved provider={}, model={}, skeletonChars={}",
+                        isDeepSeek ? "DeepSeek" : "OpenAI", targetModel, skeleton.prompt().length());
+
+                Map<String, Object> payload = Map.of(
+                        "model", targetModel,
+                        "temperature", 0.1,
+                        "response_format", Map.of("type", "json_object"),
+                        "messages", List.of(
+                                Map.of("role", "system", "content", skillPrompt),
+                                Map.of("role", "user", "content", skeleton.prompt())
+                        )
+                );
+                String requestBody = objectMapper.writeValueAsString(payload);
+                HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
+                        .timeout(timeout)
+                        .header("Authorization", "Bearer " + apiKey)
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
+                        .build();
+
+                HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+                int status = response.statusCode();
+                if ((status == 400 || status == 404) && i + 1 < candidateModels.size()) {
+                    log.warn("DeepSeek C4 Enricher got HTTP {} for model {}; trying fallback model", status, targetModel);
+                    continue;
+                }
+                if (status < 200 || status >= 300) {
+                    log.warn("DeepSeek architecture enrichment returned HTTP {}; falling back to static analysis", status);
+                    return Optional.empty();
+                }
+
+                JsonNode rootJson = objectMapper.readTree(response.body());
+                String content = rootJson.path("choices").path(0).path("message").path("content").asText("");
+                String cleanedJson = stripMarkdownFences(content);
+                if (cleanedJson.isBlank()) {
+                    log.warn("DeepSeek returned empty content; falling back to static analysis");
+                    return Optional.empty();
+                }
+
+                AiC4ArchitectureEnrichmentDTO parsed = objectMapper.readValue(cleanedJson, AiC4ArchitectureEnrichmentDTO.class);
+                AiC4ArchitectureEnrichmentDTO validated = validateAgainstRepo(parsed, skeleton.allowedPaths());
+                log.info("DeepSeek C4 Enricher succeeded: c1Actors={}, containers={}, components={}, relationships={}",
+                        validated.c1Actors().size(),
+                        validated.containers().size(),
+                        validated.components().size(),
+                        validated.relationships().size());
+                return Optional.of(validated);
             }
-
-            JsonNode rootJson = objectMapper.readTree(response.body());
-            String content = rootJson.path("choices").path(0).path("message").path("content").asText("");
-            String cleanedJson = stripMarkdownFences(content);
-            if (cleanedJson.isBlank()) {
-                log.warn("DeepSeek returned empty content; falling back to static analysis");
-                return Optional.empty();
-            }
-
-            AiC4ArchitectureEnrichmentDTO parsed = objectMapper.readValue(cleanedJson, AiC4ArchitectureEnrichmentDTO.class);
-            return Optional.of(validateAgainstRepo(parsed, skeleton.allowedPaths()));
+            return Optional.empty();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             log.warn("DeepSeek architecture enrichment interrupted; falling back to static analysis");
@@ -136,23 +166,50 @@ public class DeepSeekArchitectureEnricherService {
         }
     }
 
+    private String resolveEndpointUrl(boolean isDeepSeek) {
+        if (customEndpointUrl != null && !customEndpointUrl.isBlank()) {
+            return customEndpointUrl.trim();
+        }
+        if (baseUrl != null && !baseUrl.isBlank()) {
+            return baseUrl.trim();
+        }
+        return isDeepSeek
+                ? "https://api.deepseek.com/v1/chat/completions"
+                : "https://api.openai.com/v1/chat/completions";
+    }
+
+    private List<String> resolveCandidateModels(boolean isDeepSeek) {
+        if (model != null && !model.isBlank()) {
+            return List.of(model.trim());
+        }
+        return isDeepSeek ? List.of("deepseek-chat", "deepseek-flash") : List.of("gpt-5-mini");
+    }
+
     public String resolveDeepSeekApiKey() {
+        if (apiKeyProvider != null) {
+            Optional<String> sharedKey = apiKeyProvider.resolveApiKey();
+            if (sharedKey.isPresent() && !sharedKey.get().isBlank()) {
+                return sharedKey.get().trim();
+            }
+        }
         if (configuredApiKey != null && !configuredApiKey.isBlank()) {
             return configuredApiKey.trim();
         }
-        String envPrimary = System.getenv("MAVIS_DEEPSEEK_API_KEY");
-        if (envPrimary != null && !envPrimary.isBlank()) {
-            return envPrimary.trim();
-        }
-        String envFallback = System.getenv("DEEPSEEK_API_KEY");
-        if (envFallback != null && !envFallback.isBlank()) {
-            return envFallback.trim();
+        for (String envVar : List.of("MAVIS_DEEPSEEK_API_KEY", "MAVIS_AI_API_KEY", "DEEPSEEK_API_KEY")) {
+            String envVal = System.getenv(envVar);
+            if (envVal != null && !envVal.isBlank()) {
+                return envVal.trim();
+            }
         }
         for (String candidate : List.of(
                 "DEEPSEEK_API_KEY",
                 "DEEPSEEK_API_KEY.txt",
+                "API_KEY",
+                "API_KEY.txt",
                 "MAVIS-Platform/mavis-be/DEEPSEEK_API_KEY",
-                "../DEEPSEEK_API_KEY"
+                "MAVIS-Platform/mavis-be/API_KEY",
+                "../DEEPSEEK_API_KEY",
+                "../API_KEY"
         )) {
             try {
                 Path path = Path.of(candidate);

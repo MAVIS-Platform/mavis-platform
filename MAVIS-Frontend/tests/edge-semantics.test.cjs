@@ -1009,3 +1009,47 @@ test('C2 Container and Dependency Graph draw strictly 1 edge per connected pair 
  assert.ok(cyEdges[0].data.shortLabel);
  assert.equal(cyEdges[0].data.underlyingEdgeIds[0],'e-http-ab');
 });
+
+test('C1 fallback, C3 single-service neighbors, and C3 ALL Services grid work for generic microservices repos',()=>{
+ const {selectDiagram}=require('../src/features/architecture/diagram-catalog.ts');
+ const model={
+  id:'ms-m',projectId:'ms-p',snapshotId:'ms-s',revision:1,label:'Enterprise',
+  elements:[
+   {id:'gw',name:'api-gateway',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'edge',properties:{},evidence:[]},
+   {id:'auth',name:'auth-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'pay',name:'payment-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'noti',name:'notification-worker',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'db',name:'postgres-core',elementType:'DATABASE',parentId:null,description:'',layer:'data',properties:{},evidence:[]},
+   {id:'gw-ctrl',name:'GatewayController',elementType:'COMPONENT',parentId:'gw',description:'',layer:'edge',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+   {id:'auth-ctrl',name:'AuthServiceController',elementType:'COMPONENT',parentId:'auth',description:'',layer:'domain',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+   {id:'pay-ctrl',name:'PaymentController',elementType:'COMPONENT',parentId:'pay',description:'',layer:'domain',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+   {id:'noti-ctrl',name:'NotificationHandler',elementType:'COMPONENT',parentId:'noti',description:'',layer:'domain',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+  ],
+  edges:[
+   {id:'e-gw-auth',from:'gw',to:'auth',protocol:'GATEWAY_ROUTE',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+   {id:'e-auth-db',from:'auth',to:'db',protocol:'DATABASE_ACCESS',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+   {id:'e-gw-pay',from:'gw',to:'pay',protocol:'SERVICE_HTTP_CALL',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+  ],
+ };
+ const c1=selectDiagram(model,'CONTEXT');
+ const c1Names=c1.document.layoutJson.nodes.map(n=>n.name);
+ assert.ok(c1Names.includes('End User / Client'));
+ assert.ok(c1Names.includes('System Administrator'));
+ assert.ok(c1Names.includes('External Payment Gateway'));
+ assert.ok(c1Names.includes('External Notification / Email Service'));
+ assert.ok(c1.document.layoutJson.edges.length>=4);
+
+ const c3Auth=selectDiagram(model,'COMPONENT','auth');
+ const c3AuthNodeIds=c3Auth.document.layoutJson.nodes.map(n=>n.id);
+ assert.ok(c3AuthNodeIds.includes('gw'));
+ assert.ok(c3AuthNodeIds.includes('db'));
+ assert.ok(c3Auth.document.layoutJson.edges.some(e=>e.from==='gw'&&e.to==='auth-ctrl'));
+ assert.ok(c3Auth.document.layoutJson.edges.some(e=>e.from==='auth-ctrl'&&e.to==='db'));
+
+ const c3All=selectDiagram(model,'COMPONENT','ALL');
+ assert.ok(c3All.document.layoutJson.edges.some(e=>e.from==='gw-ctrl'&&e.to==='auth-ctrl'));
+ assert.ok(c3All.document.layoutJson.edges.some(e=>e.from==='gw-ctrl'&&e.to==='pay-ctrl'));
+ const payNode=c3All.document.layoutJson.nodes.find(n=>n.id==='pay');
+ assert.equal(payNode.x,0);
+ assert.equal(payNode.y,240);
+});

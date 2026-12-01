@@ -81,4 +81,15 @@ class DeepSeekArchitectureEnricherServiceTest {
         assertThat(validated.relationships()).extracting(AiC4ArchitectureEnrichmentDTO.RelationshipItem::target)
                 .containsExactly("order-service");
     }
+
+    @Test
+    @DisplayName("Should resolve API key from shared ApiKeyProvider first when available")
+    void shouldResolveApiKeyFromSharedApiKeyProviderFirst() {
+        var provider = org.mockito.Mockito.mock(com.mavis.analyzer.aiexplain.config.ApiKeyProvider.class);
+        org.mockito.Mockito.when(provider.resolveApiKey()).thenReturn(Optional.of("sk-1234567890abcdef1234567890abcdef"));
+        var service = new DeepSeekArchitectureEnricherService(new ObjectMapper());
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "apiKeyProvider", provider);
+
+        assertThat(service.resolveDeepSeekApiKey()).isEqualTo("sk-1234567890abcdef1234567890abcdef");
+    }
 }
