@@ -914,12 +914,12 @@ function AddContentDialog({
               <div className="space-y-4">
                 <p className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-xs leading-5 text-muted-foreground">
                   {t(
-                    "C1–C3 Architecture Theory & Interactive Diagram: pick a revision prepared in Interactive Diagram Preview, or link a Lab, so Students inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
-                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn revision đã được chuẩn bị ở phần Xem trước sơ đồ tương tác, hoặc gắn với bài Lab, để Sinh viên xem trực tiếp trên lộ trình.",
+                    "C1–C3 Architecture Theory & Interactive Diagram: pick a repository prepared in Interactive Diagram Preview, or link a Lab, so Students inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
+                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn repository đã được chuẩn bị ở phần Xem trước sơ đồ tương tác, hoặc gắn với bài Lab, để Sinh viên xem trực tiếp trên lộ trình.",
                   )}
                 </p>
                 <label className="block space-y-1.5 text-sm font-medium">
-                  <span>{t("Select prepared Repository revision", "Chọn revision Repository đã chuẩn bị")}</span>
+                  <span>{t("Select prepared Repository", "Chọn Repository đã chuẩn bị")}</span>
                   <select
                     className="w-full rounded-md border bg-background px-3 py-2.5"
                     value={draft.referenceVersionId || selectedReference?.id || ""}
@@ -942,7 +942,7 @@ function AddContentDialog({
                       });
                     }}
                   >
-                    <option value="">{t("Choose a prepared revision…", "Chọn revision đã chuẩn bị…")}</option>
+                    <option value="">{t("Choose a prepared repository…", "Chọn repository đã chuẩn bị…")}</option>
                     {referenceVersions.map((version) => (
                       <option key={version.id} value={version.id}>
                         {version.model.label} · {t("Revision", "Revision")} {version.model.revision}

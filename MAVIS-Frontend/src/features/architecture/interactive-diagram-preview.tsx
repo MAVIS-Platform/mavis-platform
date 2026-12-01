@@ -1,10 +1,8 @@
 "use client";
 
-import { useState } from "react";
-import { CheckCircle2, GitBranch, Network, PanelsTopLeft } from "lucide-react";
-import { toast } from "sonner";
+import { useEffect, useRef, useState } from "react";
+import { GitBranch, Network, PanelsTopLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { ErrorState, LoadingState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -13,10 +11,15 @@ import { ArchitecturePresentation } from "./architecture-presentation";
 
 type PreviewMode = "diagram" | "graph";
 
+function repositoryName(project: { name: string; repository: string }) {
+  const match = project.repository.match(/github\.com\/[^/\s]+\/([^/\s]+)/i);
+  return match?.[1]?.replace(/\.git$/i, "") || project.name;
+}
+
 /**
- * A lecturer-facing review surface. Publishing the selected snapshot is the durable
- * hand-off into Course authoring; CourseBuilder deliberately reads only published
- * snapshots, rather than every repository that happens to have been analyzed.
+ * A lecturer-facing review surface. Each ready reference repository has one active
+ * analyzed source. Selecting it opens that source's diagram and makes the snapshot
+ * available to the existing Course authoring hand-off.
  */
 export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }: {
   workspaceId: string;
@@ -28,6 +31,7 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
   const [modelId, setModelId] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<PreviewMode>("diagram");
+  const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery("model", { modelId, projectId }, { enabled: Boolean(projectId && modelId) });
   const preparedVersions = useApiQuery("referenceVersions", { workspaceId });
@@ -39,7 +43,7 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
       (project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate === true),
   );
   const selectedProject = referenceProjects.find((project) => project.id === projectId);
-  const selectedVersion = (versions.data ?? []).find((version) => version.id === modelId);
+  const selectedVersion = [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision)[0];
   const isPrepared = Boolean(
     selectedVersion &&
       (preparedVersions.data ?? []).some((version) => version.snapshot.id === selectedVersion.snapshotId),
@@ -51,13 +55,23 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
     setSelectedId(null);
   };
 
-  const chooseVersion = (nextModelId: string) => {
-    setModelId(nextModelId);
+  useEffect(() => {
+    if (!selectedVersion || modelId === selectedVersion.id) return;
+    setModelId(selectedVersion.id);
     setSelectedId(null);
-  };
+  }, [modelId, selectedVersion]);
 
-  const markPrepared = () => {
-    if (!selectedProject || !selectedVersion || publish.isPending) return;
+  useEffect(() => {
+    if (
+      !selectedProject ||
+      !selectedVersion ||
+      preparedVersions.isPending ||
+      isPrepared ||
+      publish.isPending
+    ) return;
+    const key = `${selectedProject.id}:${selectedVersion.snapshotId}`;
+    if (publishedOnSelection.current.has(key)) return;
+    publishedOnSelection.current.add(key);
     publish.mutate(
       {
         workspaceId,
@@ -66,18 +80,21 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
       },
       {
         onSuccess: () => {
-          toast.success(
-            t(
-              "Interactive Diagram is ready to add to the Course.",
-              "Sơ đồ tương tác đã sẵn sàng để thêm vào khóa học.",
-            ),
-          );
           void projects.refetch();
           void preparedVersions.refetch();
         },
+        onError: () => publishedOnSelection.current.delete(key),
       },
     );
-  };
+  }, [
+    isPrepared,
+    preparedVersions.isPending,
+    projects,
+    publish,
+    selectedProject,
+    selectedVersion,
+    workspaceId,
+  ]);
 
   const content = projects.isPending ? <LoadingState /> : projects.isError ? (
     <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
@@ -92,22 +109,10 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
             <h2 id="interactive-diagram-title" className="text-xl font-bold tracking-tight">
               {t("Interactive Diagram Preview", "Xem trước sơ đồ tương tác")}
             </h2>
-            <p className="max-w-3xl text-sm leading-6 text-muted-foreground">
-              {t(
-                "Review C1–C3 and the dependency graph before making this repository revision available in Update Course.",
-                "Xem C1–C3 và đồ thị phụ thuộc trước khi đưa revision repository này vào phần Cập nhật khóa học.",
-              )}
-            </p>
           </div>
-          {selectedVersion && (
-            <Badge variant={isPrepared ? "success" : "secondary"} className="gap-1.5">
-              {isPrepared ? <CheckCircle2 className="size-3.5" aria-hidden="true" /> : null}
-              {isPrepared ? t("Prepared", "Đã chuẩn bị") : t("Review required", "Cần xem duyệt")}
-            </Badge>
-          )}
         </div>
 
-        <div className="mt-5 grid gap-4 md:grid-cols-2">
+        <div className="mt-5 max-w-2xl">
           <label className="block space-y-1.5 text-sm font-medium">
             <span>{t("Repository", "Repository")}</span>
             <select
@@ -117,25 +122,7 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
             >
               <option value="">{t("Select a ready repository…", "Chọn repository sẵn sàng…")}</option>
               {referenceProjects.map((project) => (
-                <option key={project.id} value={project.id}>{project.name}</option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1.5 text-sm font-medium">
-            <span>{t("Revision", "Revision")}</span>
-            <select
-              value={modelId}
-              disabled={!projectId || versions.isPending}
-              onChange={(event) => chooseVersion(event.target.value)}
-              className="h-10 w-full rounded-md border bg-background px-3 text-sm disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <option value="">
-                {versions.isPending ? t("Loading revisions…", "Đang tải revision…") : t("Select a revision…", "Chọn revision…")}
-              </option>
-              {(versions.data ?? []).map((version) => (
-                <option key={version.id} value={version.id}>
-                  {`${t("Revision", "Revision")} ${version.revision} · ${version.label}`}
-                </option>
+                <option key={project.id} value={project.id}>{repositoryName(project)}</option>
               ))}
             </select>
           </label>
@@ -164,7 +151,9 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <GitBranch className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <span className="truncate font-semibold">{selectedProject?.name}</span>
+              <span className="truncate font-semibold">
+                {selectedProject ? repositoryName(selectedProject) : ""}
+              </span>
               <span className="text-muted-foreground">·</span>
               <span className="shrink-0 text-muted-foreground">{t("Revision", "Revision")} {selectedVersion.revision}</span>
             </div>
@@ -184,7 +173,7 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
               model={model.data}
               selectedId={selectedId}
               onSelect={setSelectedId}
-              systemName={selectedProject?.name}
+              systemName={selectedProject ? repositoryName(selectedProject) : undefined}
               mode={mode}
             />
           </div>
@@ -195,16 +184,16 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
                 "Hãy kiểm tra node, quan hệ và bằng chứng ở trên. Chỉnh sửa kiến trúc sinh tự động chưa thuộc bước này.",
               )}
             </p>
-            <Button type="button" disabled={isPrepared || publish.isPending} onClick={markPrepared}>
-              <CheckCircle2 className="mr-1.5 size-4" aria-hidden="true" />
-              {isPrepared
-                ? t("Ready for Update Course", "Sẵn sàng cho Cập nhật khóa học")
-                : publish.isPending
-                  ? t("Saving…", "Đang lưu…")
-                  : t("Use in Update Course", "Dùng trong Cập nhật khóa học")}
-            </Button>
           </div>
-          {publish.error && <ErrorState error={publish.error} onRetry={markPrepared} />}
+          {publish.error && (
+            <ErrorState
+              error={publish.error}
+              onRetry={() => {
+                publish.reset();
+                void preparedVersions.refetch();
+              }}
+            />
+          )}
         </section>
       ) : null}
     </section>

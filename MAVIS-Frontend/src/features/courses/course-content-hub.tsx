@@ -20,8 +20,8 @@ const actions = [
     icon: Network,
     en: "Add Interactive Diagram",
     vi: "Thêm sơ đồ tương tác",
-    detailEn: "Review C1–C3 and the dependency graph before adding a revision to the Course.",
-    detailVi: "Xem C1–C3 và đồ thị phụ thuộc trước khi thêm revision vào khóa học.",
+    detailEn: "Open the C1–C3 and dependency graph for each analyzed repository.",
+    detailVi: "Mở C1–C3 và đồ thị phụ thuộc của từng repository đã phân tích.",
     href: (workspaceId: string) => courseSetupStepHref(workspaceId, "interactive-diagram"),
   },
   {

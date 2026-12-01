@@ -251,7 +251,7 @@ test("Lecturer course cards open directly and own an Active-Inactive lifecycle t
   assert.match(workspace, /Complete Course setup/);
 });
 
-test("Course setup separates repository analysis from Interactive Diagram approval and Lab source selection", () => {
+test("Course setup opens each repository's single Interactive Diagram and Lab source selection", () => {
   const sourcePicker = read("src/features/assignments/source-picker.tsx");
   const refManage = read("src/features/workspaces/reference-manage.tsx");
   const theoryLib = read("src/features/workspaces/theory-library.tsx");
@@ -276,7 +276,11 @@ test("Course setup separates repository analysis from Interactive Diagram approv
   assert.doesNotMatch(refManage, /publishReference\.mutate/);
   assert.match(diagramPreview, /useApiMutation\("publishReference"\)/);
   assert.match(diagramPreview, /ArchitecturePresentation/);
-  assert.match(diagramPreview, /Use in Update Course/);
+  assert.match(diagramPreview, /function repositoryName/);
+  assert.match(diagramPreview, /setModelId\(selectedVersion\.id\)/);
+  assert.doesNotMatch(diagramPreview, /Use in Update Course/);
+  assert.doesNotMatch(diagramPreview, /Select a revision/);
+  assert.doesNotMatch(diagramPreview, /Review C1–C3 and the dependency graph before making this repository revision/);
   assert.match(theoryLib, /theory-assets\/reusable/);
   assert.match(theoryLib, /Lesson Library/);
   assert.match(theoryLib, /Add lesson/);
