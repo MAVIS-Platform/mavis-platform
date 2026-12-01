@@ -8250,7 +8250,8 @@ export function LiveStudioWorkbench({
                         </summary>
 
                         <div className="mt-2.5 space-y-2.5">
-                          {(staticEdgesForBlast.length > 0 || authoring.requiredTraceEdge) &&
+                          {((activeGoalId === null && staticEdgesForBlast.length > 0) ||
+                            authoring.requiredTraceEdge) &&
                             authoring.onUpdateGoalRule && (
                               <div className="space-y-1">
                                 <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
