@@ -1103,6 +1103,7 @@ export function LiveStudioWorkbench({
   const [endpointMenuOpen, setEndpointMenuOpen] = useState(false);
   const endpointDropdownRef = useRef<HTMLDivElement>(null);
   const [missionDraft, setMissionDraft] = useState(authoring?.instructions ?? "");
+  const missionManuallyEditedRef = useRef(false);
   const [baselineDraft, setBaselineDraft] = useState(authoring?.baselinePath ?? "/health");
   const [baselinePathsDraft, setBaselinePathsDraft] = useState<string[]>(() =>
     authoring?.baselinePaths?.length
@@ -1220,6 +1221,7 @@ export function LiveStudioWorkbench({
   const authoringAllowedActionsKey = authoring?.allowedActions?.join(",") ?? "";
   useEffect(() => {
     if (!authoring) return;
+    missionManuallyEditedRef.current = false;
     setMissionDraft(authoring.instructions);
     setBaselineDraft(authoring.baselinePath);
     setBaselinePathsDraft(
@@ -1957,6 +1959,69 @@ export function LiveStudioWorkbench({
       setEndpointMenuOpen(false);
     }
   }, [builderStep, setupPanel]);
+
+  const targetActionSyncKey = authoring?.targetChangeAction
+    ? `${authoring.targetChangeAction.action}:${authoring.targetChangeAction.service}:${authoring.targetChangeAction.replicas ?? ""}:${authoring.targetChangeAction.cpuPercent ?? ""}`
+    : "";
+  const stoppedSyncKey = authoring?.initialStoppedServices?.join(",") ?? "";
+  const cpuLimitsSyncKey = authoring?.initialCpuLimits ? JSON.stringify(authoring.initialCpuLimits) : "";
+  // Auto-sync generated mission text with current setup until lecturer edits it manually.
+  useEffect(() => {
+    if (!authoring || authoring.frozen || missionManuallyEditedRef.current) return;
+    const parsedF1 = minImpactF1Draft.trim() ? Number(minImpactF1Draft) : 0.7;
+    const parsedErr = maxErrDraft.trim() ? Number(maxErrDraft) : null;
+    const parsedP95 = maxP95Draft.trim() ? Number(maxP95Draft) : null;
+    const nextText = buildStudentExerciseInstructions({
+      exerciseType:
+        activeGoalId === "change-impact"
+          ? "CHANGE_IMPACT"
+          : activeGoalId === "scale"
+            ? "SCALE_UNDER_LOAD"
+            : activeGoalId === "recovery"
+              ? "CIRCUIT_BREAKER"
+              : activeGoalId === "cpu"
+                ? "CONFIG_REGRESSION"
+                : authoring.exerciseType,
+      targetAction: authoring.targetChangeAction,
+      stoppedServices: authoring.initialStoppedServices,
+      initialCpuLimits: authoring.initialCpuLimits,
+      initialLoadRps: initialLoadRpsDraft,
+      minReplicas:
+        replicaSvcDraft && Number(replicaCountDraft) >= 2
+          ? [{ service: replicaSvcDraft, count: Number(replicaCountDraft) }]
+          : [],
+      predictionRequired: predictionRequiredDraft,
+      predictionMode: predictionModeDraft,
+      blindMode: blindModeDraft,
+      maxActions: maxActionsDraft,
+      minImpactF1: Number.isFinite(parsedF1) ? parsedF1 : 0.7,
+      maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
+      maxP95Ms: parsedP95 != null && Number.isFinite(parsedP95) ? parsedP95 : null,
+      rules: rulesDraft,
+      locale,
+    });
+    setMissionDraft(nextText);
+  }, [
+    Boolean(authoring),
+    authoring?.frozen,
+    activeGoalId,
+    authoring?.exerciseType,
+    targetActionSyncKey,
+    stoppedSyncKey,
+    cpuLimitsSyncKey,
+    initialLoadRpsDraft,
+    replicaSvcDraft,
+    replicaCountDraft,
+    predictionRequiredDraft,
+    predictionModeDraft,
+    blindModeDraft,
+    maxActionsDraft,
+    minImpactF1Draft,
+    maxErrDraft,
+    maxP95Draft,
+    rulesDraft,
+    locale,
+  ]);
 
   const staticBlastRadius = useMemo(
     () => computeStaticBlastRadius(authoringTargetService, staticEdgesForBlast),
@@ -6311,6 +6376,7 @@ export function LiveStudioWorkbench({
                   rules: rulesDraft,
                   locale,
                 });
+                missionManuallyEditedRef.current = false;
                 setMissionDraft(nextText);
               };
               const ALL_ACTIONS = [
@@ -6436,7 +6502,10 @@ export function LiveStudioWorkbench({
                       <Textarea
                         disabled={authoring.frozen}
                         value={missionDraft}
-                        onChange={(e) => setMissionDraft(e.target.value)}
+                        onChange={(e) => {
+                          missionManuallyEditedRef.current = true;
+                          setMissionDraft(e.target.value);
+                        }}
                         style={{ fontSize: 12.5, lineHeight: "1.45" }}
                         placeholder={t(
                           "Pick a goal or configure 3D setup to auto-draft step-by-step instructions.",
@@ -6465,55 +6534,31 @@ export function LiveStudioWorkbench({
                         </span>
                       </div>
 
-                      {/* Passing F1 Score Threshold (>= 50%, 60%, 70%, 85%, 100%) */}
+                      {/* Simplified Passing Score Input (0–1) */}
                       {(predictionRequiredDraft || activeGoalId === "change-impact") && (
-                        <div data-testid="studio-f1-threshold" className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className={`text-[11px] font-medium ${themeSubtleText}`}>
-                              {predictionModeDraft === "ROOT_CAUSE"
-                                ? t("Passing Root Cause score (F1)", "Mốc điểm chẩn đoán đạt (F1)")
-                                : t("Passing Prediction score (F1)", "Mốc điểm dự đoán đạt (F1)")}
-                            </span>
-                            <span className="font-mono text-[11px] font-semibold text-foreground">
-                              &gt;= {Math.round((Number(minImpactF1Draft) || 0.7) * 100)}%
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-5 gap-1">
-                            {(["0.5", "0.6", "0.7", "0.85", "1"] as const).map((f1) => (
-                              <button
-                                key={f1}
-                                type="button"
-                                disabled={authoring.frozen}
-                                onClick={() => setMinImpactF1Draft(f1)}
-                                className={presetBtn(Number(minImpactF1Draft || "0.7") === Number(f1))}
-                              >
-                                {f1 === "1" ? "100%" : `>${Math.round(Number(f1) * 100)}%`}
-                              </button>
-                            ))}
-                          </div>
-                          {activeGoalId === "change-impact" && (
-                            <div
-                              data-testid="advanced-change-impact"
-                              className="flex items-center justify-between gap-2 pt-0.5"
-                            >
-                              <span className={`text-[11px] font-medium ${themeSubtleText}`}>
-                                {t("Custom Min F1 (0–1)", "Mốc F1 tùy chỉnh (0–1)")}
-                              </span>
-                              <Input
-                                type="number"
-                                disabled={authoring.frozen}
-                                aria-label="Min F1 (0-1)"
-                                style={{ fontSize: 12 }}
-                                step="0.05"
-                                min={0}
-                                max={1}
-                                value={minImpactF1Draft}
-                                onChange={(e) => setMinImpactF1Draft(e.target.value)}
-                                placeholder="0.7"
-                                className={`h-7 w-24 px-2 font-mono ${styleCfg.inputClass}`}
-                              />
-                            </div>
-                          )}
+                        <div
+                          data-testid="studio-f1-threshold"
+                          className="flex items-center justify-between gap-2"
+                        >
+                          <span
+                            data-testid="advanced-change-impact"
+                            className={`text-[11.5px] font-medium ${themeSubtleText}`}
+                          >
+                            {t("Passing score (0–1)", "Mốc điểm đạt (0–1)")}
+                          </span>
+                          <Input
+                            type="number"
+                            disabled={authoring.frozen}
+                            aria-label="Passing score (0-1)"
+                            style={{ fontSize: 12 }}
+                            step="0.05"
+                            min={0}
+                            max={1}
+                            value={minImpactF1Draft}
+                            onChange={(e) => setMinImpactF1Draft(e.target.value)}
+                            placeholder="0.5–0.7"
+                            className={`h-8 w-24 px-2 font-mono ${styleCfg.inputClass}`}
+                          />
                         </div>
                       )}
 
@@ -6893,7 +6938,7 @@ export function LiveStudioWorkbench({
                         </p>
                       )}
                       <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                        Probe:{" "}
+                        {t("Test API:", "API kiểm thử:")}{" "}
                         <code
                           className={`font-mono font-semibold ${isLight ? "text-sky-700" : "text-sky-300"}`}
                         >

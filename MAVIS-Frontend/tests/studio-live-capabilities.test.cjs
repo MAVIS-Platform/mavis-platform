@@ -3366,7 +3366,9 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-step-back-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-step-next-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-back-btn"'));
-  assert.ok(workbenchSrc.includes('(["0.5", "0.6", "0.7", "0.85", "1"] as const)'));
+  assert.ok(workbenchSrc.includes('t("Passing score (0–1)", "Mốc điểm đạt (0–1)")'));
+  assert.ok(workbenchSrc.includes("missionManuallyEditedRef"));
+  assert.ok(workbenchSrc.includes('t("Test API:", "API kiểm thử:")'));
   const missionBranchStart = workbenchSrc.indexOf('if (setupPanel === "mission") {');
   const builderBranchStart = workbenchSrc.indexOf('// Visual Builder (Thiết kế 3D): 3-step guided setup');
   assert.ok(missionBranchStart > 0 && builderBranchStart > missionBranchStart);
@@ -3388,7 +3390,6 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(zoomedTallOnly > 1.15 && 440 / zoomedTallOnly >= 340);
   assert.ok(workbenchSrc.includes('data-testid="studio-inspector-zoom-root"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-zoom-root"'));
-  assert.ok(workbenchSrc.includes('f1 === "1" ? "100%"'));
 
   // Hotfix: auto-apply target service on pick (no redundant Set button), single multi-select endpoint dropdown, goal-scoped actions
   assert.ok(workbenchSrc.includes("const applyGoalTargetService = (nextSvc: string) => {"));
