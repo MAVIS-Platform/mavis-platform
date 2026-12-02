@@ -3,10 +3,9 @@
 import Link from "next/link";
 import { Award, BookOpen, Check, ClipboardCheck, GraduationCap, KeyRound, Play, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/shared/data";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { formatTenScaleScore, isInternalWorkspaceCode } from "@/lib/format/course-display";
+import { formatTenScaleScore } from "@/lib/format/course-display";
 import { CourseEnrollment, useCourseRoadmap } from "@/features/workspaces/course-access";
 import { computeCourseProgressSummary } from "@/lib/coursera-ui-helpers";
 import type { Response } from "@/lib/api/contracts";
@@ -233,14 +232,6 @@ export function StudentCourseProgressCard({
       <div className="flex flex-1 flex-col justify-between gap-4 p-5">
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {workspace.code && !isInternalWorkspaceCode(workspace.code) && (
-              <Badge
-                variant="outline"
-                className="border-primary/25 bg-primary/5 font-mono text-xs text-primary"
-              >
-                {workspace.code}
-              </Badge>
-            )}
             <StatusBadge status={workspace.status || "ACTIVE"} />
           </div>
 

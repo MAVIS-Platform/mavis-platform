@@ -54,7 +54,7 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(flowNavigation, /Quiz/);
   assert.match(flowNavigation, /MAVIS Studio Lab/);
   assert.match(flowNavigation, /Update Course/);
-  assert.match(flowNavigation, /Publish Changes/);
+  assert.doesNotMatch(flowNavigation, /Publish Changes/);
   assert.match(flowNavigation, /Back to Add content/);
   assert.match(flowNavigation, /Next:/);
   assert.match(flowNavigation, /flowMode: CourseSetupFlowMode = "content"/);
@@ -94,7 +94,7 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   );
   assert.match(courseOutline, /Click to start setting up your course/);
   assert.doesNotMatch(workspaceOverview, /Review submissions|Update Course/);
-  assert.match(courseBuilder, /isPublishStep/);
+  assert.match(courseBuilder, /isArrangeStep/);
   assert.match(courseBuilder, /window\.location\.assign/);
   assert.match(courseBuilder, /workspace-overview\?workspace=/);
 });

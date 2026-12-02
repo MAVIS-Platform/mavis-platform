@@ -415,7 +415,7 @@ test("Commit #04 i18n copy polish simplifies roles, hides unclassified layer and
   assert.match(archComp, /edge:\s*\{\s*en:\s*"Edge",\s*vi:\s*"Cổng biên"\s*\}/);
   assert.match(archComp, /formatArchitectureLayerLabel\(element\.layer, t\)/);
   assert.match(courseBuilder, /Công bố khóa học/);
-  assert.match(flowNav, /Công bố khóa học/);
+  assert.doesNotMatch(flowNav, /Công bố khóa học/);
   assert.doesNotMatch(grading, /5\.01|BR-10/);
   assert.doesNotMatch(step2, /DS-03b/);
 });
@@ -590,6 +590,7 @@ test("Course builder, 3E evidence, Course/Workspace cards and Studio Live polish
   const sel3E = read("src/features/architecture/selection-three-e.tsx");
   const mavisPages = read("src/features/courses/mavis-pages.tsx");
   const workspaces = read("src/features/workspaces/screens.tsx");
+  const dialog = read("src/components/ui/dialog.tsx");
   const studioLive = read("src/features/runtime/standalone-studio-live.tsx");
 
   assert.match(builder, /Thêm bài học vào mốc/);
@@ -598,7 +599,10 @@ test("Course builder, 3E evidence, Course/Workspace cards and Studio Live polish
   assert.match(threeE, /t\("View source snippet", "Xem đoạn mã nguồn"\)/);
   assert.match(sel3E, /t\("Source context attached"\)/);
   assert.match(mavisPages, /md:flex-nowrap/);
-  assert.match(workspaces, /max-w-\[55%\] truncate/);
+  assert.doesNotMatch(workspaces, /workspace\.code &&/);
+  assert.doesNotMatch(workspaces, /workspace\.code \|\| t\("CLASS", "LỚP"\)/);
+  assert.match(dialog, /w-\[calc\(100%_-_2rem\)\]/);
+  assert.match(dialog, /overflow-x-hidden overflow-y-auto/);
   assert.ok(studioLive.indexOf(") : initialLoadError ? (") < studioLive.indexOf(") : isInitialLoading ? ("));
 });
 

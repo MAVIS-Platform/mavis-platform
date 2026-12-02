@@ -13,11 +13,10 @@ import {
 } from "lucide-react";
 import { useApiQuery, useSelection } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { EmptyState, RequestState } from "@/components/shared/request-state";
 import { SearchInput } from "@/components/shared/forms";
 import { StatusBadge } from "@/components/shared/data";
-import { decodePlainTextEntities, isInternalWorkspaceCode } from "@/lib/format/course-display";
+import { decodePlainTextEntities } from "@/lib/format/course-display";
 import { CreateWorkspace } from "./manage";
 import { useLocale } from "@/lib/i18n/locale-context";
 
@@ -193,14 +192,6 @@ export function TeacherDashboard() {
                     <div className="flex flex-1 flex-col justify-between gap-4 p-5">
                       <div className="space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          {workspace.code && !isInternalWorkspaceCode(workspace.code) && (
-                            <Badge
-                              variant="outline"
-                              className="border-primary/25 bg-primary/5 font-mono text-xs text-primary"
-                            >
-                              {workspace.code}
-                            </Badge>
-                          )}
                           <div className="flex items-center gap-1.5">
                             <Link
                               href={`/members?workspace=${encodeURIComponent(workspace.id)}&tab=settings#class-code`}

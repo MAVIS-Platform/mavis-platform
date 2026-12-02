@@ -801,8 +801,8 @@ function AddContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="max-w-3xl p-0">
-        <form onSubmit={onSubmit}>
+      <DialogContent className="max-w-3xl overflow-hidden p-0">
+        <form className="min-w-0" onSubmit={onSubmit}>
           <DialogHeader className="border-b px-6 py-5">
             <DialogTitle>
               {mode === "edit"
@@ -816,7 +816,7 @@ function AddContentDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="max-h-[70svh] space-y-5 overflow-y-auto px-6 py-5">
+          <div className="max-h-[70svh] min-w-0 space-y-5 overflow-x-hidden overflow-y-auto px-6 py-5">
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">{t("Content type", "Loại nội dung")}</legend>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
@@ -1149,7 +1149,7 @@ export function CourseBuilder({
   const { t } = useLocale();
   const params = useSearchParams();
   const intent = params?.get("intent") ?? null;
-  const isPublishStep = params?.get("flowStep") === "publish";
+  const isArrangeStep = params?.get("flowStep") === "arrange";
   const course = useCourseAuthoring(workspaceId);
   const activateCourse = useApiMutation("updateWorkspace");
   const assignments = useApiQuery(
@@ -1791,7 +1791,7 @@ export function CourseBuilder({
             </Badge>
           )}
           {isDraft &&
-            isPublishStep &&
+            isArrangeStep &&
             workspaceName &&
             data?.modules.some((module) => module.items.length > 0) && (
             <Button

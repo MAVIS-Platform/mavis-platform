@@ -11,8 +11,7 @@ export type CourseSetupStep =
   | "lesson"
   | "quiz"
   | "lab"
-  | "arrange"
-  | "publish";
+  | "arrange";
 
 export type CourseContentStep = Extract<
   CourseSetupStep,
@@ -27,7 +26,6 @@ const steps: Array<{ id: CourseSetupStep; en: string; vi: string }> = [
   { id: "quiz", en: "Quiz", vi: "Quiz" },
   { id: "lab", en: "MAVIS Studio Lab", vi: "Lab MAVIS Studio" },
   { id: "arrange", en: "Update Course", vi: "Cập nhật khóa học" },
-  { id: "publish", en: "Publish Changes", vi: "Công bố khóa học" },
 ];
 
 export function courseSetupStepHref(
@@ -45,7 +43,7 @@ export function courseSetupStepHref(
     return `/workspace-overview?workspace=${workspace}&view=quiz-library&flow=${flow}`;
   if (step === "lab") return `/lab-authoring?workspace=${workspace}&flow=${flow}`;
   const source = contentStep ? `&contentStep=${contentStep}` : "";
-  return `/workspace-overview?workspace=${workspace}&view=course-authoring&flow=${flow}&flowStep=${step}${source}`;
+  return `/workspace-overview?workspace=${workspace}&view=course-authoring&flow=${flow}&flowStep=arrange${source}`;
 }
 
 export function CourseSetupFlowFrame({
@@ -76,7 +74,7 @@ export function CourseSetupFlowFrame({
       // A repository is only a source for diagrams and Studio Live, so adding one
       // to an existing course must not imply that it belongs in the curriculum.
       ? steps.filter((step) => step.id === "repository")
-      : steps.filter((step) => step.id === entryStep || step.id === "arrange" || step.id === "publish");
+      : steps.filter((step) => step.id === entryStep || step.id === "arrange");
   const currentIndex = flowSteps.findIndex((step) => step.id === currentStep);
   const previous = currentIndex > 0 ? flowSteps[currentIndex - 1] : null;
   const next = currentIndex < flowSteps.length - 1 ? flowSteps[currentIndex + 1] : null;
