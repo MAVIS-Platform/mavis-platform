@@ -13,15 +13,7 @@ import {
   replaceBrowserUrl,
   resolveBackHrefFromScopes,
 } from "@/lib/list-return-state";
-import {
-  ArrowLeft,
-  ArrowRight,
-  KeyRound,
-  List,
-  Search,
-  TableProperties,
-  X,
-} from "lucide-react";
+import { ArrowLeft, ArrowRight, KeyRound, List, Search, TableProperties, X } from "lucide-react";
 import { useApiQuery, useSession } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -142,9 +134,7 @@ function courseHref(workspaceId: string, returnTo?: string | null) {
   return appendReturnTo(`/roadmap?workspace=${encodeURIComponent(workspaceId)}`, returnTo);
 }
 
-export function isArchivedOrQaCourse(
-  workspace: Pick<Workspace, "status">,
-): boolean {
+export function isArchivedOrQaCourse(workspace: Pick<Workspace, "status">): boolean {
   return workspace.status === "ARCHIVED";
 }
 
@@ -256,15 +246,10 @@ export function MavisHomePage() {
   const session = useSession();
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const [courseFilter, setCourseFilter] = useState<"active" | "archived">(() =>
-    searchParams.get("filter") === "archived" ? "archived" : "active",
-  );
-  const [coursePage, setCoursePage] = useState(() =>
-    parsePositiveIntParam(searchParams.get("page"), 1) - 1,
+  const [coursePage, setCoursePage] = useState(
+    () => parsePositiveIntParam(searchParams.get("page"), 1) - 1,
   );
   const [showAllAnnouncements, setShowAllAnnouncements] = useState(false);
-  const [passkeyOpen, setPasskeyOpen] = useState(false);
-  const isStudent = session.data?.user?.role?.toLowerCase() === "student";
   const allCourses = courses.data ?? [];
   const trimmedSearch = search.trim();
   const matchesCourseSearch = (course: Workspace) =>
@@ -274,33 +259,22 @@ export function MavisHomePage() {
       decodePlainTextEntities(course.description),
       course.createdByName,
     ]);
-  const activeCourses = useMemo(
-    () => allCourses.filter((c) => !isArchivedOrQaCourse(c) && matchesCourseSearch(c)),
+  const courseItems = useMemo(
+    () => allCourses.filter(matchesCourseSearch),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [allCourses, search],
   );
-  const archivedCourses = useMemo(
-    () => allCourses.filter((c) => isArchivedOrQaCourse(c) && matchesCourseSearch(c)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [allCourses, search],
-  );
-  const courseItems = courseFilter === "archived" ? archivedCourses : activeCourses;
   const homeTotalPages = Math.max(1, Math.ceil(courseItems.length / COURSES_PER_PAGE));
   const safeCoursePage = courses.isSuccess ? Math.min(coursePage, homeTotalPages - 1) : coursePage;
-  const syncHomeUrl = (
-    nextPageZeroBased: number,
-    nextFilter: "active" | "archived",
-    nextSearch: string,
-  ) => {
+  const syncHomeUrl = (nextPageZeroBased: number, nextSearch: string) => {
     const nextHref = buildUrlWithParams(
       "/home",
       searchParams,
       {
         page: nextPageZeroBased + 1,
-        filter: nextFilter,
         q: nextSearch.trim(),
       },
-      { page: 1, filter: "active", q: "" },
+      { page: 1, q: "" },
     );
     rememberListReturnUrl(LIST_RETURN_SCOPES.HOME, nextHref);
     replaceBrowserUrl(nextHref);
@@ -309,7 +283,7 @@ export function MavisHomePage() {
     if (courses.isSuccess && coursePage > homeTotalPages - 1) {
       const clamped = Math.max(0, homeTotalPages - 1);
       setCoursePage(clamped);
-      syncHomeUrl(clamped, courseFilter, search);
+      syncHomeUrl(clamped, search);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courses.isSuccess, homeTotalPages]);
@@ -318,10 +292,9 @@ export function MavisHomePage() {
     searchParams,
     {
       page: safeCoursePage + 1,
-      filter: courseFilter,
       q: search.trim(),
     },
-    { page: 1, filter: "active", q: "" },
+    { page: 1, q: "" },
   );
   useEffect(() => {
     rememberListReturnUrl(LIST_RETURN_SCOPES.HOME, currentHomeHref);
@@ -334,13 +307,8 @@ export function MavisHomePage() {
   return (
     <MavisShell>
       <div className="space-y-8">
-        <PasskeyEnrollmentModal open={passkeyOpen} onClose={() => setPasskeyOpen(false)} />
         <PageTitle
           title={`${t("Welcome back", "Chào mừng bạn trở lại")}${session.data?.user?.name ? `, ${session.data.user.name}` : ""}`}
-          description={t(
-            "Find your learning activities, announcements and enrolled courses in one MAVIS workspace.",
-            "Theo dõi hoạt động học tập, thông báo và các khóa học đã ghi danh tại MAVIS.",
-          )}
         />
         <section aria-labelledby="site-announcements" className="space-y-4">
           <div className="flex items-center justify-between gap-3">
@@ -416,7 +384,7 @@ export function MavisHomePage() {
                   const nextSearch = event.target.value;
                   setSearch(nextSearch);
                   setCoursePage(0);
-                  syncHomeUrl(0, courseFilter, nextSearch);
+                  syncHomeUrl(0, nextSearch);
                 }}
                 className="pl-9 pr-9"
                 placeholder={t(
@@ -430,7 +398,7 @@ export function MavisHomePage() {
                   onClick={() => {
                     setSearch("");
                     setCoursePage(0);
-                    syncHomeUrl(0, courseFilter, "");
+                    syncHomeUrl(0, "");
                     searchInputRef.current?.focus();
                   }}
                   aria-label={t("Clear search", "Xóa tìm kiếm")}
@@ -468,25 +436,8 @@ export function MavisHomePage() {
               <h2 id="my-courses-preview" className="text-xl font-semibold">
                 {t("My Courses", "Khóa học của tôi")}
               </h2>
-              <p className="text-sm text-muted-foreground">
-                {t(
-                  "Your enrolled courses and their current status.",
-                  "Các khóa học bạn đã ghi danh và trạng thái hiện tại.",
-                )}
-              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {isStudent && (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="bg-teal-600 text-white hover:bg-teal-700"
-                  onClick={() => setPasskeyOpen(true)}
-                >
-                  <KeyRound className="mr-1.5 size-3.5" aria-hidden="true" />
-                  {t("Enter Class code", "Nhập mã lớp")}
-                </Button>
-              )}
               <Button asChild variant="link">
                 <Link href="/courses">
                   {t("View all", "Xem tất cả")} <ArrowRight className="size-4" />
@@ -494,38 +445,6 @@ export function MavisHomePage() {
               </Button>
             </div>
           </div>
-          {(allCourses.some(isArchivedOrQaCourse) || archivedCourses.length > 0) && (
-            <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={t("Course status filter", "Lọc trạng thái khóa học")}>
-              <Button
-                type="button"
-                size="sm"
-                role="tab"
-                aria-selected={courseFilter === "active"}
-                variant={courseFilter === "active" ? "default" : "outline"}
-                onClick={() => {
-                  setCourseFilter("active");
-                  setCoursePage(0);
-                  syncHomeUrl(0, "active", search);
-                }}
-              >
-                {t("Active", "Đang học")} ({activeCourses.length})
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                role="tab"
-                aria-selected={courseFilter === "archived"}
-                variant={courseFilter === "archived" ? "default" : "outline"}
-                onClick={() => {
-                  setCourseFilter("archived");
-                  setCoursePage(0);
-                  syncHomeUrl(0, "archived", search);
-                }}
-              >
-                {t("Archived", "Đã lưu trữ")} ({archivedCourses.length})
-              </Button>
-            </div>
-          )}
           <RequestState query={courses} empty={false}>
             {shown.length ? (
               <div className="space-y-4">
@@ -540,7 +459,7 @@ export function MavisHomePage() {
                   totalItems={courseItems.length}
                   onPageChange={(nextPage) => {
                     setCoursePage(nextPage);
-                    syncHomeUrl(nextPage, courseFilter, search);
+                    syncHomeUrl(nextPage, search);
                   }}
                   t={t}
                 />
@@ -553,9 +472,7 @@ export function MavisHomePage() {
                         `No enrolled courses match "${trimmedSearch}".`,
                         `Không có khóa học đã ghi danh nào khớp "${trimmedSearch}".`,
                       )
-                    : courseFilter === "archived"
-                      ? t("No archived courses found.", "Chưa có khóa học đã lưu trữ.")
-                      : t("No active enrolled courses right now.", "Hiện chưa có khóa học đang học nào.")}
+                    : t("No enrolled courses found.", "Chưa có khóa học đã ghi danh.")}
                 </p>
                 {trimmedSearch && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -566,7 +483,7 @@ export function MavisHomePage() {
                       onClick={() => {
                         setSearch("");
                         setCoursePage(0);
-                        syncHomeUrl(0, courseFilter, "");
+                        syncHomeUrl(0, "");
                         searchInputRef.current?.focus();
                       }}
                     >
@@ -702,11 +619,7 @@ export function MavisCoursesPage() {
                 {t("Overview of your enrolled courses.", "Tổng quan các khóa học bạn đã ghi danh.")}
               </p>
             </div>
-            <Button
-              type="button"
-              onClick={() => setPasskeyOpen(true)}
-              className="gap-1.5"
-            >
+            <Button type="button" onClick={() => setPasskeyOpen(true)} className="gap-1.5">
               <KeyRound className="size-4" aria-hidden="true" />
               {t("Enter Class code", "Nhập mã lớp")}
             </Button>
@@ -793,7 +706,11 @@ export function MavisCoursesPage() {
               </p>
             </div>
             {archivedCount > 0 && (
-              <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label={t("Course status filter", "Lọc trạng thái khóa học")}>
+              <div
+                className="flex flex-wrap items-center gap-2"
+                role="tablist"
+                aria-label={t("Course status filter", "Lọc trạng thái khóa học")}
+              >
                 <Button
                   type="button"
                   size="sm"
@@ -877,9 +794,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
   const [difficulty, setDifficulty] = useState<
     "BEGINNER" | "INTERMEDIATE" | "ADVANCED" | undefined
   >(
-    rawDifficulty === "BEGINNER" ||
-      rawDifficulty === "INTERMEDIATE" ||
-      rawDifficulty === "ADVANCED"
+    rawDifficulty === "BEGINNER" || rawDifficulty === "INTERMEDIATE" || rawDifficulty === "ADVANCED"
       ? rawDifficulty
       : undefined,
   );
@@ -961,7 +876,12 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
       <div className="space-y-6">
         <PasskeyEnrollmentModal open={passkeyOpen} onClose={() => setPasskeyOpen(false)} />
         <div>
-          <Button asChild variant="ghost" size="sm" className="-ml-2 h-8 gap-1.5 text-muted-foreground">
+          <Button
+            asChild
+            variant="ghost"
+            size="sm"
+            className="-ml-2 h-8 gap-1.5 text-muted-foreground"
+          >
             <Link href={backToMyCoursesHref}>
               <ArrowLeft className="size-4" aria-hidden="true" />
               {t("Back to My Courses", "Quay lại Khóa học của tôi")}
@@ -975,7 +895,10 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
             "Khám phá các khóa học đang mở, lọc theo chủ đề hoặc cấp độ và tham gia bằng mã lớp.",
           )}
         />
-        <section aria-labelledby="course-search" className="rounded-2xl border bg-card p-4 shadow-[var(--shadow-low)]">
+        <section
+          aria-labelledby="course-search"
+          className="rounded-2xl border bg-card p-4 shadow-[var(--shadow-low)]"
+        >
           <h2 id="course-search" className="sr-only">
             {t("Course Search & Filters", "Tìm kiếm và lọc khóa học")}
           </h2>
@@ -994,7 +917,10 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                     syncAllCoursesUrl(0, nextQuery, category, difficulty, sort);
                   }}
                   className="h-10 pl-9 pr-9 text-foreground"
-                  placeholder={t("Search by name, code, or lecturer", "Tìm theo tên, mã lớp hoặc giảng viên")}
+                  placeholder={t(
+                    "Search by name, code, or lecturer",
+                    "Tìm theo tên, mã lớp hoặc giảng viên",
+                  )}
                 />
                 {query.length > 0 && (
                   <button
@@ -1080,10 +1006,19 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                         `${catalog.data.total} course(s) matching "${query.trim()}"`,
                         `${catalog.data.total} khóa học khớp "${query.trim()}"`,
                       )
-                    : t(`${catalog.data.total} filtered course(s)`, `${catalog.data.total} khóa học phù hợp`)
+                    : t(
+                        `${catalog.data.total} filtered course(s)`,
+                        `${catalog.data.total} khóa học phù hợp`,
+                      )
                   : ""}
               </span>
-              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={resetFilters}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-7 px-2 text-xs"
+                onClick={resetFilters}
+              >
                 <X className="mr-1 size-3" aria-hidden="true" />
                 {t("Reset filters", "Đặt lại bộ lọc")}
               </Button>
@@ -1121,7 +1056,10 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                       <CourseCover courseId={course.workspaceId} className="rounded-xl" />
                       <div className="mt-4 flex flex-wrap gap-1.5">
                         {course.code && (
-                          <Badge variant="outline" className="border-primary/25 bg-primary/5 font-mono text-primary">
+                          <Badge
+                            variant="outline"
+                            className="border-primary/25 bg-primary/5 font-mono text-primary"
+                          >
                             {course.code}
                           </Badge>
                         )}

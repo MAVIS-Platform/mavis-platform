@@ -153,11 +153,13 @@ function SortableListItem({
   id,
   disabled,
   dragLabel,
+  activationArea = "handle",
   children,
 }: {
   id: string;
   disabled: boolean;
   dragLabel: string;
+  activationArea?: "handle" | "container";
   children: (dragHandle: ReactNode) => ReactNode;
 }) {
   const {
@@ -173,24 +175,34 @@ function SortableListItem({
     transform: CSS.Transform.toString(transform),
     transition,
   };
-  const dragHandle = disabled ? null : (
-    <button
-      ref={setActivatorNodeRef}
-      type="button"
-      className="touch-none cursor-grab rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
-      title={dragLabel}
-      aria-label={dragLabel}
-      {...attributes}
-      {...listeners}
-    >
-      <GripVertical className="size-4" aria-hidden="true" />
-    </button>
-  );
+  const dragHandle =
+    disabled || activationArea === "container" ? null : (
+      <button
+        ref={setActivatorNodeRef}
+        type="button"
+        className="touch-none cursor-grab rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+        title={dragLabel}
+        aria-label={dragLabel}
+        {...attributes}
+        {...listeners}
+      >
+        <GripVertical className="size-4" aria-hidden="true" />
+      </button>
+    );
   return (
     <li
       ref={setNodeRef}
       style={style}
-      className={isDragging ? "relative z-10 opacity-45" : undefined}
+      className={[
+        isDragging ? "relative z-10 opacity-45" : undefined,
+        !disabled && activationArea === "container"
+          ? "touch-none cursor-grab active:cursor-grabbing"
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      {...(!disabled && activationArea === "container" ? attributes : {})}
+      {...(!disabled && activationArea === "container" ? listeners : {})}
     >
       {children(dragHandle)}
     </li>
@@ -2360,6 +2372,7 @@ export function CourseBuilder({
                                               <SortableListItem
                                                 key={item.id}
                                                 id={itemSortableId(module.id, item.id)}
+                                                activationArea="container"
                                                 disabled={
                                                   !isDraft ||
                                                   !canCreateModules ||
@@ -2383,10 +2396,14 @@ export function CourseBuilder({
                                                         isInspected ? "true" : undefined
                                                       }
                                                       onClick={() => selectItem(module.id, item.id)}
-                                                      className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                                                      onPointerDown={(event) =>
+                                                        event.stopPropagation()
+                                                      }
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                      className="min-w-0 shrink touch-auto text-left"
                                                     >
                                                       <span
-                                                        className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${
+                                                        className={`block min-w-0 text-sm font-semibold leading-snug ${
                                                           isInspected
                                                             ? "text-primary"
                                                             : "text-foreground group-hover:text-primary"
@@ -2394,15 +2411,23 @@ export function CourseBuilder({
                                                       >
                                                         {item.title}
                                                       </span>
-                                                      {mins && (
-                                                        <span className="shrink-0 text-xs text-muted-foreground">
-                                                          {mins} {t("min", "phút")}
-                                                        </span>
-                                                      )}
                                                     </button>
+                                                    {mins && (
+                                                      <span className="shrink-0 text-xs text-muted-foreground">
+                                                        {mins} {t("min", "phút")}
+                                                      </span>
+                                                    )}
 
                                                     {isDraft && (
-                                                      <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-80 transition-opacity group-hover:opacity-100">
+                                                      <div
+                                                        className="flex shrink-0 touch-auto items-center gap-0.5 pt-0.5 opacity-80 transition-opacity group-hover:opacity-100"
+                                                        onPointerDown={(event) =>
+                                                          event.stopPropagation()
+                                                        }
+                                                        onKeyDown={(event) =>
+                                                          event.stopPropagation()
+                                                        }
+                                                      >
                                                         <button
                                                           type="button"
                                                           onClick={() =>

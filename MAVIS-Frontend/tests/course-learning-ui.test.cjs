@@ -1898,6 +1898,15 @@ test("Bug #02: CourseBuilder resolves linked Lab assignment tiers and keeps modu
   assert.match(workspaceScreens, /CourseAuthoringFlow/);
 });
 
+test("Curriculum items drag from their container without taking over titles or actions", () => {
+  const builder = read("src/features/courses/course-builder.tsx");
+
+  assert.match(builder, /activationArea="container"/);
+  assert.match(builder, /touch-none cursor-grab active:cursor-grabbing/);
+  assert.match(builder, /onPointerDown=\{\(event\) =>\s*event\.stopPropagation\(\)\s*\}/);
+  assert.match(builder, /onKeyDown=\{\(event\) =>\s*event\.stopPropagation\(\)\s*\}/);
+});
+
 test("Bug #03: decodePlainTextEntities decodes escaped entities and StudentCourseSyllabus shows empty roadmap notice", () => {
   const { decodePlainTextEntities } = require("../src/lib/format/course-display.ts");
   assert.equal(
