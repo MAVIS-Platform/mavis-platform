@@ -96,10 +96,18 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
-    void modulePrerequisiteMustBelongToAnEarlierModule() {
-        var request = new CourseAuthoringService.ModuleRequest("Advanced", null, UUID.randomUUID());
-        assertThrows(BusinessException.class, () -> service.addModule(workspaceId, request));
-        verify(modules, never()).save(any());
+    void addModuleDerivesPrerequisiteFromThePreviousModule() {
+        when(modules.save(any(CourseModule.class))).thenAnswer(invocation -> {
+            CourseModule saved = invocation.getArgument(0);
+            if (saved.getId() == null) saved.setId(UUID.randomUUID());
+            return saved;
+        });
+
+        service.addModule(workspaceId,
+                new CourseAuthoringService.ModuleRequest("Advanced", null, UUID.randomUUID()));
+
+        verify(modules).saveAndFlush(argThat(saved ->
+                "Advanced".equals(saved.getTitle()) && moduleId.equals(saved.getPrerequisiteModuleId())));
     }
 
     @Test
@@ -286,14 +294,18 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
-    void moveModuleRejectsBreakingPrerequisiteOrder() {
+    void moveModuleRebuildsPrerequisitesForTheNewOrder() {
         CourseModule second = CourseModule.builder().id(UUID.randomUUID()).course(course).title("Advanced")
                 .position(2).prerequisiteModuleId(moduleId).build();
         when(modules.findByCourseIdOrderByPositionAsc(course.getId()))
-                .thenReturn(new java.util.ArrayList<>(List.of(module, second)));
+                .thenReturn(new java.util.ArrayList<>(List.of(module, second)))
+                .thenReturn(new java.util.ArrayList<>(List.of(second, module)));
+        when(modules.saveAndFlush(any(CourseModule.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
-        assertThrows(BusinessException.class, () -> service.moveModule(workspaceId, second.getId(), "UP"));
-        verify(modules, never()).saveAndFlush(any());
+        service.moveModule(workspaceId, second.getId(), "UP");
+
+        assertNull(second.getPrerequisiteModuleId());
+        assertEquals(second.getId(), module.getPrerequisiteModuleId());
     }
 
     @Test

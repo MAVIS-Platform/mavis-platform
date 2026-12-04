@@ -755,6 +755,7 @@ test("Course builder delegates publishing to lifecycle activation and keeps stru
   assert.ok(builder.includes("STATIC_LAB"));
   assert.ok(builder.includes("RUNTIME_LAB"));
   assert.ok(builder.includes("prerequisiteModuleId"));
+  assert.ok(!builder.includes("setModulePrerequisite"));
   assert.ok(builder.includes('t("Theory content", "Nội dung lý thuyết")'));
   const module = "22222222-2222-2222-2222-222222222222";
   const item = "33333333-3333-3333-3333-333333333333";
@@ -2152,7 +2153,7 @@ test("Full-Course E2E hardening: user-scoped Quiz storage, WF-04 422 codes, Snap
   assert.doesNotMatch(info, /type="datetime-local"/);
 
   const builder = read("src/features/courses/course-builder.tsx");
-  assert.match(builder, /estimatedMinutes/);
+  assert.doesNotMatch(builder, /estimatedMinutes/);
   assert.match(builder, /dueAt/);
 
   const wsScreens = read("src/features/workspaces/screens.tsx");

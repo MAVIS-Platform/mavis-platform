@@ -722,11 +722,6 @@ function CourseOutlineBody({
                               <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                                 {t(meta.en, meta.vi)}
                               </span>
-                              {item.estimatedMinutes && (
-                                <span className="text-sm text-muted-foreground">
-                                  · ~{item.estimatedMinutes} {t("min", "phút")}
-                                </span>
-                              )}
                               {item.required === false && (
                                 <Badge variant="outline">{t("Optional", "Không bắt buộc")}</Badge>
                               )}

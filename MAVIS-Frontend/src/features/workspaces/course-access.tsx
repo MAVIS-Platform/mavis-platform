@@ -5,11 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import {
-  Check,
-  Copy,
-  KeyRound,
-} from "lucide-react";
+import { Check, Copy, KeyRound } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -107,7 +103,9 @@ export function useCourseRoadmap(workspaceId: string) {
   return useQuery({
     queryKey: roadmapKey(workspaceId),
     queryFn: ({ signal }) =>
-      courseApi<Roadmap>(`workspaces/${encodeURIComponent(workspaceId)}/course-roadmap`, { signal }),
+      courseApi<Roadmap>(`workspaces/${encodeURIComponent(workspaceId)}/course-roadmap`, {
+        signal,
+      }),
     enabled: client.mode === "backend" && isUuidSegment(workspaceId),
     refetchOnWindowFocus: true,
   });
@@ -118,7 +116,9 @@ export function useCoursePasskeys(workspaceId: string, enabled = true) {
   return useQuery({
     queryKey: passkeysKey(workspaceId),
     queryFn: ({ signal }) =>
-      courseApi<PasskeyItem[]>(`workspaces/${encodeURIComponent(workspaceId)}/course-passkeys`, { signal }),
+      courseApi<PasskeyItem[]>(`workspaces/${encodeURIComponent(workspaceId)}/course-passkeys`, {
+        signal,
+      }),
     enabled: client.mode === "backend" && isUuidSegment(workspaceId) && enabled,
     retry: false,
   });
@@ -226,7 +226,10 @@ export function useCourseEssays(workspaceId: string, enabled = true) {
   return useQuery({
     queryKey: essaysKey(workspaceId),
     queryFn: ({ signal }) =>
-      courseApi<CourseEssaySubmission[]>(`workspaces/${encodeURIComponent(workspaceId)}/course-essays`, { signal }),
+      courseApi<CourseEssaySubmission[]>(
+        `workspaces/${encodeURIComponent(workspaceId)}/course-essays`,
+        { signal },
+      ),
     enabled: client.mode === "backend" && isUuidSegment(workspaceId) && enabled,
     retry: false,
   });
@@ -340,7 +343,9 @@ export function usePublishedCourse(workspaceId: string, enabled = true) {
   return useQuery({
     queryKey: ["api", "course-published", workspaceId],
     queryFn: ({ signal }) =>
-      courseApi<PublishedCourse>(`workspaces/${encodeURIComponent(workspaceId)}/course/published`, { signal }),
+      courseApi<PublishedCourse>(`workspaces/${encodeURIComponent(workspaceId)}/course/published`, {
+        signal,
+      }),
     enabled: client.mode === "backend" && isUuidSegment(workspaceId) && enabled,
   });
 }
@@ -351,7 +356,9 @@ export function useCourseAuthoring(workspaceId: string, enabled = true) {
   const query = useQuery({
     queryKey: ["api", "course-authoring", workspaceId],
     queryFn: ({ signal }) =>
-      courseApi<AuthoringCourse>(`workspaces/${encodeURIComponent(workspaceId)}/course`, { signal }),
+      courseApi<AuthoringCourse>(`workspaces/${encodeURIComponent(workspaceId)}/course`, {
+        signal,
+      }),
     enabled: client.mode === "backend" && isUuidSegment(workspaceId) && enabled,
     retry: false,
   });
@@ -364,7 +371,7 @@ export function useCourseAuthoring(workspaceId: string, enabled = true) {
     onSuccess: (data) => cache.setQueryData(["api", "course-authoring", workspaceId], data),
   });
   const addModule = useMutation({
-    mutationFn: (body: { title: string; description?: string; prerequisiteModuleId?: string }) =>
+    mutationFn: (body: { title: string; description?: string }) =>
       courseApi<AuthoringCourse>(`workspaces/${workspaceId}/course/modules`, {
         method: "POST",
         body: JSON.stringify(body),
@@ -452,7 +459,6 @@ export function useCourseAuthoring(workspaceId: string, enabled = true) {
       moduleId: string;
       title: string;
       description?: string;
-      prerequisiteModuleId?: string;
     }) =>
       courseApi<AuthoringCourse>(`workspaces/${workspaceId}/course/modules/${moduleId}`, {
         method: "PUT",
@@ -1007,7 +1013,10 @@ export function CourseEnrollment({
         <div className="min-w-[260px] flex-1 max-w-md">
           <FormField
             label={t("Class code", "Mã lớp")}
-            hint={t("4–32 characters (letters, digits, - or _).", "Từ 4–32 ký tự (chữ cái, số, - hoặc _).")}
+            hint={t(
+              "4–32 characters (letters, digits, - or _).",
+              "Từ 4–32 ký tự (chữ cái, số, - hoặc _).",
+            )}
           >
             {(props) => (
               <Input
@@ -1082,7 +1091,10 @@ export function CourseEnrollment({
                 "Mã lớp không hợp lệ hoặc lớp chưa kích hoạt. Vui lòng kiểm tra lại với Giảng viên.",
               );
             }
-            return t("Could not join the class. Please retry.", "Chưa thể tham gia lớp. Vui lòng thử lại.");
+            return t(
+              "Could not join the class. Please retry.",
+              "Chưa thể tham gia lớp. Vui lòng thử lại.",
+            );
           })()}
         </p>
       )}
@@ -1311,7 +1323,10 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
       </div>
 
       {passkeys.isPending ? (
-        <p role="status" className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
+        >
           {t("Loading class code…", "Đang tải mã lớp…")}
         </p>
       ) : current ? (
@@ -1342,7 +1357,9 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
             <KeyRound className="size-5" aria-hidden="true" />
           </span>
           <div>
-            <p className="font-semibold">{t("No class code configured", "Chưa thiết lập mã lớp")}</p>
+            <p className="font-semibold">
+              {t("No class code configured", "Chưa thiết lập mã lớp")}
+            </p>
           </div>
         </div>
       )}
@@ -1400,15 +1417,27 @@ export function PublishCourseLab({
   const labPosition = position ?? publish.data?.position;
   if (labPosition)
     return (
-      <div className={compact ? "flex shrink-0 items-center gap-1.5" : "flex flex-wrap items-center gap-2"}>
-        <span className={compact ? "hidden whitespace-nowrap text-xs font-medium 2xl:inline" : "text-sm font-medium"}>
+      <div
+        className={
+          compact ? "flex shrink-0 items-center gap-1.5" : "flex flex-wrap items-center gap-2"
+        }
+      >
+        <span
+          className={
+            compact
+              ? "hidden whitespace-nowrap text-xs font-medium 2xl:inline"
+              : "text-sm font-medium"
+          }
+        >
           {t(`In class · Lab ${labPosition}`, `Trong lớp · Lab ${labPosition}`)}
         </span>
         {topologyFrozen || freeze.isSuccess ? (
           <Badge variant="success" className="shrink-0 whitespace-nowrap">
             {compact ? (
               <>
-                <span className="hidden xl:inline">{t("Topology frozen", "Đã đóng băng topology")}</span>
+                <span className="hidden xl:inline">
+                  {t("Topology frozen", "Đã đóng băng topology")}
+                </span>
                 <span className="xl:hidden">{t("Frozen", "Đã khóa")}</span>
               </>
             ) : (

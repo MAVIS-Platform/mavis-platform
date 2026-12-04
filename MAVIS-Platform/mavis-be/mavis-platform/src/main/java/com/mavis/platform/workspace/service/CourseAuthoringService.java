@@ -488,14 +488,13 @@ public class CourseAuthoringService {
         if (request == null || request.title() == null || request.title().isBlank() || request.title().trim().length() > 255) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Module title is required and must be at most 255 characters");
         }
-        List<CourseModule> current = modules.findByCourseIdOrderByPositionAsc(course.getId());
-        UUID prerequisite = request.prerequisiteModuleId();
-        if (prerequisite != null && current.stream().noneMatch(module -> module.getId().equals(prerequisite))) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Prerequisite must be an earlier module in this Course");
-        }
+        List<CourseModule> current = new java.util.ArrayList<>(
+                modules.findByCourseIdOrderByPositionAsc(course.getId()));
         CourseModule module = CourseModule.builder().course(course).title(request.title().trim())
-                .description(request.description()).prerequisiteModuleId(prerequisite).position(current.size() + 1).build();
+                .description(request.description()).position(current.size() + 1).build();
         modules.save(module);
+        current.add(module);
+        synchronizeModulePrerequisites(current);
         bump(course);
         return view(course);
     }
@@ -527,21 +526,8 @@ public class CourseAuthoringService {
             throw new BusinessException(ErrorCode.BAD_REQUEST,
                     "Module title is required and must be at most 255 characters");
         }
-        UUID prerequisite = request.prerequisiteModuleId();
-        if (prerequisite != null) {
-            CourseModule candidate = modules.findByCourseIdOrderByPositionAsc(course.getId()).stream()
-                    .filter(value -> value.getId().equals(prerequisite))
-                    .findFirst()
-                    .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST,
-                            "Prerequisite must be an earlier module in this Course"));
-            if (candidate.getPosition() >= module.getPosition()) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "Prerequisite must be an earlier module in this Course");
-            }
-        }
         module.setTitle(request.title().trim());
         module.setDescription(request.description());
-        module.setPrerequisiteModuleId(prerequisite);
         modules.save(module);
         bump(course);
         return view(course);
@@ -558,7 +544,6 @@ public class CourseAuthoringService {
         List<CourseModule> reordered = new java.util.ArrayList<>(ordered);
         CourseModule moving = reordered.remove(index);
         reordered.add(target, moving);
-        validateModuleOrder(reordered);
         int tempBase = ordered.stream().mapToInt(CourseModule::getPosition).max().orElse(0) + 10_000;
         for (int i = 0; i < ordered.size(); i++) {
             CourseModule module = ordered.get(i);
@@ -570,6 +555,7 @@ public class CourseAuthoringService {
             module.setPosition(position++);
             modules.saveAndFlush(module);
         }
+        synchronizeModulePrerequisites(reordered);
         bump(course);
         return view(course);
     }
@@ -581,13 +567,6 @@ public class CourseAuthoringService {
         CourseModule target = findModule(course, moduleId);
 
         List<CourseModule> allModules = new java.util.ArrayList<>(modules.findByCourseIdOrderByPositionAsc(course.getId()));
-        for (CourseModule candidate : allModules) {
-            if (moduleId.equals(candidate.getPrerequisiteModuleId())) {
-                candidate.setPrerequisiteModuleId(null);
-                modules.saveAndFlush(candidate);
-            }
-        }
-
         List<CourseItem> moduleItems = items.findByModuleIdOrderByPositionAsc(moduleId);
         if (!moduleItems.isEmpty()) {
             items.deleteAll(moduleItems);
@@ -609,6 +588,7 @@ public class CourseAuthoringService {
             mod.setPosition(position++);
             modules.saveAndFlush(mod);
         }
+        synchronizeModulePrerequisites(remaining);
         bump(course);
         return view(course);
     }
@@ -744,18 +724,13 @@ public class CourseAuthoringService {
         item.setRequired(request.required() == null || request.required());
     }
 
-    private void validateModuleOrder(List<CourseModule> ordered) {
-        java.util.Map<UUID, Integer> indexById = new java.util.HashMap<>();
+    private void synchronizeModulePrerequisites(List<CourseModule> ordered) {
         for (int i = 0; i < ordered.size(); i++) {
-            indexById.put(ordered.get(i).getId(), i);
-        }
-        for (int i = 0; i < ordered.size(); i++) {
-            UUID prerequisite = ordered.get(i).getPrerequisiteModuleId();
-            if (prerequisite == null) continue;
-            Integer prerequisiteIndex = indexById.get(prerequisite);
-            if (prerequisiteIndex == null || prerequisiteIndex >= i) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "Module prerequisite must remain before the module");
+            CourseModule module = ordered.get(i);
+            UUID prerequisite = i == 0 ? null : ordered.get(i - 1).getId();
+            if (!java.util.Objects.equals(module.getPrerequisiteModuleId(), prerequisite)) {
+                module.setPrerequisiteModuleId(prerequisite);
+                modules.saveAndFlush(module);
             }
         }
     }

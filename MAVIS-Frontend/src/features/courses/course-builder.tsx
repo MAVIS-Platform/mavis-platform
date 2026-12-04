@@ -277,7 +277,6 @@ type ItemDraft = {
   quizQuestions: InlineQuizQuestion[];
   passPercent: number;
   assignmentId: string;
-  estimatedMinutes: string;
   required: boolean;
   lessonKind: "THEORY" | "ARCHITECTURE";
   theoryAssetId: string;
@@ -297,7 +296,6 @@ const emptyDraft = (): ItemDraft => ({
   quizQuestions: [],
   passPercent: 70,
   assignmentId: "",
-  estimatedMinutes: "",
   required: true,
   lessonKind: "THEORY",
   theoryAssetId: "",
@@ -335,11 +333,8 @@ function rubricText(rubric: unknown) {
 }
 
 function contentFromDraft(draft: ItemDraft): Record<string, unknown> {
-  const mins = Number.parseInt(draft.estimatedMinutes, 10);
-  const meta = Number.isFinite(mins) && mins > 0 && mins <= 600 ? { estimatedMinutes: mins } : {};
   if (draft.type === "THEORY")
     return {
-      ...meta,
       body: draft.body.trim(),
       theoryAssetId: draft.theoryAssetId,
       lessonKind: draft.lessonKind,
@@ -351,17 +346,15 @@ function contentFromDraft(draft: ItemDraft): Record<string, unknown> {
         : {}),
     };
   if (draft.type === "ESSAY")
-    return { ...meta, prompt: draft.prompt.trim(), rubric: parseRubric(draft.rubric) };
+    return { prompt: draft.prompt.trim(), rubric: parseRubric(draft.rubric) };
   if (draft.type === "QUIZ")
     return {
-      ...meta,
       quizAssetId: draft.quizAssetId,
       passPercent: draft.passPercent,
       questions: draft.quizQuestions,
     };
   const parsedDue = draft.dueAt ? new Date(draft.dueAt) : null;
   return {
-    ...meta,
     ...(draft.type === "STATIC_LAB" ? { interactiveDiagram: true } : {}),
     ...(draft.referenceVersionId ? { referenceVersionId: draft.referenceVersionId } : {}),
     ...(draft.referenceModelId ? { referenceModelId: draft.referenceModelId } : {}),
@@ -392,10 +385,6 @@ function draftFromItem(item: Item): ItemDraft {
       : [],
     passPercent: typeof content["passPercent"] === "number" ? Number(content["passPercent"]) : 70,
     assignmentId: item.assignmentId ?? "",
-    estimatedMinutes:
-      typeof content["estimatedMinutes"] === "number" && content["estimatedMinutes"] > 0
-        ? String(content["estimatedMinutes"])
-        : "",
     required: item.required,
     lessonKind: content["lessonKind"] === "ARCHITECTURE" ? "ARCHITECTURE" : "THEORY",
     theoryAssetId: typeof content["theoryAssetId"] === "string" ? content["theoryAssetId"] : "",
@@ -460,11 +449,6 @@ function itemTypeForAssignment(assignment: {
   if (tier === "THEORY_QUIZ_STUDIO") return "RUNTIME_LAB";
   if (tier === "THEORY_ONLY") return "STATIC_LAB";
   return "IMPACT_LAB";
-}
-
-function itemEstimatedMinutes(item: Item): number | null {
-  const raw = item.content?.["estimatedMinutes"];
-  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
 function collectPublishIssues(
@@ -639,27 +623,13 @@ function ItemFields({
           />
         </label>
       </div>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
-        <label className="block space-y-1 text-xs font-medium">
-          <span>{t("Short description", "Mô tả ngắn")}</span>
-          <Input
-            value={draft.description}
-            onChange={(event) => onChange({ description: event.target.value })}
-          />
-        </label>
-        <label className="block space-y-1 text-xs font-medium">
-          <span>{t("Estimated duration (min)", "Thời gian dự kiến (phút)")}</span>
-          <Input
-            type="number"
-            min={5}
-            max={600}
-            step={5}
-            placeholder="45"
-            value={draft.estimatedMinutes}
-            onChange={(event) => onChange({ estimatedMinutes: event.target.value })}
-          />
-        </label>
-      </div>
+      <label className="block space-y-1 text-xs font-medium">
+        <span>{t("Short description", "Mô tả ngắn")}</span>
+        <Input
+          value={draft.description}
+          onChange={(event) => onChange({ description: event.target.value })}
+        />
+      </label>
       {needsAssignment && (
         <label className="block space-y-1 text-xs font-medium">
           <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
@@ -921,7 +891,7 @@ function AddContentDialog({
                     ["LESSON", BookOpen, t("Lesson", "Bài đọc Lý thuyết")],
                     ["DIAGRAM", GitFork, t("Interactive Diagram", "Sơ đồ tương tác")],
                     ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
-                    ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
+                    ["PRACTICE", Play, t("Studio Lab", "Studio Lab")],
                   ] as const
                 ).map(([kind, Icon, label]) => (
                   <button
@@ -998,23 +968,12 @@ function AddContentDialog({
                     ))}
                   </select>
                 </label>
-                {!draft.theoryAssetId && (
-                  <label className="block space-y-1.5 text-sm font-medium">
-                    <span>{t("Lesson content (Markdown)", "Nội dung bài đọc (Markdown)")}</span>
-                    <Textarea
-                      rows={6}
-                      value={draft.body}
-                      onChange={(event) => onChange({ body: event.target.value })}
-                      placeholder={t(
-                        "Write or adjust Markdown reading content…",
-                        "Nhập hoặc chỉnh sửa nội dung bài đọc Markdown…",
-                      )}
-                    />
-                  </label>
-                )}
                 {selectedTheory && (
-                  <div className="max-h-48 overflow-y-auto rounded-xl border bg-muted/20 p-4">
-                    <MarkdownPreview markdown={draft.body} />
+                  <div className="space-y-1.5">
+                    <p className="text-sm font-medium">{t("Preview", "Xem trước")}</p>
+                    <div className="max-h-48 overflow-y-auto rounded-xl border bg-muted/20 p-4">
+                      <MarkdownPreview markdown={draft.body} />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1122,8 +1081,8 @@ function AddContentDialog({
                 {draft.assignmentId && !draft.quizAssetId && (
                   <p className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
                     {t(
-                      "This Quiz uses the questions published for its linked Lab module. You can update its display title, duration, or required setting directly.",
-                      "Bài Quiz này dùng bộ câu hỏi đã xuất bản theo Lab của chương. Bạn có thể cập nhật tên hiển thị, thời lượng hoặc tùy chọn bắt buộc.",
+                      "This Quiz uses the questions published for its linked Lab module. You can update its display title or required setting directly.",
+                      "Bài Quiz này dùng bộ câu hỏi đã xuất bản theo Lab của chương. Bạn có thể cập nhật tên hiển thị hoặc tùy chọn bắt buộc.",
                     )}
                   </p>
                 )}
@@ -1194,29 +1153,15 @@ function AddContentDialog({
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
-              <label className="block space-y-1 text-sm font-medium">
-                <span>{t("Display title", "Tên hiển thị")}</span>
-                <Input
-                  required
-                  maxLength={255}
-                  value={draft.title}
-                  onChange={(event) => onChange({ title: event.target.value })}
-                />
-              </label>
-              <label className="block space-y-1 text-sm font-medium">
-                <span>{t("Estimated duration (min)", "Thời gian dự kiến (phút)")}</span>
-                <Input
-                  type="number"
-                  min={5}
-                  max={600}
-                  step={5}
-                  placeholder="45"
-                  value={draft.estimatedMinutes}
-                  onChange={(event) => onChange({ estimatedMinutes: event.target.value })}
-                />
-              </label>
-            </div>
+            <label className="block space-y-1 text-sm font-medium">
+              <span>{t("Display title", "Tên hiển thị")}</span>
+              <Input
+                required
+                maxLength={255}
+                value={draft.title}
+                onChange={(event) => onChange({ title: event.target.value })}
+              />
+            </label>
             {contentKind === "PRACTICE" && (
               <label className="block space-y-1 text-sm font-medium">
                 <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
@@ -1310,12 +1255,10 @@ export function CourseBuilder({
   const [showAddModule, setShowAddModule] = useState(false);
   const [moduleTitle, setModuleTitle] = useState("");
   const [moduleDescription, setModuleDescription] = useState("");
-  const [modulePrerequisite, setModulePrerequisite] = useState("");
 
   const [editingModule, setEditingModule] = useState<Module | null>(null);
   const [editModuleTitle, setEditModuleTitle] = useState("");
   const [editModuleDescription, setEditModuleDescription] = useState("");
-  const [editModulePrerequisite, setEditModulePrerequisite] = useState("");
 
   const [addingItemModuleId, setAddingItemModuleId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
@@ -1619,7 +1562,6 @@ export function CourseBuilder({
     setEditingModule(mod);
     setEditModuleTitle(mod.title);
     setEditModuleDescription(mod.description ?? "");
-    setEditModulePrerequisite(mod.prerequisiteModuleId ?? "");
     setDrawerOpen(true);
   };
 
@@ -1752,16 +1694,14 @@ export function CourseBuilder({
     event.preventDefault();
     if (!canCreateModules) return;
     if (!moduleTitle.trim()) return;
-    const body: { title: string; description?: string; prerequisiteModuleId?: string } = {
+    const body: { title: string; description?: string } = {
       title: moduleTitle.trim(),
     };
     if (moduleDescription.trim()) body.description = moduleDescription.trim();
-    if (modulePrerequisite) body.prerequisiteModuleId = modulePrerequisite;
     course.addModule.mutate(body, {
       onSuccess: () => {
         setModuleTitle("");
         setModuleDescription("");
-        setModulePrerequisite("");
         closeDrawer();
       },
     });
@@ -1770,14 +1710,11 @@ export function CourseBuilder({
   const saveModule = (event: React.FormEvent) => {
     event.preventDefault();
     if (!editingModule || !editModuleTitle.trim()) return;
-    const body: {
-      moduleId: string;
-      title: string;
-      description?: string;
-      prerequisiteModuleId?: string;
-    } = { moduleId: editingModule.id, title: editModuleTitle.trim() };
+    const body: { moduleId: string; title: string; description?: string } = {
+      moduleId: editingModule.id,
+      title: editModuleTitle.trim(),
+    };
     if (editModuleDescription.trim()) body.description = editModuleDescription.trim();
-    if (editModulePrerequisite) body.prerequisiteModuleId = editModulePrerequisite;
     course.updateModule.mutate(body, { onSuccess: () => closeDrawer() });
   };
 
@@ -1789,13 +1726,8 @@ export function CourseBuilder({
       setAddContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
       return;
     }
-    if (draft.type === "THEORY" && !draft.body.trim()) {
-      setAddContentError(
-        t(
-          "Select a Lesson from the library or enter lesson content.",
-          "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc.",
-        ),
-      );
+    if (draft.type === "THEORY" && !draft.theoryAssetId) {
+      setAddContentError(t("Select a Lesson from the library.", "Hãy chọn bài học từ thư viện."));
       return;
     }
     if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
@@ -1976,7 +1908,6 @@ export function CourseBuilder({
     inspectedItem && typeof inspectedItem.item.content?.["body"] === "string"
       ? inspectedItem.item.content["body"].trim()
       : "";
-  const inspectedDuration = inspectedItem ? itemEstimatedMinutes(inspectedItem.item) : null;
 
   const activeError =
     (course.save.isError &&
@@ -2360,7 +2291,6 @@ export function CourseBuilder({
                                       >
                                         <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
                                           {visibleItems.map((item) => {
-                                            const mins = itemEstimatedMinutes(item);
                                             const isInspected =
                                               drawerOpen &&
                                               !showAddModule &&
@@ -2412,12 +2342,6 @@ export function CourseBuilder({
                                                         {item.title}
                                                       </span>
                                                     </button>
-                                                    {mins && (
-                                                      <span className="shrink-0 text-xs text-muted-foreground">
-                                                        {mins} {t("min", "phút")}
-                                                      </span>
-                                                    )}
-
                                                     {isDraft && (
                                                       <div
                                                         className="flex shrink-0 touch-auto items-center gap-0.5 pt-0.5 opacity-80 transition-opacity group-hover:opacity-100"
@@ -2693,23 +2617,6 @@ export function CourseBuilder({
                           onChange={(event) => setModuleDescription(event.target.value)}
                         />
                       </label>
-                      <label className="block space-y-1 text-xs font-medium">
-                        <span>{t("Prerequisite module", "Chương tiên quyết")}</span>
-                        <select
-                          className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                          value={modulePrerequisite}
-                          onChange={(event) => setModulePrerequisite(event.target.value)}
-                        >
-                          <option value="">
-                            {t("No module prerequisite", "Không có chương tiên quyết")}
-                          </option>
-                          {modules.map((mod) => (
-                            <option key={mod.id} value={mod.id}>
-                              {mod.position}. {mod.title}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
                     </div>
                     <div className="flex items-center justify-end gap-2 border-t bg-muted/15 px-5 py-3">
                       <Button size="sm" type="button" variant="ghost" onClick={closeDrawer}>
@@ -2758,25 +2665,6 @@ export function CourseBuilder({
                           value={editModuleDescription}
                           onChange={(event) => setEditModuleDescription(event.target.value)}
                         />
-                      </label>
-                      <label className="block space-y-1 text-xs font-medium">
-                        <span>{t("Prerequisite module", "Chương tiên quyết")}</span>
-                        <select
-                          className="w-full rounded-md border bg-background px-3 py-2 text-sm"
-                          value={editModulePrerequisite}
-                          onChange={(event) => setEditModulePrerequisite(event.target.value)}
-                        >
-                          <option value="">
-                            {t("No module prerequisite", "Không có chương tiên quyết")}
-                          </option>
-                          {modules
-                            .filter((candidate) => candidate.position < editingModule.position)
-                            .map((candidate) => (
-                              <option key={candidate.id} value={candidate.id}>
-                                {candidate.position}. {candidate.title}
-                              </option>
-                            ))}
-                        </select>
                       </label>
                     </div>
                     <div className="flex items-center justify-end gap-2 border-t bg-muted/15 px-5 py-3">
@@ -2843,11 +2731,6 @@ export function CourseBuilder({
                           <h3 className="text-lg font-bold leading-snug text-foreground sm:text-xl">
                             {inspectedItem.item.title}
                           </h3>
-                          {inspectedDuration && (
-                            <p className="mt-1 text-xs text-muted-foreground">
-                              {inspectedDuration} {t("min", "phút")}
-                            </p>
-                          )}
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">

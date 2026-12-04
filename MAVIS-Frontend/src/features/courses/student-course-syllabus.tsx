@@ -17,19 +17,17 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { StatusBadge } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { RequestState } from "@/components/shared/request-state";
 import { useApi, useApiQuery, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { formatCourseLabTitle, formatCoursePlainText, formatTenScaleScore } from "@/lib/format/course-display";
+import {
+  formatCourseLabTitle,
+  formatCoursePlainText,
+  formatTenScaleScore,
+} from "@/lib/format/course-display";
 import {
   computeCourseProgressSummary,
   readCompletedTheoryIds,
@@ -242,10 +240,6 @@ export function StudentCourseSyllabus({
             assignmentId: item.assignmentId ?? null,
             required: item.required,
             content: item.content,
-            ...(typeof item.content?.["estimatedMinutes"] === "number" &&
-            item.content["estimatedMinutes"] > 0
-              ? { estimatedMinutes: item.content["estimatedMinutes"] }
-              : {}),
             ...(typeof item.content?.["curriculumCode"] === "string"
               ? { curriculumCode: String(item.content["curriculumCode"]) }
               : {}),
@@ -260,8 +254,7 @@ export function StudentCourseSyllabus({
           }));
         const labItem = mappedItems.find(
           (item) =>
-            item.assignmentId &&
-            ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type),
+            item.assignmentId && ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type),
         );
         const expandedItems = expandModuleFlowItems(
           mappedItems,
@@ -296,7 +289,15 @@ export function StudentCourseSyllabus({
         modulePosition: mod.position,
       }),
     }));
-  }, [publishedCourse.data?.snapshot?.modules, publishedCourse.isPending, isJavaCourseraWorkspace, assignmentsQuery.data, labs, locale, workspace.code]);
+  }, [
+    publishedCourse.data?.snapshot?.modules,
+    publishedCourse.isPending,
+    isJavaCourseraWorkspace,
+    assignmentsQuery.data,
+    labs,
+    locale,
+    workspace.code,
+  ]);
 
   const flattenedItems = useMemo(
     () => syllabusModules.flatMap((mod) => mod.items.map((item) => ({ module: mod, item }))),
@@ -385,7 +386,9 @@ export function StudentCourseSyllabus({
       const matched = labs.find((l) => l.assignmentId === item.assignmentId);
       if (matched) return matched.state === "LOCKED" ? matched : undefined;
     }
-    const owner = syllabusModules.find((mod) => mod.items.some((candidate) => candidate.id === item.id));
+    const owner = syllabusModules.find((mod) =>
+      mod.items.some((candidate) => candidate.id === item.id),
+    );
     if (owner) {
       const ownerLabItem = owner.items.find(
         (candidate) =>
@@ -401,9 +404,7 @@ export function StudentCourseSyllabus({
   };
   const activeModuleBackendQuizItem = courseContentModule?.items.find(
     (candidate) =>
-      candidate.type === "QUIZ" &&
-      Boolean(candidate.assignmentId) &&
-      candidate.required !== false,
+      candidate.type === "QUIZ" && Boolean(candidate.assignmentId) && candidate.required !== false,
   );
   const activeModuleBackendQuizLocked = activeModuleBackendQuizItem
     ? Boolean(lockedLabForItem(activeModuleBackendQuizItem))
@@ -413,9 +414,9 @@ export function StudentCourseSyllabus({
     activeModuleBackendQuizItem?.assignmentId ?? "",
     Boolean(
       client.mode === "backend" &&
-        activeModuleBackendQuizItem?.assignmentId &&
-        !activeModuleBackendQuizLocked &&
-        session.data?.user?.role === "student",
+      activeModuleBackendQuizItem?.assignmentId &&
+      !activeModuleBackendQuizLocked &&
+      session.data?.user?.role === "student",
     ),
   );
   const isBackendQuizPassed = (itemAssignmentId: string | null | undefined): boolean => {
@@ -424,7 +425,7 @@ export function StudentCourseSyllabus({
     if (itemAssignmentId !== activeModuleBackendQuizItem?.assignmentId) return false;
     return Boolean(
       activeModuleBackendQuiz.data?.passed === true ||
-        activeModuleBackendQuiz.data?.runtimeUnlocked === true,
+      activeModuleBackendQuiz.data?.runtimeUnlocked === true,
     );
   };
   const [inlineQuizTick, setInlineQuizTick] = useState(0);
@@ -435,7 +436,9 @@ export function StudentCourseSyllabus({
     return () => window.removeEventListener("mavis:inline-quiz-updated", onQuizUpdated);
   }, []);
 
-  const isStandaloneQuizItemPassed = (item: Pick<OutlineItemData, "id" | "type" | "assignmentId" | "title">) => {
+  const isStandaloneQuizItemPassed = (
+    item: Pick<OutlineItemData, "id" | "type" | "assignmentId" | "title">,
+  ) => {
     void inlineQuizTick;
     if (item.type !== "QUIZ" || item.assignmentId) return false;
     if (client.mode === "backend") {
@@ -457,7 +460,9 @@ export function StudentCourseSyllabus({
     const itemIdx = owner.items.findIndex((candidate) => candidate.id === item.id);
     const labCountInOwner = new Set(
       owner.items
-        .filter((c) => c.assignmentId && ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(c.type))
+        .filter(
+          (c) => c.assignmentId && ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(c.type),
+        )
         .map((c) => c.assignmentId),
     ).size;
     // Scope standalone module Quiz Gates strictly to Labs placed AFTER the Quiz (single-lab modules keep gating that lab).
@@ -492,8 +497,8 @@ export function StudentCourseSyllabus({
   const isItemLockedLab = (item: OutlineItemData) =>
     Boolean(
       item.assignmentId &&
-        ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type) &&
-        labs.find((l) => l.assignmentId === item.assignmentId)?.state === "LOCKED",
+      ["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type) &&
+      labs.find((l) => l.assignmentId === item.assignmentId)?.state === "LOCKED",
     );
   const isItemLocked = (item: OutlineItemData) => {
     if (item.type === "THEORY") return false;
@@ -703,9 +708,7 @@ export function StudentCourseSyllabus({
                 variant="outline"
                 className="border-white/30 bg-white/12 text-white hover:bg-white/20 hover:text-white"
               >
-                <Link href={backToCoursesHref}>
-                  ← {t("Back to courses", "Danh sách khóa học")}
-                </Link>
+                <Link href={backToCoursesHref}>← {t("Back to courses", "Danh sách khóa học")}</Link>
               </Button>
               {resumeLabHref && (
                 <Button asChild className="bg-white text-slate-950 shadow-sm hover:bg-sky-50">
@@ -865,9 +868,7 @@ export function StudentCourseSyllabus({
                             if (!isLocked) selectCurriculumItem(item);
                           }}
                           className={`group flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition-colors ${
-                            isLocked
-                              ? "cursor-not-allowed opacity-70"
-                              : "hover:bg-accent/70"
+                            isLocked ? "cursor-not-allowed opacity-70" : "hover:bg-accent/70"
                           }`}
                         >
                           <div className="min-w-0 flex-1">
@@ -886,16 +887,24 @@ export function StudentCourseSyllabus({
                             {isLocked && (
                               <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">
                                 {lockedLabRecord?.reason === "COURSE_ARCHIVED"
-                                  ? t("This archived course is read-only", "Khóa học đã lưu trữ · chỉ xem")
+                                  ? t(
+                                      "This archived course is read-only",
+                                      "Khóa học đã lưu trữ · chỉ xem",
+                                    )
                                   : inlineQuizGate
                                     ? (() => {
-                                        const reqPct = parseInlineQuizPassPercent(inlineQuizGate.content);
+                                        const reqPct = parseInlineQuizPassPercent(
+                                          inlineQuizGate.content,
+                                        );
                                         return t(
                                           `Pass the Quiz (>= ${reqPct}%) to unlock Studio Live`,
                                           `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa MAVIS Studio`,
                                         );
                                       })()
-                                    : t("Pass previous Lab to unlock", "Hoàn thành Lab trước để mở khóa")}
+                                    : t(
+                                        "Pass previous Lab to unlock",
+                                        "Hoàn thành Lab trước để mở khóa",
+                                      )}
                               </span>
                             )}
                           </div>
@@ -954,16 +963,24 @@ export function StudentCourseSyllabus({
                           {isLocked && (
                             <p className="text-xs text-amber-700 dark:text-amber-300">
                               {lockedLabRecord?.reason === "COURSE_ARCHIVED"
-                                ? t("This archived course is read-only", "Khóa học đã lưu trữ · chỉ xem")
+                                ? t(
+                                    "This archived course is read-only",
+                                    "Khóa học đã lưu trữ · chỉ xem",
+                                  )
                                 : submitQuizGate
                                   ? (() => {
-                                      const reqPct = parseInlineQuizPassPercent(submitQuizGate.content);
+                                      const reqPct = parseInlineQuizPassPercent(
+                                        submitQuizGate.content,
+                                      );
                                       return t(
                                         `Pass the Quiz (>= ${reqPct}%) to unlock submission`,
                                         `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa nộp bài`,
                                       );
                                     })()
-                                  : t("Pass previous Lab to unlock", "Hoàn thành Lab trước để mở khóa")}
+                                  : t(
+                                      "Pass previous Lab to unlock",
+                                      "Hoàn thành Lab trước để mở khóa",
+                                    )}
                             </p>
                           )}
                         </div>
@@ -1066,7 +1083,10 @@ export function StudentCourseSyllabus({
                                 <span>{itemBadgeMeta(item, t).label}</span>
                                 {locked && (
                                   <>
-                                    <Lock className="h-2.5 w-2.5 text-amber-600" aria-hidden="true" />
+                                    <Lock
+                                      className="h-2.5 w-2.5 text-amber-600"
+                                      aria-hidden="true"
+                                    />
                                     <span>{t("Locked", "Đang khóa")}</span>
                                   </>
                                 )}
@@ -1085,10 +1105,7 @@ export function StudentCourseSyllabus({
                         <Badge variant="outline" className="font-mono">
                           {t(`Module ${activeModule.position}`, `Module ${activeModule.position}`)}
                         </Badge>
-                        <Badge
-                          variant="outline"
-                          className={itemBadgeMeta(activeItem, t).pillClass}
-                        >
+                        <Badge variant="outline" className={itemBadgeMeta(activeItem, t).pillClass}>
                           {itemBadgeMeta(activeItem, t).label}
                         </Badge>
                         {activeItem.type === "THEORY" && isTheoryCompleted(activeItem.id) && (
@@ -1159,43 +1176,46 @@ export function StudentCourseSyllabus({
                         </div>
 
                         {(!session.data?.user?.role || session.data.user.role === "student") && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5">
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-foreground">
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5">
+                            <div className="min-w-0">
+                              <p className="text-sm font-semibold text-foreground">
+                                {isTheoryCompleted(activeItem.id)
+                                  ? t("Lesson completed", "Đã hoàn thành bài lý thuyết")
+                                  : t(
+                                      "Finished reading this lesson?",
+                                      "Bạn đã đọc xong bài lý thuyết này?",
+                                    )}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {isTheoryCompleted(activeItem.id)
+                                  ? t(
+                                      "Marked as done in your course syllabus. You can continue to the next item.",
+                                      "Đã đánh dấu hoàn thành trong lộ trình học của bạn. Bạn có thể chuyển sang bài tiếp theo.",
+                                    )
+                                  : t(
+                                      "Mark as completed to track your reading progress.",
+                                      "Bấm đánh dấu đã hoàn thành để lưu tiến độ đọc của bạn.",
+                                    )}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={isTheoryCompleted(activeItem.id) ? "outline" : "default"}
+                              aria-pressed={isTheoryCompleted(activeItem.id)}
+                              className={
+                                isTheoryCompleted(activeItem.id)
+                                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                                  : "bg-emerald-600 text-white hover:bg-emerald-700"
+                              }
+                              onClick={() => toggleTheoryCompleted(activeItem.id)}
+                            >
+                              <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
                               {isTheoryCompleted(activeItem.id)
-                                ? t("Lesson completed", "Đã hoàn thành bài lý thuyết")
-                                : t("Finished reading this lesson?", "Bạn đã đọc xong bài lý thuyết này?")}
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              {isTheoryCompleted(activeItem.id)
-                                ? t(
-                                    "Marked as done in your course syllabus. You can continue to the next item.",
-                                    "Đã đánh dấu hoàn thành trong lộ trình học của bạn. Bạn có thể chuyển sang bài tiếp theo.",
-                                  )
-                                : t(
-                                    "Mark as completed to track your reading progress.",
-                                    "Bấm đánh dấu đã hoàn thành để lưu tiến độ đọc của bạn.",
-                                  )}
-                            </p>
+                                ? t("Completed", "Đã hoàn thành")
+                                : t("Mark as completed", "Đánh dấu đã hoàn thành")}
+                            </Button>
                           </div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant={isTheoryCompleted(activeItem.id) ? "outline" : "default"}
-                            aria-pressed={isTheoryCompleted(activeItem.id)}
-                            className={
-                              isTheoryCompleted(activeItem.id)
-                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
-                                : "bg-emerald-600 text-white hover:bg-emerald-700"
-                            }
-                            onClick={() => toggleTheoryCompleted(activeItem.id)}
-                          >
-                            <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                            {isTheoryCompleted(activeItem.id)
-                              ? t("Completed", "Đã hoàn thành")
-                              : t("Mark as completed", "Đánh dấu đã hoàn thành")}
-                          </Button>
-                        </div>
                         )}
 
                         {/* OLP-inspired Chapter Practice Box directly under Lesson */}
@@ -1294,7 +1314,9 @@ export function StudentCourseSyllabus({
                               workspaceId={workspaceId}
                               assignmentId={chapterQuizItem.assignmentId}
                               courseItemId={chapterQuizItem.id}
-                              inlinePassPercent={parseInlineQuizPassPercent(chapterQuizItem.content)}
+                              inlinePassPercent={parseInlineQuizPassPercent(
+                                chapterQuizItem.content,
+                              )}
                             />
                           )}
 
@@ -1628,7 +1650,11 @@ function StandaloneInteractiveDiagramPanel({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label={t("Architecture views", "Các góc nhìn kiến trúc")}>
+      <div
+        className="flex flex-wrap gap-2"
+        role="tablist"
+        aria-label={t("Architecture views", "Các góc nhìn kiến trúc")}
+      >
         {(
           [
             ["CONTEXT", "C1 · System Context"],
@@ -1652,12 +1678,21 @@ function StandaloneInteractiveDiagramPanel({
       </div>
 
       {modelQuery.isPending ? (
-        <p role="status" className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+        <p
+          role="status"
+          className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
+        >
           {t("Loading interactive architecture model…", "Đang tải mô hình kiến trúc tương tác…")}
         </p>
       ) : modelQuery.isError || !activeModel ? (
-        <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
-          {t("Could not load this interactive diagram model.", "Không tải được mô hình sơ đồ tương tác.")}
+        <div
+          role="alert"
+          className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
+        >
+          {t(
+            "Could not load this interactive diagram model.",
+            "Không tải được mô hình sơ đồ tương tác.",
+          )}
         </div>
       ) : view !== "GRAPH" ? (
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
@@ -1670,7 +1705,11 @@ function StandaloneInteractiveDiagramPanel({
               onServiceChange={setC3Service}
               onKindChange={(nextKind, svcId) => {
                 if (svcId) setC3Service(svcId);
-                if (nextKind === "CONTEXT" || nextKind === "CONTAINER" || nextKind === "COMPONENT") {
+                if (
+                  nextKind === "CONTEXT" ||
+                  nextKind === "CONTAINER" ||
+                  nextKind === "COMPONENT"
+                ) {
                   setView(nextKind);
                 }
               }}
@@ -1726,7 +1765,10 @@ function StandaloneInteractiveDiagramPanel({
             <p className="text-sm font-semibold text-foreground">
               {completed
                 ? t("Interactive diagram reviewed", "Đã xem xong sơ đồ tương tác")
-                : t("Finished exploring this architecture diagram?", "Bạn đã xem xong sơ đồ kiến trúc này?")}
+                : t(
+                    "Finished exploring this architecture diagram?",
+                    "Bạn đã xem xong sơ đồ kiến trúc này?",
+                  )}
             </p>
             <p className="text-xs text-muted-foreground">
               {t(
@@ -1748,7 +1790,9 @@ function StandaloneInteractiveDiagramPanel({
             onClick={onToggleCompleted}
           >
             <CheckCircle2 className="mr-1.5 h-4 w-4" aria-hidden="true" />
-            {completed ? t("Completed", "Đã hoàn thành") : t("Mark as completed", "Đánh dấu đã hoàn thành")}
+            {completed
+              ? t("Completed", "Đã hoàn thành")
+              : t("Mark as completed", "Đánh dấu đã hoàn thành")}
           </Button>
         </div>
       )}
