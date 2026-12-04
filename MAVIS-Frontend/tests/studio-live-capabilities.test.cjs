@@ -3523,5 +3523,13 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     standaloneSrc.includes('const nextCpuLimits: Record<string, number> = isCustomMode ? { ...initialCpuLimits } : {};'),
     "Single-goal CPU mode must replace target instead of accumulating invisible CPU traps",
   );
-  assert.ok(standaloneSrc.includes('<span className="xl:hidden">{t("Author", "Soạn bài")}</span>'));
+  assert.ok(standaloneSrc.includes('<span className="2xl:hidden">{t("Author", "Soạn bài")}</span>'));
+  assert.ok(
+    standaloneSrc.includes("const primaryEntrySvc = endpointOptions.find((ep) => ep.verified && ep.service)?.service;"),
+    "Exam preset must scope verifiedPaths to primary entry service to prevent 404 error-rate contamination",
+  );
+  assert.ok(
+    obsSrc.includes('typeof live?.cpuQuotaPercent === "number"'),
+    "Live 3D nodes must reflect telemetry cpuQuotaPercent (amber glow + CPU XX% badge) after diagnosis unlock",
+  );
 });

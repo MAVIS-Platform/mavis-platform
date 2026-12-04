@@ -2805,7 +2805,7 @@ export function LiveStudioWorkbench({
               }`}
             >
               <Palette className="size-3.5 opacity-80" aria-hidden="true" />
-              <span className="hidden xl:inline">{t(styleCfg.name, styleCfg.nameVi)}</span>
+              <span className="hidden 2xl:inline">{t(styleCfg.name, styleCfg.nameVi)}</span>
               <ChevronDown className="size-3 opacity-60" aria-hidden="true" />
             </button>
 
@@ -4285,7 +4285,7 @@ export function LiveStudioWorkbench({
 
                   <dl className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                     {[
-                      [t("Services", "Service"), blocks.length.toLocaleString()],
+                      [t("Services", "Service"), Math.max(blocks.length, observedData.services.length).toLocaleString()],
                       ["Pods", hasAnyReplicaSample ? observedRunningReplicas.toLocaleString() : "—"],
                       [t("Down", "Đang tắt"), downServicesCount == null ? "—" : downServicesCount.toLocaleString()],
                       [t("Actions", "Thao tác"), observedConfirmed.length.toLocaleString()],

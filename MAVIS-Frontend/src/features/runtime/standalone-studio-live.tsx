@@ -1358,8 +1358,14 @@ function StandaloneStudioContent() {
             const nextStopped = downCulprit ? [downCulprit] : [];
             const nextCpuLimits: Record<string, number> = { [cpuCulprit]: 25 };
             const nextMinReplicas = scaleTarget ? [{ service: scaleTarget, count: 2 }] : [];
+            const primaryEntrySvc = endpointOptions.find((ep) => ep.verified && ep.service)?.service;
             const verifiedPaths = endpointOptions
-              .filter((ep) => ep.verified)
+              .filter(
+                (ep) =>
+                  ep.verified &&
+                  ep.path !== "/health" &&
+                  (!primaryEntrySvc || !ep.service || ep.service === primaryEntrySvc),
+              )
               .map((ep) => ep.path)
               .slice(0, 3);
             const examPaths =
@@ -2421,8 +2427,8 @@ function StandaloneStudioContent() {
                 t("Stopping…", "Đang dừng…")
               ) : (
                 <>
-                  <span className="hidden xl:inline">{t("Back to Author", "Quay lại soạn bài")}</span>
-                  <span className="xl:hidden">{t("Author", "Soạn bài")}</span>
+                  <span className="hidden 2xl:inline">{t("Back to Author", "Quay lại soạn bài")}</span>
+                  <span className="2xl:hidden">{t("Author", "Soạn bài")}</span>
                 </>
               )}
             </Button>

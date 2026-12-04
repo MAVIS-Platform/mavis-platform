@@ -1644,14 +1644,23 @@ export function StudioObservability({
             a.service === name &&
             (a.action === "THROTTLE_CPU" || a.action === "STOP" || a.action === "START"),
         );
-      const liveCpuThrottlePct =
+      const liveQuotaFromTelemetry =
         !isStopped &&
+        !isPaused &&
+        typeof live?.cpuQuotaPercent === "number" &&
+        live.cpuQuotaPercent > 0 &&
+        live.cpuQuotaPercent < 100
+          ? live.cpuQuotaPercent
+          : null;
+      const liveCpuThrottlePct =
+        liveQuotaFromTelemetry ??
+        (!isStopped &&
         !isPaused &&
         lastCpuAction?.action === "THROTTLE_CPU" &&
         typeof lastCpuAction.cpuPercent === "number" &&
         lastCpuAction.cpuPercent < 100
           ? lastCpuAction.cpuPercent
-          : null;
+          : null);
       const cpuThrottlePct = liveCpuThrottlePct ?? authorCpuLimit;
       const statsSummary = summarizeServiceStats(live?.stats);
       const [ramUsedStr, ramLimitStr] = statsSummary.memory.split("/").map((p) => p.trim());
@@ -1722,7 +1731,9 @@ export function StudioObservability({
                   : authorScaleCount !== null
                     ? `≥${authorScaleCount}x`
                     : null
-        : null;
+        : liveCpuThrottlePct !== null
+          ? `CPU ${liveCpuThrottlePct}%`
+          : null;
       builtNodes.push({
         id: name,
         label: nodeNames?.[name] ?? name,
