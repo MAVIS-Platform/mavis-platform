@@ -64,6 +64,12 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.doesNotMatch(flowNavigation, /Course content flow|Add content and update your course/);
   assert.match(referenceManager, /onAnalysisStarted/);
   assert.match(referenceManager, /ReferenceImportProgress/);
+  assert.match(referenceManager, /const referenceJobQueries = useQueries/);
+  assert.match(referenceManager, /api\.execute\("analysisJobs"/);
+  assert.match(referenceManager, /const restoredPendingImport = useMemo/);
+  assert.match(referenceManager, /setPendingImport\(restoredPendingImport\)/);
+  assert.match(referenceManager, /settledJobIds\.current\.add\(jobId\)/);
+  assert.match(referenceManager, /invalidateQueries\(\{ queryKey: \["api", "analysisJobs"\] \}\)/);
   assert.match(referenceManager, /setDisplayProgress/);
   assert.match(referenceManager, /current >= 99\) return 99/);
   assert.match(referenceManager, /setCompletionVisible\(true\)/);
@@ -83,7 +89,10 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(lesson, /Smart Format/);
   assert.match(workspace, /currentStep=\{requestedFlowStep\}/);
   assert.match(workspace, /contentStep=\{contentStep\}/);
-  assert.match(workspaceOverview, /const isQuizSetupFlow = activeTab === "quiz-library" && params\.get\("flow"\) === "setup"/);
+  assert.match(
+    workspaceOverview,
+    /const isQuizSetupFlow = activeTab === "quiz-library" && params\.get\("flow"\) === "setup"/,
+  );
   assert.match(workspaceOverview, /showHeader=\{!isQuizSetupFlow\}/);
   assert.match(shell, /showHeader = true/);
   assert.doesNotMatch(workspace, /CourseFirstSetupFlow/);
@@ -252,7 +261,10 @@ test("Lecturer course cards open directly while Class settings own the Active-In
   assert.doesNotMatch(workspace, /Active · read only/);
   assert.match(controls, /setLifecycleAction\("activate"\)/);
   assert.match(controls, /course\.modules\.some\(\(module\) => module\.items\.length === 0\)/);
-  assert.match(controls, /Complete the Course content and place at least one item in every Module before activation/);
+  assert.match(
+    controls,
+    /Complete the Course content and place at least one item in every Module before activation/,
+  );
 });
 
 test("Course setup opens each repository's single Interactive Diagram and Lab source selection", () => {
@@ -284,7 +296,10 @@ test("Course setup opens each repository's single Interactive Diagram and Lab so
   assert.match(diagramPreview, /setModelId\(selectedVersion\.id\)/);
   assert.doesNotMatch(diagramPreview, /Use in Update Course/);
   assert.doesNotMatch(diagramPreview, /Select a revision/);
-  assert.doesNotMatch(diagramPreview, /Review C1–C3 and the dependency graph before making this repository revision/);
+  assert.doesNotMatch(
+    diagramPreview,
+    /Review C1–C3 and the dependency graph before making this repository revision/,
+  );
   assert.match(theoryLib, /theory-assets\/reusable/);
   assert.match(theoryLib, /Lesson Library/);
   assert.match(theoryLib, /Add lesson/);
@@ -307,5 +322,8 @@ test("Course setup opens each repository's single Interactive Diagram and Lab so
   assert.doesNotMatch(labRepositoryLink, /Analyzed revision|Select a revision/);
   assert.match(labRepositoryLink, /staleTime:\s*0/);
   assert.match(labRepositoryLink, /Re-analyze/);
-  assert.match(refManage, /invalidateQueries\(\{\s*queryKey:\s*\["api",\s*"modelVersions"\]\s*\}\)/);
+  assert.match(
+    refManage,
+    /invalidateQueries\(\{\s*queryKey:\s*\["api",\s*"modelVersions"\]\s*\}\)/,
+  );
 });

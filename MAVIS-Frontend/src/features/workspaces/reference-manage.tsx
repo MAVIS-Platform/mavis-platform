@@ -1,20 +1,24 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { FolderGit2, GitBranch, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { AssignmentSourcePicker, CURATED_SAMPLE_REPOS } from "@/features/assignments/source-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/forms";
-import { useApiMutation, useApiQuery, usePermission } from "@/hooks/use-api";
+import { useApi, useApiMutation, useApiQuery, usePermission } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
-import type { Project } from "@/types/domain";
+import type { AnalysisJob, Project } from "@/types/domain";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 
 type PendingReferenceImport = { projectId: string; snapshotId: string; jobId: string };
+
+function isActiveAnalysis(job: AnalysisJob) {
+  return ["queued", "processing", "running"].includes(job.status);
+}
 
 function referenceProjectName(project: Project) {
   const match = project.repository.match(/github\.com\/[^/\s]+\/([^/\s]+)/i);
@@ -26,7 +30,7 @@ function ReferenceImportProgress({
   onFinished,
 }: {
   pending: PendingReferenceImport;
-  onFinished: () => void;
+  onFinished: (jobId: string) => void;
 }) {
   const { t } = useLocale();
   const job = useApiQuery("analysisJob", { jobId: pending.jobId }, { poll: true });
@@ -64,15 +68,15 @@ function ReferenceImportProgress({
         "Đã phân tích repository. Hãy xem sơ đồ tương tác trước khi thêm vào khóa học.",
       ),
     );
-    onFinished();
-  }, [completed, completionVisible, job.data?.modelId, onFinished, t]);
+    onFinished(pending.jobId);
+  }, [completed, completionVisible, job.data?.modelId, onFinished, pending.jobId, t]);
 
   useEffect(() => {
     if (!failed || failureNotified.current) return;
     failureNotified.current = true;
     toast.error(t("Repository analysis did not complete.", "Phân tích repository chưa hoàn tất."));
-    onFinished();
-  }, [failed, onFinished]);
+    onFinished(pending.jobId);
+  }, [failed, onFinished, pending.jobId, t]);
 
   if (failed) return null;
   return (
@@ -102,7 +106,10 @@ function ReferenceImportProgress({
             {job.data?.message ||
               t("Preparing C1–C3 architecture models…", "Đang chuẩn bị sơ đồ kiến trúc C1–C3…")}
           </p>
-          <div className="mt-2 h-1.5 w-52 max-w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <div
+            className="mt-2 h-1.5 w-52 max-w-full overflow-hidden rounded-full bg-muted"
+            aria-hidden="true"
+          >
             <div
               className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out"
               style={{ width: `${progress}%` }}
@@ -127,8 +134,7 @@ function ReferenceProjectRow({
     { projectId: project.id },
     { enabled: project.status === "ready" && !project.referenceSnapshotId },
   );
-  const hasModel =
-    Boolean(project.referenceSnapshotId) || (versions.data?.length ?? 0) > 0;
+  const hasModel = Boolean(project.referenceSnapshotId) || (versions.data?.length ?? 0) > 0;
   const checkingModels =
     project.status === "ready" && !project.referenceSnapshotId && versions.isPending;
   const badgeVariant =
@@ -179,6 +185,7 @@ function ReferenceProjectRow({
 export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const allowed = usePermission("workspace:manage");
   const { t } = useLocale();
+  const api = useApi();
   const cache = useQueryClient();
   const params = useSearchParams();
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
@@ -186,13 +193,47 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const [prefilledRepoUrl, setPrefilledRepoUrl] = useState("");
   const [pendingImport, setPendingImport] = useState<PendingReferenceImport | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Project | null>(null);
+  const settledJobIds = useRef(new Set<string>());
   const projects = useApiQuery("workspaceProjects", { workspaceId });
   const deleteReference = useApiMutation("deleteWorkspaceReference");
-  const existingRefs = (projects.data ?? []).filter(
-    (project) =>
-      (project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate) &&
-      project.id !== pendingImport?.projectId,
+  const referenceProjects = useMemo(
+    () =>
+      (projects.data ?? []).filter(
+        (project) => project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate,
+      ),
+    [projects.data],
   );
+  const referenceJobQueries = useQueries({
+    queries: referenceProjects.map((project) => ({
+      queryKey: ["api", "analysisJobs", { projectId: project.id }],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        api.execute("analysisJobs", { projectId: project.id }, signal),
+      // This initial, read-only lookup is only for restoring a screen after navigation.
+      // Once an active job is found, ReferenceImportProgress polls that single job instead.
+      staleTime: 15_000,
+      enabled: allowed,
+    })),
+  });
+  const restoredPendingImport = useMemo(() => {
+    const activeJobs = referenceJobQueries
+      .flatMap((query) => query.data ?? [])
+      .filter(isActiveAnalysis);
+    const job = activeJobs[0];
+    return job ? { projectId: job.projectId, snapshotId: job.snapshotId, jobId: job.id } : null;
+  }, [referenceJobQueries]);
+  const existingRefs = referenceProjects.filter(
+    (project) => project.id !== pendingImport?.projectId,
+  );
+
+  useEffect(() => {
+    if (
+      pendingImport ||
+      !restoredPendingImport ||
+      settledJobIds.current.has(restoredPendingImport.jobId)
+    )
+      return;
+    setPendingImport(restoredPendingImport);
+  }, [pendingImport, restoredPendingImport]);
 
   if (!allowed) return null;
 
@@ -201,9 +242,11 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
     setImportOpen(true);
   };
 
-  const finishPendingImport = () => {
+  const finishPendingImport = (jobId: string) => {
+    settledJobIds.current.add(jobId);
     setPendingImport(null);
     void cache.invalidateQueries({ queryKey: ["api", "modelVersions"] });
+    void cache.invalidateQueries({ queryKey: ["api", "analysisJobs"] });
     void cache.invalidateQueries({ queryKey: ["api", "workspaceProjects"] });
     void projects.refetch();
   };
@@ -211,10 +254,7 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const content = (
     <section className="space-y-6">
       {pendingImport ? (
-        <ReferenceImportProgress
-          pending={pendingImport}
-          onFinished={finishPendingImport}
-        />
+        <ReferenceImportProgress pending={pendingImport} onFinished={finishPendingImport} />
       ) : null}
       {existingRefs.length > 0 && (
         <div className="space-y-3 rounded-2xl border bg-card p-5">
