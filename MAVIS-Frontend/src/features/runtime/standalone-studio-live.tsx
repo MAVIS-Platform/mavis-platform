@@ -371,20 +371,22 @@ function StandaloneStudioContent() {
 
   const displayTopology = useMemo(() => {
     if (!previewTopology) return undefined;
-    if (infrastructureServices.length === 0) return previewTopology;
-    const existing = new Set(previewTopology.blocks.map((b) => b.service));
-    const infraBlocks = infrastructureServices
-      .filter((svc) => !existing.has(svc))
-      .map((svc) => ({
-        service: svc,
-        label: svc,
-        canScale: false,
-        initiallyStopped: false,
-      }));
-    if (infraBlocks.length === 0) return previewTopology;
+    // Hide read-only DB/cache/broker infrastructure containers from 3D Studio Blueprint so it matches Live Docker 1-to-1.
+    const infraSet = new Set(infrastructureServices);
+    const isHiddenInfra = (svc: string) =>
+      infraSet.has(svc) ||
+      /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
+        svc,
+      );
+    const appBlocks = previewTopology.blocks.filter((b) => !isHiddenInfra(b.service));
+    if (appBlocks.length === 0) return previewTopology;
+    const kept = new Set(appBlocks.map((b) => b.service));
     return {
       ...previewTopology,
-      blocks: [...previewTopology.blocks, ...infraBlocks],
+      blocks: appBlocks,
+      connections: (previewTopology.connections ?? []).filter(
+        (c) => kept.has(c.from) && kept.has(c.to),
+      ),
     };
   }, [previewTopology, infrastructureServices]);
 

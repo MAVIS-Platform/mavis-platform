@@ -3345,6 +3345,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes("disabled={isDown}"), "Stopped 0x services must be disabled inside Compound Scale dropdown");
   assert.ok(standaloneSrc.includes("currentMinReplicas.filter((item) => item.service !== service)"), "Stopping a service at 0x must clear any Scale target on that service");
   assert.ok(standaloneSrc.includes("initialStoppedServices.filter((s) => s !== service)"), "Setting a Scale target must clear any 0x Stopped fault on that service");
+  assert.ok(standaloneSrc.includes("const appBlocks = previewTopology.blocks.filter((b) => !isHiddenInfra(b.service));"), "Read-only DB/cache/broker infra containers must be hidden from 3D Studio Blueprint");
   assert.ok(obsSrc.includes("authorCpuLimits?: Readonly<Record<string, number>>"));
   assert.ok(obsSrc.includes("authorScaleTarget?: { service: string; count: number } | null"));
   assert.ok(obsSrc.includes("badgeOverride"));

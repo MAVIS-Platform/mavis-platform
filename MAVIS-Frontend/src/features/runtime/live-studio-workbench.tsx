@@ -3711,7 +3711,7 @@ export function LiveStudioWorkbench({
                 aria-label={t("Live Command Dock", "Thanh điều khiển trực tiếp")}
                 className={`pointer-events-auto absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${styleCfg.floatingPillClass}`}
               >
-                {faultedServices.length > 0 && (
+                {!authoring && faultedServices.length > 0 && (
                   <>
                     <span className="hidden max-w-[260px] truncate text-[13px] font-medium text-muted-foreground xl:inline">
                       {t(`${faultedServices.join(", ")} faulted`, `${faultedServices.join(", ")} đang sự cố`)}
@@ -3720,30 +3720,30 @@ export function LiveStudioWorkbench({
                   </>
                 )}
 
-                {/* Author Design Mode: Docker is strictly OFF — show clear visual color legend */}
+                {/* Author Design Mode: Docker is strictly OFF — show crisp single-line visual color legend */}
                 {authoring ? (
                   <div
                     data-testid="author-design-docker-off-pill"
-                    className="flex items-center gap-2 text-[11.5px] font-medium text-muted-foreground"
+                    className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[11.5px] font-medium text-muted-foreground"
                   >
-                    <span className={`font-semibold ${isLight ? "text-slate-800" : "text-slate-100"}`}>
+                    <span className={`shrink-0 whitespace-nowrap font-semibold ${isLight ? "text-slate-800" : "text-slate-100"}`}>
                       {t("3D Blueprint · Docker OFF", "Thiết kế 3D · Docker tắt")}
                     </span>
-                    <span className="hidden items-center gap-1 sm:inline-flex">
+                    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap sm:inline-flex">
                       <span className="size-2 rounded-full bg-rose-500" aria-hidden="true" />
                       {t("0x", "Tắt 0x")}
                     </span>
-                    <span className="hidden items-center gap-1 sm:inline-flex">
+                    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap sm:inline-flex">
                       <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
                       {t("CPU / Impact", "CPU / Ảnh hưởng")}
                     </span>
-                    <span className="hidden items-center gap-1 md:inline-flex">
+                    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap md:inline-flex">
                       <span className="size-2 rounded-full bg-blue-500" aria-hidden="true" />
                       {t("Scale", "Scale")}
                     </span>
                     {blindModeDraft && predictionRequiredDraft && (
                       <span
-                        className={`hidden rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold lg:inline-flex ${
+                        className={`hidden shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-semibold lg:inline-flex ${
                           isLight
                             ? "border-violet-300 bg-violet-50 text-violet-800"
                             : "border-violet-500/40 bg-violet-500/15 text-violet-200"
