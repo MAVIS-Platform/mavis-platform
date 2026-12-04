@@ -1115,7 +1115,10 @@ function renderWireArrow(
 
 export type StudioAuthorHighlights = {
   authorStoppedServices?: ReadonlySet<string>;
+  authorCpuLimits?: Readonly<Record<string, number>>;
+  authorScaleTarget?: { service: string; count: number } | null;
   impactTarget?: string | null;
+  impactAction?: "PAUSE" | "STOP" | null;
   predictedUpstream?: ReadonlySet<string>;
   impactEdgeKeys?: ReadonlySet<string>;
   requiredTraceEdge?: { from: string; to: string } | null;
@@ -1604,8 +1607,24 @@ export function StudioObservability({
       const isNotLiveSession = data.executionStatus !== "RUNNING";
       const authorStartsDown =
         isNotLiveSession && Boolean(authorHighlights?.authorStoppedServices?.has(name));
-      const isAuthorImpactTarget = authorHighlights?.impactTarget === name;
-      const isAuthorPredictedUpstream = Boolean(authorHighlights?.predictedUpstream?.has(name));
+      const authorCpuLimitRaw = isNotLiveSession ? authorHighlights?.authorCpuLimits?.[name] : undefined;
+      const authorCpuLimit =
+        !authorStartsDown &&
+        typeof authorCpuLimitRaw === "number" &&
+        authorCpuLimitRaw > 0 &&
+        authorCpuLimitRaw < 100
+          ? authorCpuLimitRaw
+          : null;
+      const authorScaleCount =
+        isNotLiveSession &&
+        !authorStartsDown &&
+        authorHighlights?.authorScaleTarget?.service === name &&
+        authorHighlights.authorScaleTarget.count >= 2
+          ? authorHighlights.authorScaleTarget.count
+          : null;
+      const isAuthorImpactTarget = isNotLiveSession && authorHighlights?.impactTarget === name;
+      const isAuthorPredictedUpstream =
+        isNotLiveSession && Boolean(authorHighlights?.predictedUpstream?.has(name));
       const isStopped = (live !== undefined && live.runningReplicas === 0) || authorStartsDown;
       const lastLifecycleAction = [...confirmedActions]
         .reverse()
@@ -1625,7 +1644,7 @@ export function StudioObservability({
             a.service === name &&
             (a.action === "THROTTLE_CPU" || a.action === "STOP" || a.action === "START"),
         );
-      const cpuThrottlePct =
+      const liveCpuThrottlePct =
         !isStopped &&
         !isPaused &&
         lastCpuAction?.action === "THROTTLE_CPU" &&
@@ -1633,6 +1652,7 @@ export function StudioObservability({
         lastCpuAction.cpuPercent < 100
           ? lastCpuAction.cpuPercent
           : null;
+      const cpuThrottlePct = liveCpuThrottlePct ?? authorCpuLimit;
       const statsSummary = summarizeServiceStats(live?.stats);
       const [ramUsedStr, ramLimitStr] = statsSummary.memory.split("/").map((p) => p.trim());
       const ramUsedMiB = parseMemoryMiB(ramUsedStr);
@@ -1668,7 +1688,7 @@ export function StudioObservability({
         isCritical,
         isWarning,
         isSelected,
-        isDropTarget,
+        isDropTarget: isDropTarget || authorScaleCount !== null,
       });
       const visualRole = resolveVisualArchetype({ id: name, archetype });
       const stereotype =
@@ -1681,7 +1701,28 @@ export function StudioObservability({
               : visualRole === "WORKER"
                 ? "«worker»"
                 : "«service»";
-      const liveReplicas = live ? live.runningReplicas : authorStartsDown ? 0 : 1;
+      const liveReplicas = live
+        ? live.runningReplicas
+        : authorStartsDown
+          ? 0
+          : authorScaleCount ?? 1;
+      const badgeOverride = isNotLiveSession
+        ? authorStartsDown
+          ? "0x"
+          : isAuthorImpactTarget
+            ? authorHighlights?.impactAction === "STOP"
+              ? "→ STOP"
+              : "→ PAUSE"
+            : isAuthorPredictedUpstream
+              ? "IMPACT"
+              : authorCpuLimit !== null && authorScaleCount !== null
+                ? `CPU ${authorCpuLimit}% · ≥${authorScaleCount}x`
+                : authorCpuLimit !== null
+                  ? `CPU ${authorCpuLimit}%`
+                  : authorScaleCount !== null
+                    ? `≥${authorScaleCount}x`
+                    : null
+        : null;
       builtNodes.push({
         id: name,
         label: nodeNames?.[name] ?? name,
@@ -1696,12 +1737,13 @@ export function StudioObservability({
         isCritical,
         isWarning,
         isSelected,
-        isDropTarget,
+        isDropTarget: isDropTarget || authorScaleCount !== null,
         ramPct,
         cpuPct,
         cpuThrottlePct,
         cpuQuotaUtilPct,
         ramLabel: ramPct !== null ? `${ramPct}%` : null,
+        badgeOverride,
         palette,
       });
     }

@@ -25,6 +25,7 @@ export type StudioThreeNode = {
   cpuThrottlePct?: number | null | undefined;
   cpuQuotaUtilPct?: number | null | undefined;
   ramLabel?: string | null | undefined;
+  badgeOverride?: string | null | undefined;
   palette: StudioNodeVisualPalette;
 };
 
@@ -513,13 +514,15 @@ function createNodeLabelSprite(
   const canvas = document.createElement("canvas");
   const dpr = 3;
   const text = node.label.length > 22 ? `${node.label.slice(0, 20)}…` : node.label;
-  const badge = node.isStopped
-    ? "0"
-    : node.isPaused
-      ? "PAUSED"
-      : node.cpuThrottlePct
-        ? `×${node.replicas}·${node.cpuThrottlePct}%`
-        : `×${node.replicas}`;
+  const badge =
+    node.badgeOverride ||
+    (node.isStopped
+      ? "0x"
+      : node.isPaused
+        ? "PAUSED"
+        : node.cpuThrottlePct
+          ? `×${node.replicas}·${node.cpuThrottlePct}%`
+          : `×${node.replicas}`);
   const isMono = styleId === "blueprint";
   const font = `800 ${13 * dpr}px ${isMono ? "ui-monospace, SFMono-Regular, Menlo, monospace" : "Inter, system-ui, sans-serif"}`;
   const badgeFont = `800 ${10.5 * dpr}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -2099,13 +2102,15 @@ function buildServiceRig(
         : visualArchetype === "SERVICE"
           ? "SVC"
           : visualArchetype;
-  const labelBadge = node.isStopped
-    ? "0"
-    : node.isPaused
-      ? "PAUSED"
-      : node.cpuThrottlePct
-        ? `×${node.replicas}·${node.cpuThrottlePct}%`
-        : `×${node.replicas}`;
+  const labelBadge =
+    node.badgeOverride ||
+    (node.isStopped
+      ? "0x"
+      : node.isPaused
+        ? "PAUSED"
+        : node.cpuThrottlePct
+          ? `×${node.replicas}·${node.cpuThrottlePct}%`
+          : `×${node.replicas}`);
 
   return {
     id: node.id,
@@ -3368,7 +3373,7 @@ export function StudioThreeStage({
       nodes
         .map(
           (n) =>
-            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}${n.isSelected ? 1 : 0}${n.isDropTarget ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 5) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 5) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 5) : ""}|${n.palette.accent}`,
+            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}${n.isSelected ? 1 : 0}${n.isDropTarget ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 5) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 5) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 5) : ""}|${n.badgeOverride ?? ""}|${n.palette.accent}`,
         )
         .join(";"),
       edges

@@ -1553,11 +1553,12 @@ test("Lecturer Studio Live authoring uses unified single top bar, non-red health
   const obs = read("src/features/runtime/studio-observability.tsx");
 
   assert.match(live, /standaloneHeader\?\.left/);
-  assert.match(live, /aria-label="Lecturer setup panel tabs"/);
+  assert.match(live, /data-testid="studio-builder-stepper"/);
+  assert.doesNotMatch(live, /aria-label="Lecturer setup panel tabs"/);
   assert.doesNotMatch(live, /Test Live Docker/);
   assert.match(live, /isBooting \? "Booting…" : "Run"/);
   assert.match(live, /Visual Studio Builder/);
-  assert.match(live, /Student Will Receive/);
+  assert.match(live, /What Students Will Experience/);
   assert.match(live, /isTerminalAuthorSession/);
   assert.match(live, /services\.includes\(studio\.service\)/);
   assert.match(live, /Expand telemetry dock/);

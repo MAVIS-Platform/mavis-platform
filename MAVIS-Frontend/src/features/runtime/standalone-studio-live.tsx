@@ -168,13 +168,18 @@ function StandaloneStudioContent() {
   const cache = useQueryClient();
   const session = useSession();
   const updateAssignment = useApiMutation("updateAssignment");
+  const stopRuntime = useApiMutation("stopRuntime");
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportTitle, setExportTitle] = useState("");
   const [exportDescription, setExportDescription] = useState("");
+  const [playtesting, setPlaytesting] = useState(false);
+  const [returningToAuthor, setReturningToAuthor] = useState(false);
+  const freshPlaytestTriggeredRef = useRef(false);
 
   const workspaceId = params?.get("workspace") ?? "";
   const assignmentId = params?.get("assignment") ?? "";
   const requestedMode = params?.get("mode");
+  const isFreshPlaytest = Boolean(params?.get("playtest") === "fresh");
   const initialSessionParam = params?.get("session") ?? "";
 
   const workspaces = useApiQuery("workspaces", {});
@@ -447,7 +452,35 @@ function StandaloneStudioContent() {
   const verifiedSession = sessionList.find(
     (item) => item.assignmentId === assignmentId && item.studioVerified,
   );
+  const activeSessionStatuses = useMemo(
+    () =>
+      new Set([
+        "RUNNING",
+        "PENDING",
+        "STARTING",
+        "QUEUED",
+        "PROVISIONING",
+        "READY_FOR_DISPATCH",
+        "READY_FOR_EXECUTION",
+        "ALLOCATED",
+        "DISPATCHED",
+      ]),
+    [],
+  );
+
+  const activeLabLiveOrBooting = useMemo(
+    () =>
+      sessionList.find(
+        (item) =>
+          item.executionStatus &&
+          activeSessionStatuses.has(item.executionStatus.toUpperCase()),
+      ),
+    [sessionList, activeSessionStatuses],
+  );
+
   const activeSessionId = useMemo(() => {
+    // Author mode is strictly Docker-OFF 3D Design Blueprint so every setup toggle paints 3D immediately without stale container overrides.
+    if (isAuthorMode) return "";
     if (
       selectedSessionId &&
       (startStudio.data?.id === selectedSessionId ||
@@ -455,23 +488,8 @@ function StandaloneStudioContent() {
     ) {
       return selectedSessionId;
     }
-    const activeStatuses = new Set([
-      "RUNNING",
-      "PENDING",
-      "STARTING",
-      "QUEUED",
-      "PROVISIONING",
-      "READY_FOR_DISPATCH",
-      "READY_FOR_EXECUTION",
-      "ALLOCATED",
-      "DISPATCHED",
-    ]);
-    const liveOrBooting = sessionList.find(
-      (item) => item.executionStatus && activeStatuses.has(item.executionStatus.toUpperCase()),
-    );
-    if (liveOrBooting) return liveOrBooting.id;
-    // In Author mode, fall back to clean Design Preview instead of locking onto a dead cancelled session
-    if (isAuthorMode) return "";
+    if (activeLabLiveOrBooting) return activeLabLiveOrBooting.id;
+    if (isFreshPlaytest && canManage) return "";
     // Never auto-select dead CANCELLED/FAILED/TIMED_OUT sessions on entry; only resume verified/completed evidence.
     const verifiedOrCompleted = sessionList.find(
       (item) =>
@@ -479,7 +497,16 @@ function StandaloneStudioContent() {
         (item.studioVerified || item.executionStatus?.toUpperCase() === "COMPLETED"),
     );
     return verifiedOrCompleted?.id ?? "";
-  }, [selectedSessionId, startStudio.data?.id, sessionList, assignmentId, isAuthorMode]);
+  }, [
+    selectedSessionId,
+    startStudio.data?.id,
+    sessionList,
+    assignmentId,
+    isAuthorMode,
+    activeLabLiveOrBooting,
+    isFreshPlaytest,
+    canManage,
+  ]);
 
   const inlineQuizGateItem = useMemo(() => {
     if (isAuthorMode || canManage || !assignmentId) return undefined;
@@ -625,6 +652,46 @@ function StandaloneStudioContent() {
     runtimeConfig,
     readiness,
     setup,
+  ]);
+
+  // Auto-start one clean Docker playtest session when Lecturer enters Student POV via "Save & Playtest".
+  useEffect(() => {
+    if (!isFreshPlaytest || isAuthorMode || !canManage || studentQuizLocked) {
+      freshPlaytestTriggeredRef.current = false;
+      return;
+    }
+    if (freshPlaytestTriggeredRef.current || startStudio.isPending) return;
+    if (!studentContext.isSuccess || labSessions.isPending) return;
+    freshPlaytestTriggeredRef.current = true;
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("playtest");
+      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+    if (activeLabLiveOrBooting) {
+      selectSession(activeLabLiveOrBooting.id);
+      return;
+    }
+    setVisualError("");
+    startStudio.mutate(undefined, {
+      onSuccess: (created) => {
+        if (created?.id) selectSession(created.id);
+        void labSessions.refetch();
+      },
+      onError: (cause) => {
+        const msg = cause instanceof Error ? cause.message : String(cause);
+        setVisualError(msg);
+      },
+    });
+  }, [
+    isFreshPlaytest,
+    isAuthorMode,
+    canManage,
+    studentQuizLocked,
+    studentContext.isSuccess,
+    labSessions,
+    activeLabLiveOrBooting,
+    startStudio,
   ]);
 
   const studioStateQuery = useApiQuery(
@@ -1210,9 +1277,11 @@ function StandaloneStudioContent() {
                   })),
                 }
               : undefined;
+            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
             saveVisualExercise.mutate({
               cpuLimits: nextCpuLimits,
               stoppedServices: nextStopped,
+              ...(isCustomMode ? { targetChangeAction: null } : {}),
               ...(nextTopology ? { nextTopology } : {}),
             });
           },
@@ -1365,10 +1434,21 @@ function StandaloneStudioContent() {
                 nextStoppedServices.length > 0 &&
                 currentTargetAction?.action === "START");
             const nextRecoveryTarget = nextStoppedServices[0];
+            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            // Mutual exclusion: a service stopped at 0x cannot also be a Scale target or Change Impact target.
+            const currentMinReplicas = exercise.data?.successCriteria?.minReplicas ?? [];
+            const nextMinReplicas =
+              !isController && nextStoppedServices.includes(service)
+                ? currentMinReplicas.filter((item) => item.service !== service)
+                : currentMinReplicas;
             saveVisualExercise.mutate({
               stoppedServices: nextStoppedServices,
               stoppedControllers: nextStoppedControllers,
               cpuLimits: nextCpuLimits,
+              ...(nextMinReplicas.length !== currentMinReplicas.length
+                ? { minReplicas: nextMinReplicas }
+                : {}),
+              ...(isCustomMode ? { targetChangeAction: null } : {}),
               ...(isRecoveryMode && nextRecoveryTarget
                 ? {
                     exerciseType: "CIRCUIT_BREAKER" as const,
@@ -1437,16 +1517,27 @@ function StandaloneStudioContent() {
           onSetReplicaTarget: (service, count) => {
             const clamped = Math.max(1, Math.min(3, Math.round(count)));
             const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            // Mutual exclusion: a service required to Scale cannot simultaneously start stopped at 0x.
+            const nextStopped =
+              clamped >= 2
+                ? initialStoppedServices.filter((s) => s !== service)
+                : initialStoppedServices;
             const nextTopology = previewTopology
               ? {
                   ...previewTopology,
                   blocks: previewTopology.blocks.map((b) =>
-                    b.service === service ? { ...b, canScale: true } : b,
+                    b.service === service
+                      ? { ...b, canScale: true, initiallyStopped: nextStopped.includes(b.service) }
+                      : b,
                   ),
                 }
               : undefined;
             saveVisualExercise.mutate({
               minReplicas: clamped >= 2 ? [{ service, count: clamped }] : [],
+              ...(nextStopped.length !== initialStoppedServices.length
+                ? { stoppedServices: nextStopped }
+                : {}),
+              ...(isCustomMode ? { targetChangeAction: null } : {}),
               ...(clamped >= 2 && !isCustomMode
                 ? {
                     exerciseType: "SCALE_UNDER_LOAD" as const,
@@ -1869,16 +1960,79 @@ function StandaloneStudioContent() {
               ...(nextTopology ? { nextTopology } : {}),
             });
           },
+          playtesting,
+          onPlaytestAsStudent: async (patch) => {
+            if (playtesting) return;
+            setPlaytesting(true);
+            setVisualError("");
+            try {
+              if (patch && !(setup.data?.status === "ACTIVE" && Boolean(published))) {
+                const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+                const stoppedSet = new Set(initialStoppedServices);
+                const minReplicas =
+                  patch.replicaService &&
+                  Number(patch.replicaCount) >= 2 &&
+                  !stoppedSet.has(patch.replicaService)
+                    ? [{ service: patch.replicaService, count: Number(patch.replicaCount) }]
+                    : [];
+                await saveVisualExercise.mutateAsync({
+                  instructions: patch.instructions,
+                  baselinePath: patch.baselinePath,
+                  ...(patch.baselinePaths !== undefined ? { baselinePaths: patch.baselinePaths } : {}),
+                  ...(patch.initialLoadRps !== undefined ? { initialLoadRps: patch.initialLoadRps } : {}),
+                  maxErrorRatePercent: patch.maxErrorRatePercent,
+                  ...(patch.maxP95Ms !== undefined ? { maxP95Ms: patch.maxP95Ms } : {}),
+                  ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
+                  ...(patch.predictionRequired !== undefined
+                    ? { predictionRequired: patch.predictionRequired }
+                    : {}),
+                  ...(patch.predictionMode !== undefined
+                    ? { predictionMode: patch.predictionMode }
+                    : {}),
+                  ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
+                  ...(patch.maxActions !== undefined ? { maxActions: patch.maxActions } : {}),
+                  ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
+                  ...(patch.allowedActions !== undefined
+                    ? { allowedActions: patch.allowedActions }
+                    : {}),
+                  ...(patch.requiredTraceEdge !== undefined
+                    ? { requiredTraceEdge: patch.requiredTraceEdge }
+                    : {}),
+                  ...(isCustomMode ? { targetChangeAction: null } : {}),
+                  minReplicas,
+                });
+              } else {
+                await visualSaveChainRef.current;
+              }
+              if (activeLabLiveOrBooting?.id) {
+                await stopRuntime
+                  .mutateAsync({ sessionId: activeLabLiveOrBooting.id, action: "cancel" })
+                  .catch(() => undefined);
+              }
+              setSelectedSessionId("");
+              await cache.invalidateQueries({ queryKey: ["api", "student-lab-context"] });
+              await cache.invalidateQueries({ queryKey: ["api", "student-studio-sessions"] });
+              const baseHref = buildStudioLiveHref({
+                workspaceId,
+                assignmentId,
+                mode: "student",
+                returnTo: returnHref,
+              });
+              router.push(`${baseHref}&playtest=fresh`);
+            } catch (cause) {
+              setVisualError(cause instanceof Error ? cause.message : String(cause));
+            } finally {
+              setPlaytesting(false);
+            }
+          },
           onSaveMission: (patch) => {
-            const extraMinReplicas = (exercise.data?.successCriteria?.minReplicas ?? [])
-              .slice(1)
-              .filter((item) => item.service !== patch.replicaService);
+            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            const stoppedSet = new Set(initialStoppedServices);
             const minReplicas =
-              patch.replicaService && Number(patch.replicaCount) >= 1
-                ? [
-                    { service: patch.replicaService, count: Number(patch.replicaCount) },
-                    ...extraMinReplicas,
-                  ]
+              patch.replicaService &&
+              Number(patch.replicaCount) >= 2 &&
+              !stoppedSet.has(patch.replicaService)
+                ? [{ service: patch.replicaService, count: Number(patch.replicaCount) }]
                 : [];
             saveVisualExercise.mutate({
               instructions: patch.instructions,
@@ -1905,6 +2059,7 @@ function StandaloneStudioContent() {
               ...(patch.requiredTraceEdge !== undefined
                 ? { requiredTraceEdge: patch.requiredTraceEdge }
                 : {}),
+              ...(isCustomMode ? { targetChangeAction: null } : {}),
               minReplicas,
             });
           },
@@ -2099,23 +2254,15 @@ function StandaloneStudioContent() {
             />
           )}
           <Button
-            asChild
+            type="button"
             size="sm"
             variant="outline"
-            title={t("Test as Student", "Thử vai Sinh viên")}
+            disabled={playtesting}
+            title={t("Start fresh Docker session as Student", "Chạy thử 1 phiên Docker sạch với góc nhìn Sinh viên")}
             className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+            onClick={() => void authoringProps?.onPlaytestAsStudent?.()}
           >
-            <Link
-              href={buildStudioLiveHref({
-                workspaceId,
-                assignmentId,
-                mode: "student",
-                sessionId: activeSessionId || undefined,
-                returnTo: returnHref,
-              })}
-            >
-              {t("Student view", "Thử vai SV")}
-            </Link>
+            {playtesting ? t("Starting…", "Đang mở…") : t("Playtest as Student", "Thử vai SV")}
           </Button>
           <Button
             type="button"
@@ -2171,23 +2318,38 @@ function StandaloneStudioContent() {
           )}
           {canManage && (
             <Button
-              asChild
+              type="button"
               size="sm"
               variant="outline"
-              title={t("Switch to Author Mode", "Chuyển sang Chế độ Giảng viên")}
+              disabled={returningToAuthor}
+              title={t("Stop playtest Docker & return to 3D Author Mode", "Dừng phiên chạy thử & quay lại soạn bài 3D (Docker tắt)")}
               className="h-8 px-2.5 text-[13px]"
+              onClick={() => {
+                void (async () => {
+                  setReturningToAuthor(true);
+                  try {
+                    const liveId = activeLabLiveOrBooting?.id || activeSessionId;
+                    if (liveId && activeLabLiveOrBooting) {
+                      await stopRuntime
+                        .mutateAsync({ sessionId: liveId, action: "cancel" })
+                        .catch(() => undefined);
+                    }
+                    setSelectedSessionId("");
+                    router.push(
+                      buildStudioLiveHref({
+                        workspaceId,
+                        assignmentId,
+                        mode: "author",
+                        returnTo: returnHref,
+                      }),
+                    );
+                  } finally {
+                    setReturningToAuthor(false);
+                  }
+                })();
+              }}
             >
-              <Link
-                href={buildStudioLiveHref({
-                  workspaceId,
-                  assignmentId,
-                  mode: "author",
-                  sessionId: activeSessionId || undefined,
-                  returnTo: returnHref,
-                })}
-              >
-                {t("Back to Author", "Quay lại soạn bài")}
-              </Link>
+              {returningToAuthor ? t("Stopping…", "Đang dừng…") : t("Back to Author", "Quay lại soạn bài")}
             </Button>
           )}
         </>
@@ -2412,7 +2574,7 @@ function StandaloneStudioContent() {
             projectId={projectId ?? undefined}
             projectName={!isAuthorMode ? labTitle || undefined : undefined}
             onSelectSession={selectSession}
-            onStartSession={() => {
+            onStartSession={isAuthorMode ? undefined : () => {
               setVisualError("");
               startStudio.mutate(undefined, {
                 onSuccess: (created) => {
@@ -2449,7 +2611,7 @@ function StandaloneStudioContent() {
                 },
               });
             }}
-            starting={startStudio.isPending}
+            starting={isAuthorMode ? false : startStudio.isPending}
             hideSwitchToSandbox
             previewTopology={displayTopology}
             previewModelId={previewModelId}

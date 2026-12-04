@@ -575,8 +575,8 @@ test("Batch 2: LiveStudioWorkbench auto-opens prediction, locks Finish on 0 snap
   assert.ok(!src.includes("CPU 20%"));
   const cpuMatches = src.match(/\[25, 50, 100\]\.map/g) || [];
   assert.ok(cpuMatches.length >= 1, "Unified Student Inspector must expose CPU [25, 50, 100] presets");
-  const loadMatches = src.match(/\[1, 5, 15, 30, 50\]\.map/g) || [];
-  assert.ok(loadMatches.length >= 2, "Both Light and Dark themes must expose SET_LOAD [1, 5, 15, 30, 50] presets");
+  const loadMatches = src.match(/\[1, 5, 15, 30, 50\](?: as const)?\)?\.map/g) || [];
+  assert.ok(loadMatches.length >= 2, "Both Student live SET_LOAD and Author boot RPS must expose [1, 5, 15, 30, 50] presets");
 });
 
 test("Batch 2: lab-submission-v2 removes sample dossiers and fake rubric score preview", () => {
@@ -1401,10 +1401,9 @@ test("Studio 3D WYSIWYG authoring: Reverse BFS blast radius (incl. cycles), repo
   assert.doesNotMatch(labStudioSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.doesNotMatch(standaloneSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.match(workbenchSrc, /Visual Studio Builder/);
-  assert.match(workbenchSrc, /Static Reverse BFS Preview/);
-  assert.match(workbenchSrc, /Use live actions as exercise/);
-  assert.match(workbenchSrc, /Advanced settings/);
-  assert.match(workbenchSrc, /Baseline Endpoint \(auto-detected\)/);
+  assert.match(workbenchSrc, /Expected impacted upstream \(Reverse BFS\)/);
+  assert.match(workbenchSrc, /author-design-docker-off-pill/);
+  assert.match(workbenchSrc, /Probe APIs \(auto-run during lab\)/);
   assert.match(workbenchSrc, /relative z-40 flex h-12 shrink-0/);
   assert.match(threeSrc, /raycastEdgeAt/);
   assert.match(threeSrc, /onSelectEdge/);
@@ -1538,15 +1537,12 @@ test("Studio Live Author UX & Performance: goal-specific rules, scalable service
     "utf8",
   );
 
-  // 1. Section 2 is strictly scoped to each Exercise Goal (no cross-goal clutter)
-  assert.match(workbenchSrc, /2\. Change Impact Setup/);
-  assert.match(workbenchSrc, /2\. Scale-Out Setup/);
-  assert.match(workbenchSrc, /2\. Outage Recovery Setup/);
-  assert.match(workbenchSrc, /2\. CPU Degradation Setup/);
+  // 1. Step 2 is strictly scoped to each Exercise Goal (no cross-goal clutter)
   assert.match(workbenchSrc, /activeGoalId === "change-impact"/);
   assert.match(workbenchSrc, /activeGoalId === "scale"/);
   assert.match(workbenchSrc, /activeGoalId === "recovery"/);
   assert.match(workbenchSrc, /activeGoalId === "cpu"/);
+  assert.match(workbenchSrc, /data-testid="hard-scale-service-select"/);
 
   // 2. Step 1 chooses Exercise Goal, Step 2 mounts house Radix Select above Goal #2 setup
   assert.match(
@@ -1955,10 +1951,9 @@ test("Smart endpoint auto-picker, structured 3-step student instructions, and go
     "utf8",
   );
   assert.ok(workbenchSrc.includes('data-testid="goal-specific-advanced"'));
-  assert.ok(workbenchSrc.includes('data-testid="advanced-change-impact"'));
-  assert.ok(workbenchSrc.includes('data-testid="advanced-scale"'));
   assert.ok(workbenchSrc.includes('data-testid="advanced-recovery"'));
   assert.ok(workbenchSrc.includes('data-testid="advanced-cpu"'));
+  assert.ok(workbenchSrc.includes('data-testid="hard-scale-service-select"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-baseline-endpoint-select"'));
   assert.ok(workbenchSrc.includes('data-testid="apply-smart-endpoint-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="regenerate-instructions-btn"'));
@@ -2026,9 +2021,9 @@ test("HyperMesh Audit P0-1..P1-9: multi-lab auto-link, receipt sealing & cache s
   assert.ok(workbench.includes('? "FINISHING"'));
   assert.ok(workbench.includes("!isTerminalExecution && !data.finishRequested"));
 
-  // P1-4: Unified Student Inspector (Light & Dark) and Author mode live test expose SET_LOAD [1, 5, 15, 30, 50] RPS controls
-  const loadMatches = workbench.match(/\[1, 5, 15, 30, 50\]\.map/g) || [];
-  assert.ok(loadMatches.length >= 2, "Unified Student Inspector and Author mode must both expose SET_LOAD [1, 5, 15, 30, 50]");
+  // P1-4: Unified Student Inspector live SET_LOAD and Author boot RPS expose [1, 5, 15, 30, 50] presets
+  const loadMatches = workbench.match(/\[1, 5, 15, 30, 50\](?: as const)?\)?\.map/g) || [];
+  assert.ok(loadMatches.length >= 2, "Unified Student Inspector and Author boot RPS must both expose [1, 5, 15, 30, 50]");
 
   // P1-5: Launchpad Step 2 ignores default seeded revision-1 placeholder instructions; Step 3 polls in-flight sessions
   assert.ok(!labStudio.includes("exercise.data?.instructions?.trim(),"));
@@ -3029,7 +3024,7 @@ test("E2E #03 Studio HUD: shifts 3D camera controls clear of left tool rail and 
   );
   assert.match(obsSrc, /data-tour="studio-3d-controls-group"\s+className="pointer-events-none absolute bottom-\[72px\] left-\[76px\] z-20/);
   assert.match(workbenchSrc, /const stageBlocks = \[/);
-  assert.match(workbenchSrc, /\{t\("Service on 3D Stage", "Service trên sân khấu 3D"\)\} \(\{stageBlocks\.length\}\)/);
+  assert.match(workbenchSrc, /1\. Target Service on 3D[\s\S]{0,120}\(\{stageBlocks\.length\}\)/);
 });
 
 test("Accreditation Studio guards: gates pre-prediction Docker actions, omits phantom lab quiz when Module Quiz exists, and excludes prescribed target from prediction chips", () => {
@@ -3080,9 +3075,9 @@ test("Studio Improvement Wave IMP-01..IMP-13: preserves multi-item config, expos
     "utf8",
   );
 
-  // IMP-01: multi-item baselineRequests & minReplicas preserved
+  // IMP-01: multi-item baselineRequests preserved & minReplicas guarded against stopped 0x services
   assert.ok(standaloneSrc.includes("const trailingBaseline = cur?.baselineRequests?.slice(1) ?? [];"));
-  assert.ok(standaloneSrc.includes("const extraMinReplicas = (exercise.data?.successCriteria?.minReplicas ?? [])"));
+  assert.ok(standaloneSrc.includes("!stoppedSet.has(patch.replicaService)"));
 
   // IMP-02: HyperMesh tagged as Docker Studio Live + GitHub sourceType formatted cleanly
   assert.ok(pickerSrc.includes('stack: "Java 21 · Docker Studio Live"'));
@@ -3091,8 +3086,7 @@ test("Studio Improvement Wave IMP-01..IMP-13: preserves multi-item config, expos
   // IMP-03: 1 RPS default + [1, 5, 15, 30, 50] return-to-baseline controls
   assert.ok(workbenchSrc.includes("data.telemetry?.probe?.targetRps ?? 1"));
 
-  // IMP-04: static requiredTraceEdge selector in Author mode + 2D static edge click
-  assert.ok(workbenchSrc.includes('data-testid="studio-required-edge-select"'));
+  // IMP-04: 2D static edge click remains interactive
   assert.ok(obsSrc.includes("const isInteractiveStaticEdge = Boolean(onSelectEdge || (configuredEdges && onDisconnect));"));
 
   // IMP-05: snapshot notes fill stays available during v2 revision (even when prior answer text is prefilled)
@@ -3188,7 +3182,7 @@ test("Unified Composable Level Editor (Easy -> Hard Exam): blind SRE prompt reda
   assert.ok(workbenchSrc.includes('data-testid="studio-3d-fault-painter"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-initial-load-rps"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-difficulty-rules"'));
-  assert.ok(workbenchSrc.includes('data-testid="studio-composable-rules"'));
+  assert.ok(!workbenchSrc.includes('data-testid="studio-composable-rules"'), "Cluttered 6-rule DSL must be removed from Authoring UI");
   assert.ok(workbenchSrc.includes('data-testid="studio-action-budget-pill"'));
   assert.ok(workbenchSrc.includes("const canLiveAct = sessionLiveActive && !actionBudgetExhausted;"));
   assert.ok(panelSrc.includes('t("Root Cause Diagnosis", "Chẩn đoán nguyên nhân gốc")'));
@@ -3322,24 +3316,45 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
     "utf8",
   );
-  // Fault painter is strictly scoped to Compound/Custom (!activeGoalId) so Forms 1-4 never duplicate it
-  assert.ok(workbenchSrc.includes("{!activeGoalId && (() => {"));
-  // Single Max p95 (ms) row in Mission & Advanced (no duplicate Final Max p95 block)
-  assert.equal((workbenchSrc.match(/aria-label="Max p95 \(ms\)"/g) || []).length, 1);
+  const obsSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
+    "utf8",
+  );
+  const threeStageSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"),
+    "utf8",
+  );
+
+  // Fault painter is strictly scoped to Compound/Custom (activeGoalId === null)
+  assert.ok(workbenchSrc.includes("{activeGoalId === null ? ("));
   // Real student Blind 3D diagnosis mask hides 0x/CPU spoilers on canvasData and auto-opens Logs
   assert.ok(workbenchSrc.includes("const isBlindDiagnosisActive = Boolean("));
-  assert.ok(workbenchSrc.includes("<StudioObservability\n                data={canvasData}") || workbenchSrc.includes("data={canvasData}"));
-  assert.ok(workbenchSrc.includes('data-testid="recovery-blind-toggle"'));
-  assert.ok(workbenchSrc.includes('data-testid="cpu-blind-toggle"'));
+  assert.ok(workbenchSrc.includes("data={canvasData}"));
+  assert.ok(workbenchSrc.includes('"toggle-blind-mode"'));
+  assert.ok(workbenchSrc.includes('"toggle-prediction-required"'));
   assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };"));
 
-  // Strict per-goal scoping: zero cross-exercise control leaks across Author & Student views
-  assert.ok(workbenchSrc.includes('const showImpactBlast = activeGoalId === "change-impact" || hasCustomImpact;'));
-  assert.ok(workbenchSrc.includes('{staticBlastRadius.target &&') && workbenchSrc.includes('(activeGoalId === "change-impact" ||'));
+  // Strict Docker-OFF Authoring + Zero-Contradiction State Machine + 3D Blueprint Visual Cues
+  assert.ok(standaloneSrc.includes('if (isAuthorMode) return "";'), "Author mode must stay strictly Docker-OFF (never bind live session)");
+  assert.ok(standaloneSrc.includes("onStartSession={isAuthorMode ? undefined : () => {"), "Author mode must not render Docker start CTA");
+  assert.ok(workbenchSrc.includes('data-testid="author-design-docker-off-pill"'));
+  assert.ok(!workbenchSrc.includes("Thao tác thử trực tiếp trên Docker"), "Live Docker test buttons must not mix into Authoring Step 2");
+  assert.ok(!workbenchSrc.includes('data-testid="hard-impact-setup"'), "Compound mode must NOT mix Change Impact PAUSE/STOP with initial 0x faults");
+  assert.ok(!workbenchSrc.includes('data-testid="studio-technical-options"'), "Technical 7-button clutter must be removed from Authoring UI");
+  assert.ok(workbenchSrc.includes('data-testid="hard-scale-service-select"'));
+  assert.ok(workbenchSrc.includes("disabled={isDown}"), "Stopped 0x services must be disabled inside Compound Scale dropdown");
+  assert.ok(standaloneSrc.includes("currentMinReplicas.filter((item) => item.service !== service)"), "Stopping a service at 0x must clear any Scale target on that service");
+  assert.ok(standaloneSrc.includes("initialStoppedServices.filter((s) => s !== service)"), "Setting a Scale target must clear any 0x Stopped fault on that service");
+  assert.ok(obsSrc.includes("authorCpuLimits?: Readonly<Record<string, number>>"));
+  assert.ok(obsSrc.includes("authorScaleTarget?: { service: string; count: number } | null"));
+  assert.ok(obsSrc.includes("badgeOverride"));
+  assert.ok(threeStageSrc.includes("badgeOverride?: string | null | undefined"));
+  assert.ok(threeStageSrc.includes('n.badgeOverride ?? ""'));
+
+  // Strict per-goal scoping: Change Impact Reverse BFS only when activeGoalId === "change-impact"
+  assert.ok(workbenchSrc.includes('const showImpactBlast = activeGoalId === "change-impact";'));
   assert.ok(workbenchSrc.includes('{(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && ('));
   assert.ok(workbenchSrc.includes('{activeGoalId !== "scale" && ('));
-  assert.ok(workbenchSrc.includes('{activeGoalId === null && ('));
-  assert.ok(workbenchSrc.includes('const showLivePause = activeGoalId === "change-impact" || activeGoalId === null;'));
   assert.ok(workbenchSrc.includes('{isAllowed("SCALE") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("THROTTLE_CPU") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("SET_LOAD") && ('));
@@ -3358,27 +3373,20 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(!opts.some((o) => o.path === "/failed-order"), "/failed-order fault endpoint must be filtered out");
   assert.equal(opts[0].path, "/orders");
 
-  // 3-step Visual Builder wizard (Goal -> 3D Setup -> Endpoint & Rules) with Back/Next + slim 3-block Mission tab
+  // Unified 3-step Visual Builder (1. Goal -> 2. 3D & Rules -> 3. Review & Save + Playtest as Student)
   assert.ok(workbenchSrc.includes('data-testid="studio-builder-stepper"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-goal"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-canvas"'));
-  assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-rules"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-step-panel-review"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-step-back-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-step-next-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-back-btn"'));
-  assert.ok(workbenchSrc.includes('t("Passing score (0–1)", "Mốc điểm đạt (0–1)")'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-save-exercise-btn"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-save-playtest-btn"'));
+  assert.ok(standaloneSrc.includes("onPlaytestAsStudent: async (patch) => {"));
+  assert.ok(standaloneSrc.includes("&playtest=fresh"));
   assert.ok(workbenchSrc.includes("missionManuallyEditedRef"));
-  assert.ok(workbenchSrc.includes('t("Test API:", "API kiểm thử:")'));
-  const missionBranchStart = workbenchSrc.indexOf('if (setupPanel === "mission") {');
-  const builderBranchStart = workbenchSrc.indexOf('// Visual Builder (Thiết kế 3D): 3-step guided setup');
-  assert.ok(missionBranchStart > 0 && builderBranchStart > missionBranchStart);
-  const missionBranch = workbenchSrc.slice(missionBranchStart, builderBranchStart);
-  assert.ok(missionBranch.includes('data-testid="studio-f1-threshold"'));
-  assert.ok(missionBranch.includes('data-testid="goal-specific-advanced"'));
-  assert.ok(!missionBranch.includes('data-testid="studio-baseline-endpoint-select"'));
-  assert.ok(!missionBranch.includes('data-testid="studio-initial-load-rps"'));
-  assert.ok(!missionBranch.includes('data-testid="studio-difficulty-rules"'));
-  assert.ok(!missionBranch.includes('data-testid="studio-technical-options"'));
+  assert.ok(workbenchSrc.includes('t("Probe API:", "API tải nền:")'));
 
   // Proportional floating panel zoom scaling on resize (fits font & UI cleanly when dragged larger)
   assert.equal(computeStudioPanelZoom({ width: 440, height: null, baseWidth: 440, baseHeight: 500 }), 1);
@@ -3391,23 +3399,17 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-inspector-zoom-root"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-zoom-root"'));
 
-  // Hotfix: auto-apply target service on pick (no redundant Set button), single multi-select endpoint dropdown, goal-scoped actions
+  // Auto-apply target service on pick, single multi-select endpoint dropdown, clean Compound mode
   assert.ok(workbenchSrc.includes("const applyGoalTargetService = (nextSvc: string) => {"));
   assert.ok(workbenchSrc.includes("if (picked) applyGoalTargetService(picked);"));
   assert.ok(workbenchSrc.includes('data-testid="impact-fault-action-hint"'));
   assert.ok(!workbenchSrc.includes("Multi-endpoint mix ("), "Redundant multi-endpoint chip row must be removed");
   assert.ok(workbenchSrc.includes('data-testid="studio-endpoint-multiselect-menu"'));
   assert.ok(workbenchSrc.includes('aria-multiselectable="true"'));
-  assert.ok(workbenchSrc.includes("const goalRelevantActions: readonly string[] ="));
   assert.ok(!workbenchSrc.includes('t("Boot load (RPS)"'), "Duplicate Boot load row in Scale-Out Step 2 must be removed");
   assert.ok(!workbenchSrc.includes('t("Require student prediction first"'), "Duplicate prediction checkbox in Change Impact Step 2 must be removed");
-  assert.ok(standaloneSrc.includes("const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === \"CIRCUIT_BREAKER\";"));
-
-  // Hard (CUSTOM) mode flexes all 4 forms (0x + CPU + Scale-Out + Change Impact) without losing CUSTOM mode, plus live busy hint
-  assert.ok(workbenchSrc.includes('data-testid="hard-4form-composer"'));
+  assert.ok(standaloneSrc.includes('const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER";'));
   assert.ok(workbenchSrc.includes('data-testid="hard-scale-setup"'));
-  assert.ok(workbenchSrc.includes('data-testid="hard-impact-setup"'));
-  assert.ok(workbenchSrc.includes('{(activeGoalId === "scale" || activeGoalId === null) && ('));
   assert.ok(workbenchSrc.includes('data-testid="studio-actions-busy-hint"'));
   assert.ok(standaloneSrc.includes('const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";'));
   const hardVi = buildStudentExerciseInstructions({
