@@ -720,6 +720,60 @@ class RuntimeStudioServiceTest {
                 service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
         assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, budgetEx.getErrorCode());
         assertTrue(budgetEx.getMessage().contains("Action budget exhausted (2/2)"));
+
+        // SET_LOAD is free: allowed even after maxActions is exhausted and does not increment actionsUsed
+        var loadAction = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SET_LOAD", "orders", null, null, 30));
+        assertEquals(2, loadAction.path("actionsUsed").asInt());
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(3)).put("status", "CONFIRMED");
+        assertEquals(2, service.state(id).path("actionsUsed").asInt());
+    }
+
+    @Test
+    void enforcesClusterResourceQuotaAndRefundsOnScaleDown() {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        session.setConfirmedServiceMappings(Map.of(
+                "orders", UUID.randomUUID().toString(),
+                "payments", UUID.randomUUID().toString()));
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+
+        ObjectNode scenario = (ObjectNode) session.getScenarioConfig();
+        ObjectNode criteria = scenario.putObject("exerciseCriteria");
+        criteria.put("maxExtraReplicas", 1);
+        criteria.put("maxActions", 10);
+
+        // Scale orders 1x -> 2x consumes +1/+1 extra pod
+        var s1 = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "orders", 2));
+        assertEquals(1, s1.path("extraPodsUsed").asInt());
+        assertEquals(1, s1.path("maxExtraReplicas").asInt());
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(0)).put("status", "CONFIRMED");
+
+        // Trying to scale orders to 3x (+2 > +1) or payments to 2x (+2 > +1) is blocked with STUDIO_RESOURCE_QUOTA_EXCEEDED
+        BusinessException quotaEx1 = assertThrows(BusinessException.class, () ->
+                service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "orders", 3)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, quotaEx1.getErrorCode());
+        assertEquals("STUDIO_RESOURCE_QUOTA_EXCEEDED", quotaEx1.getStableCode());
+
+        BusinessException quotaEx2 = assertThrows(BusinessException.class, () ->
+                service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "payments", 2)));
+        assertEquals("STUDIO_RESOURCE_QUOTA_EXCEEDED", quotaEx2.getStableCode());
+
+        // Stopping payments (0x) must NOT grant an extra pod slot to cheat quota on orders
+        service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "payments", null));
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(1)).put("status", "CONFIRMED");
+        BusinessException antiCheatEx = assertThrows(BusinessException.class, () ->
+                service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "orders", 3)));
+        assertEquals("STUDIO_RESOURCE_QUOTA_EXCEEDED", antiCheatEx.getStableCode());
+
+        // Scaling orders back down to 1x is always allowed and refunds the extra pod (0/+1)
+        var sDown = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "orders", 1));
+        assertEquals(0, sDown.path("extraPodsUsed").asInt());
+        ((ObjectNode) session.getStudioControl().withArray("actions").get(2)).put("status", "CONFIRMED");
+
+        // Now payments can claim the refunded +1 extra pod slot
+        var sPay = service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "payments", 2));
+        assertEquals(1, sPay.path("extraPodsUsed").asInt());
     }
 
     @Test

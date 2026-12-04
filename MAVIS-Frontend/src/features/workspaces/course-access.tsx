@@ -755,6 +755,7 @@ export type StudentLabContext = {
       blindMode?: boolean | null;
       predictionMode?: string | null;
       maxActions?: number | null;
+      maxExtraReplicas?: number | null;
     };
     instructions?: string;
     revision?: number;

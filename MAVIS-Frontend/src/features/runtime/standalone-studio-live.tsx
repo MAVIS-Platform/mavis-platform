@@ -78,6 +78,7 @@ export type StudioExerciseView = {
     predictionMode?: PredictionMode | null;
     blindMode?: boolean | null;
     maxActions?: number | null;
+    maxExtraReplicas?: number | null;
     minImpactF1?: number | null;
     targetChangeAction?: {
       action: "STOP" | "START" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD";
@@ -806,6 +807,7 @@ function StandaloneStudioContent() {
     predictionMode?: PredictionMode | null;
     blindMode?: boolean;
     maxActions?: number | null;
+    maxExtraReplicas?: number | null;
     rules?: DeclarativeRuleInput[] | null;
     targetChangeAction?: TargetChangeAction | null;
     requiredTraceEdge?: { from: string; to: string } | null;
@@ -899,6 +901,12 @@ function StandaloneStudioContent() {
           ? Math.max(1, Math.min(32, Math.round(input.maxActions)))
           : null
         : (cur?.successCriteria?.maxActions ?? null);
+    const nextMaxExtraReplicas =
+      "maxExtraReplicas" in input
+        ? input.maxExtraReplicas != null && Number.isFinite(input.maxExtraReplicas) && input.maxExtraReplicas >= 0
+          ? Math.max(0, Math.min(16, Math.round(input.maxExtraReplicas)))
+          : null
+        : (cur?.successCriteria?.maxExtraReplicas ?? null);
     const nextRules =
       "rules" in input ? (input.rules ?? []) : (cur?.successCriteria?.rules ?? []);
     const nextTargetAction =
@@ -937,6 +945,7 @@ function StandaloneStudioContent() {
       "baselinePath" in input ||
       "baselinePaths" in input ||
       "maxActions" in input ||
+      "maxExtraReplicas" in input ||
       "maxErrorRatePercent" in input ||
       "maxP95Ms" in input;
     const resolvedInstructions =
@@ -955,6 +964,7 @@ function StandaloneStudioContent() {
               predictionMode: nextPredictionMode,
               blindMode: nextBlindMode,
               maxActions: nextMaxActions,
+              maxExtraReplicas: nextMaxExtraReplicas,
               minImpactF1: nextMinImpactF1 ?? 0.7,
               maxErrorRatePercent: nextMaxErr,
               maxP95Ms: nextMaxP95,
@@ -988,6 +998,7 @@ function StandaloneStudioContent() {
         predictionMode: nextPredictionMode,
         blindMode: nextBlindMode,
         maxActions: nextMaxActions,
+        maxExtraReplicas: nextMaxExtraReplicas,
         minImpactF1: nextMinImpactF1,
         targetChangeAction: nextTargetAction,
         rules: nextRules,
@@ -1256,6 +1267,7 @@ function StandaloneStudioContent() {
           blindMode: exercise.data?.successCriteria?.blindMode === true,
           predictionMode: exercise.data?.successCriteria?.predictionMode ?? "BLAST_RADIUS",
           maxActions: exercise.data?.successCriteria?.maxActions ?? null,
+          maxExtraReplicas: exercise.data?.successCriteria?.maxExtraReplicas ?? null,
           declarativeRules,
           scalableServices,
           availableServices: composePoolServices,
@@ -1359,6 +1371,7 @@ function StandaloneStudioContent() {
               predictionMode: null,
               minImpactF1: "",
               maxActions: null,
+              maxExtraReplicas: null,
               rules: [],
               targetChangeAction: null,
               stoppedServices: [],
@@ -1377,24 +1390,6 @@ function StandaloneStudioContent() {
             const serviceNames =
               currentBlocks.length > 0 ? currentBlocks.map((b) => b.service) : availableApplications;
             if (serviceNames.length === 0) return;
-            const stateless = serviceNames.filter(
-              (svc) => !isStatefulService(svc) && !/gateway|edge|proxy/i.test(svc),
-            );
-            const nonGateway = serviceNames.filter((svc) => !/gateway|edge|proxy/i.test(svc));
-            const pool = stateless.length > 0 ? stateless : nonGateway.length > 0 ? nonGateway : serviceNames;
-            const cpuCulprit =
-              pool.find((s) => /pricing|catalog|inventory|cart/i.test(s)) ?? pool[0]!;
-            const downCulprit =
-              pool.find((s) => s !== cpuCulprit && /fraud|payment|billing|notification|order/i.test(s)) ??
-              pool.find((s) => s !== cpuCulprit) ??
-              null;
-            const scaleTarget =
-              pool.find((s) => s !== cpuCulprit && s !== downCulprit && /order|catalog|cart|product/i.test(s)) ??
-              pool.find((s) => s !== cpuCulprit && s !== downCulprit) ??
-              cpuCulprit;
-            const nextStopped = downCulprit ? [downCulprit] : [];
-            const nextCpuLimits: Record<string, number> = { [cpuCulprit]: 25 };
-            const nextMinReplicas = scaleTarget ? [{ service: scaleTarget, count: 2 }] : [];
             const primaryEntrySvc = endpointOptions.find((ep) => ep.verified && ep.service)?.service;
             const verifiedPaths = endpointOptions
               .filter(
@@ -1406,14 +1401,14 @@ function StandaloneStudioContent() {
               .map((ep) => ep.path)
               .slice(0, 3);
             const examPaths =
-              verifiedPaths.length > 0 ? verifiedPaths : [pickSmartPath(downCulprit ?? cpuCulprit)];
+              verifiedPaths.length > 0 ? verifiedPaths : [pickSmartPath(null)];
             const nextTopology = previewTopology
               ? {
                   ...previewTopology,
                   blocks: previewTopology.blocks.map((b) => ({
                     ...b,
-                    initiallyStopped: nextStopped.includes(b.service),
-                    canScale: b.service === cpuCulprit || b.service === scaleTarget ? true : b.canScale,
+                    initiallyStopped: false,
+                    canScale: !isStatefulService(b.service) ? true : b.canScale,
                   })),
                   connections: (previewTopology.connections ?? []).map((c) => ({
                     ...c,
@@ -1423,17 +1418,18 @@ function StandaloneStudioContent() {
               : undefined;
             saveVisualExercise.mutate({
               exerciseType: "CUSTOM",
-              blindMode: true,
-              predictionRequired: true,
-              predictionMode: "ROOT_CAUSE",
-              minImpactF1: "0.7",
-              maxActions: 6,
-              stoppedServices: nextStopped,
+              blindMode: false,
+              predictionRequired: false,
+              predictionMode: "BLAST_RADIUS",
+              minImpactF1: "",
+              maxActions: null,
+              maxExtraReplicas: null,
+              stoppedServices: [],
               stoppedControllers: [],
-              cpuLimits: nextCpuLimits,
-              initialLoadRps: 15,
+              cpuLimits: {},
+              initialLoadRps: null,
               targetChangeAction: null,
-              minReplicas: nextMinReplicas,
+              minReplicas: [],
               maxErrorRatePercent: "0",
               maxP95Ms: "1500",
               baselinePath: examPaths[0] ?? defaultBaselinePath,
@@ -1441,15 +1437,16 @@ function StandaloneStudioContent() {
               allowedActions: ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CUSTOM",
-                blindMode: true,
-                predictionRequired: true,
-                predictionMode: "ROOT_CAUSE",
-                stoppedServices: nextStopped,
-                initialCpuLimits: nextCpuLimits,
-                initialLoadRps: 15,
+                blindMode: false,
+                predictionRequired: false,
+                predictionMode: "BLAST_RADIUS",
+                stoppedServices: [],
+                initialCpuLimits: {},
+                initialLoadRps: null,
                 baselinePaths: examPaths,
-                minReplicas: nextMinReplicas,
-                maxActions: 6,
+                minReplicas: [],
+                maxActions: null,
+                maxExtraReplicas: null,
                 maxErrorRatePercent: 0,
                 maxP95Ms: 1500,
                 locale,
@@ -1541,6 +1538,7 @@ function StandaloneStudioContent() {
                       predictionMode: "ROOT_CAUSE",
                       blindMode: true,
                       maxActions: exercise.data?.successCriteria?.maxActions ?? null,
+                      maxExtraReplicas: exercise.data?.successCriteria?.maxExtraReplicas ?? null,
                       maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
                       locale,
                     }),
@@ -1683,6 +1681,7 @@ function StandaloneStudioContent() {
                 predictionMode: "BLAST_RADIUS",
                 minImpactF1: "0.7",
                 maxActions: null,
+                maxExtraReplicas: null,
                 rules: [],
                 targetChangeAction: { action: "PAUSE", service: faultTarget },
                 stoppedServices: [],
@@ -1722,6 +1721,7 @@ function StandaloneStudioContent() {
                 predictionMode: "BLAST_RADIUS",
                 minImpactF1: "",
                 maxActions: null,
+                maxExtraReplicas: null,
                 rules: [],
                 targetChangeAction: { action: "SCALE", service: primaryScale, replicas: 2 },
                 stoppedServices: [],
@@ -1761,6 +1761,7 @@ function StandaloneStudioContent() {
                 predictionMode: "ROOT_CAUSE",
                 minImpactF1: "0.7",
                 maxActions: null,
+                maxExtraReplicas: null,
                 rules: [],
                 targetChangeAction: { action: "START", service: faultTarget },
                 stoppedServices: [faultTarget],
@@ -1804,6 +1805,7 @@ function StandaloneStudioContent() {
               predictionMode: "ROOT_CAUSE",
               minImpactF1: "0.7",
               maxActions: null,
+              maxExtraReplicas: null,
               rules: [],
               targetChangeAction: null,
               stoppedServices: [],
@@ -2097,6 +2099,9 @@ function StandaloneStudioContent() {
                         ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
                       }),
                   ...(patch.maxActions !== undefined ? { maxActions: patch.maxActions } : {}),
+                  ...(patch.maxExtraReplicas !== undefined
+                    ? { maxExtraReplicas: patch.maxExtraReplicas }
+                    : {}),
                   ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
                   ...(patch.allowedActions !== undefined
                     ? { allowedActions: patch.allowedActions }
@@ -2170,6 +2175,9 @@ function StandaloneStudioContent() {
                     ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
                   }),
               ...(patch.maxActions !== undefined ? { maxActions: patch.maxActions } : {}),
+              ...(patch.maxExtraReplicas !== undefined
+                ? { maxExtraReplicas: patch.maxExtraReplicas }
+                : {}),
               ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
               ...(patch.allowedActions !== undefined
                 ? { allowedActions: patch.allowedActions }
@@ -2493,6 +2501,7 @@ function StandaloneStudioContent() {
         null,
       blindMode: Boolean(studentExercise?.successCriteria?.blindMode),
       maxActions: studentExercise?.successCriteria?.maxActions ?? null,
+      maxExtraReplicas: studentExercise?.successCriteria?.maxExtraReplicas ?? null,
       initialLoadRps: studentExercise?.initialState?.initialLoadRps ?? null,
       maxErrorRatePercent: studentExercise?.successCriteria?.maxErrorRatePercent ?? null,
       maxP95Ms: studentExercise?.successCriteria?.maxP95Ms ?? null,

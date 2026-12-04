@@ -27,6 +27,7 @@ import {
 } from "./studio-styles";
 import {
   StudioThreeStage,
+  computeTrafficPacketDynamics,
   resolveVisualArchetype,
   type StudioThreeEdge,
   type StudioThreeNode,
@@ -1117,6 +1118,7 @@ export type StudioAuthorHighlights = {
   authorStoppedServices?: ReadonlySet<string>;
   authorCpuLimits?: Readonly<Record<string, number>>;
   authorScaleTarget?: { service: string; count: number } | null;
+  authorLoadRps?: number | null;
   impactTarget?: string | null;
   impactAction?: "PAUSE" | "STOP" | null;
   predictedUpstream?: ReadonlySet<string>;
@@ -1790,6 +1792,14 @@ export function StudioObservability({
           authorHighlights.requiredTraceEdge.from === edge.from &&
           authorHighlights.requiredTraceEdge.to === edge.to,
       );
+      const previewRps =
+        data.executionStatus !== "RUNNING" &&
+        !targetStopped &&
+        typeof authorHighlights?.authorLoadRps === "number" &&
+        authorHighlights.authorLoadRps > 0
+          ? authorHighlights.authorLoadRps
+          : null;
+      const previewDyn = previewRps != null ? computeTrafficPacketDynamics(previewRps) : null;
       builtEdges.push({
         id: `static:${edge.id}`,
         from: edge.from,
@@ -1807,6 +1817,8 @@ export function StudioObservability({
         dashed: !isRequiredEdge && !isImpactBlastEdge,
         protocol: edge.protocol,
         isAsync: isAsyncProtocol(edge.protocol),
+        ...(previewRps != null ? { rps: previewRps } : {}),
+        ...(previewDyn ? { speedSec: previewDyn.speedSec } : {}),
         label: isRequiredEdge
           ? t("Required edge", "Đường kiểm chứng")
           : isImpactBlastEdge
@@ -1859,6 +1871,13 @@ export function StudioObservability({
             : isLight
               ? "#0d9488"
               : "#14b8a6";
+      const edgeRps =
+        sg?.rps != null && sg.rps > 0
+          ? sg.rps
+          : telemetry?.probe?.rps != null && telemetry.probe.rps > 0
+            ? telemetry.probe.rps
+            : (telemetry?.probe?.targetRps ?? null);
+      const { speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edgeRps);
       builtEdges.push({
         id: `obs:${edge.traceId}:${idx}`,
         from: edge.fromService,
@@ -1868,11 +1887,11 @@ export function StudioObservability({
         dashed: false,
         protocol,
         isAsync: isAsyncProtocol(protocol) || isAsyncProtocol(span?.operationName),
-        rps: sg?.rps ?? null,
+        rps: edgeRps,
         label: edgeSevered ? faultLabel : latencyLabel,
         isSevered: edgeSevered,
         isDegraded: edgeDegraded,
-        speedSec: Math.max(0.7, 2.2 / Math.max(1, Math.min(targetReplicas, 6))),
+        speedSec: rpsSpeedSec,
       });
     });
 
@@ -1881,6 +1900,7 @@ export function StudioObservability({
     view,
     worldPoints,
     telemetry,
+    data.executionStatus,
     data.actions,
     data.limits?.memoryMiB,
     data.serviceMappings,
@@ -2991,9 +3011,15 @@ export function StudioObservability({
                   : view === "2D" && styleCfg.wireMode === "orthogonal"
                     ? `M ${from.x} ${from.y} L ${cx1} ${from.y} L ${cx1} ${to.y} L ${to.x} ${to.y}`
                     : `M ${from.x} ${from.y} C ${cx1} ${from.y}, ${cx2} ${to.y}, ${to.x} ${to.y}`;
-              const speedSec = Math.max(0.7, 2.2 / Math.max(1, Math.min(targetReplicas, 6))).toFixed(
-                2,
-              );
+              const edgeLiveRps =
+                sg?.rps != null && sg.rps > 0
+                  ? sg.rps
+                  : telemetry?.probe?.rps != null && telemetry.probe.rps > 0
+                    ? telemetry.probe.rps
+                    : (telemetry?.probe?.targetRps ?? authorHighlights?.authorLoadRps ?? 1);
+              const { packetCount: svgPacketCount, speedSec: dynSpeedSec } =
+                computeTrafficPacketDynamics(edgeLiveRps);
+              const speedSec = dynSpeedSec.toFixed(2);
               const wireSelected = activeWire?.from === edge.fromService && activeWire.to === edge.toService;
               const wireName = `${nodeNames?.[edge.fromService] ?? edge.fromService} → ${nodeNames?.[edge.toService] ?? edge.toService}`;
               const edgeColor = wireSelected
@@ -3099,14 +3125,22 @@ export function StudioObservability({
                       <circle cx={qx2} cy={qy2} r="3" fill={edgeColor} opacity="0.65" />
                     </>
                   )}
-                  <circle
-                    r={edgeSevered ? "3.6" : "3.8"}
-                    fill={edgeSevered ? "#f43f5e" : "#38bdf8"}
-                    opacity="0.9"
-                    pointerEvents="none"
-                  >
-                    <animateMotion dur={`${speedSec}s`} repeatCount="indefinite" path={pathD} />
-                  </circle>
+                  {Array.from({ length: edgeSevered ? Math.min(2, svgPacketCount) : svgPacketCount }).map((_, pktIdx) => (
+                    <circle
+                      key={`pkt-${pktIdx}`}
+                      r={edgeSevered ? "3.6" : "3.8"}
+                      fill={edgeSevered ? "#f43f5e" : "#38bdf8"}
+                      opacity="0.9"
+                      pointerEvents="none"
+                    >
+                      <animateMotion
+                        dur={`${speedSec}s`}
+                        begin={`${((pktIdx / Math.max(1, edgeSevered ? Math.min(2, svgPacketCount) : svgPacketCount)) * Number(speedSec)).toFixed(2)}s`}
+                        repeatCount="indefinite"
+                        path={pathD}
+                      />
+                    </circle>
+                  ))}
                 </g>
               );
             });

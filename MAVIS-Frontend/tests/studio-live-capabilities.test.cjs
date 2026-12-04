@@ -573,8 +573,8 @@ test("Batch 2: LiveStudioWorkbench auto-opens prediction, locks Finish on 0 snap
   assert.ok(src.includes('selPhase !== "paused"'));
   assert.ok(!src.includes("darkPhase"));
   assert.ok(!src.includes("CPU 20%"));
-  const cpuMatches = src.match(/\[25, 50, 100\]\.map/g) || [];
-  assert.ok(cpuMatches.length >= 1, "Unified Student Inspector must expose CPU [25, 50, 100] presets");
+  const cpuMatches = src.match(/\[10, 25, 50, 100\]\.map/g) || [];
+  assert.ok(cpuMatches.length >= 1, "Unified Student Inspector must expose CPU [10, 25, 50, 100] presets");
   const loadMatches = src.match(/\[1, 5, 15, 30, 50\](?: as const)?\)?\.map/g) || [];
   assert.ok(loadMatches.length >= 2, "Both Student live SET_LOAD and Author boot RPS must expose [1, 5, 15, 30, 50] presets");
 });
@@ -3432,7 +3432,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   });
   assert.match(hardVi, /mở rộng order-service lên >= 2x/);
   assert.match(hardVi, /tạm dừng \(PAUSE\) cart-service/);
-  assert.match(hardVi, /6 lượt thao tác Docker/);
+  assert.match(hardVi, /6 lượt can thiệp Docker/);
 
   // Adversarial audit regression guards:
   // 1. CUSTOM with 0 faults + Scale target must NOT lie about a production outage
@@ -3450,7 +3450,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     locale: "vi",
   });
   assert.match(scaleOnlyCustomVi, /Scale-Out.*catalog-service/);
-  assert.match(scaleOnlyCustomVi, /6 lượt thao tác Docker/);
+  assert.match(scaleOnlyCustomVi, /6 lượt can thiệp Docker/);
   assert.doesNotMatch(scaleOnlyCustomVi, /sự cố sản xuất|nguyên nhân gốc|Khóa chẩn đoán/);
 
   // 2. CUSTOM with 0 faults and 0 scale target emits honest exploratory prompt (no fake incident)
@@ -3571,7 +3571,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.match(twoDownOneCpuVi, /mở rộng catalog-service lên >= 2x/);
   assert.match(twoDownOneCpuVi, /GET \/api\/v1\/checkout\/live-flow, GET \/api\/v1\/storefront\/live-flow/);
   assert.match(twoDownOneCpuVi, /30 RPS/);
-  assert.match(twoDownOneCpuVi, /6 lượt thao tác Docker/);
+  assert.match(twoDownOneCpuVi, /6 lượt can thiệp Docker \(chỉnh tải RPS miễn phí\)/);
   assert.doesNotMatch(twoDownOneCpuVi, /order-service|payment-service|pricing-service/, "Must never leak culprit names");
 
   const multiRecoveryVi = buildStudentExerciseInstructions({
@@ -3587,12 +3587,88 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   });
   assert.match(multiRecoveryVi, /2 service dừng 0x/);
   assert.match(multiRecoveryVi, /GET \/orders/);
-  assert.match(multiRecoveryVi, /3 lượt thao tác Docker/);
+  assert.match(multiRecoveryVi, /3 lượt can thiệp Docker/);
   assert.doesNotMatch(multiRecoveryVi, /payment-service|fraud-service/);
+
+  // Cluster Scale Quota (maxExtraReplicas) + Free SET_LOAD regression checks
+  const quotaScaleVi = buildStudentExerciseInstructions({
+    exerciseType: "SCALE_UNDER_LOAD",
+    minReplicas: [{ service: "catalog-service", count: 2 }],
+    initialLoadRps: 15,
+    maxActions: 4,
+    maxExtraReplicas: 2,
+    maxErrorRatePercent: 5,
+    locale: "vi",
+  });
+  assert.match(quotaScaleVi, /kho mở rộng tối đa \+2 pod/i);
+  const quotaZeroEn = buildStudentExerciseInstructions({
+    exerciseType: "CONFIG_REGRESSION",
+    initialCpuLimits: { "pricing-service": 25 },
+    maxActions: 3,
+    maxExtraReplicas: 0,
+    locale: "en",
+  });
+  assert.match(quotaZeroEn, /\+0 extra pod quota/);
+
+  const { validateResponse } = require("../src/lib/api/validate-response.ts");
+  const { backendErrorCode } = require("../src/lib/errors/api-error.ts");
+  assert.equal(
+    backendErrorCode(
+      "runtime-sessions/550e8400-e29b-41d4-a716-446655440001/studio/actions",
+      409,
+      "Cluster resource quota exceeded (+2/+1 extra pods). Scale another service down to 1x first.",
+    ),
+    "STUDIO_RESOURCE_QUOTA_EXCEEDED",
+  );
+  const quotaSessionId = "550e8400-e29b-41d4-a716-446655440001";
+  const parsedQuotaState = validateResponse("studioState", { sessionId: quotaSessionId }, {
+    sessionId: quotaSessionId,
+    interactive: true,
+    services: ["orders", "payment"],
+    finishRequested: false,
+    executionStatus: "RUNNING",
+    cleanupStatus: "PENDING",
+    actions: [],
+    actionsUsed: 1,
+    maxActions: 4,
+    extraPodsUsed: 1,
+    maxExtraReplicas: 2,
+  });
+  assert.equal(parsedQuotaState.extraPodsUsed, 1);
+  assert.equal(parsedQuotaState.maxExtraReplicas, 2);
+  assert.ok(workbenchSrc.includes('data-testid="studio-max-extra-replicas"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-resource-quota-pill"'));
+  assert.ok(workbenchSrc.includes('a.action !== "SET_LOAD"'));
+  assert.ok(workbenchSrc.includes('disabled={!sessionLiveActive || busy || needsPrediction || !isAllowed("SET_LOAD")'));
 
   assert.ok(workbenchSrc.includes("const setupSyncFingerprint ="));
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-sync-badge"'));
   assert.ok(workbenchSrc.includes('data-testid="undo-auto-mission-btn"'));
   assert.ok(standaloneSrc.includes("const setupChanged ="));
   assert.ok(standaloneSrc.includes("baselinePaths: nextBaseline.map((item) => item.path)"));
+  // Compound Exam (Custom) starts clean with zero pre-forced faults/scale/budget so lecturers build freely
+  const examPresetStart = standaloneSrc.indexOf("onApplyExamPreset: () => {");
+  const examPresetEnd = standaloneSrc.indexOf("onToggleInitialStopped:", examPresetStart);
+  const examPresetSlice = standaloneSrc.slice(examPresetStart, examPresetEnd);
+  assert.ok(
+    examPresetSlice.includes("stoppedServices: []") &&
+      examPresetSlice.includes("cpuLimits: {}") &&
+      examPresetSlice.includes("minReplicas: []") &&
+      examPresetSlice.includes("maxActions: null"),
+    "Compound Exam (Custom) must start clean with zero pre-planted faults or forced scale/budget",
+  );
+  assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-input"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-apply-btn"'));
+  assert.ok(workbenchSrc.includes("[10, 25, 50, 100].map((pct) => {"));
+
+  // RPS-proportional traffic packet density & speed (1 RPS vs 5 vs 15 vs 30 vs 50 must differ visibly)
+  const { computeTrafficPacketDynamics } = require("../src/features/runtime/studio-three-stage.tsx");
+  const d1 = computeTrafficPacketDynamics(1);
+  const d5 = computeTrafficPacketDynamics(5);
+  const d15 = computeTrafficPacketDynamics(15);
+  const d30 = computeTrafficPacketDynamics(30);
+  const d50 = computeTrafficPacketDynamics(50);
+  assert.ok(d1.packetCount < d5.packetCount && d5.packetCount < d15.packetCount && d15.packetCount < d30.packetCount && d30.packetCount < d50.packetCount);
+  assert.ok(d1.speedSec > d5.speedSec && d5.speedSec > d15.speedSec && d15.speedSec > d30.speedSec && d30.speedSec > d50.speedSec);
+  assert.ok(workbenchSrc.includes("authorLoadRps: initialLoadRpsDraft ?? 1"));
 });

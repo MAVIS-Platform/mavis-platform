@@ -60,8 +60,8 @@ export const AUTHOR_GOALS: readonly StudioGoalOption[] = [
     exerciseType: "CHANGE_IMPACT",
     titleEn: "Change Impact",
     titleVi: "Phân tích ảnh hưởng",
-    descEn: "Predict blast radius, then pause/stop 1 service",
-    descVi: "Dự đoán vùng ảnh hưởng rồi tự tắt 1 service",
+    descEn: "Assess fault blast radius across dependent services",
+    descVi: "Đánh giá mức độ lan truyền lỗi giữa các service phụ thuộc",
     accent: "amber",
   },
   {
@@ -69,8 +69,8 @@ export const AUTHOR_GOALS: readonly StudioGoalOption[] = [
     exerciseType: "SCALE_UNDER_LOAD",
     titleEn: "Scale-Out",
     titleVi: "Chịu tải & Scale",
-    descEn: "Boot under load (15+ RPS) & scale replicas",
-    descVi: "Tải cao sẵn (15+ RPS) & mở rộng replica",
+    descEn: "Test system throughput and horizontal scaling capacity",
+    descVi: "Kiểm chứng khả năng chịu tải và mở rộng ngang hệ thống",
     accent: "sky",
   },
   {
@@ -78,8 +78,8 @@ export const AUTHOR_GOALS: readonly StudioGoalOption[] = [
     exerciseType: "CIRCUIT_BREAKER",
     titleEn: "Outage Recovery",
     titleVi: "Khôi phục sự cố",
-    descEn: "Hidden stopped service — diagnose via Logs & recover",
-    descVi: "Ẩn service chết — soi Log/Trace rồi khôi phục",
+    descEn: "Recover from an active service outage causing errors",
+    descVi: "Xử lý tình huống dịch vụ ngừng hoạt động gây gián đoạn",
     accent: "rose",
   },
   {
@@ -87,8 +87,8 @@ export const AUTHOR_GOALS: readonly StudioGoalOption[] = [
     exerciseType: "CONFIG_REGRESSION",
     titleEn: "CPU Degradation",
     titleVi: "Tắc nghẽn CPU",
-    descEn: "Hidden CPU throttle — find bottleneck & fix p95",
-    descVi: "Bóp CPU ngầm — soi p95/Trace rồi gỡ nghẽn",
+    descEn: "Resolve performance degradation from CPU bottlenecks",
+    descVi: "Xử lý suy giảm hiệu năng và tăng độ trễ do nghẽn CPU",
     accent: "violet",
   },
 ];
@@ -481,6 +481,7 @@ export interface StudentInstructionsParams {
   predictionMode?: PredictionMode | null | undefined;
   blindMode?: boolean | null | undefined;
   maxActions?: number | null | undefined;
+  maxExtraReplicas?: number | null | undefined;
   minImpactF1?: number | null | undefined;
   maxErrorRatePercent?: number | null | undefined;
   maxP95Ms?: number | null | undefined;
@@ -581,6 +582,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     predictionMode,
     blindMode = false,
     maxActions,
+    maxExtraReplicas,
     minImpactF1 = 0.7,
     maxErrorRatePercent,
     maxP95Ms,
@@ -593,11 +595,23 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   const apiClause = formatProbeApiClause(baselinePaths, isVi);
   const budgetVi =
     maxActions && maxActions > 0
-      ? ` trong tối đa ${maxActions} lượt thao tác Docker`
+      ? ` trong tối đa ${maxActions} lượt can thiệp Docker (chỉnh tải RPS miễn phí)`
       : "";
   const budgetEn =
     maxActions && maxActions > 0
-      ? ` within at most ${maxActions} Docker actions`
+      ? ` within at most ${maxActions} Docker actions (RPS load is free)`
+      : "";
+  const quotaVi =
+    maxExtraReplicas != null && maxExtraReplicas >= 0
+      ? maxExtraReplicas === 0
+        ? " (kho mở rộng +0 pod — không được Scale thêm bản sao)"
+        : ` (kho mở rộng tối đa +${maxExtraReplicas} pod cho toàn cụm)`
+      : "";
+  const quotaEn =
+    maxExtraReplicas != null && maxExtraReplicas >= 0
+      ? maxExtraReplicas === 0
+        ? " (+0 extra pod quota — no scale-out allowed)"
+        : ` (cluster scale quota: +${maxExtraReplicas} extra pod${maxExtraReplicas > 1 ? "s" : ""})`
       : "";
 
   const describeExtraRules = (extraRules: readonly DeclarativeRuleInput[] | null | undefined): string => {
@@ -712,7 +726,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
           : hasCpuTrap
             ? cpuFixVi
             : downFixVi;
-      const step2 = `2. Khắc phục chính xác nguyên nhân gốc (${fixPhraseVi})${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi ${errText}${p95Vi}).${extraVi}`;
+      const step2 = `2. Khắc phục chính xác nguyên nhân gốc (${fixPhraseVi})${budgetVi}${quotaVi} để đưa hệ thống về SLA (tỉ lệ lỗi ${errText}${p95Vi}).${extraVi}`;
       const step3 =
         "3. Quan sát biểu đồ lỗi & độ trễ p95 sau khi xử lý, chụp Snapshot Trước/Sau làm minh chứng rồi bấm Kết thúc Studio để nộp bài chờ Giảng viên chấm.";
       return [`Mục tiêu: ${symptomVi}${apiClause}${loadVi}.`, step1, step2, step3].join("\n");
@@ -754,7 +768,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         : hasCpuTrap
           ? cpuFixEn
           : downFixEn;
-    const step2 = `2. Remediate the root cause(s) (${fixPhraseEn})${budgetEn} to restore SLA (error rate ${errText}${p95En}).${extraEn}`;
+    const step2 = `2. Remediate the root cause(s) (${fixPhraseEn})${budgetEn}${quotaEn} to restore SLA (error rate ${errText}${p95En}).${extraEn}`;
     const step3 =
       "3. Observe error rate and p95 latency after remediation, capture Before/After Snapshots as evidence, and click Finish Studio to submit for Lecturer grading.";
     return [`Goal: ${symptomEn}${apiClause}${loadEn}.`, step1, step2, step3].join("\n");
@@ -849,7 +863,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       return [
         `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
         step1,
-        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
+        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
         `3. Chụp snapshot Trước/Sau khi scale hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
@@ -860,7 +874,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     return [
       `Goal: Handle a traffic spike${apiClause} by scaling out ${svc} to at least ${count} replicas.`,
       step1En,
-      `2. Scale ${svc} to at least ${count}x replicas${budgetEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
+      `2. Scale ${svc} to at least ${count}x replicas${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
       `3. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }
@@ -911,7 +925,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         return [
           `Mục tiêu: Chẩn đoán và xử lý tắc nghẽn CPU (${cpuCount} service bị giới hạn CPU) khiến độ trễ p95 tăng cao${apiClause}${loadVi}.`,
           step1,
-          `2. Gỡ giới hạn CPU về 100% (hoặc Scale thêm replica) cho ${cpuCount > 1 ? `đủ ${cpuCount} service` : "service"} bị nghẽn${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
+          `2. Gỡ giới hạn CPU về 100% (hoặc Scale thêm replica) cho ${cpuCount > 1 ? `đủ ${cpuCount} service` : "service"} bị nghẽn${budgetVi}${quotaVi} để đưa hệ thống về SLA (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
           "3. Chụp snapshot Trước/Sau khi xử lý hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.",
         ].join("\n");
       }
@@ -921,7 +935,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       return [
         `Goal: Diagnose and remediate a hidden CPU bottleneck (${cpuCount} throttled service${cpuCount > 1 ? "s" : ""}) degrading p95 latency${apiClause}${loadEn}.`,
         step1En,
-        `2. Restore CPU quota to 100% (or Scale replicas) on ${throttledPhraseEn}${budgetEn} to meet SLA (error rate <= ${errLimit}%${p95En}).`,
+        `2. Restore CPU quota to 100% (or Scale replicas) on ${throttledPhraseEn}${budgetEn}${quotaEn} to meet SLA (error rate <= ${errLimit}%${p95En}).`,
         "3. Capture Before/After snapshots or record a video explaining the bottleneck, then click Finish Studio to submit for lecturer grading.",
       ].join("\n");
     }

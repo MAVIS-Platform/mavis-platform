@@ -53,6 +53,7 @@ public class LabStudioExerciseService {
     private static final int MAX_BASELINE = 10;
     private static final int MAX_RULES = 12;
     private static final int MAX_ACTIONS_CAP = 32;
+    private static final int MAX_EXTRA_REPLICAS_CAP = 16;
     private static final int MAX_INSTRUCTIONS = 10_000;
 
     private final LabStudioExerciseRepository exercises;
@@ -84,10 +85,11 @@ public class LabStudioExerciseService {
                                   TraceEdge requiredTraceEdge, List<ReplicaTarget> minReplicas,
                                   String exerciseType, Boolean predictionRequired, Double minImpactF1,
                                   ChangeAction targetChangeAction, List<DeclarativeRule> rules,
-                                  Boolean blindMode, String predictionMode, Integer maxActions) {
+                                  Boolean blindMode, String predictionMode, Integer maxActions,
+                                  Integer maxExtraReplicas) {
         public SuccessCriteria(Integer maxErrorRatePercent, Integer maxP95Ms,
                                TraceEdge requiredTraceEdge, List<ReplicaTarget> minReplicas) {
-            this(maxErrorRatePercent, maxP95Ms, requiredTraceEdge, minReplicas, null, null, null, null, List.of(), null, null, null);
+            this(maxErrorRatePercent, maxP95Ms, requiredTraceEdge, minReplicas, null, null, null, null, List.of(), null, null, null, null);
         }
 
         public SuccessCriteria(Integer maxErrorRatePercent, Integer maxP95Ms,
@@ -95,7 +97,16 @@ public class LabStudioExerciseService {
                                String exerciseType, Boolean predictionRequired, Double minImpactF1,
                                ChangeAction targetChangeAction, List<DeclarativeRule> rules) {
             this(maxErrorRatePercent, maxP95Ms, requiredTraceEdge, minReplicas, exerciseType,
-                    predictionRequired, minImpactF1, targetChangeAction, rules, null, null, null);
+                    predictionRequired, minImpactF1, targetChangeAction, rules, null, null, null, null);
+        }
+
+        public SuccessCriteria(Integer maxErrorRatePercent, Integer maxP95Ms,
+                               TraceEdge requiredTraceEdge, List<ReplicaTarget> minReplicas,
+                               String exerciseType, Boolean predictionRequired, Double minImpactF1,
+                               ChangeAction targetChangeAction, List<DeclarativeRule> rules,
+                               Boolean blindMode, String predictionMode, Integer maxActions) {
+            this(maxErrorRatePercent, maxP95Ms, requiredTraceEdge, minReplicas, exerciseType,
+                    predictionRequired, minImpactF1, targetChangeAction, rules, blindMode, predictionMode, maxActions, null);
         }
     }
 
@@ -358,11 +369,15 @@ public class LabStudioExerciseService {
         if (maxActions != null && (maxActions < 1 || maxActions > MAX_ACTIONS_CAP)) {
             throw invalid("maxActions must be between 1 and " + MAX_ACTIONS_CAP);
         }
+        Integer maxExtraReplicas = criteria.maxExtraReplicas();
+        if (maxExtraReplicas != null && (maxExtraReplicas < 0 || maxExtraReplicas > MAX_EXTRA_REPLICAS_CAP)) {
+            throw invalid("maxExtraReplicas must be between 0 and " + MAX_EXTRA_REPLICAS_CAP);
+        }
         ChangeAction changeAction = normalizeChangeAction(criteria.targetChangeAction());
         List<DeclarativeRule> rules = normalizeRules(criteria.rules());
         return new SuccessCriteria(errorRate, p95, edge, replicas,
                 exerciseType, predictionRequired, minImpactF1, changeAction, rules,
-                blindMode, predictionMode, maxActions);
+                blindMode, predictionMode, maxActions, maxExtraReplicas);
     }
 
     private ChangeAction normalizeChangeAction(ChangeAction action) {

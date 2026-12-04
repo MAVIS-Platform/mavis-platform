@@ -377,19 +377,23 @@ public class RuntimeStudioService {
                             : "Lock your Change Impact prediction before running a Docker action.");
         }
         expireStaleActions(control);
+        // SET_LOAD only adjusts probe traffic to observe bottlenecks; keep it free of the change budget (global 32-action cap still applies).
+        boolean isLoadAction = "SET_LOAD".equalsIgnoreCase(request.action());
         int configuredBudget = session.getScenarioConfig() != null
                 ? session.getScenarioConfig().path("exerciseCriteria").path("maxActions").asInt(0)
                 : 0;
-        int effectiveBudget = (isStudentActor() && configuredBudget >= 1 && configuredBudget <= 32)
-                ? configuredBudget
-                : 32;
-        int usedBudget = countBudgetActions(control);
-        if (usedBudget >= effectiveBudget) {
-            if (isStudentActor() && configuredBudget >= 1 && configuredBudget < 32) {
-                throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED",
-                        "Action budget exhausted (" + usedBudget + "/" + effectiveBudget + ").");
+        if (!isLoadAction) {
+            int effectiveBudget = (isStudentActor() && configuredBudget >= 1 && configuredBudget <= 32)
+                    ? configuredBudget
+                    : 32;
+            int usedBudget = countBudgetActions(control);
+            if (usedBudget >= effectiveBudget) {
+                if (isStudentActor() && configuredBudget >= 1 && configuredBudget < 32) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED",
+                            "Action budget exhausted (" + usedBudget + "/" + effectiveBudget + ").");
+                }
+                throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
             }
-            throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
         }
         if (control.withArray("actions").size() >= 32) throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
         for (JsonNode action : control.withArray("actions"))
@@ -402,6 +406,29 @@ public class RuntimeStudioService {
             throw error(ErrorCode.BAD_REQUEST, "Replicas are required only for SCALE.");
         if ("SCALE".equals(request.action()) && (request.replicas() < 1 || request.replicas() > 3))
             throw error(ErrorCode.BAD_REQUEST, "REPLICA_BOUNDS_EXCEEDED: Replicas must be between 1 and 3.");
+        if ("SCALE".equals(request.action()) && isStudentActor()) {
+            Integer maxExtraReplicas = extractMaxExtraReplicas(extractExerciseCriteria(session));
+            if (maxExtraReplicas != null) {
+                JsonNode liveTelemetry = telemetryHub != null
+                        ? telemetryHub.latest(session.getId()).map(StudioTelemetryHub.SessionSnapshot::latestTelemetry).orElse(null)
+                        : null;
+                var currentReplicas = currentReplicasByService(control, liveTelemetry);
+                int otherExtra = 0;
+                for (var entry : currentReplicas.entrySet()) {
+                    if (!request.service().equals(entry.getKey())) {
+                        otherExtra += Math.max(0, entry.getValue() - 1);
+                    }
+                }
+                int currentExtra = otherExtra + Math.max(0, currentReplicas.getOrDefault(request.service(), 1) - 1);
+                int projectedExtra = otherExtra + Math.max(0, request.replicas() - 1);
+                // Always allow scaling down (reducing or keeping extra pods) so students can refund pods back to the pool.
+                if (projectedExtra > currentExtra && projectedExtra > maxExtraReplicas) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_RESOURCE_QUOTA_EXCEEDED",
+                            "Cluster resource quota exceeded (+" + projectedExtra + "/+" + maxExtraReplicas
+                                    + " extra pods). Scale another service down to 1x first.");
+                }
+            }
+        }
         if (("THROTTLE_CPU".equals(request.action())) != (request.cpuPercent() != null))
             throw error(ErrorCode.BAD_REQUEST, "cpuPercent (10-100) is required only for THROTTLE_CPU.");
         if (("SET_LOAD".equals(request.action())) != (request.targetRps() != null))
@@ -796,6 +823,12 @@ public class RuntimeStudioService {
         if (maxActions >= 1 && maxActions <= 32) {
             result.put("maxActions", maxActions);
         }
+        JsonNode telemetryForQuota = result.hasNonNull("telemetry") ? result.get("telemetry") : null;
+        result.put("extraPodsUsed", countExtraPods(currentReplicasByService(result, telemetryForQuota)));
+        Integer maxExtraReplicas = extractMaxExtraReplicas(exerciseCriteria);
+        if (maxExtraReplicas != null) {
+            result.put("maxExtraReplicas", maxExtraReplicas);
+        }
         if (interactive && (exerciseCriteria != null || result.hasNonNull("prediction"))) {
             if (terminal && result.hasNonNull("finalExerciseEvaluation") && result.get("finalExerciseEvaluation").isObject()) {
                 result.set("exerciseEvaluation", result.get("finalExerciseEvaluation").deepCopy());
@@ -887,12 +920,71 @@ public class RuntimeStudioService {
         int used = 0;
         for (JsonNode action : control.path("actions")) {
             if (action.path("systemSetup").asBoolean(false)) continue;
+            if ("SET_LOAD".equalsIgnoreCase(action.path("action").asText(""))) continue;
             String st = action.path("status").asText("");
             if ("PENDING".equals(st) || "RUNNING".equals(st) || "CONFIRMED".equals(st)) {
                 used++;
             }
         }
         return used;
+    }
+
+    private static Integer extractMaxExtraReplicas(JsonNode exerciseCriteria) {
+        if (exerciseCriteria == null || !exerciseCriteria.has("maxExtraReplicas")) return null;
+        JsonNode node = exerciseCriteria.get("maxExtraReplicas");
+        if (node == null || !node.isIntegralNumber()) return null;
+        int value = node.asInt();
+        return (value >= 0 && value <= 16) ? value : null;
+    }
+
+    private static java.util.Map<String, Integer> currentReplicasByService(JsonNode control, JsonNode liveTelemetry) {
+        var map = new java.util.LinkedHashMap<String, Integer>();
+        JsonNode telemetry = liveTelemetry != null ? liveTelemetry : (control == null ? null : control.get("telemetry"));
+        if (telemetry != null && telemetry.path("services").isArray()) {
+            for (JsonNode item : telemetry.path("services")) {
+                String svc = item.path("service").asText("").trim();
+                if (svc.isBlank() || "mavis-collector".equals(svc)) continue;
+                int rep = item.has("runningReplicas") && item.get("runningReplicas").isIntegralNumber()
+                        ? item.get("runningReplicas").asInt()
+                        : item.path("replicas").asInt(1);
+                map.put(svc, Math.max(0, rep));
+            }
+        }
+        if (control != null && control.path("actions").isArray()) {
+            for (JsonNode action : control.path("actions")) {
+                String st = action.path("status").asText("");
+                if (!("CONFIRMED".equals(st) || "RUNNING".equals(st) || "PENDING".equals(st))) continue;
+                String svc = action.path("service").asText("").trim();
+                if (svc.isBlank() || "mavis-collector".equals(svc)) continue;
+                String kind = action.path("action").asText("").toUpperCase(Locale.ROOT);
+                JsonNode resAfter = action.path("result").path("replicasAfter");
+                switch (kind) {
+                    case "SCALE" -> {
+                        int target = "CONFIRMED".equals(st) && resAfter.isIntegralNumber()
+                                ? resAfter.asInt()
+                                : action.path("replicas").asInt(1);
+                        map.put(svc, Math.max(0, target));
+                    }
+                    case "STOP", "PAUSE" -> map.put(svc, 0);
+                    case "START", "RESUME" -> {
+                        int target = "CONFIRMED".equals(st) && resAfter.isIntegralNumber()
+                                ? resAfter.asInt()
+                                : Math.max(1, map.getOrDefault(svc, 1));
+                        map.put(svc, target);
+                    }
+                    default -> {}
+                }
+            }
+        }
+        return map;
+    }
+
+    private static int countExtraPods(java.util.Map<String, Integer> replicasByService) {
+        int extra = 0;
+        for (int rep : replicasByService.values()) {
+            extra += Math.max(0, rep - 1);
+        }
+        return extra;
     }
 
     private static ObjectNode sanitizeRunnerCommand(JsonNode action) {

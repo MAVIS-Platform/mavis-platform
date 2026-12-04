@@ -254,7 +254,7 @@ class LabStudioExerciseServiceTest {
         var criteria = new LabStudioExerciseService.SuccessCriteria(
                 0, 1500, null, List.of(),
                 "CUSTOM", true, 0.7, null, List.of(),
-                true, "ROOT_CAUSE", 4);
+                true, "ROOT_CAUSE", 4, 2);
         var request = new LabStudioExerciseService.ExerciseRequest(
                 null, null, null,
                 List.of(
@@ -272,7 +272,15 @@ class LabStudioExerciseServiceTest {
         assertEquals(Boolean.TRUE, view.successCriteria().blindMode());
         assertEquals("ROOT_CAUSE", view.successCriteria().predictionMode());
         assertEquals(4, view.successCriteria().maxActions());
+        assertEquals(2, view.successCriteria().maxExtraReplicas());
         assertEquals(2, view.baselineRequests().size());
+
+        // Zero extra replicas (0 = strictly no scale-out) is valid
+        var zeroQuota = new LabStudioExerciseService.SuccessCriteria(
+                0, 500, null, List.of(), "CUSTOM", false, null, null, List.of(), false, null, 4, 0);
+        assertEquals(0, service.save(workspaceId, labId,
+                new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, zeroQuota, "strict"))
+                .successCriteria().maxExtraReplicas());
 
         // F-11: maxP95Ms <= 0 must be rejected with 400
         var negativeP95 = new LabStudioExerciseService.SuccessCriteria(0, -10, null, List.of());
@@ -289,6 +297,14 @@ class LabStudioExerciseServiceTest {
                 0, 500, null, List.of(), "CUSTOM", false, null, null, List.of(), false, null, 0);
         assertThrows(BusinessException.class, () -> service.save(workspaceId, labId,
                 new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, badMaxActions, "bad")));
+        var negativeExtraPods = new LabStudioExerciseService.SuccessCriteria(
+                0, 500, null, List.of(), "CUSTOM", false, null, null, List.of(), false, null, 4, -1);
+        assertThrows(BusinessException.class, () -> service.save(workspaceId, labId,
+                new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, negativeExtraPods, "bad")));
+        var hugeExtraPods = new LabStudioExerciseService.SuccessCriteria(
+                0, 500, null, List.of(), "CUSTOM", false, null, null, List.of(), false, null, 4, 17);
+        assertThrows(BusinessException.class, () -> service.save(workspaceId, labId,
+                new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, hugeExtraPods, "bad")));
     }
 
     @Test

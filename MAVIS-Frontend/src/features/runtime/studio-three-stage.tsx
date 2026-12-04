@@ -222,6 +222,19 @@ export function computeLiveZoneRects(
 
 type ThreeModule = typeof import("three");
 
+/** Maps live or preview RPS to visually distinct packet count and traversal speed (1 RPS calm -> 50 RPS intense stream). */
+export function computeTrafficPacketDynamics(rps?: number | null): {
+  packetCount: number;
+  speedSec: number;
+} {
+  const v = typeof rps === "number" && Number.isFinite(rps) && rps > 0 ? rps : 1;
+  if (v <= 2) return { packetCount: 1, speedSec: 2.6 };
+  if (v <= 8) return { packetCount: 2, speedSec: 1.8 };
+  if (v <= 20) return { packetCount: 4, speedSec: 1.15 };
+  if (v <= 38) return { packetCount: 6, speedSec: 0.78 };
+  return { packetCount: 8, speedSec: 0.52 };
+}
+
 type AnimatedPacket = {
   mesh: THREE.Object3D;
   curve: THREE.QuadraticBezierCurve3;
@@ -3650,6 +3663,48 @@ export function StudioThreeStage({
         tipMesh.userData["edgeHit"] = { id: edge.id, from: edge.from, to: edge.to };
         contentGroup.add(tipMesh);
 
+        if (!edge.isSevered && edge.rps != null && edge.rps > 0) {
+          const { packetCount, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
+          const previewColor = styleId === "control" ? "#38bdf8" : "#0284c7";
+          const previewRadius = Math.min(0.056, 0.036 + Math.log2(edge.rps + 1) * 0.004);
+          const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
+          const basePhase = (edge.id.length * 0.19) % 1;
+          for (let p = 0; p < packetCount; p++) {
+            const pktGroup = new T.Group();
+            const coreSphere = new T.Mesh(
+              new T.SphereGeometry(previewRadius, 10, 10),
+              new T.MeshBasicMaterial({
+                color: new T.Color(previewColor),
+                transparent: true,
+                opacity: 0.88,
+              }),
+            );
+            pktGroup.add(coreSphere);
+            if (sharedTexRef.current) {
+              const haloSprite = new T.Sprite(
+                new T.SpriteMaterial({
+                  map: sharedTexRef.current.softGlow,
+                  color: new T.Color(previewColor),
+                  transparent: true,
+                  opacity: styleId === "control" ? 0.65 : 0.45,
+                  blending: T.AdditiveBlending,
+                  depthWrite: false,
+                }),
+              );
+              const hs = previewRadius * 4.2;
+              haloSprite.scale.set(hs, hs, 1);
+              pktGroup.add(haloSprite);
+            }
+            contentGroup.add(pktGroup);
+            packetsRef.current.push({
+              mesh: pktGroup,
+              curve: staticCurve,
+              speed: pktSpeed,
+              phase: (basePhase + p / packetCount) % 1,
+            });
+          }
+        }
+
         edgeRigsRef.current.push({
           from: edge.from,
           to: edge.to,
@@ -3741,7 +3796,7 @@ export function StudioThreeStage({
         contentGroup.add(breakRing);
       }
 
-      // Dual Staggered Luminous Fiber-Optic Packet Orbs with Soft Additive Halo Glow
+      // RPS-proportional Staggered Luminous Fiber-Optic Packet Orbs with Soft Additive Halo Glow
       const pktColor = edge.isSevered
         ? "#f43f5e"
         : edge.isDegraded
@@ -3749,10 +3804,12 @@ export function StudioThreeStage({
           : styleId === "control"
             ? "#34d399"
             : "#10b981";
-      const pktRadius = Math.max(0.058, tubeRadius * 1.65);
-      const pktSpeed = 1 / Math.max(0.8, edge.speedSec ?? 1.8);
+      const { packetCount: rpsPackets, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
+      const pktCount = edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets;
+      const pktRadius = Math.max(0.054, tubeRadius * 1.6);
+      const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
       const basePhase = (edge.id.length * 0.19) % 1;
-      for (let p = 0; p < 2; p++) {
+      for (let p = 0; p < pktCount; p++) {
         const pktGroup = new T.Group();
         const coreSphere = new T.Mesh(
           new T.SphereGeometry(pktRadius, 12, 12),
@@ -3779,7 +3836,7 @@ export function StudioThreeStage({
           mesh: pktGroup,
           curve,
           speed: pktSpeed,
-          phase: (basePhase + p * 0.5) % 1,
+          phase: (basePhase + p / pktCount) % 1,
         });
       }
 

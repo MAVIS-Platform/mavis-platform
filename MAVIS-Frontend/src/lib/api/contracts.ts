@@ -934,6 +934,8 @@ export const contracts = {
       cleanupStatus: z.string(),
       actionsUsed: z.number().int().nonnegative().optional(),
       maxActions: z.number().int().positive().nullable().optional(),
+      extraPodsUsed: z.number().int().nonnegative().optional(),
+      maxExtraReplicas: z.number().int().nonnegative().nullable().optional(),
       prediction: z
         .object({
           predictedServices: z.array(z.string()),

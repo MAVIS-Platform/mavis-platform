@@ -124,6 +124,8 @@ export const publicErrors = {
   STUDIO_ACTION_NOT_ALLOWED: "This Docker action is not enabled for this Lab exercise.",
   STUDIO_ACTION_BUDGET_EXCEEDED:
     "Action budget reached for this Lab exercise. Capture a Snapshot and finish Studio to submit.",
+  STUDIO_RESOURCE_QUOTA_EXCEEDED:
+    "Cluster resource quota exceeded. Scale another service down to 1x to refund pods first.",
   STUDIO_PREDICTION_REQUIRED:
     "Lock your diagnosis/impact prediction before running live Docker actions.",
   REPLICA_BOUNDS_EXCEEDED: "Replica count must be between 1 and 3.",
@@ -282,6 +284,13 @@ export function backendErrorCode(
       message.includes("STUDIO_ACTION_BUDGET_EXCEEDED"))
   )
     return "STUDIO_ACTION_BUDGET_EXCEEDED";
+  if (
+    status === 409 &&
+    (message === "STUDIO_RESOURCE_QUOTA_EXCEEDED" ||
+      message.startsWith("Cluster resource quota exceeded") ||
+      message.includes("STUDIO_RESOURCE_QUOTA_EXCEEDED"))
+  )
+    return "STUDIO_RESOURCE_QUOTA_EXCEEDED";
   if (
     status === 409 &&
     (message === "STUDIO_PREDICTION_REQUIRED" ||

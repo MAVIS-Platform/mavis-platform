@@ -252,6 +252,7 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   blindMode?: boolean | undefined;
   predictionMode?: PredictionMode | undefined;
   maxActions?: number | null | undefined;
+  maxExtraReplicas?: number | null | undefined;
   declarativeRules?: readonly DeclarativeRuleInput[] | undefined;
   maxErrorRatePercent: string;
   maxP95Ms?: string | undefined;
@@ -288,6 +289,7 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
         minImpactF1?: string;
         initialLoadRps?: number | null;
         maxActions?: number | null;
+        maxExtraReplicas?: number | null;
         maxErrorRatePercent?: string;
         minReplicas?: Array<{ service: string; count: number }>;
         instructions?: string;
@@ -309,6 +311,7 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
         predictionMode?: PredictionMode;
         blindMode?: boolean;
         maxActions?: number | null;
+        maxExtraReplicas?: number | null;
         rules?: DeclarativeRuleInput[];
         allowedActions?: string[];
         requiredTraceEdge?: { from: string; to: string } | null;
@@ -328,6 +331,7 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
     predictionMode?: PredictionMode;
     blindMode?: boolean;
     maxActions?: number | null;
+    maxExtraReplicas?: number | null;
     rules?: DeclarativeRuleInput[];
     allowedActions?: string[];
     requiredTraceEdge?: { from: string; to: string } | null;
@@ -500,6 +504,7 @@ export function LiveStudioWorkbench({
     predictionMode?: PredictionMode | null | undefined;
     blindMode?: boolean | null | undefined;
     maxActions?: number | null | undefined;
+    maxExtraReplicas?: number | null | undefined;
     initialLoadRps?: number | null | undefined;
     maxErrorRatePercent?: number | null | undefined;
     maxP95Ms?: number | null | undefined;
@@ -1143,10 +1148,17 @@ export function LiveStudioWorkbench({
   const [maxActionsDraft, setMaxActionsDraft] = useState<number | null>(
     authoring?.maxActions ?? null,
   );
+  const [maxExtraReplicasDraft, setMaxExtraReplicasDraft] = useState<number | null>(
+    authoring?.maxExtraReplicas ?? null,
+  );
   const [rulesDraft, setRulesDraft] = useState<DeclarativeRuleInput[]>(() =>
     authoring?.declarativeRules?.length ? [...authoring.declarativeRules] : [],
   );
   const [p95ValidationError, setP95ValidationError] = useState("");
+  const [customCpuDraft, setCustomCpuDraft] = useState("");
+  useEffect(() => {
+    setCustomCpuDraft("");
+  }, [studio.service]);
   const [maxErrDraft, setMaxErrDraft] = useState(authoring?.maxErrorRatePercent ?? "0");
   const [maxP95Draft, setMaxP95Draft] = useState(authoring?.maxP95Ms ?? "");
   const [minImpactF1Draft, setMinImpactF1Draft] = useState(authoring?.minImpactF1 ?? "0.7");
@@ -1270,6 +1282,7 @@ export function LiveStudioWorkbench({
     setInitialLoadRpsDraft(authoring.initialLoadRps ?? null);
     setPredictionModeDraft(authoring.predictionMode ?? "BLAST_RADIUS");
     setMaxActionsDraft(authoring.maxActions ?? null);
+    setMaxExtraReplicasDraft(authoring.maxExtraReplicas ?? null);
     setRulesDraft(authoring.declarativeRules?.length ? [...authoring.declarativeRules] : []);
     setP95ValidationError("");
     setMaxErrDraft(authoring.maxErrorRatePercent);
@@ -1290,6 +1303,7 @@ export function LiveStudioWorkbench({
     authoring?.predictionMode,
     authoring?.blindMode,
     authoring?.maxActions,
+    authoring?.maxExtraReplicas,
     authoringRulesKey,
     authoring?.maxErrorRatePercent,
     authoring?.maxP95Ms,
@@ -2030,6 +2044,10 @@ export function LiveStudioWorkbench({
           ? Math.max(1, plantedCpuCount)
           : plantedStoppedCount + plantedCpuCount + (hasScaleRequirement ? 1 : 0);
 
+  const minRequiredExtraPods = hasScaleRequirement
+    ? Math.max(0, (Number(replicaCountDraft) || 2) - 1)
+    : 0;
+
   useEffect(() => {
     if (!authoring || authoring.frozen) return;
     if (maxActionsDraft != null && minRequiredActions > 0 && maxActionsDraft < minRequiredActions) {
@@ -2037,6 +2055,19 @@ export function LiveStudioWorkbench({
       setMaxActionsDraft(nextValidCap);
     }
   }, [Boolean(authoring), authoring?.frozen, maxActionsDraft, minRequiredActions]);
+
+  useEffect(() => {
+    if (!authoring || authoring.frozen) return;
+    if (
+      maxExtraReplicasDraft != null &&
+      minRequiredExtraPods > 0 &&
+      maxExtraReplicasDraft < minRequiredExtraPods
+    ) {
+      const nextValidQuota =
+        ([0, 1, 2, 4] as const).find((c) => c >= minRequiredExtraPods) ?? null;
+      setMaxExtraReplicasDraft(nextValidQuota);
+    }
+  }, [Boolean(authoring), authoring?.frozen, maxExtraReplicasDraft, minRequiredExtraPods]);
 
   const targetActionSyncKey = authoring?.targetChangeAction
     ? `${authoring.targetChangeAction.action}:${authoring.targetChangeAction.service}:${authoring.targetChangeAction.replicas ?? ""}:${authoring.targetChangeAction.cpuPercent ?? ""}`
@@ -2059,6 +2090,7 @@ export function LiveStudioWorkbench({
         autoPredictionMode,
         autoBlindMode ? "1" : "0",
         maxActionsDraft ?? "",
+        maxExtraReplicasDraft ?? "",
         maxErrDraft.trim(),
         maxP95Draft.trim(),
         locale,
@@ -2095,6 +2127,7 @@ export function LiveStudioWorkbench({
       predictionMode: autoPredictionMode,
       blindMode: autoBlindMode,
       maxActions: maxActionsDraft,
+      maxExtraReplicas: maxExtraReplicasDraft,
       minImpactF1: 0.7,
       maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
       maxP95Ms: parsedP95 != null && Number.isFinite(parsedP95) ? parsedP95 : null,
@@ -2162,6 +2195,7 @@ export function LiveStudioWorkbench({
       authorStoppedServices: stoppedSet,
       ...(authoringCpuLimitsObj ? { authorCpuLimits: authoringCpuLimitsObj } : {}),
       authorScaleTarget,
+      authorLoadRps: initialLoadRpsDraft ?? 1,
       impactTarget: showImpactBlast ? authoringTargetService : null,
       impactAction,
       predictedUpstream: showImpactBlast ? new Set(staticBlastRadius.upstreamImpacted) : new Set<string>(),
@@ -2175,6 +2209,7 @@ export function LiveStudioWorkbench({
     authoring?.replicaService,
     authoring?.replicaCount,
     authoringCpuLimitsObj,
+    initialLoadRpsDraft,
     replicaSvcDraft,
     replicaCountDraft,
     authoringStoppedServices,
@@ -2216,6 +2251,7 @@ export function LiveStudioWorkbench({
         autoPredictionMode !== (authoring.predictionMode ?? "BLAST_RADIUS") ||
         autoBlindMode !== (authoring.blindMode === true) ||
         maxActionsDraft !== (authoring.maxActions ?? null) ||
+        maxExtraReplicasDraft !== (authoring.maxExtraReplicas ?? null) ||
         JSON.stringify(rulesDraft) !== JSON.stringify(authoring.declarativeRules ?? []) ||
         maxErrDraft !== authoring.maxErrorRatePercent ||
         maxP95Draft !== (authoring.maxP95Ms ?? "") ||
@@ -2400,14 +2436,35 @@ export function LiveStudioWorkbench({
     (data.exerciseCriteria as { maxActions?: number | null } | null | undefined)?.maxActions ??
     missionCard?.maxActions ??
     null;
+  // SET_LOAD is free of the change budget so students can test load freely without losing change slots.
   const exerciseActionsUsed =
-    data.actionsUsed ?? data.actions.filter((a) => a.status !== "FAILED").length;
+    data.actionsUsed ??
+    data.actions.filter((a) => a.status !== "FAILED" && a.action !== "SET_LOAD").length;
   const actionBudgetExhausted = Boolean(
     !authoring &&
       !isPreviewMode &&
       exerciseMaxActions != null &&
       exerciseActionsUsed >= exerciseMaxActions,
   );
+  const rawMaxExtraReplicas =
+    data.maxExtraReplicas ??
+    (data.exerciseCriteria as { maxExtraReplicas?: number | null } | null | undefined)
+      ?.maxExtraReplicas ??
+    missionCard?.maxExtraReplicas ??
+    null;
+  const exerciseMaxExtraReplicas =
+    typeof rawMaxExtraReplicas === "number" &&
+    Number.isFinite(rawMaxExtraReplicas) &&
+    rawMaxExtraReplicas >= 0
+      ? rawMaxExtraReplicas
+      : null;
+  const exerciseExtraPodsUsed =
+    typeof data.extraPodsUsed === "number"
+      ? data.extraPodsUsed
+      : (data.telemetry?.services ?? []).reduce(
+          (sum, item) => sum + Math.max(0, (item.runningReplicas ?? item.replicas ?? 1) - 1),
+          0,
+        );
   const isBlindMode = Boolean(
     (data.exerciseCriteria as { blindMode?: boolean } | null | undefined)?.blindMode ||
       missionCard?.blindMode,
@@ -5915,10 +5972,10 @@ export function LiveStudioWorkbench({
                       : null;
                   const isAllowed = (act: string) => !allowedSet || allowedSet.has(act);
                   const disabledHint = (act: string) =>
-                    actionBudgetExhausted
+                    actionBudgetExhausted && act !== "SET_LOAD"
                       ? t(
-                          `Action budget exhausted (${exerciseActionsUsed}/${exerciseMaxActions}). Capture a Snapshot and finish Studio to submit.`,
-                          `Đã hết giới hạn lượt thao tác (${exerciseActionsUsed}/${exerciseMaxActions}). Hãy chụp Snapshot và bấm Kết thúc Studio để nộp bài.`,
+                          `Change budget exhausted (${exerciseActionsUsed}/${exerciseMaxActions}). Capture a Snapshot and finish Studio to submit.`,
+                          `Đã hết ngân sách lệnh can thiệp (${exerciseActionsUsed}/${exerciseMaxActions}). Hãy chụp Snapshot và bấm Kết thúc Studio để nộp bài.`,
                         )
                       : needsPrediction
                         ? isRootCauseDiagnosis
@@ -6105,6 +6162,10 @@ export function LiveStudioWorkbench({
                             {exerciseMaxActions != null && (
                               <span
                                 data-testid="studio-action-budget-pill"
+                                title={t(
+                                  "Docker change budget — Stop/Start/Scale/CPU count; RPS load adjustments are free.",
+                                  "Ngân sách lệnh can thiệp Docker — Dừng/Khởi động/Scale/CPU tính lượt; chỉnh tải RPS miễn phí.",
+                                )}
                                 className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-bold ${
                                   actionBudgetExhausted
                                     ? isLight
@@ -6119,7 +6180,7 @@ export function LiveStudioWorkbench({
                                         : "border-sky-500/40 bg-sky-500/15 text-sky-200"
                                 }`}
                               >
-                                {t("Actions", "Lượt")}: {exerciseActionsUsed}/{exerciseMaxActions}
+                                {t("Changes", "Can thiệp")}: {exerciseActionsUsed}/{exerciseMaxActions}
                               </span>
                             )}
                             {!sessionLiveActive ? (
@@ -6226,39 +6287,84 @@ export function LiveStudioWorkbench({
                         {/* Scale Replicas (1..3) — shown only when SCALE is allowed for this exercise */}
                         {isAllowed("SCALE") && (
                         <div className="space-y-1">
-                          <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
+                          <div className={`flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
                             <span>{t("Scale Replicas (1–3)", "Nhân bản Replica (1–3)")}</span>
-                            {selRunning != null && selPhase === "running" && (
-                              <span className="font-mono font-bold text-foreground">×{selRunning}</span>
-                            )}
+                            <div className="flex items-center gap-1.5">
+                              {exerciseMaxExtraReplicas != null && (
+                                <span
+                                  data-testid="studio-resource-quota-pill"
+                                  title={t(
+                                    "Cluster extra-pod pool across all services. Scale any scaled service back to 1x to refund pods.",
+                                    "Kho pod dự phòng chung toàn cụm. Giảm service đang mở rộng về 1x sẽ hoàn trả pod vào kho.",
+                                  )}
+                                  className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold normal-case tracking-normal ${
+                                    exerciseExtraPodsUsed >= exerciseMaxExtraReplicas
+                                      ? isLight
+                                        ? "border-rose-300 bg-rose-50 text-rose-700"
+                                        : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                      : exerciseMaxExtraReplicas - exerciseExtraPodsUsed === 1
+                                        ? isLight
+                                          ? "border-amber-300 bg-amber-50 text-amber-800"
+                                          : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                        : isLight
+                                          ? "border-sky-300 bg-sky-50 text-sky-800"
+                                          : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                                  }`}
+                                >
+                                  {t("Quota", "Kho")}: +{exerciseExtraPodsUsed}/+{exerciseMaxExtraReplicas}
+                                </span>
+                              )}
+                              {selRunning != null && selPhase === "running" && (
+                                <span className="font-mono font-bold text-foreground">×{selRunning}</span>
+                              )}
+                            </div>
                           </div>
                           <div className="grid grid-cols-3 gap-1.5">
-                            {([1, 2, 3] as const).map((rep) => (
-                              <Button
-                                key={rep}
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                title={disabledHint("SCALE")}
-                                disabled={
-                                  !canLiveAct ||
-                                  busy ||
-                                  needsPrediction ||
-                                  !selCanScale ||
-                                  selPhase !== "running" ||
-                                  !isAllowed("SCALE") ||
-                                  selRunning === rep
-                                }
-                                onClick={() => void dispatchCommand("SCALE", selSvc, rep)}
-                                className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
-                                  selRunning === rep && selPhase === "running"
-                                    ? styleCfg.controlActiveClass
-                                    : styleCfg.controlIdleClass
-                                }`}
-                              >
-                                ×{rep}
-                              </Button>
-                            ))}
+                            {([1, 2, 3] as const).map((rep) => {
+                              const curRep = selRunning ?? 1;
+                              const curSvcExtra = Math.max(0, curRep - 1);
+                              const projectedExtra =
+                                Math.max(0, exerciseExtraPodsUsed - curSvcExtra) + Math.max(0, rep - 1);
+                              const exceedsQuota =
+                                !authoring &&
+                                !isPreviewMode &&
+                                exerciseMaxExtraReplicas != null &&
+                                rep > curRep &&
+                                projectedExtra > exerciseMaxExtraReplicas;
+                              const scaleTitle = exceedsQuota
+                                ? t(
+                                    `Exceeds cluster scale quota (+${projectedExtra}/+${exerciseMaxExtraReplicas} extra pods). Scale another service down to 1x first.`,
+                                    `Vượt kho mở rộng (+${projectedExtra}/+${exerciseMaxExtraReplicas} pod). Hãy giảm 1 service khác về 1x để hoàn trả pod trước.`,
+                                  )
+                                : disabledHint("SCALE");
+                              return (
+                                <Button
+                                  key={rep}
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  title={scaleTitle}
+                                  disabled={
+                                    !canLiveAct ||
+                                    busy ||
+                                    needsPrediction ||
+                                    !selCanScale ||
+                                    selPhase !== "running" ||
+                                    !isAllowed("SCALE") ||
+                                    selRunning === rep ||
+                                    exceedsQuota
+                                  }
+                                  onClick={() => void dispatchCommand("SCALE", selSvc, rep)}
+                                  className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
+                                    selRunning === rep && selPhase === "running"
+                                      ? styleCfg.controlActiveClass
+                                      : styleCfg.controlIdleClass
+                                  }`}
+                                >
+                                  ×{rep}
+                                </Button>
+                              );
+                            })}
                           </div>
                         </div>
                         )}
@@ -6282,8 +6388,8 @@ export function LiveStudioWorkbench({
                               </span>
                             )}
                           </div>
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {[25, 50, 100].map((pct) => {
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {[10, 25, 50, 100].map((pct) => {
                               const isCurrentQuota = selPhase === "running" && selLiveQuotaPct === pct;
                               return (
                                 <Button
@@ -6295,7 +6401,7 @@ export function LiveStudioWorkbench({
                                   title={disabledHint("THROTTLE_CPU")}
                                   disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("THROTTLE_CPU") || isCurrentQuota}
                                   onClick={() => void studio.send("THROTTLE_CPU", selSvc, undefined, pct)}
-                                  className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
+                                  className={`h-8 whitespace-nowrap border px-1 font-mono text-[11.5px] font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
                                     isCurrentQuota
                                       ? styleCfg.controlActiveClass
                                       : styleCfg.controlIdleClass
@@ -6309,11 +6415,24 @@ export function LiveStudioWorkbench({
                         </div>
                         )}
 
-                        {/* Live Probe Load (RPS) — shown only when SET_LOAD is allowed for this exercise */}
+                        {/* Live Probe Load (RPS) — free of change budget so students can test load freely */}
                         {isAllowed("SET_LOAD") && (
                         <div className="space-y-1 border-t border-border/60 pt-2">
-                          <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
-                            <span>{t("Live Probe Load (RPS)", "Tải Probe trực tiếp (RPS)")}</span>
+                          <div className={`flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
+                            <span className="flex items-center gap-1.5">
+                              <span>{t("Live Probe Load (RPS)", "Tải Probe trực tiếp (RPS)")}</span>
+                              {exerciseMaxActions != null && (
+                                <span
+                                  className={`rounded border px-1 py-0 text-[9.5px] font-semibold normal-case tracking-normal ${
+                                    isLight
+                                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                      : "border-emerald-500/35 bg-emerald-500/10 text-emerald-300"
+                                  }`}
+                                >
+                                  {t("Free", "Miễn phí")}
+                                </span>
+                              )}
+                            </span>
                             <span className="font-mono font-bold text-foreground">
                               {data.telemetry?.probe?.targetRps ?? 1} RPS
                             </span>
@@ -6328,12 +6447,12 @@ export function LiveStudioWorkbench({
                                   size="sm"
                                   variant="outline"
                                   title={disabledHint("SET_LOAD")}
-                                  disabled={!canLiveAct || busy || needsPrediction || !isAllowed("SET_LOAD") || activeTargetRps === rps}
+                                  disabled={!sessionLiveActive || busy || needsPrediction || !isAllowed("SET_LOAD") || activeTargetRps === rps}
                                   onClick={() =>
                                     void studio.send("SET_LOAD", selSvc, undefined, undefined, rps)
                                   }
                                   className={`h-8 whitespace-nowrap border px-1.5 font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
-                                    canLiveAct && activeTargetRps === rps
+                                    sessionLiveActive && activeTargetRps === rps
                                       ? styleCfg.controlActiveClass
                                       : styleCfg.controlIdleClass
                                   }`}
@@ -6570,7 +6689,8 @@ export function LiveStudioWorkbench({
                 (authoring.exerciseType === "CUSTOM" ||
                   authoring.predictionMode === "ROOT_CAUSE" ||
                   Object.keys(authoring.initialCpuLimits ?? {}).length > 0 ||
-                  authoring.maxActions != null);
+                  authoring.maxActions != null ||
+                  authoring.maxExtraReplicas != null);
 
               const existingStageNames = new Set(blocks.map((b) => b.service));
               const stageBlocks = [
@@ -6728,20 +6848,20 @@ export function LiveStudioWorkbench({
                         >
                           <div className="min-w-0">
                             <span style={{ fontSize: 13.5 }} className="block font-semibold">
-                              {t("Compound Incident Exam (Hard)", "Đề thi Tổng hợp (Hard)")}
+                              {t("Compound Exam (Custom)", "Đề thi Tổng hợp (Tự do)")}
                             </span>
                             <span
                               style={{ fontSize: 12 }}
                               className={isCompoundActive ? themeActiveMuted : themeSubtleText}
                             >
                               {t(
-                                "Combine 0x Outage + CPU Throttle + Scale 2x · 6 actions",
-                                "Ghép sự cố Tắt 0x + Bóp CPU + Yêu cầu Scale 2x · 6 lượt",
+                                "Combine outage, CPU bottleneck, and scaling scenarios in one exam",
+                                "Tự do kết hợp đa sự cố, hiệu năng và mở rộng trong cùng một đề",
                               )}
                             </span>
                           </div>
                           <span style={{ fontSize: 11 }} className="shrink-0 font-mono font-bold uppercase opacity-85">
-                            {isCompoundActive ? "ON" : "HARD"}
+                            {isCompoundActive ? "ON" : t("CUSTOM", "TỰ DO")}
                           </span>
                         </button>
                       )}
@@ -6783,7 +6903,7 @@ export function LiveStudioWorkbench({
                             className={`font-semibold uppercase tracking-wide ${themeSubtleText}`}
                           >
                             {activeGoalId === null
-                              ? t("1. Paint Faults on 3D", "1. Chọn service cài sự cố trên 3D")
+                              ? t("1. Select Service for Fault", "1. Chọn service cài sự cố")
                               : t("1. Target Service on 3D", "1. Chọn service mục tiêu trên 3D")}{" "}
                             ({stageBlocks.length})
                           </label>
@@ -6919,6 +7039,7 @@ export function LiveStudioWorkbench({
                                     )}
                                   </p>
                                 ) : svc ? (
+                                  <div className="space-y-1.5">
                                   <div className="grid grid-cols-4 gap-1.5">
                                     <button
                                       type="button"
@@ -6983,6 +7104,77 @@ export function LiveStudioWorkbench({
                                       CPU 50%
                                     </button>
                                   </div>
+                                  <div className="flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={authoring.busy || authoring.frozen}
+                                      onClick={() =>
+                                        authoring.onSetInitialCpuLimit?.(
+                                          svc,
+                                          !startsDown && selCpuLimit === 10 ? null : 10,
+                                        )
+                                      }
+                                      className={`${painterBtn(!startsDown && selCpuLimit === 10)} shrink-0`}
+                                    >
+                                      CPU 10%
+                                    </button>
+                                    <div className="relative flex-1">
+                                      <input
+                                        type="number"
+                                        min={10}
+                                        max={80}
+                                        step={5}
+                                        disabled={authoring.busy || authoring.frozen}
+                                        data-testid="studio-custom-cpu-input"
+                                        aria-label={t("Custom CPU limit (10–80%)", "Nhập giới hạn CPU tùy chọn (10–80%)")}
+                                        value={customCpuDraft}
+                                        onChange={(e) => setCustomCpuDraft(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key !== "Enter") return;
+                                          e.preventDefault();
+                                          const n = Number(customCpuDraft);
+                                          if (!Number.isFinite(n)) return;
+                                          const clamped = Math.max(10, Math.min(80, Math.round(n)));
+                                          setCustomCpuDraft(String(clamped));
+                                          authoring.onSetInitialCpuLimit?.(svc, clamped);
+                                        }}
+                                        placeholder={
+                                          selCpuLimit != null && ![10, 25, 50].includes(selCpuLimit)
+                                            ? `${selCpuLimit}%`
+                                            : t("Custom 10–80%", "Tự nhập 10–80%")
+                                        }
+                                        className={`h-8 w-full border px-2 pr-6 font-mono text-xs shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
+                                      />
+                                      <span className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] ${themeSubtleText}`}>
+                                        %
+                                      </span>
+                                    </div>
+                                    <button
+                                      type="button"
+                                      data-testid="studio-custom-cpu-apply-btn"
+                                      disabled={
+                                        authoring.busy ||
+                                        authoring.frozen ||
+                                        !customCpuDraft.trim() ||
+                                        !Number.isFinite(Number(customCpuDraft))
+                                      }
+                                      onClick={() => {
+                                        const n = Number(customCpuDraft);
+                                        if (!Number.isFinite(n)) return;
+                                        const clamped = Math.max(10, Math.min(80, Math.round(n)));
+                                        setCustomCpuDraft(String(clamped));
+                                        authoring.onSetInitialCpuLimit?.(svc, clamped);
+                                      }}
+                                      className={`${painterBtn(
+                                        !startsDown &&
+                                          selCpuLimit != null &&
+                                          ![10, 25, 50].includes(selCpuLimit),
+                                      )} shrink-0`}
+                                    >
+                                      {t("Apply", "Áp dụng")}
+                                    </button>
+                                  </div>
+                                  </div>
                                 ) : (
                                   <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
                                     {t(
@@ -6993,49 +7185,57 @@ export function LiveStudioWorkbench({
                                 )}
 
                                 {hasAnyPaintedFault && (
-                                  <div className="flex flex-wrap gap-1 pt-0.5">
-                                    {authoring.initialStoppedServices.map((downName) => (
-                                      <span
-                                        key={`down-${downName}`}
-                                        className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
-                                          isLight
-                                            ? "border-rose-300 bg-rose-50 text-rose-800"
-                                            : "border-rose-500/40 bg-rose-500/15 text-rose-200"
-                                        }`}
-                                      >
-                                        {downName} · 0x
-                                        <button
-                                          type="button"
-                                          disabled={authoring.busy || authoring.frozen}
-                                          aria-label={`Clear ${downName} down fault`}
-                                          onClick={() => authoring.onToggleInitialStopped(downName, false)}
-                                          className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                  <div className="space-y-1 border-t border-border/60 pt-2">
+                                    <span className={`block text-[10.5px] font-medium ${themeSubtleText}`}>
+                                      {t(
+                                        `All planted faults in this lab (${authoring.initialStoppedServices.length + activeCpuTraps.length}):`,
+                                        `Sự cố đã cài toàn đề (${authoring.initialStoppedServices.length + activeCpuTraps.length}):`,
+                                      )}
+                                    </span>
+                                    <div className="flex flex-wrap gap-1">
+                                      {authoring.initialStoppedServices.map((downName) => (
+                                        <span
+                                          key={`down-${downName}`}
+                                          className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                            isLight
+                                              ? "border-rose-300 bg-rose-50 text-rose-800"
+                                              : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                          }`}
                                         >
-                                          ×
-                                        </button>
-                                      </span>
-                                    ))}
-                                    {activeCpuTraps.map(([cpuName, pct]) => (
-                                      <span
-                                        key={`cpu-${cpuName}`}
-                                        className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
-                                          isLight
-                                            ? "border-amber-300 bg-amber-50 text-amber-900"
-                                            : "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                                        }`}
-                                      >
-                                        {cpuName} · CPU {pct}%
-                                        <button
-                                          type="button"
-                                          disabled={authoring.busy || authoring.frozen}
-                                          aria-label={`Clear ${cpuName} CPU trap`}
-                                          onClick={() => authoring.onSetInitialCpuLimit?.(cpuName, null)}
-                                          className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                          {downName} · 0x
+                                          <button
+                                            type="button"
+                                            disabled={authoring.busy || authoring.frozen}
+                                            aria-label={`Clear ${downName} down fault`}
+                                            onClick={() => authoring.onToggleInitialStopped(downName, false)}
+                                            className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                          >
+                                            ×
+                                          </button>
+                                        </span>
+                                      ))}
+                                      {activeCpuTraps.map(([cpuName, pct]) => (
+                                        <span
+                                          key={`cpu-${cpuName}`}
+                                          className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                            isLight
+                                              ? "border-amber-300 bg-amber-50 text-amber-900"
+                                              : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                          }`}
                                         >
-                                          ×
-                                        </button>
-                                      </span>
-                                    ))}
+                                          {cpuName} · CPU {pct}%
+                                          <button
+                                            type="button"
+                                            disabled={authoring.busy || authoring.frozen}
+                                            aria-label={`Clear ${cpuName} CPU trap`}
+                                            onClick={() => authoring.onSetInitialCpuLimit?.(cpuName, null)}
+                                            className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                          >
+                                            ×
+                                          </button>
+                                        </span>
+                                      ))}
+                                    </div>
                                   </div>
                                 )}
                               </div>
@@ -7333,28 +7533,85 @@ export function LiveStudioWorkbench({
 
                           {activeGoalId === "cpu" &&
                             (svc ? (
-                              <div className="flex items-center justify-between gap-2">
-                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                  {t("Initial CPU quota for", "Bóp CPU khởi đầu cho")}{" "}
-                                  <code className="font-mono font-semibold text-foreground">{svc}</code>
-                                </span>
-                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                  {([25, 50] as const).map((pct) => (
-                                    <button
-                                      key={pct}
-                                      type="button"
+                              <div className="space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Initial CPU quota for", "Bóp CPU khởi đầu cho")}{" "}
+                                    <code className="font-mono font-semibold text-foreground">{svc}</code>
+                                  </span>
+                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                    {([10, 25, 50] as const).map((pct) => (
+                                      <button
+                                        key={pct}
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        onClick={() => authoring.onSetInitialCpuLimit?.(svc, pct)}
+                                        style={{ fontSize: 11 }}
+                                        className={`px-2 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                          cpuTargetPct === pct
+                                            ? styleCfg.tabActiveClass
+                                            : styleCfg.tabIdleClass
+                                        }`}
+                                      >
+                                        {pct}%
+                                      </button>
+                                    ))}
+                                  </div>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <div className="relative flex-1">
+                                    <input
+                                      type="number"
+                                      min={10}
+                                      max={80}
+                                      step={5}
                                       disabled={authoring.busy || authoring.frozen}
-                                      onClick={() => authoring.onSetInitialCpuLimit?.(svc, pct)}
-                                      style={{ fontSize: 11 }}
-                                      className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                        cpuTargetPct === pct
-                                          ? styleCfg.tabActiveClass
-                                          : styleCfg.tabIdleClass
-                                      }`}
-                                    >
-                                      {pct}%
-                                    </button>
-                                  ))}
+                                      data-testid="studio-custom-cpu-input"
+                                      aria-label={t("Custom CPU limit (10–80%)", "Nhập giới hạn CPU tùy chọn (10–80%)")}
+                                      value={customCpuDraft}
+                                      onChange={(e) => setCustomCpuDraft(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key !== "Enter") return;
+                                        e.preventDefault();
+                                        const n = Number(customCpuDraft);
+                                        if (!Number.isFinite(n)) return;
+                                        const clamped = Math.max(10, Math.min(80, Math.round(n)));
+                                        setCustomCpuDraft(String(clamped));
+                                        authoring.onSetInitialCpuLimit?.(svc, clamped);
+                                      }}
+                                      placeholder={
+                                        ![10, 25, 50].includes(cpuTargetPct)
+                                          ? `${cpuTargetPct}%`
+                                          : t("Custom 10–80%", "Tự nhập 10–80%")
+                                      }
+                                      className={`h-8 w-full border px-2 pr-6 font-mono text-xs shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
+                                    />
+                                    <span className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] ${themeSubtleText}`}>
+                                      %
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    data-testid="studio-custom-cpu-apply-btn"
+                                    disabled={
+                                      authoring.busy ||
+                                      authoring.frozen ||
+                                      !customCpuDraft.trim() ||
+                                      !Number.isFinite(Number(customCpuDraft))
+                                    }
+                                    onClick={() => {
+                                      const n = Number(customCpuDraft);
+                                      if (!Number.isFinite(n)) return;
+                                      const clamped = Math.max(10, Math.min(80, Math.round(n)));
+                                      setCustomCpuDraft(String(clamped));
+                                      authoring.onSetInitialCpuLimit?.(svc, clamped);
+                                    }}
+                                    className={`h-8 shrink-0 border px-2.5 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
+                                      ![10, 25, 50].includes(cpuTargetPct) ? themeActiveBtn : themeIdleBtn
+                                    }`}
+                                  >
+                                    {t("Apply", "Áp dụng")}
+                                  </button>
                                 </div>
                               </div>
                             ) : (
@@ -7564,11 +7821,11 @@ export function LiveStudioWorkbench({
                                   )}
                         </p>
 
-                        {/* Action Budget (disables caps below minimum required actions so exams stay solvable) */}
+                        {/* Change Budget (SET_LOAD is free; disables caps below minimum required actions so exams stay solvable) */}
                         <div data-testid="studio-max-actions" className="space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-[11px] font-medium ${themeSubtleText}`}>
-                              {t("Max Docker actions", "Giới hạn lượt thao tác Docker")}
+                              {t("Change Budget (RPS free)", "Ngân sách can thiệp (miễn phí RPS)")}
                             </span>
                             <span className="font-mono text-[11px] font-semibold text-foreground">
                               {maxActionsDraft ? `${maxActionsDraft}` : "∞"}
@@ -7590,8 +7847,8 @@ export function LiveStudioWorkbench({
                                   title={
                                     tooLow
                                       ? t(
-                                          `Needs at least ${minRequiredActions} actions to solve the current setup.`,
-                                          `Cần tối thiểu ${minRequiredActions} lượt thao tác để giải hết cấu hình hiện tại.`,
+                                          `Needs at least ${minRequiredActions} changes to solve the current setup.`,
+                                          `Cần tối thiểu ${minRequiredActions} lệnh can thiệp để giải hết cấu hình hiện tại.`,
                                         )
                                       : undefined
                                   }
@@ -7604,6 +7861,56 @@ export function LiveStudioWorkbench({
                             })}
                           </div>
                         </div>
+
+                        {/* Cluster Scale Quota (reserve pool of extra scale pods across all services) */}
+                        {(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && (
+                          <div data-testid="studio-max-extra-replicas" className="space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-[11px] font-medium ${themeSubtleText}`}>
+                                {t("Cluster Scale Quota (extra pods)", "Kho mở rộng (pod dự phòng)")}
+                              </span>
+                              <span className="font-mono text-[11px] font-semibold text-foreground">
+                                {maxExtraReplicasDraft != null
+                                  ? `+${maxExtraReplicasDraft} pod (${((data.limits?.cpus ?? 0.5) * maxExtraReplicasDraft).toFixed(1)}v)`
+                                  : "∞"}
+                                {minRequiredExtraPods >= 1 && (
+                                  <span className={`ml-1 font-normal ${themeSubtleText}`}>
+                                    ({t(`min +${minRequiredExtraPods}`, `tối thiểu +${minRequiredExtraPods}`)})
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-5 gap-1">
+                              {([null, 0, 1, 2, 4] as const).map((cap) => {
+                                const tooLow = cap !== null && cap < minRequiredExtraPods;
+                                return (
+                                  <button
+                                    key={cap ?? "inf"}
+                                    type="button"
+                                    disabled={Boolean(authoring.frozen || tooLow)}
+                                    title={
+                                      tooLow
+                                        ? t(
+                                            `Needs at least +${minRequiredExtraPods} extra pod(s) for the current Scale target.`,
+                                            `Cần tối thiểu +${minRequiredExtraPods} pod dự phòng cho yêu cầu Scale hiện tại.`,
+                                          )
+                                        : cap === 0
+                                          ? t(
+                                              "0 extra pods — disables scaling above 1x so students must fix root causes.",
+                                              "0 pod dự phòng — khóa Scale quá 1x để sinh viên phải sửa đúng lỗi gốc.",
+                                            )
+                                          : undefined
+                                    }
+                                    onClick={() => setMaxExtraReplicasDraft(cap)}
+                                    className={presetBtn(maxExtraReplicasDraft === cap)}
+                                  >
+                                    {cap === null ? "∞" : `+${cap}`}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}
@@ -7833,7 +8140,7 @@ export function LiveStudioWorkbench({
                             </code>
                           </p>
                         )}
-                        {(autoBlindMode || maxActionsDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
+                        {(autoBlindMode || maxActionsDraft != null || maxExtraReplicasDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
                           <p className={isLight ? "text-slate-700" : "text-slate-300"}>
                             {t("Rules:", "Luật chơi:")}{" "}
                             <span className="font-semibold text-foreground">
@@ -7842,7 +8149,10 @@ export function LiveStudioWorkbench({
                                   ? t("Faults hidden on 3D until diagnosed", "Ẩn lỗi 3D đến khi chẩn đoán")
                                   : null,
                                 maxActionsDraft != null
-                                  ? t(`Max ${maxActionsDraft} actions`, `Tối đa ${maxActionsDraft} lượt`)
+                                  ? t(`Max ${maxActionsDraft} changes`, `Tối đa ${maxActionsDraft} lệnh`)
+                                  : null,
+                                maxExtraReplicasDraft != null
+                                  ? t(`Quota +${maxExtraReplicasDraft} pod`, `Kho +${maxExtraReplicasDraft} pod`)
                                   : null,
                                 (initialLoadRpsDraft ?? 1) > 1 ? `${initialLoadRpsDraft} RPS` : null,
                               ]
@@ -7959,6 +8269,7 @@ export function LiveStudioWorkbench({
                   predictionMode: autoPredictionMode,
                   blindMode: autoBlindMode,
                   maxActions: maxActionsDraft,
+                  maxExtraReplicas: maxExtraReplicasDraft,
                   rules: [],
                   allowedActions: resolvedAllowed,
                   requiredTraceEdge: null,
