@@ -3392,7 +3392,7 @@ export function StudioThreeStage({
       edges
         .map(
           (e) =>
-            `${e.from}>${e.to}|${e.kind}|${e.color}|${e.dashed ? 1 : 0}${e.isAsync ? 1 : 0}${e.isSevered ? 1 : 0}${e.isDegraded ? 1 : 0}|${e.rps != null ? Math.round(e.rps) : ""}`,
+            `${e.from}>${e.to}|${e.kind}|${e.color}|${e.dashed ? 1 : 0}${e.isAsync ? 1 : 0}${e.isSevered ? 1 : 0}${e.isDegraded ? 1 : 0}|${e.rps != null && e.rps > 0 ? computeTrafficPacketDynamics(e.rps).packetCount : 0}`,
         )
         .join(";"),
     ].join("#");
@@ -3663,48 +3663,6 @@ export function StudioThreeStage({
         tipMesh.userData["edgeHit"] = { id: edge.id, from: edge.from, to: edge.to };
         contentGroup.add(tipMesh);
 
-        if (!edge.isSevered && edge.rps != null && edge.rps > 0) {
-          const { packetCount, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
-          const previewColor = styleId === "control" ? "#38bdf8" : "#0284c7";
-          const previewRadius = Math.min(0.056, 0.036 + Math.log2(edge.rps + 1) * 0.004);
-          const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
-          const basePhase = (edge.id.length * 0.19) % 1;
-          for (let p = 0; p < packetCount; p++) {
-            const pktGroup = new T.Group();
-            const coreSphere = new T.Mesh(
-              new T.SphereGeometry(previewRadius, 10, 10),
-              new T.MeshBasicMaterial({
-                color: new T.Color(previewColor),
-                transparent: true,
-                opacity: 0.88,
-              }),
-            );
-            pktGroup.add(coreSphere);
-            if (sharedTexRef.current) {
-              const haloSprite = new T.Sprite(
-                new T.SpriteMaterial({
-                  map: sharedTexRef.current.softGlow,
-                  color: new T.Color(previewColor),
-                  transparent: true,
-                  opacity: styleId === "control" ? 0.65 : 0.45,
-                  blending: T.AdditiveBlending,
-                  depthWrite: false,
-                }),
-              );
-              const hs = previewRadius * 4.2;
-              haloSprite.scale.set(hs, hs, 1);
-              pktGroup.add(haloSprite);
-            }
-            contentGroup.add(pktGroup);
-            packetsRef.current.push({
-              mesh: pktGroup,
-              curve: staticCurve,
-              speed: pktSpeed,
-              phase: (basePhase + p / packetCount) % 1,
-            });
-          }
-        }
-
         edgeRigsRef.current.push({
           from: edge.from,
           to: edge.to,
@@ -3796,48 +3754,50 @@ export function StudioThreeStage({
         contentGroup.add(breakRing);
       }
 
-      // RPS-proportional Staggered Luminous Fiber-Optic Packet Orbs with Soft Additive Halo Glow
-      const pktColor = edge.isSevered
-        ? "#f43f5e"
-        : edge.isDegraded
-          ? "#f59e0b"
-          : styleId === "control"
-            ? "#34d399"
-            : "#10b981";
-      const { packetCount: rpsPackets, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
-      const pktCount = edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets;
-      const pktRadius = Math.max(0.054, tubeRadius * 1.6);
-      const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
-      const basePhase = (edge.id.length * 0.19) % 1;
-      for (let p = 0; p < pktCount; p++) {
-        const pktGroup = new T.Group();
-        const coreSphere = new T.Mesh(
-          new T.SphereGeometry(pktRadius, 12, 12),
-          new T.MeshBasicMaterial({ color: new T.Color(styleId === "control" ? "#ffffff" : pktColor) }),
-        );
-        pktGroup.add(coreSphere);
-        if (sharedTexRef.current) {
-          const haloSprite = new T.Sprite(
-            new T.SpriteMaterial({
-              map: sharedTexRef.current.softGlow,
-              color: new T.Color(pktColor),
-              transparent: true,
-              opacity: styleId === "control" ? 0.95 : 0.72,
-              blending: T.AdditiveBlending,
-              depthWrite: false,
-            }),
+      // Animate luminous traffic packets ONLY on live Docker-observed edges with real RPS (never on static Docker-OFF blueprints)
+      if (edge.rps != null && edge.rps > 0) {
+        const pktColor = edge.isSevered
+          ? "#f43f5e"
+          : edge.isDegraded
+            ? "#f59e0b"
+            : styleId === "control"
+              ? "#34d399"
+              : "#10b981";
+        const { packetCount: rpsPackets, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
+        const pktCount = edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets;
+        const pktRadius = Math.max(0.054, tubeRadius * 1.6);
+        const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
+        const basePhase = (edge.id.length * 0.19) % 1;
+        for (let p = 0; p < pktCount; p++) {
+          const pktGroup = new T.Group();
+          const coreSphere = new T.Mesh(
+            new T.SphereGeometry(pktRadius, 12, 12),
+            new T.MeshBasicMaterial({ color: new T.Color(styleId === "control" ? "#ffffff" : pktColor) }),
           );
-          const hs = pktRadius * 5.2;
-          haloSprite.scale.set(hs, hs, 1);
-          pktGroup.add(haloSprite);
+          pktGroup.add(coreSphere);
+          if (sharedTexRef.current) {
+            const haloSprite = new T.Sprite(
+              new T.SpriteMaterial({
+                map: sharedTexRef.current.softGlow,
+                color: new T.Color(pktColor),
+                transparent: true,
+                opacity: styleId === "control" ? 0.95 : 0.72,
+                blending: T.AdditiveBlending,
+                depthWrite: false,
+              }),
+            );
+            const hs = pktRadius * 5.2;
+            haloSprite.scale.set(hs, hs, 1);
+            pktGroup.add(haloSprite);
+          }
+          contentGroup.add(pktGroup);
+          packetsRef.current.push({
+            mesh: pktGroup,
+            curve,
+            speed: pktSpeed,
+            phase: (basePhase + p / pktCount) % 1,
+          });
         }
-        contentGroup.add(pktGroup);
-        packetsRef.current.push({
-          mesh: pktGroup,
-          curve,
-          speed: pktSpeed,
-          phase: (basePhase + p / pktCount) % 1,
-        });
       }
 
       // Floating Traffic Metric Badge at Cleared Apex

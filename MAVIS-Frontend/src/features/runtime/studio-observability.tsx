@@ -1118,7 +1118,6 @@ export type StudioAuthorHighlights = {
   authorStoppedServices?: ReadonlySet<string>;
   authorCpuLimits?: Readonly<Record<string, number>>;
   authorScaleTarget?: { service: string; count: number } | null;
-  authorLoadRps?: number | null;
   impactTarget?: string | null;
   impactAction?: "PAUSE" | "STOP" | null;
   predictedUpstream?: ReadonlySet<string>;
@@ -1792,14 +1791,6 @@ export function StudioObservability({
           authorHighlights.requiredTraceEdge.from === edge.from &&
           authorHighlights.requiredTraceEdge.to === edge.to,
       );
-      const previewRps =
-        data.executionStatus !== "RUNNING" &&
-        !targetStopped &&
-        typeof authorHighlights?.authorLoadRps === "number" &&
-        authorHighlights.authorLoadRps > 0
-          ? authorHighlights.authorLoadRps
-          : null;
-      const previewDyn = previewRps != null ? computeTrafficPacketDynamics(previewRps) : null;
       builtEdges.push({
         id: `static:${edge.id}`,
         from: edge.from,
@@ -1817,8 +1808,6 @@ export function StudioObservability({
         dashed: !isRequiredEdge && !isImpactBlastEdge,
         protocol: edge.protocol,
         isAsync: isAsyncProtocol(edge.protocol),
-        ...(previewRps != null ? { rps: previewRps } : {}),
-        ...(previewDyn ? { speedSec: previewDyn.speedSec } : {}),
         label: isRequiredEdge
           ? t("Required edge", "Đường kiểm chứng")
           : isImpactBlastEdge
@@ -3016,7 +3005,7 @@ export function StudioObservability({
                   ? sg.rps
                   : telemetry?.probe?.rps != null && telemetry.probe.rps > 0
                     ? telemetry.probe.rps
-                    : (telemetry?.probe?.targetRps ?? authorHighlights?.authorLoadRps ?? 1);
+                    : (telemetry?.probe?.targetRps ?? 1);
               const { packetCount: svgPacketCount, speedSec: dynSpeedSec } =
                 computeTrafficPacketDynamics(edgeLiveRps);
               const speedSec = dynSpeedSec.toFixed(2);

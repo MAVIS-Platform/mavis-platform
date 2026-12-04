@@ -3670,5 +3670,10 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   const d50 = computeTrafficPacketDynamics(50);
   assert.ok(d1.packetCount < d5.packetCount && d5.packetCount < d15.packetCount && d15.packetCount < d30.packetCount && d30.packetCount < d50.packetCount);
   assert.ok(d1.speedSec > d5.speedSec && d5.speedSec > d15.speedSec && d15.speedSec > d30.speedSec && d30.speedSec > d50.speedSec);
-  assert.ok(workbenchSrc.includes("authorLoadRps: initialLoadRpsDraft ?? 1"));
+  // Real Docker only: ZERO fake traffic dots while Docker is OFF in Lecturer Blueprint mode
+  assert.ok(!workbenchSrc.includes("authorLoadRps"), "Must never synthesize fake RPS traffic while Docker is OFF");
+  assert.ok(
+    threeStageSrc.includes("if (edge.rps != null && edge.rps > 0)"),
+    "3D traffic orbs must animate ONLY on live Docker-observed edges with real RPS",
+  );
 });
