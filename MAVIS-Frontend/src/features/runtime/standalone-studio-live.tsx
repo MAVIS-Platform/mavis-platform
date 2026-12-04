@@ -1259,7 +1259,8 @@ function StandaloneStudioContent() {
           hasVerifiedSession: Boolean(verifiedSession),
           publishHref,
           onSetInitialCpuLimit: (service, cpuPercent) => {
-            const nextCpuLimits = { ...initialCpuLimits };
+            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            const nextCpuLimits: Record<string, number> = isCustomMode ? { ...initialCpuLimits } : {};
             if (cpuPercent == null || cpuPercent >= 100) {
               delete nextCpuLimits[service];
             } else {
@@ -1279,11 +1280,24 @@ function StandaloneStudioContent() {
                   })),
                 }
               : undefined;
-            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            const hasFaults = nextStopped.length > 0 || Object.keys(nextCpuLimits).length > 0;
             saveVisualExercise.mutate({
               cpuLimits: nextCpuLimits,
               stoppedServices: nextStopped,
-              ...(isCustomMode ? { targetChangeAction: null } : {}),
+              ...(isCustomMode
+                ? {
+                    targetChangeAction: null,
+                    blindMode: hasFaults,
+                    predictionRequired: hasFaults,
+                    predictionMode: hasFaults ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                    minImpactF1: hasFaults ? "0.7" : "",
+                  }
+                : {
+                    blindMode: hasFaults,
+                    predictionRequired: hasFaults,
+                    predictionMode: hasFaults ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                    minImpactF1: hasFaults ? "0.7" : "",
+                  }),
               ...(nextTopology ? { nextTopology } : {}),
             });
           },
@@ -1400,6 +1414,10 @@ function StandaloneStudioContent() {
             });
           },
           onToggleInitialStopped: (service, isController) => {
+            // Entry gateway must stay up so probe traffic can enter the cluster and emit logs/traces.
+            if (!isController && !initialStoppedServices.includes(service) && /(?:^|-)gateway|edge|proxy/i.test(service)) {
+              return;
+            }
             const nextStoppedServices = isController
               ? initialStoppedServices
               : initialStoppedServices.includes(service)
@@ -1443,6 +1461,8 @@ function StandaloneStudioContent() {
               !isController && nextStoppedServices.includes(service)
                 ? currentMinReplicas.filter((item) => item.service !== service)
                 : currentMinReplicas;
+            const hasFaults =
+              nextStoppedServices.length > 0 || Object.keys(nextCpuLimits).length > 0;
             saveVisualExercise.mutate({
               stoppedServices: nextStoppedServices,
               stoppedControllers: nextStoppedControllers,
@@ -1450,24 +1470,43 @@ function StandaloneStudioContent() {
               ...(nextMinReplicas.length !== currentMinReplicas.length
                 ? { minReplicas: nextMinReplicas }
                 : {}),
-              ...(isCustomMode ? { targetChangeAction: null } : {}),
+              ...(isCustomMode
+                ? {
+                    targetChangeAction: null,
+                    blindMode: hasFaults,
+                    predictionRequired: hasFaults,
+                    predictionMode: hasFaults ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                    minImpactF1: hasFaults ? "0.7" : "",
+                  }
+                : {}),
               ...(isRecoveryMode && nextRecoveryTarget
                 ? {
                     exerciseType: "CIRCUIT_BREAKER" as const,
+                    blindMode: true,
+                    predictionRequired: true,
+                    predictionMode: "ROOT_CAUSE" as const,
+                    minImpactF1: "0.7",
                     targetChangeAction: { action: "START" as const, service: nextRecoveryTarget },
                     baselinePath: pickSmartPath(nextRecoveryTarget),
                     instructions: buildStudentExerciseInstructions({
                       exerciseType: "CIRCUIT_BREAKER",
                       targetAction: { action: "START", service: nextRecoveryTarget },
                       stoppedServices: nextStoppedServices,
-                      predictionRequired: exercise.data?.successCriteria?.predictionRequired === true,
-                      predictionMode: exercise.data?.successCriteria?.predictionMode ?? "ROOT_CAUSE",
-                      blindMode: exercise.data?.successCriteria?.blindMode === true,
+                      predictionRequired: true,
+                      predictionMode: "ROOT_CAUSE",
+                      blindMode: true,
                       maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
                       locale,
                     }),
                   }
-                : {}),
+                : isRecoveryMode
+                  ? {
+                      blindMode: false,
+                      predictionRequired: false,
+                      predictionMode: "BLAST_RADIUS" as const,
+                      minImpactF1: "",
+                    }
+                  : {}),
               ...(nextTopology ? { nextTopology } : {}),
             });
           },
@@ -1746,6 +1785,7 @@ function StandaloneStudioContent() {
             if (!service) return;
             if (chipId === "author-starts-down") {
               const isDown = initialStoppedServices.includes(service);
+              if (!isDown && /(?:^|-)gateway|edge|proxy/i.test(service)) return;
               const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER";
               const nextStopped = isDown
                 ? initialStoppedServices.filter((s) => s !== service)
@@ -1763,18 +1803,17 @@ function StandaloneStudioContent() {
                     })),
                   }
                 : undefined;
-              const keepBlind = exercise.data?.successCriteria?.blindMode ?? true;
-              const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? keepBlind;
+              const hasDownAfter = nextStopped.length > 0;
               saveVisualExercise.mutate({
                 stoppedServices: nextStopped,
                 cpuLimits: {},
                 ...(primaryDown
                   ? {
                       exerciseType: "CIRCUIT_BREAKER" as const,
-                      blindMode: keepBlind,
-                      predictionRequired: keepPredReq,
-                      predictionMode: keepPredReq ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
-                      minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
+                      blindMode: true,
+                      predictionRequired: true,
+                      predictionMode: "ROOT_CAUSE" as const,
+                      minImpactF1: "0.7",
                       minReplicas: [],
                       targetChangeAction: { action: "START" as const, service: primaryDown },
                       maxErrorRatePercent: "0",
@@ -1785,14 +1824,19 @@ function StandaloneStudioContent() {
                         exerciseType: "CIRCUIT_BREAKER",
                         targetAction: { action: "START", service: primaryDown },
                         stoppedServices: nextStopped,
-                        predictionRequired: keepPredReq,
-                        predictionMode: keepPredReq ? "ROOT_CAUSE" : "BLAST_RADIUS",
-                        blindMode: keepBlind,
+                        predictionRequired: true,
+                        predictionMode: "ROOT_CAUSE",
+                        blindMode: true,
                         maxErrorRatePercent: 0,
                         locale,
                       }),
                     }
-                  : {}),
+                  : {
+                      blindMode: hasDownAfter,
+                      predictionRequired: hasDownAfter,
+                      predictionMode: hasDownAfter ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                      minImpactF1: hasDownAfter ? "0.7" : "",
+                    }),
                 ...(nextTopology ? { nextTopology } : {}),
               });
               return;
@@ -1891,16 +1935,14 @@ function StandaloneStudioContent() {
               }
               const existingPct = Object.values(initialCpuLimits).find((p) => p > 0 && p < 100) ?? 25;
               const nextCpuLimits: Record<string, number> = { [service]: existingPct };
-              const keepBlind = exercise.data?.successCriteria?.blindMode ?? true;
-              const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? keepBlind;
               const nextLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
               const smartCpuPath = pickSmartPath(service);
               saveVisualExercise.mutate({
                 exerciseType: "CONFIG_REGRESSION",
-                blindMode: keepBlind,
-                predictionRequired: keepPredReq,
-                predictionMode: keepPredReq ? "ROOT_CAUSE" : "BLAST_RADIUS",
-                minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
+                blindMode: true,
+                predictionRequired: true,
+                predictionMode: "ROOT_CAUSE",
+                minImpactF1: "0.7",
                 targetChangeAction: null,
                 stoppedServices: [],
                 cpuLimits: nextCpuLimits,
@@ -1915,9 +1957,9 @@ function StandaloneStudioContent() {
                   exerciseType: "CONFIG_REGRESSION",
                   initialCpuLimits: nextCpuLimits,
                   initialLoadRps: nextLoadRps,
-                  predictionRequired: keepPredReq,
-                  predictionMode: keepPredReq ? "ROOT_CAUSE" : "BLAST_RADIUS",
-                  blindMode: keepBlind,
+                  predictionRequired: true,
+                  predictionMode: "ROOT_CAUSE",
+                  blindMode: true,
                   maxErrorRatePercent: 0,
                   maxP95Ms: exercise.data?.successCriteria?.maxP95Ms ?? 1500,
                   locale,
@@ -1970,6 +2012,9 @@ function StandaloneStudioContent() {
             try {
               if (patch && !(setup.data?.status === "ACTIVE" && Boolean(published))) {
                 const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+                const hasCustomFault =
+                  initialStoppedServices.length > 0 ||
+                  Object.values(initialCpuLimits).some((p) => p > 0 && p < 100);
                 const stoppedSet = new Set(initialStoppedServices);
                 const minReplicas =
                   patch.replicaService &&
@@ -1984,14 +2029,23 @@ function StandaloneStudioContent() {
                   ...(patch.initialLoadRps !== undefined ? { initialLoadRps: patch.initialLoadRps } : {}),
                   maxErrorRatePercent: patch.maxErrorRatePercent,
                   ...(patch.maxP95Ms !== undefined ? { maxP95Ms: patch.maxP95Ms } : {}),
-                  ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
-                  ...(patch.predictionRequired !== undefined
-                    ? { predictionRequired: patch.predictionRequired }
-                    : {}),
-                  ...(patch.predictionMode !== undefined
-                    ? { predictionMode: patch.predictionMode }
-                    : {}),
-                  ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
+                  ...(isCustomMode
+                    ? {
+                        blindMode: hasCustomFault,
+                        predictionRequired: hasCustomFault,
+                        predictionMode: hasCustomFault ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                        minImpactF1: hasCustomFault ? "0.7" : "",
+                      }
+                    : {
+                        ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
+                        ...(patch.predictionRequired !== undefined
+                          ? { predictionRequired: patch.predictionRequired }
+                          : {}),
+                        ...(patch.predictionMode !== undefined
+                          ? { predictionMode: patch.predictionMode }
+                          : {}),
+                        ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
+                      }),
                   ...(patch.maxActions !== undefined ? { maxActions: patch.maxActions } : {}),
                   ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
                   ...(patch.allowedActions !== undefined
@@ -2029,6 +2083,9 @@ function StandaloneStudioContent() {
           },
           onSaveMission: (patch) => {
             const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            const hasCustomFault =
+              initialStoppedServices.length > 0 ||
+              Object.values(initialCpuLimits).some((p) => p > 0 && p < 100);
             const stoppedSet = new Set(initialStoppedServices);
             const minReplicas =
               patch.replicaService &&
@@ -2045,14 +2102,23 @@ function StandaloneStudioContent() {
                 : {}),
               maxErrorRatePercent: patch.maxErrorRatePercent,
               ...(patch.maxP95Ms !== undefined ? { maxP95Ms: patch.maxP95Ms } : {}),
-              ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
-              ...(patch.predictionRequired !== undefined
-                ? { predictionRequired: patch.predictionRequired }
-                : {}),
-              ...(patch.predictionMode !== undefined
-                ? { predictionMode: patch.predictionMode }
-                : {}),
-              ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
+              ...(isCustomMode
+                ? {
+                    blindMode: hasCustomFault,
+                    predictionRequired: hasCustomFault,
+                    predictionMode: hasCustomFault ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                    minImpactF1: hasCustomFault ? "0.7" : "",
+                  }
+                : {
+                    ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
+                    ...(patch.predictionRequired !== undefined
+                      ? { predictionRequired: patch.predictionRequired }
+                      : {}),
+                    ...(patch.predictionMode !== undefined
+                      ? { predictionMode: patch.predictionMode }
+                      : {}),
+                    ...(patch.blindMode !== undefined ? { blindMode: patch.blindMode } : {}),
+                  }),
               ...(patch.maxActions !== undefined ? { maxActions: patch.maxActions } : {}),
               ...(patch.rules !== undefined ? { rules: patch.rules } : {}),
               ...(patch.allowedActions !== undefined
@@ -2325,7 +2391,7 @@ function StandaloneStudioContent() {
               variant="outline"
               disabled={returningToAuthor}
               title={t("Stop playtest Docker & return to 3D Author Mode", "Dừng phiên chạy thử & quay lại soạn bài 3D (Docker tắt)")}
-              className="h-8 px-2.5 text-[13px]"
+              className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
               onClick={() => {
                 void (async () => {
                   setReturningToAuthor(true);
@@ -2351,7 +2417,14 @@ function StandaloneStudioContent() {
                 })();
               }}
             >
-              {returningToAuthor ? t("Stopping…", "Đang dừng…") : t("Back to Author", "Quay lại soạn bài")}
+              {returningToAuthor ? (
+                t("Stopping…", "Đang dừng…")
+              ) : (
+                <>
+                  <span className="hidden xl:inline">{t("Back to Author", "Quay lại soạn bài")}</span>
+                  <span className="xl:hidden">{t("Author", "Soạn bài")}</span>
+                </>
+              )}
             </Button>
           )}
         </>

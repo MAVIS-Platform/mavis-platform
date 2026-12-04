@@ -599,7 +599,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     initialCpuLimits && Object.values(initialCpuLimits).some((pct) => pct > 0 && pct < 100);
   const hasDownTrap = stoppedServices.length > 0;
   const isCompoundIncident =
-    exerciseType === "CUSTOM" ||
+    (exerciseType === "CUSTOM" && (hasDownTrap || hasCpuTrap)) ||
     (hasDownTrap && hasCpuTrap);
 
   if (isCompoundIncident) {
@@ -649,7 +649,13 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         ...(extraRulesNote ? [extraRulesNote] : []),
       ];
       const extraVi = compoundExtrasVi.length > 0 ? ` Yêu cầu bổ sung: ${compoundExtrasVi.join("; ")}.` : "";
-      const step2 = `2. Khắc phục chính xác nguyên nhân gốc (Khởi động service dừng, gỡ giới hạn CPU 100% hoặc Scale replica)${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi ${errText}${p95Vi}).${extraVi}`;
+      const fixPhraseVi =
+        hasDownTrap && hasCpuTrap
+          ? "Khởi động service dừng và gỡ giới hạn CPU về 100%"
+          : hasCpuTrap
+            ? "gỡ giới hạn CPU về 100% cho service bị nghẽn"
+            : "Khởi động lại (START) service đang dừng";
+      const step2 = `2. Khắc phục chính xác nguyên nhân gốc (${fixPhraseVi})${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi ${errText}${p95Vi}).${extraVi}`;
       const step3 =
         "3. Quan sát biểu đồ lỗi & độ trễ p95 sau khi xử lý, chụp Snapshot Trước/Sau làm minh chứng rồi bấm Kết thúc Studio để nộp bài chờ Giảng viên chấm.";
       return [`Mục tiêu: ${symptomVi}${loadVi}.`, step1, step2, step3].join("\n");
@@ -677,22 +683,29 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     ];
     const extraEn =
       compoundExtrasEn.length > 0 ? ` Additional requirements: ${compoundExtrasEn.join("; ")}.` : "";
-    const step2 = `2. Remediate the root cause(s) (Start stopped services, restore 100% CPU, or Scale replicas)${budgetEn} to restore SLA (error rate ${errText}${p95En}).${extraEn}`;
+    const fixPhraseEn =
+      hasDownTrap && hasCpuTrap
+        ? "Start stopped services and restore 100% CPU"
+        : hasCpuTrap
+          ? "restore 100% CPU quota on the throttled service"
+          : "START the stopped service";
+    const step2 = `2. Remediate the root cause(s) (${fixPhraseEn})${budgetEn} to restore SLA (error rate ${errText}${p95En}).${extraEn}`;
     const step3 =
       "3. Observe error rate and p95 latency after remediation, capture Before/After Snapshots as evidence, and click Finish Studio to submit for Lecturer grading.";
     return [`Goal: ${symptomEn}${loadEn}.`, step1, step2, step3].join("\n");
   }
   const resolvedType: ExerciseTypeKey | null =
-    exerciseType ??
-    (targetAction?.action === "PAUSE" || targetAction?.action === "STOP"
-      ? "CHANGE_IMPACT"
-      : targetAction?.action === "THROTTLE_CPU"
-        ? "CONFIG_REGRESSION"
-        : minReplicas.length > 0 || targetAction?.action === "SCALE"
-          ? "SCALE_UNDER_LOAD"
-          : stoppedServices.length > 0
-            ? "CIRCUIT_BREAKER"
-            : null);
+    exerciseType && exerciseType !== "CUSTOM"
+      ? exerciseType
+      : targetAction?.action === "PAUSE" || targetAction?.action === "STOP"
+        ? "CHANGE_IMPACT"
+        : targetAction?.action === "THROTTLE_CPU"
+          ? "CONFIG_REGRESSION"
+          : minReplicas.length > 0 || targetAction?.action === "SCALE"
+            ? "SCALE_UNDER_LOAD"
+            : stoppedServices.length > 0
+              ? "CIRCUIT_BREAKER"
+              : null;
 
   if (resolvedType === "CHANGE_IMPACT") {
     const svc = targetAction?.service || "target-service";
@@ -763,6 +776,10 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     const rpsText = effectiveRps ? ` ${effectiveRps} RPS` : "";
     const p95ClauseVi = maxP95Ms ? ` và giữ độ trễ p95 <= ${maxP95Ms} ms` : "";
     const p95ClauseEn = maxP95Ms ? ` and p95 <= ${maxP95Ms} ms` : "";
+    const budgetScaleVi =
+      maxActions && maxActions > 0 ? ` trong tối đa ${maxActions} lượt thao tác Docker` : "";
+    const budgetScaleEn =
+      maxActions && maxActions > 0 ? ` within at most ${maxActions} Docker actions` : "";
     if (isVi) {
       const step1 =
         initialLoadRps && initialLoadRps > 1
@@ -771,7 +788,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       return [
         `Mục tiêu: Xử lý tăng tải đột biến bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
         step1,
-        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
+        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetScaleVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
         `3. Chụp snapshot Trước/Sau khi scale hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
@@ -782,7 +799,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     return [
       `Goal: Handle a traffic spike by scaling out ${svc} to at least ${count} replicas.`,
       step1En,
-      `2. Scale ${svc} to at least ${count}x replicas while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
+      `2. Scale ${svc} to at least ${count}x replicas${budgetScaleEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
       `3. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }

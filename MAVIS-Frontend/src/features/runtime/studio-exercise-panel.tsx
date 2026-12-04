@@ -70,7 +70,7 @@ export function StudioExercisePanel({
   const isRootCauseMode = predictionMode === "ROOT_CAUSE";
   const exerciseType = (criteria?.exerciseType ?? evaluation?.exerciseType ?? "").toUpperCase();
   const isCompoundIncident =
-    exerciseType === "CUSTOM" || isRootCauseMode || Boolean(criteria?.blindMode);
+    isRootCauseMode || Boolean(criteria?.blindMode);
   const isOutageRecovery =
     exerciseType === "CIRCUIT_BREAKER" ||
     isCompoundIncident ||
@@ -279,8 +279,8 @@ export function StudioExercisePanel({
           </div>
         ))}
 
-      {/* Step 2: Outage Recovery asks students to diagnose & start the crashed service themselves; Scale-Out adds 2-step Load -> Scale cue */}
-      {data.executionStatus === "RUNNING" && isOutageRecovery ? (
+      {/* Step 2: Show remediation cue only after diagnosis lock (avoids contradicting locked Docker buttons) */}
+      {data.executionStatus === "RUNNING" && isOutageRecovery && !(predictionRequired && !predictionLocked) ? (
         <div
           className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
             isLight

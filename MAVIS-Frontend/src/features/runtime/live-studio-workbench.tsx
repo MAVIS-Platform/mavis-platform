@@ -1981,6 +1981,46 @@ export function LiveStudioWorkbench({
     }
   }, [builderStep]);
 
+  const hasPlantedFault = Boolean(
+    authoring &&
+      (authoring.initialStoppedServices.length > 0 ||
+        Object.values(authoring.initialCpuLimits ?? {}).some((pct) => pct > 0 && pct < 100)),
+  );
+  const autoPredictionRequired =
+    activeGoalId === "change-impact" || (activeGoalId !== "scale" && hasPlantedFault);
+  const autoPredictionMode: PredictionMode =
+    activeGoalId === "change-impact"
+      ? "BLAST_RADIUS"
+      : autoPredictionRequired
+        ? "ROOT_CAUSE"
+        : "BLAST_RADIUS";
+  const autoBlindMode =
+    activeGoalId !== "change-impact" && activeGoalId !== "scale" && hasPlantedFault;
+  const isGatewayService = (name: string) => /(?:^|-)gateway|edge|proxy/i.test(name);
+  const plantedCpuCount = Object.values(authoring?.initialCpuLimits ?? {}).filter(
+    (pct) => pct > 0 && pct < 100,
+  ).length;
+  const plantedStoppedCount = authoring?.initialStoppedServices?.length ?? 0;
+  const hasScaleRequirement = Boolean(
+    replicaSvcDraft && !authoring?.initialStoppedServices?.includes(replicaSvcDraft),
+  );
+  const minRequiredActions =
+    activeGoalId === "change-impact" || activeGoalId === "scale"
+      ? 1
+      : activeGoalId === "recovery"
+        ? Math.max(1, plantedStoppedCount)
+        : activeGoalId === "cpu"
+          ? Math.max(1, plantedCpuCount)
+          : plantedStoppedCount + plantedCpuCount + (hasScaleRequirement ? 1 : 0);
+
+  useEffect(() => {
+    if (!authoring || authoring.frozen) return;
+    if (maxActionsDraft != null && minRequiredActions > 0 && maxActionsDraft < minRequiredActions) {
+      const nextValidCap = ([2, 3, 4, 6] as const).find((c) => c >= minRequiredActions) ?? null;
+      setMaxActionsDraft(nextValidCap);
+    }
+  }, [Boolean(authoring), authoring?.frozen, maxActionsDraft, minRequiredActions]);
+
   const targetActionSyncKey = authoring?.targetChangeAction
     ? `${authoring.targetChangeAction.action}:${authoring.targetChangeAction.service}:${authoring.targetChangeAction.replicas ?? ""}:${authoring.targetChangeAction.cpuPercent ?? ""}`
     : "";
@@ -1989,7 +2029,6 @@ export function LiveStudioWorkbench({
   // Auto-sync generated mission text with current setup until lecturer edits it manually.
   useEffect(() => {
     if (!authoring || authoring.frozen || missionManuallyEditedRef.current) return;
-    const parsedF1 = minImpactF1Draft.trim() ? Number(minImpactF1Draft) : 0.7;
     const parsedErr = maxErrDraft.trim() ? Number(maxErrDraft) : null;
     const parsedP95 = maxP95Draft.trim() ? Number(maxP95Draft) : null;
     const nextText = buildStudentExerciseInstructions({
@@ -2003,22 +2042,24 @@ export function LiveStudioWorkbench({
               : activeGoalId === "cpu"
                 ? "CONFIG_REGRESSION"
                 : authoring.exerciseType,
-      targetAction: authoring.targetChangeAction,
+      targetAction: activeGoalId === "change-impact" ? authoring.targetChangeAction : null,
       stoppedServices: authoring.initialStoppedServices,
       initialCpuLimits: authoring.initialCpuLimits,
       initialLoadRps: initialLoadRpsDraft,
       minReplicas:
-        replicaSvcDraft && Number(replicaCountDraft) >= 2
+        replicaSvcDraft &&
+        Number(replicaCountDraft) >= 2 &&
+        !authoring.initialStoppedServices.includes(replicaSvcDraft)
           ? [{ service: replicaSvcDraft, count: Number(replicaCountDraft) }]
           : [],
-      predictionRequired: predictionRequiredDraft,
-      predictionMode: predictionModeDraft,
-      blindMode: blindModeDraft,
+      predictionRequired: autoPredictionRequired,
+      predictionMode: autoPredictionMode,
+      blindMode: autoBlindMode,
       maxActions: maxActionsDraft,
-      minImpactF1: Number.isFinite(parsedF1) ? parsedF1 : 0.7,
+      minImpactF1: 0.7,
       maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
       maxP95Ms: parsedP95 != null && Number.isFinite(parsedP95) ? parsedP95 : null,
-      rules: rulesDraft,
+      rules: [],
       locale,
     });
     setMissionDraft(nextText);
@@ -2033,9 +2074,9 @@ export function LiveStudioWorkbench({
     initialLoadRpsDraft,
     replicaSvcDraft,
     replicaCountDraft,
-    predictionRequiredDraft,
-    predictionModeDraft,
-    blindModeDraft,
+    autoPredictionRequired,
+    autoPredictionMode,
+    autoBlindMode,
     maxActionsDraft,
     minImpactF1Draft,
     maxErrDraft,
@@ -2121,14 +2162,13 @@ export function LiveStudioWorkbench({
             : [authoring.baselinePath || "/health"]
           ).join(",") ||
         initialLoadRpsDraft !== (authoring.initialLoadRps ?? null) ||
-        predictionModeDraft !== (authoring.predictionMode ?? "BLAST_RADIUS") ||
-        blindModeDraft !== (authoring.blindMode === true) ||
+        autoPredictionMode !== (authoring.predictionMode ?? "BLAST_RADIUS") ||
+        autoBlindMode !== (authoring.blindMode === true) ||
         maxActionsDraft !== (authoring.maxActions ?? null) ||
         JSON.stringify(rulesDraft) !== JSON.stringify(authoring.declarativeRules ?? []) ||
         maxErrDraft !== authoring.maxErrorRatePercent ||
         maxP95Draft !== (authoring.maxP95Ms ?? "") ||
-        minImpactF1Draft !== (authoring.minImpactF1 ?? "0.7") ||
-        predictionRequiredDraft !== (authoring.predictionRequired === true) ||
+        autoPredictionRequired !== (authoring.predictionRequired === true) ||
         replicaSvcDraft !== authoring.replicaService ||
         replicaCountDraft !== authoring.replicaCount ||
         (authoring.allowedActions &&
@@ -2596,7 +2636,7 @@ export function LiveStudioWorkbench({
                 {data.executionStatus === "RUNNING"
                   ? liveRps != null
                     ? `${liveRps} rps`
-                    : `${totalRunningReplicas} pods`
+                    : `${isBlindDiagnosisActive ? services.length : totalRunningReplicas} pods`
                   : data.executionStatus === "COMPLETED"
                     ? t("Sealed", "Đã niêm phong")
                     : t("Idle", "Chờ chạy")}
@@ -2640,7 +2680,11 @@ export function LiveStudioWorkbench({
                   </button>
                 </div>
                 <p className="font-mono text-[11.5px] text-muted-foreground">
-                  {data.executionStatus === "RUNNING" ? totalRunningReplicas : 0}{" "}
+                  {data.executionStatus === "RUNNING"
+                    ? isBlindDiagnosisActive
+                      ? services.length
+                      : totalRunningReplicas
+                    : 0}{" "}
                   {t("running pods", "pod chạy")} · {snapshotCount}{" "}
                   {t("snapshots", "minh chứng")}
                 </p>
@@ -3042,7 +3086,7 @@ export function LiveStudioWorkbench({
               }`}
             >
               <LiveSandboxParity
-                data={data}
+                data={canvasData}
                 selected={canvasSelected}
                 busy={isPreviewMode ? false : busy}
                 onSelect={(svc) => {
@@ -3711,7 +3755,7 @@ export function LiveStudioWorkbench({
                 aria-label={t("Live Command Dock", "Thanh điều khiển trực tiếp")}
                 className={`pointer-events-auto absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 items-center gap-2 overflow-x-auto px-3 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${styleCfg.floatingPillClass}`}
               >
-                {!authoring && faultedServices.length > 0 && (
+                {!authoring && !isBlindDiagnosisActive && faultedServices.length > 0 && (
                   <>
                     <span className="hidden max-w-[260px] truncate text-[13px] font-medium text-muted-foreground xl:inline">
                       {t(`${faultedServices.join(", ")} faulted`, `${faultedServices.join(", ")} đang sự cố`)}
@@ -3741,17 +3785,6 @@ export function LiveStudioWorkbench({
                       <span className="size-2 rounded-full bg-blue-500" aria-hidden="true" />
                       {t("Scale", "Scale")}
                     </span>
-                    {blindModeDraft && predictionRequiredDraft && (
-                      <span
-                        className={`hidden shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10.5px] font-semibold lg:inline-flex ${
-                          isLight
-                            ? "border-violet-300 bg-violet-50 text-violet-800"
-                            : "border-violet-500/40 bg-violet-500/15 text-violet-200"
-                        }`}
-                      >
-                        {t("Blind Mode ON", "Blind Mode bật")}
-                      </span>
-                    )}
                   </div>
                 ) : (
                   data.executionStatus !== "RUNNING" &&
@@ -4116,16 +4149,21 @@ export function LiveStudioWorkbench({
               }
             >
           {tab === "stats" && (() => {
-            const observedRunningReplicas = observedData.services.reduce(
-              (sum, service) => sum + (runningFor(observedData, service) ?? 0),
-              0,
-            );
+            const observedRunningReplicas = isBlindDiagnosisActive
+              ? observedData.services.reduce(
+                  (sum, service) => sum + Math.max(1, runningFor(observedData, service) ?? 1),
+                  0,
+                )
+              : observedData.services.reduce(
+                  (sum, service) => sum + (runningFor(observedData, service) ?? 0),
+                  0,
+                );
             const hasAnyReplicaSample = observedData.services.some(
               (service) => runningFor(observedData, service) !== undefined,
             );
-            const downServicesCount = blocks.filter(
-              (b) => runningFor(observedData, b.service) === 0,
-            ).length;
+            const downServicesCount = isBlindDiagnosisActive
+              ? null
+              : blocks.filter((b) => runningFor(observedData, b.service) === 0).length;
             const liveProbe = observedData.telemetry?.probe;
             const observedConfirmed = observedData.actions.filter(
               (item) => item.status === "CONFIRMED" && item.result,
@@ -4249,7 +4287,7 @@ export function LiveStudioWorkbench({
                     {[
                       [t("Services", "Service"), blocks.length.toLocaleString()],
                       ["Pods", hasAnyReplicaSample ? observedRunningReplicas.toLocaleString() : "—"],
-                      [t("Down", "Đang tắt"), downServicesCount.toLocaleString()],
+                      [t("Down", "Đang tắt"), downServicesCount == null ? "—" : downServicesCount.toLocaleString()],
                       [t("Actions", "Thao tác"), observedConfirmed.length.toLocaleString()],
                     ].map(([kLabel, kValue]) => (
                       <div key={kLabel} className="flex items-baseline gap-1.5">
@@ -6204,7 +6242,7 @@ export function LiveStudioWorkbench({
                                   variant="outline"
                                   aria-pressed={isCurrentQuota}
                                   title={disabledHint("THROTTLE_CPU")}
-                                  disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("THROTTLE_CPU")}
+                                  disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("THROTTLE_CPU") || isCurrentQuota}
                                   onClick={() => void studio.send("THROTTLE_CPU", selSvc, undefined, pct)}
                                   className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
                                     isCurrentQuota
@@ -6239,7 +6277,7 @@ export function LiveStudioWorkbench({
                                   size="sm"
                                   variant="outline"
                                   title={disabledHint("SET_LOAD")}
-                                  disabled={!canLiveAct || busy || needsPrediction || !isAllowed("SET_LOAD")}
+                                  disabled={!canLiveAct || busy || needsPrediction || !isAllowed("SET_LOAD") || activeTargetRps === rps}
                                   onClick={() =>
                                     void studio.send("SET_LOAD", selSvc, undefined, undefined, rps)
                                   }
@@ -6450,10 +6488,9 @@ export function LiveStudioWorkbench({
                   initialCpuLimits: authoring.initialCpuLimits,
                   initialLoadRps: initialLoadRpsDraft,
                   minReplicas: effScaleSvc ? [{ service: effScaleSvc, count: effScaleCnt }] : [],
-                  predictionRequired: predictionRequiredDraft,
-                  predictionMode:
-                    activeGoalId === "change-impact" ? "BLAST_RADIUS" : "ROOT_CAUSE",
-                  blindMode: activeGoalId === "change-impact" ? false : blindModeDraft,
+                  predictionRequired: autoPredictionRequired,
+                  predictionMode: autoPredictionMode,
+                  blindMode: autoBlindMode,
                   maxActions: maxActionsDraft,
                   minImpactF1: 0.7,
                   maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
@@ -6466,7 +6503,7 @@ export function LiveStudioWorkbench({
               };
               const gradingSummary = (() => {
                 const parts: string[] = [];
-                if (predictionRequiredDraft) {
+                if (autoPredictionRequired) {
                   parts.push(
                     activeGoalId === "change-impact"
                       ? t("Impact prediction F1 >= 70%", "Dự đoán ảnh hưởng F1 >= 70%")
@@ -6870,7 +6907,19 @@ export function LiveStudioWorkbench({
                                     </button>
                                     <button
                                       type="button"
-                                      disabled={authoring.busy || authoring.frozen}
+                                      disabled={
+                                        authoring.busy ||
+                                        authoring.frozen ||
+                                        (!startsDown && isGatewayService(svc))
+                                      }
+                                      title={
+                                        !startsDown && isGatewayService(svc)
+                                          ? t(
+                                              "Entry gateway must stay running so probe traffic can enter the cluster.",
+                                              "Không tắt cổng vào (api-gateway) để giữ traffic kiểm thử đi vào hệ thống.",
+                                            )
+                                          : undefined
+                                      }
                                       onClick={() => {
                                         if (!startsDown && replicaSvcDraft === svc) {
                                           setReplicaSvcDraft("");
@@ -7197,7 +7246,19 @@ export function LiveStudioWorkbench({
                                   </button>
                                   <button
                                     type="button"
-                                    disabled={authoring.busy || authoring.frozen}
+                                    disabled={
+                                      authoring.busy ||
+                                      authoring.frozen ||
+                                      (!startsDown && isGatewayService(svc))
+                                    }
+                                    title={
+                                      !startsDown && isGatewayService(svc)
+                                        ? t(
+                                            "Entry gateway must stay running so probe traffic can enter the cluster.",
+                                            "Không tắt cổng vào (api-gateway) để giữ traffic kiểm thử đi vào hệ thống.",
+                                          )
+                                        : undefined
+                                    }
                                     onClick={() => {
                                       if (!startsDown) authoring.onToggleInitialStopped(svc, false);
                                     }}
@@ -7447,62 +7508,37 @@ export function LiveStudioWorkbench({
                           </div>
                         )}
 
-                        {/* Single crystal-clear Blind Mode / Prediction switch */}
-                        {activeGoalId !== "scale" && (
-                          <label className="flex cursor-pointer items-start justify-between gap-2.5 pt-0.5">
-                            <span className="space-y-0.5">
-                              <span
-                                className={`block text-[11.5px] font-semibold ${
-                                  isLight ? "text-slate-900" : "text-slate-100"
-                                }`}
-                              >
-                                {activeGoalId === "change-impact"
-                                  ? t("Require Blast Radius prediction first", "Bắt dự đoán vùng ảnh hưởng trước khi chạy")
-                                  : t("Blind Mode (Hide 3D faults until diagnosed)", "Chế độ mù · Ẩn lỗi trên 3D đến khi chẩn đoán")}
-                              </span>
-                              <span className={`block text-[10.5px] leading-snug ${themeSubtleText}`}>
-                                {activeGoalId === "change-impact"
-                                  ? t(
-                                      "Students pick affected services before running PAUSE/STOP (auto-checks F1 >= 70%).",
-                                      "SV khoanh vùng các service bị ảnh hưởng trước khi bấm PAUSE/STOP (tự kiểm tra F1 >= 70%).",
-                                    )
-                                  : t(
-                                      "Hides red/CPU badges on 3D so students must read Logs/Traces to diagnose root cause first.",
-                                      "Ẩn màu đỏ/CPU trên 3D; SV phải đọc Log/Trace chọn đúng service lỗi trước rồi mới được sửa.",
-                                    )}
-                              </span>
-                            </span>
-                            <input
-                              type="checkbox"
-                              data-testid={
-                                activeGoalId === "change-impact"
-                                  ? "toggle-prediction-required"
-                                  : "toggle-blind-mode"
-                              }
-                              disabled={authoring.frozen}
-                              checked={
-                                activeGoalId === "change-impact"
-                                  ? predictionRequiredDraft
-                                  : Boolean(blindModeDraft && predictionRequiredDraft)
-                              }
-                              onChange={(e) => {
-                                const on = e.target.checked;
-                                setPredictionRequiredDraft(on);
-                                if (activeGoalId === "change-impact") {
-                                  setPredictionModeDraft("BLAST_RADIUS");
-                                  setBlindModeDraft(false);
-                                } else {
-                                  setPredictionModeDraft("ROOT_CAUSE");
-                                  setBlindModeDraft(on);
-                                }
-                                setMinImpactF1Draft(on ? "0.7" : "");
-                              }}
-                              className={`mt-0.5 size-4 shrink-0 rounded border-slate-400 disabled:opacity-45 ${styleCfg.checkboxAccentClass}`}
-                            />
-                          </label>
-                        )}
+                        {/* Built-in exercise rule (no manual Blind Mode toggle — planted faults are always hidden from students until diagnosed) */}
+                        <p
+                          data-testid="studio-auto-rule-notice"
+                          className={`rounded-md border px-2 py-1.5 text-[11px] leading-snug ${
+                            isLight
+                              ? "border-slate-200 bg-slate-50 text-slate-700"
+                              : "border-slate-700/80 bg-slate-900/50 text-slate-300"
+                          }`}
+                        >
+                          {activeGoalId === "change-impact"
+                            ? t(
+                                "Students must predict affected upstream services before running PAUSE/STOP.",
+                                "Mặc định: SV phải dự đoán các service bị ảnh hưởng trước khi bấm PAUSE/STOP.",
+                              )
+                            : autoBlindMode
+                              ? t(
+                                  "Planted faults are hidden on 3D — students read Logs & Traces to diagnose the culprit before fixing.",
+                                  "Mặc định: 3D ẩn service lỗi — SV đọc Log & Trace chẩn đoán đúng thủ phạm trước rồi mới sửa.",
+                                )
+                              : activeGoalId === null && !effScaleSvc
+                                ? t(
+                                    "No fault or Scale target set yet — click a 3D block above or pick a Scale target.",
+                                    "Chưa cài sự cố hoặc yêu cầu Scale — hãy bấm khối 3D hoặc chọn Scale ở trên.",
+                                  )
+                                : t(
+                                    "All services start healthy — students focus on scaling replicas to meet traffic load.",
+                                    "Mặc định: Hệ thống mở bài khỏe 100% — SV tập trung mở rộng replica đáp ứng tải.",
+                                  )}
+                        </p>
 
-                        {/* Action Budget */}
+                        {/* Action Budget (disables caps below minimum required actions so exams stay solvable) */}
                         <div data-testid="studio-max-actions" className="space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-[11px] font-medium ${themeSubtleText}`}>
@@ -7510,20 +7546,36 @@ export function LiveStudioWorkbench({
                             </span>
                             <span className="font-mono text-[11px] font-semibold text-foreground">
                               {maxActionsDraft ? `${maxActionsDraft}` : "∞"}
+                              {minRequiredActions >= 2 && (
+                                <span className={`ml-1 font-normal ${themeSubtleText}`}>
+                                  ({t(`min ${minRequiredActions}`, `tối thiểu ${minRequiredActions}`)})
+                                </span>
+                              )}
                             </span>
                           </div>
                           <div className="grid grid-cols-5 gap-1">
-                            {([null, 2, 3, 4, 6] as const).map((cap) => (
-                              <button
-                                key={cap ?? "inf"}
-                                type="button"
-                                disabled={authoring.frozen}
-                                onClick={() => setMaxActionsDraft(cap)}
-                                className={presetBtn(maxActionsDraft === cap)}
-                              >
-                                {cap ?? "∞"}
-                              </button>
-                            ))}
+                            {([null, 2, 3, 4, 6] as const).map((cap) => {
+                              const tooLow = cap !== null && cap < minRequiredActions;
+                              return (
+                                <button
+                                  key={cap ?? "inf"}
+                                  type="button"
+                                  disabled={Boolean(authoring.frozen || tooLow)}
+                                  title={
+                                    tooLow
+                                      ? t(
+                                          `Needs at least ${minRequiredActions} actions to solve the current setup.`,
+                                          `Cần tối thiểu ${minRequiredActions} lượt thao tác để giải hết cấu hình hiện tại.`,
+                                        )
+                                      : undefined
+                                  }
+                                  onClick={() => setMaxActionsDraft(cap)}
+                                  className={presetBtn(maxActionsDraft === cap)}
+                                >
+                                  {cap ?? "∞"}
+                                </button>
+                              );
+                            })}
                           </div>
                         </div>
                       </div>
@@ -7533,6 +7585,22 @@ export function LiveStudioWorkbench({
                   {/* STEP 3: Review Mission, Clean SLA Pass Thresholds, Summary & Playtest */}
                   {builderStep === "review" && (
                     <div data-testid="studio-step-panel-review" className="space-y-3 text-xs">
+                      {activeGoalId === null && !hasPlantedFault && !effScaleSvc && (
+                        <div
+                          role="alert"
+                          data-testid="studio-empty-exam-warning"
+                          className={`rounded-lg border px-2.5 py-2 text-[11.5px] leading-snug ${
+                            isLight
+                              ? "border-amber-300 bg-amber-50 text-amber-900"
+                              : "border-amber-500/40 bg-amber-950/40 text-amber-200"
+                          }`}
+                        >
+                          {t(
+                            "No fault (0x / CPU) or Scale target is configured yet — go back to Step 2 and pick at least one objective.",
+                            "Bạn chưa cài sự cố (Tắt 0x / CPU) và chưa đặt yêu cầu Scale — hãy quay lại Bước 2 chọn ít nhất 1 mục tiêu.",
+                          )}
+                        </div>
+                      )}
                       {/* 1. Student Mission Prompt */}
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
@@ -7693,13 +7761,13 @@ export function LiveStudioWorkbench({
                             </code>
                           </p>
                         )}
-                        {(blindModeDraft || maxActionsDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
+                        {(autoBlindMode || maxActionsDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
                           <p className={isLight ? "text-slate-700" : "text-slate-300"}>
                             {t("Rules:", "Luật chơi:")}{" "}
                             <span className="font-semibold text-foreground">
                               {[
-                                blindModeDraft && activeGoalId !== "change-impact" && activeGoalId !== "scale"
-                                  ? t("Blind Mode ON", "Chế độ mù BẬT")
+                                autoBlindMode
+                                  ? t("Faults hidden on 3D until diagnosed", "Ẩn lỗi 3D đến khi chẩn đoán")
                                   : null,
                                 maxActionsDraft != null
                                   ? t(`Max ${maxActionsDraft} actions`, `Tối đa ${maxActionsDraft} lượt`)
@@ -7814,10 +7882,10 @@ export function LiveStudioWorkbench({
                   initialLoadRps: initialLoadRpsDraft,
                   maxErrorRatePercent: isImpact ? "" : maxErrDraft,
                   maxP95Ms: isImpact || activeGoalId === "recovery" ? "" : maxP95Draft,
-                  minImpactF1: predictionRequiredDraft ? "0.7" : "",
-                  predictionRequired: activeGoalId === "scale" ? false : predictionRequiredDraft,
-                  predictionMode: isImpact ? ("BLAST_RADIUS" as const) : ("ROOT_CAUSE" as const),
-                  blindMode: isImpact || activeGoalId === "scale" ? false : blindModeDraft,
+                  minImpactF1: autoPredictionRequired ? "0.7" : "",
+                  predictionRequired: autoPredictionRequired,
+                  predictionMode: autoPredictionMode,
+                  blindMode: autoBlindMode,
                   maxActions: maxActionsDraft,
                   rules: [],
                   allowedActions: resolvedAllowed,

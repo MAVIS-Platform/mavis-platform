@@ -3330,8 +3330,10 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   // Real student Blind 3D diagnosis mask hides 0x/CPU spoilers on canvasData and auto-opens Logs
   assert.ok(workbenchSrc.includes("const isBlindDiagnosisActive = Boolean("));
   assert.ok(workbenchSrc.includes("data={canvasData}"));
-  assert.ok(workbenchSrc.includes('"toggle-blind-mode"'));
-  assert.ok(workbenchSrc.includes('"toggle-prediction-required"'));
+  assert.ok(!workbenchSrc.includes('"toggle-blind-mode"'), "Manual Blind Mode toggle must be removed — planted faults always hide on 3D automatically");
+  assert.ok(workbenchSrc.includes('data-testid="studio-auto-rule-notice"'));
+  assert.ok(workbenchSrc.includes("const autoBlindMode ="));
+  assert.ok(workbenchSrc.includes("const isGatewayService ="));
   assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };"));
 
   // Strict Docker-OFF Authoring + Zero-Contradiction State Machine + 3D Blueprint Visual Cues
@@ -3355,7 +3357,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   // Strict per-goal scoping: Change Impact Reverse BFS only when activeGoalId === "change-impact"
   assert.ok(workbenchSrc.includes('const showImpactBlast = activeGoalId === "change-impact";'));
   assert.ok(workbenchSrc.includes('{(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && ('));
-  assert.ok(workbenchSrc.includes('{activeGoalId !== "scale" && ('));
+  assert.ok(workbenchSrc.includes('activeGoalId !== "scale" && hasPlantedFault'));
   assert.ok(workbenchSrc.includes('{isAllowed("SCALE") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("THROTTLE_CPU") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("SET_LOAD") && ('));
@@ -3431,4 +3433,95 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.match(hardVi, /mở rộng order-service lên >= 2x/);
   assert.match(hardVi, /tạm dừng \(PAUSE\) cart-service/);
   assert.match(hardVi, /6 lượt thao tác Docker/);
+
+  // Adversarial audit regression guards:
+  // 1. CUSTOM with 0 faults + Scale target must NOT lie about a production outage
+  const scaleOnlyCustomVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    stoppedServices: [],
+    initialCpuLimits: {},
+    minReplicas: [{ service: "catalog-service", count: 2 }],
+    initialLoadRps: 15,
+    maxActions: 6,
+    predictionRequired: false,
+    blindMode: false,
+    maxErrorRatePercent: 0,
+    maxP95Ms: 1500,
+    locale: "vi",
+  });
+  assert.match(scaleOnlyCustomVi, /Scale-Out.*catalog-service/);
+  assert.match(scaleOnlyCustomVi, /6 lượt thao tác Docker/);
+  assert.doesNotMatch(scaleOnlyCustomVi, /sự cố sản xuất|nguyên nhân gốc|Khóa chẩn đoán/);
+
+  // 2. CUSTOM with 0 faults and 0 scale target emits honest exploratory prompt (no fake incident)
+  const emptyCustomVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    stoppedServices: [],
+    initialCpuLimits: {},
+    minReplicas: [],
+    locale: "vi",
+  });
+  assert.doesNotMatch(emptyCustomVi, /sự cố sản xuất|nguyên nhân gốc|gỡ giới hạn CPU/);
+
+  // 3. CUSTOM with ONLY 0x outage does not mention fake CPU throttling; ONLY CPU trap does not mention fake stopped service
+  const downOnlyCustomVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    stoppedServices: ["order-service"],
+    initialCpuLimits: {},
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    locale: "vi",
+  });
+  assert.match(downOnlyCustomVi, /Khởi động lại \(START\) service đang dừng/);
+  assert.doesNotMatch(downOnlyCustomVi, /gỡ giới hạn CPU/);
+  assert.doesNotMatch(downOnlyCustomVi, /order-service/, "Blind outage prompt must not leak culprit name");
+
+  // 4. Airtight Blind Mode masking (dock, Stats tab, Top HUD, left block library)
+  const exercisePanelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    workbenchSrc.includes("{!authoring && !isBlindDiagnosisActive && faultedServices.length > 0 && ("),
+    "Bottom floating dock must hide faulted service names during Blind Diagnosis",
+  );
+  assert.ok(
+    workbenchSrc.includes("const downServicesCount = isBlindDiagnosisActive"),
+    "Stats tab must mask stopped service count during Blind Diagnosis",
+  );
+  assert.ok(
+    workbenchSrc.includes("isBlindDiagnosisActive ? services.length : totalRunningReplicas"),
+    "Top HUD must mask running pod count during Blind Diagnosis",
+  );
+  assert.ok(
+    workbenchSrc.includes("<LiveSandboxParity\n                data={canvasData}") ||
+      workbenchSrc.includes("<LiveSandboxParity\r\n                data={canvasData}"),
+    "Left block library must receive masked canvasData during Blind Diagnosis",
+  );
+  assert.ok(
+    exercisePanelSrc.includes("isOutageRecovery && !(predictionRequired && !predictionLocked)"),
+    "StudioExercisePanel must hide remediation cue until diagnosis is locked",
+  );
+
+  // 5. No-op action budget guards (Student cannot waste actions on current CPU quota / current RPS)
+  assert.ok(
+    workbenchSrc.includes('!isAllowed("THROTTLE_CPU") || isCurrentQuota'),
+    "Student CPU buttons must disable current quota to protect action budget",
+  );
+  assert.ok(
+    workbenchSrc.includes('!isAllowed("SET_LOAD") || activeTargetRps === rps'),
+    "Student RPS buttons must disable active targetRps to protect action budget",
+  );
+
+  // 6. Authoring unsolvable action budget guard, empty exam warning, gateway guard in chips, responsive Student POV return button
+  assert.ok(workbenchSrc.includes("const minRequiredActions ="));
+  assert.ok(workbenchSrc.includes("const tooLow = cap !== null && cap < minRequiredActions;"));
+  assert.ok(workbenchSrc.includes('data-testid="studio-empty-exam-warning"'));
+  assert.ok(standaloneSrc.includes("if (!isDown && /(?:^|-)gateway|edge|proxy/i.test(service)) return;"));
+  assert.ok(
+    standaloneSrc.includes('const nextCpuLimits: Record<string, number> = isCustomMode ? { ...initialCpuLimits } : {};'),
+    "Single-goal CPU mode must replace target instead of accumulating invisible CPU traps",
+  );
+  assert.ok(standaloneSrc.includes('<span className="xl:hidden">{t("Author", "Soạn bài")}</span>'));
 });
