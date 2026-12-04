@@ -3532,4 +3532,67 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     obsSrc.includes('typeof live?.cpuQuotaPercent === "number"'),
     "Live 3D nodes must reflect telemetry cpuQuotaPercent (amber glow + CPU XX% badge) after diagnosis unlock",
   );
+
+  // 7. Smart context-aware auto-mission generation (route/domain, dynamic fault counts, budget across modes) + live Step 2->3 auto-sync
+  const oneDownVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    stoppedServices: ["order-service"],
+    baselinePaths: ["/api/v1/checkout/live-flow"],
+    initialLoadRps: 15,
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    maxActions: 4,
+    maxErrorRatePercent: 0,
+    locale: "vi",
+  });
+  const twoDownOneCpuVi = buildStudentExerciseInstructions({
+    exerciseType: "CUSTOM",
+    stoppedServices: ["order-service", "payment-service"],
+    initialCpuLimits: { "pricing-service": 25 },
+    minReplicas: [{ service: "catalog-service", count: 2 }],
+    baselinePaths: ["/api/v1/checkout/live-flow", "/api/v1/storefront/live-flow"],
+    initialLoadRps: 30,
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    maxActions: 6,
+    maxErrorRatePercent: 0,
+    maxP95Ms: 1500,
+    locale: "vi",
+  });
+  assert.match(oneDownVi, /1 service đang ngừng hoạt động/);
+  assert.match(oneDownVi, /GET \/api\/v1\/checkout\/live-flow \(luồng đặt hàng & thanh toán\)/);
+  assert.doesNotMatch(oneDownVi, /order-service/);
+
+  assert.match(twoDownOneCpuVi, /3 sự cố \(2 service đang dừng 0x.*1 service bị nghẽn CPU/);
+  assert.match(twoDownOneCpuVi, /đủ 3 service nguyên nhân gốc/);
+  assert.match(twoDownOneCpuVi, /đầy đủ 2 service đang dừng/);
+  assert.match(twoDownOneCpuVi, /mở rộng catalog-service lên >= 2x/);
+  assert.match(twoDownOneCpuVi, /GET \/api\/v1\/checkout\/live-flow, GET \/api\/v1\/storefront\/live-flow/);
+  assert.match(twoDownOneCpuVi, /30 RPS/);
+  assert.match(twoDownOneCpuVi, /6 lượt thao tác Docker/);
+  assert.doesNotMatch(twoDownOneCpuVi, /order-service|payment-service|pricing-service/, "Must never leak culprit names");
+
+  const multiRecoveryVi = buildStudentExerciseInstructions({
+    exerciseType: "CIRCUIT_BREAKER",
+    stoppedServices: ["payment-service", "fraud-service"],
+    baselinePaths: ["/orders"],
+    predictionRequired: true,
+    predictionMode: "ROOT_CAUSE",
+    blindMode: true,
+    maxActions: 3,
+    maxErrorRatePercent: 0,
+    locale: "vi",
+  });
+  assert.match(multiRecoveryVi, /2 service dừng 0x/);
+  assert.match(multiRecoveryVi, /GET \/orders/);
+  assert.match(multiRecoveryVi, /3 lượt thao tác Docker/);
+  assert.doesNotMatch(multiRecoveryVi, /payment-service|fraud-service/);
+
+  assert.ok(workbenchSrc.includes("const setupSyncFingerprint ="));
+  assert.ok(workbenchSrc.includes('data-testid="studio-mission-sync-badge"'));
+  assert.ok(workbenchSrc.includes('data-testid="undo-auto-mission-btn"'));
+  assert.ok(standaloneSrc.includes("const setupChanged ="));
+  assert.ok(standaloneSrc.includes("baselinePaths: nextBaseline.map((item) => item.path)"));
 });

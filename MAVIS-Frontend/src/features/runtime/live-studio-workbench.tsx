@@ -1125,6 +1125,9 @@ export function LiveStudioWorkbench({
   const endpointDropdownRef = useRef<HTMLDivElement>(null);
   const [missionDraft, setMissionDraft] = useState(authoring?.instructions ?? "");
   const missionManuallyEditedRef = useRef(false);
+  const lastSetupFingerprintRef = useRef<string | null>(null);
+  const previousManualMissionRef = useRef<string | null>(null);
+  const [missionSyncState, setMissionSyncState] = useState<"auto" | "manual" | "updated">("auto");
   const [baselineDraft, setBaselineDraft] = useState(authoring?.baselinePath ?? "/health");
   const [baselinePathsDraft, setBaselinePathsDraft] = useState<string[]>(() =>
     authoring?.baselinePaths?.length
@@ -1240,10 +1243,24 @@ export function LiveStudioWorkbench({
   const authoringBaselinePathsKey = authoring?.baselinePaths?.join(",") ?? "";
   const authoringRulesKey = authoring?.declarativeRules ? JSON.stringify(authoring.declarativeRules) : "";
   const authoringAllowedActionsKey = authoring?.allowedActions?.join(",") ?? "";
+  const hydratedInstructionsRef = useRef<string | null>(null);
   useEffect(() => {
     if (!authoring) return;
-    missionManuallyEditedRef.current = false;
-    setMissionDraft(authoring.instructions);
+    if (hydratedInstructionsRef.current !== authoring.instructions) {
+      const wasInitialHydration = hydratedInstructionsRef.current === null;
+      hydratedInstructionsRef.current = authoring.instructions;
+      if (wasInitialHydration || missionDraft.trim() !== authoring.instructions.trim()) {
+        if (!wasInitialHydration && missionManuallyEditedRef.current && missionDraft.trim()) {
+          previousManualMissionRef.current = missionDraft;
+          setMissionSyncState("updated");
+        } else {
+          previousManualMissionRef.current = null;
+          setMissionSyncState("auto");
+        }
+        missionManuallyEditedRef.current = false;
+        setMissionDraft(authoring.instructions);
+      }
+    }
     setBaselineDraft(authoring.baselinePath);
     setBaselinePathsDraft(
       authoring.baselinePaths?.length
@@ -2026,12 +2043,33 @@ export function LiveStudioWorkbench({
     : "";
   const stoppedSyncKey = authoring?.initialStoppedServices?.join(",") ?? "";
   const cpuLimitsSyncKey = authoring?.initialCpuLimits ? JSON.stringify(authoring.initialCpuLimits) : "";
-  // Auto-sync generated mission text with current setup until lecturer edits it manually.
-  useEffect(() => {
-    if (!authoring || authoring.frozen || missionManuallyEditedRef.current) return;
+  const baselinePathsSyncKey = baselinePathsDraft.join(",");
+  const setupSyncFingerprint = authoring
+    ? [
+        activeGoalId ?? "custom",
+        authoring.exerciseType ?? "",
+        targetActionSyncKey,
+        stoppedSyncKey,
+        cpuLimitsSyncKey,
+        replicaSvcDraft,
+        replicaCountDraft,
+        baselinePathsSyncKey,
+        initialLoadRpsDraft ?? "",
+        autoPredictionRequired ? "1" : "0",
+        autoPredictionMode,
+        autoBlindMode ? "1" : "0",
+        maxActionsDraft ?? "",
+        maxErrDraft.trim(),
+        maxP95Draft.trim(),
+        locale,
+      ].join("|")
+    : "";
+
+  const computeSmartInstructions = () => {
+    if (!authoring) return "";
     const parsedErr = maxErrDraft.trim() ? Number(maxErrDraft) : null;
     const parsedP95 = maxP95Draft.trim() ? Number(maxP95Draft) : null;
-    const nextText = buildStudentExerciseInstructions({
+    return buildStudentExerciseInstructions({
       exerciseType:
         activeGoalId === "change-impact"
           ? "CHANGE_IMPACT"
@@ -2046,6 +2084,7 @@ export function LiveStudioWorkbench({
       stoppedServices: authoring.initialStoppedServices,
       initialCpuLimits: authoring.initialCpuLimits,
       initialLoadRps: initialLoadRpsDraft,
+      baselinePaths: baselinePathsDraft,
       minReplicas:
         replicaSvcDraft &&
         Number(replicaCountDraft) >= 2 &&
@@ -2062,28 +2101,40 @@ export function LiveStudioWorkbench({
       rules: [],
       locale,
     });
+  };
+
+  // Auto-sync generated mission text whenever any Step 1/2/SLA setting changes — even after a manual tweak (keeps 1-click undo).
+  useEffect(() => {
+    if (!authoring || authoring.frozen || !setupSyncFingerprint) return;
+    const prevFingerprint = lastSetupFingerprintRef.current;
+    const nextText = computeSmartInstructions();
+    if (prevFingerprint === null) {
+      lastSetupFingerprintRef.current = setupSyncFingerprint;
+      if (!authoring.instructions.trim()) {
+        missionManuallyEditedRef.current = false;
+        setMissionSyncState("auto");
+        setMissionDraft(nextText);
+      } else if (authoring.instructions.trim() !== nextText.trim()) {
+        // Respect previously saved custom lecturer text on initial reload until they change Step 1/2/SLA.
+        missionManuallyEditedRef.current = true;
+        setMissionSyncState("manual");
+      } else {
+        missionManuallyEditedRef.current = false;
+        setMissionSyncState("auto");
+      }
+      return;
+    }
+    if (prevFingerprint === setupSyncFingerprint) return;
+    lastSetupFingerprintRef.current = setupSyncFingerprint;
+    if (missionManuallyEditedRef.current && missionDraft.trim() && missionDraft.trim() !== nextText.trim()) {
+      previousManualMissionRef.current = missionDraft;
+      setMissionSyncState("updated");
+    } else if (!previousManualMissionRef.current) {
+      setMissionSyncState("auto");
+    }
+    missionManuallyEditedRef.current = false;
     setMissionDraft(nextText);
-  }, [
-    Boolean(authoring),
-    authoring?.frozen,
-    activeGoalId,
-    authoring?.exerciseType,
-    targetActionSyncKey,
-    stoppedSyncKey,
-    cpuLimitsSyncKey,
-    initialLoadRpsDraft,
-    replicaSvcDraft,
-    replicaCountDraft,
-    autoPredictionRequired,
-    autoPredictionMode,
-    autoBlindMode,
-    maxActionsDraft,
-    minImpactF1Draft,
-    maxErrDraft,
-    maxP95Draft,
-    rulesDraft,
-    locale,
-  ]);
+  }, [Boolean(authoring), authoring?.frozen, setupSyncFingerprint]);
 
   const staticBlastRadius = useMemo(
     () => computeStaticBlastRadius(authoringTargetService, staticEdgesForBlast),
@@ -6470,35 +6521,10 @@ export function LiveStudioWorkbench({
                 replicaSvcDraft && !stoppedSet.has(replicaSvcDraft) ? replicaSvcDraft : "";
               const effScaleCnt = Math.max(2, Number(replicaCountDraft || authoring.replicaCount || 2));
               const regenerateInstructions = () => {
-                const parsedErr = maxErrDraft.trim() ? Number(maxErrDraft) : null;
-                const parsedP95 = maxP95Draft.trim() ? Number(maxP95Draft) : null;
-                const nextText = buildStudentExerciseInstructions({
-                  exerciseType:
-                    activeGoalId === "change-impact"
-                      ? "CHANGE_IMPACT"
-                      : activeGoalId === "scale"
-                        ? "SCALE_UNDER_LOAD"
-                        : activeGoalId === "recovery"
-                          ? "CIRCUIT_BREAKER"
-                          : activeGoalId === "cpu"
-                            ? "CONFIG_REGRESSION"
-                            : "CUSTOM",
-                  targetAction: activeGoalId === "change-impact" ? authoring.targetChangeAction : null,
-                  stoppedServices: authoring.initialStoppedServices,
-                  initialCpuLimits: authoring.initialCpuLimits,
-                  initialLoadRps: initialLoadRpsDraft,
-                  minReplicas: effScaleSvc ? [{ service: effScaleSvc, count: effScaleCnt }] : [],
-                  predictionRequired: autoPredictionRequired,
-                  predictionMode: autoPredictionMode,
-                  blindMode: autoBlindMode,
-                  maxActions: maxActionsDraft,
-                  minImpactF1: 0.7,
-                  maxErrorRatePercent: parsedErr != null && Number.isFinite(parsedErr) ? parsedErr : null,
-                  maxP95Ms: parsedP95 != null && Number.isFinite(parsedP95) ? parsedP95 : null,
-                  rules: [],
-                  locale,
-                });
+                const nextText = computeSmartInstructions();
                 missionManuallyEditedRef.current = false;
+                previousManualMissionRef.current = null;
+                setMissionSyncState("auto");
                 setMissionDraft(nextText);
               };
               const gradingSummary = (() => {
@@ -7603,27 +7629,73 @@ export function LiveStudioWorkbench({
                       )}
                       {/* 1. Student Mission Prompt */}
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className={`text-[11.5px] font-semibold ${isLight ? "text-slate-800" : "text-slate-200"}`}
-                          >
-                            {t("1. Student Mission", "1. Đề bài cho sinh viên")}
-                          </span>
-                          <button
-                            type="button"
-                            disabled={authoring.frozen}
-                            data-testid="regenerate-instructions-btn"
-                            onClick={regenerateInstructions}
-                            className={`text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 disabled:opacity-45 ${themeSubtleText}`}
-                          >
-                            {t("Regenerate from setup", "Viết lại mẫu chuẩn")}
-                          </button>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`text-[11.5px] font-semibold ${isLight ? "text-slate-800" : "text-slate-200"}`}
+                            >
+                              {t("1. Student Mission", "1. Đề bài cho sinh viên")}
+                            </span>
+                            <span
+                              data-testid="studio-mission-sync-badge"
+                              className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                                missionSyncState === "manual"
+                                  ? isLight
+                                    ? "bg-amber-50 text-amber-800"
+                                    : "bg-amber-500/15 text-amber-200"
+                                  : missionSyncState === "updated"
+                                    ? isLight
+                                      ? "bg-sky-50 text-sky-800"
+                                      : "bg-sky-500/15 text-sky-200"
+                                    : isLight
+                                      ? "bg-emerald-50 text-emerald-700"
+                                      : "bg-emerald-500/15 text-emerald-300"
+                              }`}
+                            >
+                              {missionSyncState === "manual"
+                                ? t("Edited", "Đã sửa tay")
+                                : missionSyncState === "updated"
+                                  ? t("Updated from Step 2", "Đã cập nhật theo Bước 2")
+                                  : t("Auto-synced", "Tự đồng bộ Bước 2")}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {missionSyncState === "updated" && previousManualMissionRef.current && (
+                              <button
+                                type="button"
+                                disabled={authoring.frozen}
+                                data-testid="undo-auto-mission-btn"
+                                onClick={() => {
+                                  const prev = previousManualMissionRef.current;
+                                  if (!prev) return;
+                                  missionManuallyEditedRef.current = true;
+                                  previousManualMissionRef.current = null;
+                                  setMissionSyncState("manual");
+                                  setMissionDraft(prev);
+                                }}
+                                className={`text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 disabled:opacity-45 ${themeSubtleText}`}
+                              >
+                                {t("Restore manual edit", "Hoàn tác sửa tay")}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={authoring.frozen}
+                              data-testid="regenerate-instructions-btn"
+                              onClick={regenerateInstructions}
+                              className={`text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 disabled:opacity-45 ${themeSubtleText}`}
+                            >
+                              {t("Reset", "Mẫu chuẩn")}
+                            </button>
+                          </div>
                         </div>
                         <Textarea
                           disabled={authoring.frozen}
                           value={missionDraft}
                           onChange={(e) => {
                             missionManuallyEditedRef.current = true;
+                            previousManualMissionRef.current = null;
+                            setMissionSyncState("manual");
                             setMissionDraft(e.target.value);
                           }}
                           style={{ fontSize: 12.5, lineHeight: "1.45" }}

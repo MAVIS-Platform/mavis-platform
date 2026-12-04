@@ -925,6 +925,43 @@ function StandaloneStudioContent() {
               "CONNECT",
               "DISCONNECT",
             ];
+    const nextStoppedServices = input.stoppedServices ?? cur?.initialState?.stoppedServices ?? [];
+    const nextMinReplicas = input.minReplicas ?? cur?.successCriteria?.minReplicas ?? [];
+    const setupChanged =
+      "exerciseType" in input ||
+      "stoppedServices" in input ||
+      "cpuLimits" in input ||
+      "minReplicas" in input ||
+      "targetChangeAction" in input ||
+      "initialLoadRps" in input ||
+      "baselinePath" in input ||
+      "baselinePaths" in input ||
+      "maxActions" in input ||
+      "maxErrorRatePercent" in input ||
+      "maxP95Ms" in input;
+    const resolvedInstructions =
+      input.instructions !== undefined
+        ? input.instructions.trim()
+        : setupChanged
+          ? buildStudentExerciseInstructions({
+              exerciseType: nextExerciseType,
+              targetAction: nextTargetAction,
+              stoppedServices: nextStoppedServices,
+              initialCpuLimits: nextCpuLimits,
+              initialLoadRps: nextInitialLoadRps,
+              baselinePaths: nextBaseline.map((item) => item.path),
+              minReplicas: nextMinReplicas,
+              predictionRequired: nextPredictionRequired,
+              predictionMode: nextPredictionMode,
+              blindMode: nextBlindMode,
+              maxActions: nextMaxActions,
+              minImpactF1: nextMinImpactF1 ?? 0.7,
+              maxErrorRatePercent: nextMaxErr,
+              maxP95Ms: nextMaxP95,
+              rules: nextRules,
+              locale,
+            })
+          : (cur?.instructions ?? "").trim();
     return {
       ...cur,
       runtimeProjectId: ids.runtimeProjectId,
@@ -933,7 +970,7 @@ function StandaloneStudioContent() {
       baselineRequests: nextBaseline,
       initialState: {
         ...cur?.initialState,
-        stoppedServices: input.stoppedServices ?? cur?.initialState?.stoppedServices ?? [],
+        stoppedServices: nextStoppedServices,
         stoppedControllers:
           input.stoppedControllers ?? cur?.initialState?.stoppedControllers ?? [],
         cpuLimits: nextCpuLimits,
@@ -945,7 +982,7 @@ function StandaloneStudioContent() {
         maxErrorRatePercent: nextMaxErr,
         maxP95Ms: nextMaxP95,
         requiredTraceEdge: nextRequiredTraceEdge,
-        minReplicas: input.minReplicas ?? cur?.successCriteria?.minReplicas ?? [],
+        minReplicas: nextMinReplicas,
         exerciseType: nextExerciseType,
         predictionRequired: nextPredictionRequired,
         predictionMode: nextPredictionMode,
@@ -955,7 +992,7 @@ function StandaloneStudioContent() {
         targetChangeAction: nextTargetAction,
         rules: nextRules,
       },
-      instructions: (input.instructions ?? cur?.instructions ?? "").trim(),
+      instructions: resolvedInstructions,
       revision: cur?.revision ?? 0,
     };
   };
@@ -1410,6 +1447,7 @@ function StandaloneStudioContent() {
                 stoppedServices: nextStopped,
                 initialCpuLimits: nextCpuLimits,
                 initialLoadRps: 15,
+                baselinePaths: examPaths,
                 minReplicas: nextMinReplicas,
                 maxActions: 6,
                 maxErrorRatePercent: 0,
@@ -1498,9 +1536,11 @@ function StandaloneStudioContent() {
                       exerciseType: "CIRCUIT_BREAKER",
                       targetAction: { action: "START", service: nextRecoveryTarget },
                       stoppedServices: nextStoppedServices,
+                      baselinePaths: [pickSmartPath(nextRecoveryTarget)],
                       predictionRequired: true,
                       predictionMode: "ROOT_CAUSE",
                       blindMode: true,
+                      maxActions: exercise.data?.successCriteria?.maxActions ?? null,
                       maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
                       locale,
                     }),
@@ -1658,6 +1698,7 @@ function StandaloneStudioContent() {
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
                   targetAction: { action: "PAUSE", service: faultTarget },
+                  baselinePaths: [smartPath],
                   predictionRequired: true,
                   minImpactF1: 0.7,
                   locale,
@@ -1697,6 +1738,7 @@ function StandaloneStudioContent() {
                   exerciseType: "SCALE_UNDER_LOAD",
                   targetAction: { action: "SCALE", service: primaryScale, replicas: 2 },
                   initialLoadRps: 15,
+                  baselinePaths: [smartPath],
                   minReplicas: [{ service: primaryScale, count: 2 }],
                   maxErrorRatePercent: 5,
                   locale,
@@ -1735,6 +1777,7 @@ function StandaloneStudioContent() {
                   exerciseType: "CIRCUIT_BREAKER",
                   targetAction: { action: "START", service: faultTarget },
                   stoppedServices: [faultTarget],
+                  baselinePaths: [smartPath],
                   predictionRequired: true,
                   predictionMode: "ROOT_CAUSE",
                   blindMode: true,
@@ -1777,6 +1820,7 @@ function StandaloneStudioContent() {
                 exerciseType: "CONFIG_REGRESSION",
                 initialCpuLimits: nextCpuLimits,
                 initialLoadRps: 15,
+                baselinePaths: [smartCpuPath],
                 predictionRequired: true,
                 predictionMode: "ROOT_CAUSE",
                 blindMode: true,

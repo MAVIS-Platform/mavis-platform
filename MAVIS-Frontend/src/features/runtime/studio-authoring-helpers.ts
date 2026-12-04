@@ -475,6 +475,7 @@ export interface StudentInstructionsParams {
   stoppedServices?: readonly string[] | undefined;
   initialCpuLimits?: Readonly<Record<string, number>> | null | undefined;
   initialLoadRps?: number | null | undefined;
+  baselinePaths?: readonly string[] | null | undefined;
   minReplicas?: ReadonlyArray<{ service: string; count: number }> | undefined;
   predictionRequired?: boolean | null | undefined;
   predictionMode?: PredictionMode | null | undefined;
@@ -532,6 +533,41 @@ export function parseMissionInstructions(raw: string): ParsedMissionInstructions
  * Generates clear, scannable, step-by-step student instructions synchronized with the exercise's
  * automated verification criteria (zero LLM hallucination risk, preserves exact service/action tokens).
  */
+function formatProbeApiClause(
+  baselinePaths: readonly string[] | null | undefined,
+  isVi: boolean,
+): string {
+  const cleaned = Array.from(
+    new Set(
+      (baselinePaths ?? [])
+        .map((p) => p.trim())
+        .filter((p) => p.startsWith("/") && p.length > 1),
+    ),
+  );
+  if (cleaned.length === 0) return "";
+  const nonHealth = cleaned.filter((p) => p.toLowerCase() !== "/health");
+  const chosen = nonHealth.length > 0 ? nonHealth : cleaned;
+  const shown =
+    chosen.length <= 2
+      ? chosen.map((p) => `GET ${p}`).join(", ")
+      : `GET ${chosen[0]}, GET ${chosen[1]} (+${chosen.length - 2} API)`;
+  const joined = chosen.join(" ").toLowerCase();
+  const domainHint = /checkout|order|cart|pay|billing/.test(joined)
+    ? isVi
+      ? " (luồng đặt hàng & thanh toán)"
+      : " (order & checkout flow)"
+    : /storefront|catalog|product|inventory/.test(joined)
+      ? isVi
+        ? " (luồng danh mục sản phẩm)"
+        : " (storefront & catalog flow)"
+      : /auth|login|account|user/.test(joined)
+        ? isVi
+          ? " (luồng xác thực)"
+          : " (authentication flow)"
+        : "";
+  return isVi ? ` trên tuyến ${shown}${domainHint}` : ` on ${shown}${domainHint}`;
+}
+
 export function buildStudentExerciseInstructions(params: StudentInstructionsParams): string {
   const {
     exerciseType,
@@ -539,6 +575,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     stoppedServices = [],
     initialCpuLimits,
     initialLoadRps,
+    baselinePaths,
     minReplicas = [],
     predictionRequired = false,
     predictionMode,
@@ -553,6 +590,15 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   } = params;
 
   const isVi = locale === "vi";
+  const apiClause = formatProbeApiClause(baselinePaths, isVi);
+  const budgetVi =
+    maxActions && maxActions > 0
+      ? ` trong tối đa ${maxActions} lượt thao tác Docker`
+      : "";
+  const budgetEn =
+    maxActions && maxActions > 0
+      ? ` within at most ${maxActions} Docker actions`
+      : "";
 
   const describeExtraRules = (extraRules: readonly DeclarativeRuleInput[] | null | undefined): string => {
     if (!extraRules || extraRules.length === 0) return "";
@@ -595,9 +641,14 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   };
   const extraRulesNote = describeExtraRules(rules);
 
-  const hasCpuTrap =
-    initialCpuLimits && Object.values(initialCpuLimits).some((pct) => pct > 0 && pct < 100);
-  const hasDownTrap = stoppedServices.length > 0;
+  const cpuTrapEntries = Object.entries(initialCpuLimits ?? {}).filter(
+    ([, pct]) => pct > 0 && pct < 100,
+  );
+  const cpuCount = cpuTrapEntries.length;
+  const downCount = stoppedServices.length;
+  const totalFaultCount = downCount + cpuCount;
+  const hasCpuTrap = cpuCount > 0;
+  const hasDownTrap = downCount > 0;
   const isCompoundIncident =
     (exerciseType === "CUSTOM" && (hasDownTrap || hasCpuTrap)) ||
     (hasDownTrap && hasCpuTrap);
@@ -610,14 +661,6 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       initialLoadRps && initialLoadRps > 1 ? ` dưới tải thực tế ${initialLoadRps} RPS` : "";
     const loadEn =
       initialLoadRps && initialLoadRps > 1 ? ` under live ${initialLoadRps} RPS traffic` : "";
-    const budgetVi =
-      maxActions && maxActions > 0
-        ? ` trong tối đa ${maxActions} lượt thao tác Docker`
-        : "";
-    const budgetEn =
-      maxActions && maxActions > 0
-        ? ` within at most ${maxActions} Docker actions`
-        : "";
     const isRootCause = predictionMode === "ROOT_CAUSE" || (predictionRequired && (hasDownTrap || hasCpuTrap));
     const scaleItems = minReplicas.filter((r) => r.service && r.count >= 2);
     const impactTarget =
@@ -628,15 +671,21 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     if (isVi) {
       const symptomVi =
         hasDownTrap && hasCpuTrap
-          ? "Hệ thống đang gặp đa sự cố (có service ngừng hoạt động và/hoặc nghẽn CPU khiến độ trễ tăng vọt)"
+          ? `Xử lý đồng thời ${totalFaultCount} sự cố (${downCount} service đang dừng 0x gây lỗi 5xx và ${cpuCount} service bị nghẽn CPU làm tăng độ trễ p95)`
           : hasCpuTrap
-            ? "Hệ thống đang có dịch vụ bị nghẽn tài nguyên CPU khiến độ trễ tăng cao"
-            : "Hệ thống đang gặp sự cố sản xuất gây lỗi và suy giảm hiệu năng trên cổng vào";
+            ? cpuCount === 1
+              ? "Chẩn đoán và xử lý 1 service đang bị nghẽn tài nguyên CPU khiến độ trễ p95 tăng cao"
+              : `Chẩn đoán và xử lý đồng thời ${cpuCount} service đang bị nghẽn tài nguyên CPU khiến độ trễ p95 tăng cao`
+            : downCount === 1
+              ? "Khôi phục sự cố khi có 1 service đang ngừng hoạt động (0x) gây lỗi 5xx"
+              : `Khôi phục đồng thời ${downCount} service đang ngừng hoạt động (0x) gây gián đoạn diện rộng`;
+      const targetCountVi =
+        totalFaultCount > 1 ? `đủ ${totalFaultCount} service nguyên nhân gốc` : "đúng service nguyên nhân gốc";
       const step1 = predictionRequired
         ? isRootCause
-          ? "1. Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM từng container để xác định service nguyên nhân gốc, sau đó chọn nguyên nhân và bấm Khóa chẩn đoán trước khi sửa."
+          ? `1. Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM từng container để truy vết ${targetCountVi} (trạng thái lỗi trên 3D đang ẩn), sau đó chọn và bấm Khóa chẩn đoán trước khi sửa.`
           : "1. Quan sát sơ đồ 3D và Log & Trace để xác định các service bị ảnh hưởng, sau đó bấm Khóa dự đoán trước khi thao tác."
-        : "1. Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM từng container để truy vết đúng service nguyên nhân gốc đang gây lỗi hoặc nghẽn cổ chai.";
+        : `1. Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM từng container để truy vết ${targetCountVi}.`;
       const compoundExtrasVi = [
         ...(scaleItems.length > 0
           ? [scaleItems.map((r) => `mở rộng ${r.service} lên >= ${r.count}x`).join(", ")]
@@ -649,29 +698,39 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         ...(extraRulesNote ? [extraRulesNote] : []),
       ];
       const extraVi = compoundExtrasVi.length > 0 ? ` Yêu cầu bổ sung: ${compoundExtrasVi.join("; ")}.` : "";
+      const downFixVi =
+        downCount === 1
+          ? "Khởi động lại (START) service đang dừng"
+          : `Khởi động lại (START) đầy đủ ${downCount} service đang dừng`;
+      const cpuFixVi =
+        cpuCount === 1
+          ? "gỡ giới hạn CPU về 100% cho service bị nghẽn"
+          : `gỡ giới hạn CPU về 100% cho đủ ${cpuCount} service bị nghẽn`;
       const fixPhraseVi =
         hasDownTrap && hasCpuTrap
-          ? "Khởi động service dừng và gỡ giới hạn CPU về 100%"
+          ? `${downFixVi} và ${cpuFixVi}`
           : hasCpuTrap
-            ? "gỡ giới hạn CPU về 100% cho service bị nghẽn"
-            : "Khởi động lại (START) service đang dừng";
+            ? cpuFixVi
+            : downFixVi;
       const step2 = `2. Khắc phục chính xác nguyên nhân gốc (${fixPhraseVi})${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi ${errText}${p95Vi}).${extraVi}`;
       const step3 =
         "3. Quan sát biểu đồ lỗi & độ trễ p95 sau khi xử lý, chụp Snapshot Trước/Sau làm minh chứng rồi bấm Kết thúc Studio để nộp bài chờ Giảng viên chấm.";
-      return [`Mục tiêu: ${symptomVi}${loadVi}.`, step1, step2, step3].join("\n");
+      return [`Mục tiêu: ${symptomVi}${apiClause}${loadVi}.`, step1, step2, step3].join("\n");
     }
 
     const symptomEn =
       hasDownTrap && hasCpuTrap
-        ? "Production is experiencing compound faults (stopped service and/or CPU bottleneck causing severe latency)"
+        ? `Resolve ${totalFaultCount} concurrent production faults (${downCount} stopped 0x service${downCount > 1 ? "s" : ""} causing 5xx errors and ${cpuCount} CPU-throttled service${cpuCount > 1 ? "s" : ""} spiking p95 latency)`
         : hasCpuTrap
-          ? "A CPU bottleneck is degrading end-to-end latency"
-          : "Production is experiencing an active incident causing gateway errors and latency degradation";
+          ? `Diagnose and remediate ${cpuCount} CPU-throttled service${cpuCount > 1 ? "s" : ""} degrading end-to-end p95 latency`
+          : `Recover ${downCount} stopped (0x) service${downCount > 1 ? "s" : ""} causing live 5xx errors`;
+    const targetCountEn =
+      totalFaultCount > 1 ? `all ${totalFaultCount} root-cause services` : "the root-cause service";
     const step1 = predictionRequired
       ? isRootCause
-        ? "1. Inspect the 3D topology, Logs & Traces, and per-container CPU/RAM stats to pinpoint the root-cause service(s), then click Lock Diagnosis before making any changes."
+        ? `1. Inspect the 3D topology, Logs & Traces, and per-container CPU/RAM stats to pinpoint ${targetCountEn} (3D fault badges are masked), then click Lock Diagnosis before making any changes.`
         : "1. Inspect the 3D topology and Logs & Traces to identify impacted services, then lock your prediction before acting."
-      : "1. Inspect the 3D topology, Logs & Traces, and per-container CPU/RAM stats to isolate the root-cause service(s).";
+      : `1. Inspect the 3D topology, Logs & Traces, and per-container CPU/RAM stats to isolate ${targetCountEn}.`;
     const compoundExtrasEn = [
       ...(scaleItems.length > 0
         ? [scaleItems.map((r) => `scale ${r.service} to >= ${r.count}x`).join(", ")]
@@ -683,16 +742,22 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     ];
     const extraEn =
       compoundExtrasEn.length > 0 ? ` Additional requirements: ${compoundExtrasEn.join("; ")}.` : "";
+    const downFixEn =
+      downCount === 1 ? "START the stopped service" : `START all ${downCount} stopped services`;
+    const cpuFixEn =
+      cpuCount === 1
+        ? "restore 100% CPU quota on the throttled service"
+        : `restore 100% CPU quota on all ${cpuCount} throttled services`;
     const fixPhraseEn =
       hasDownTrap && hasCpuTrap
-        ? "Start stopped services and restore 100% CPU"
+        ? `${downFixEn} and ${cpuFixEn}`
         : hasCpuTrap
-          ? "restore 100% CPU quota on the throttled service"
-          : "START the stopped service";
+          ? cpuFixEn
+          : downFixEn;
     const step2 = `2. Remediate the root cause(s) (${fixPhraseEn})${budgetEn} to restore SLA (error rate ${errText}${p95En}).${extraEn}`;
     const step3 =
       "3. Observe error rate and p95 latency after remediation, capture Before/After Snapshots as evidence, and click Finish Studio to submit for Lecturer grading.";
-    return [`Goal: ${symptomEn}${loadEn}.`, step1, step2, step3].join("\n");
+    return [`Goal: ${symptomEn}${apiClause}${loadEn}.`, step1, step2, step3].join("\n");
   }
   const resolvedType: ExerciseTypeKey | null =
     exerciseType && exerciseType !== "CUSTOM"
@@ -725,9 +790,9 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         : `1. Quan sát sơ đồ phụ thuộc 3D để nắm các nhánh đang gọi vào ${svc} ở trạng thái bình thường.`;
       const extraVi = extraRulesNote ? ` Yêu cầu bổ sung: ${extraRulesNote}.` : "";
       const lines = [
-        `Mục tiêu: Kiểm chứng phạm vi lan truyền sự cố khi ${actLabel} service ${svc}.`,
+        `Mục tiêu: Kiểm chứng phạm vi lan truyền sự cố${apiClause} khi ${actLabel} service ${svc}.`,
         step1,
-        `2. Thực hiện ${act} trên ${svc}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream.${extraVi}`,
+        `2. Thực hiện ${act} trên ${svc}${budgetVi}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream.${extraVi}`,
       ];
       if (hasSlaRecovery) {
         lines.push(
@@ -751,9 +816,9 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       : `1. Inspect the 3D dependency graph to identify callers depending on ${svc} under healthy traffic.`;
     const extraEn = extraRulesNote ? ` Additional requirements: ${extraRulesNote}.` : "";
     const lines = [
-      `Goal: Verify the blast radius when ${svc} is ${actVerb}.`,
+      `Goal: Verify the blast radius${apiClause} when ${svc} is ${actVerb}.`,
       step1,
-      `2. Execute ${act} on ${svc} and observe error propagation across upstream traces and service health.${extraEn}`,
+      `2. Execute ${act} on ${svc}${budgetEn} and observe error propagation across upstream traces and service health.${extraEn}`,
     ];
     if (hasSlaRecovery) {
       lines.push(
@@ -776,19 +841,15 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     const rpsText = effectiveRps ? ` ${effectiveRps} RPS` : "";
     const p95ClauseVi = maxP95Ms ? ` và giữ độ trễ p95 <= ${maxP95Ms} ms` : "";
     const p95ClauseEn = maxP95Ms ? ` and p95 <= ${maxP95Ms} ms` : "";
-    const budgetScaleVi =
-      maxActions && maxActions > 0 ? ` trong tối đa ${maxActions} lượt thao tác Docker` : "";
-    const budgetScaleEn =
-      maxActions && maxActions > 0 ? ` within at most ${maxActions} Docker actions` : "";
     if (isVi) {
       const step1 =
         initialLoadRps && initialLoadRps > 1
           ? `1. Quan sát độ trễ p95 và tỉ lệ lỗi dưới tải nền sẵn có (${initialLoadRps} RPS), có thể tăng thêm tải (Set Load) nếu cần kiểm chứng.`
           : `1. Ghi nhận chỉ số p95/tỉ lệ lỗi ban đầu, sau đó tăng tải probe${rpsText ? ` lên${rpsText}` : ""} (Set Load) để mô phỏng cao điểm.`;
       return [
-        `Mục tiêu: Xử lý tăng tải đột biến bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
+        `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
         step1,
-        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetScaleVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
+        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
         `3. Chụp snapshot Trước/Sau khi scale hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
@@ -797,9 +858,9 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         ? `1. Observe p95 latency and error rate under the pre-configured ${initialLoadRps} RPS load (raise load further if needed).`
         : `1. Record baseline metrics, then raise probe load${rpsText ? ` to${rpsText}` : ""} to simulate peak traffic.`;
     return [
-      `Goal: Handle a traffic spike by scaling out ${svc} to at least ${count} replicas.`,
+      `Goal: Handle a traffic spike${apiClause} by scaling out ${svc} to at least ${count} replicas.`,
       step1En,
-      `2. Scale ${svc} to at least ${count}x replicas${budgetScaleEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
+      `2. Scale ${svc} to at least ${count}x replicas${budgetEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
       `3. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }
@@ -807,24 +868,28 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   if (resolvedType === "CIRCUIT_BREAKER") {
     const errLimit = maxErrorRatePercent != null ? maxErrorRatePercent : 0;
     const isRootCause = predictionRequired && (predictionMode === "ROOT_CAUSE" || blindMode);
+    const outCount = Math.max(1, downCount);
     if (isVi) {
+      const countPhraseVi = outCount > 1 ? `đủ ${outCount} service đang dừng` : "đúng service gốc đang ngừng hoạt động";
+      const startPhraseVi = outCount > 1 ? `đủ ${outCount} service gặp sự cố` : "service gặp sự cố";
       const step1 = isRootCause
-        ? "1. Mở Log & OpenTelemetry Trace cùng biểu đồ lỗi (trạng thái 0x trên 3D đang ẩn) để truy vết đúng service gốc đang ngừng hoạt động, sau đó chọn và bấm Khóa chẩn đoán."
-        : "1. Quan sát các khối 3D, tỉ lệ lỗi và Log & Trace để tự chẩn đoán service đang dừng (0x) cùng các nhánh upstream bị ảnh hưởng.";
+        ? `1. Mở Log & OpenTelemetry Trace cùng biểu đồ lỗi (trạng thái 0x trên 3D đang ẩn) để truy vết ${countPhraseVi}, sau đó chọn và bấm Khóa chẩn đoán.`
+        : `1. Quan sát các khối 3D, tỉ lệ lỗi và Log & Trace để tự chẩn đoán ${outCount > 1 ? `${outCount} service` : "service"} đang dừng (0x) cùng các nhánh upstream bị ảnh hưởng.`;
       return [
-        `Mục tiêu: Chẩn đoán sự cố khởi phát sẵn và khôi phục hệ thống về trạng thái ổn định (tỉ lệ lỗi <= ${errLimit}%).`,
+        `Mục tiêu: Chẩn đoán sự cố (${outCount} service dừng 0x)${apiClause} và khôi phục hệ thống về trạng thái ổn định (tỉ lệ lỗi <= ${errLimit}%).`,
         step1,
-        `2. Khởi động lại (START) service gặp sự cố và kiểm tra traffic phục hồi về mức lỗi <= ${errLimit}%.`,
+        `2. Khởi động lại (START) ${startPhraseVi}${budgetVi} và kiểm tra traffic phục hồi về mức lỗi <= ${errLimit}%.`,
         `3. Chụp snapshot Trước/Sau khi khôi phục hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
+    const countPhraseEn = outCount > 1 ? `all ${outCount} stopped services` : "the failed service";
     const step1En = isRootCause
-      ? "1. Inspect Logs, OpenTelemetry Trace Waterfall, and error charts (3D 0x states are masked) to pinpoint the failed service, then select it and click Lock Diagnosis."
-      : "1. Inspect 3D block health, error charts, and Logs & Traces to diagnose the stopped (0x) service and impacted callers.";
+      ? `1. Inspect Logs, OpenTelemetry Trace Waterfall, and error charts (3D 0x states are masked) to pinpoint ${countPhraseEn}, then select and click Lock Diagnosis.`
+      : `1. Inspect 3D block health, error charts, and Logs & Traces to diagnose ${countPhraseEn} (0x) and impacted callers.`;
     return [
-      `Goal: Diagnose the pre-existing outage and restore healthy traffic (error rate <= ${errLimit}%).`,
+      `Goal: Diagnose the pre-existing outage (${outCount} stopped 0x service${outCount > 1 ? "s" : ""})${apiClause} and restore healthy traffic (error rate <= ${errLimit}%).`,
       step1En,
-      `2. START the failed service and verify live traces recover to <= ${errLimit}% error rate.`,
+      `2. START ${countPhraseEn}${budgetEn} and verify live traces recover to <= ${errLimit}% error rate.`,
       `3. Capture Before/After recovery snapshots or record a video, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }
@@ -837,24 +902,26 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       const loadVi = initialLoadRps && initialLoadRps > 1 ? ` dưới tải nền ${initialLoadRps} RPS` : "";
       const loadEn = initialLoadRps && initialLoadRps > 1 ? ` under ${initialLoadRps} RPS traffic` : "";
       const isRootCause = predictionRequired && (predictionMode === "ROOT_CAUSE" || blindMode);
+      const throttledPhraseVi = cpuCount > 1 ? `đủ ${cpuCount} service đang bị bóp CPU ngầm` : "service đang bị bóp CPU ngầm";
+      const throttledPhraseEn = cpuCount > 1 ? `all ${cpuCount} CPU-throttled services` : "the CPU-throttled service";
       if (isVi) {
         const step1 = isRootCause
-          ? "1. Kiểm tra biểu đồ độ trễ p95, OpenTelemetry Trace Waterfall và Log để phát hiện service đang bị bóp CPU ngầm, sau đó chọn và bấm Khóa chẩn đoán."
-          : "1. Kiểm tra biểu đồ độ trễ p95, chỉ số CPU từng container và Trace Waterfall để tìm service đang bị nghẽn cổ chai CPU.";
+          ? `1. Kiểm tra biểu đồ độ trễ p95, OpenTelemetry Trace Waterfall và Log để phát hiện ${throttledPhraseVi}, sau đó chọn và bấm Khóa chẩn đoán.`
+          : `1. Kiểm tra biểu đồ độ trễ p95, chỉ số CPU từng container và Trace Waterfall để tìm ${cpuCount > 1 ? `${cpuCount} service` : "service"} đang bị nghẽn cổ chai CPU.`;
         return [
-          `Mục tiêu: Chẩn đoán và xử lý tắc nghẽn CPU khiến độ trễ p95 tăng cao${loadVi}.`,
+          `Mục tiêu: Chẩn đoán và xử lý tắc nghẽn CPU (${cpuCount} service bị giới hạn CPU) khiến độ trễ p95 tăng cao${apiClause}${loadVi}.`,
           step1,
-          `2. Gỡ giới hạn CPU về 100% (hoặc Scale thêm replica) cho service bị nghẽn để đưa hệ thống về SLA (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
+          `2. Gỡ giới hạn CPU về 100% (hoặc Scale thêm replica) cho ${cpuCount > 1 ? `đủ ${cpuCount} service` : "service"} bị nghẽn${budgetVi} để đưa hệ thống về SLA (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
           "3. Chụp snapshot Trước/Sau khi xử lý hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.",
         ].join("\n");
       }
       const step1En = isRootCause
-        ? "1. Inspect p95 latency charts, OpenTelemetry Trace Waterfall, and Logs to isolate the CPU-throttled service, then select it and click Lock Diagnosis."
-        : "1. Inspect p95 latency charts, per-container CPU stats, and Trace Waterfall to identify the CPU-bottlenecked service.";
+        ? `1. Inspect p95 latency charts, OpenTelemetry Trace Waterfall, and Logs to isolate ${throttledPhraseEn}, then select and click Lock Diagnosis.`
+        : `1. Inspect p95 latency charts, per-container CPU stats, and Trace Waterfall to identify ${throttledPhraseEn}.`;
       return [
-        `Goal: Diagnose and remediate a hidden CPU bottleneck degrading p95 latency${loadEn}.`,
+        `Goal: Diagnose and remediate a hidden CPU bottleneck (${cpuCount} throttled service${cpuCount > 1 ? "s" : ""}) degrading p95 latency${apiClause}${loadEn}.`,
         step1En,
-        `2. Restore CPU quota to 100% (or Scale replicas) on the throttled service to meet SLA (error rate <= ${errLimit}%${p95En}).`,
+        `2. Restore CPU quota to 100% (or Scale replicas) on ${throttledPhraseEn}${budgetEn} to meet SLA (error rate <= ${errLimit}%${p95En}).`,
         "3. Capture Before/After snapshots or record a video explaining the bottleneck, then click Finish Studio to submit for lecturer grading.",
       ].join("\n");
     }
