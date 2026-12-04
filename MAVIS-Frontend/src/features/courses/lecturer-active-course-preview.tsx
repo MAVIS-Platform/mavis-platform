@@ -44,8 +44,8 @@ const TYPE_META: Record<string, { en: string; vi: string; icon: LucideIcon }> = 
   STATIC_LAB: { en: "Interactive Diagram", vi: "Sơ đồ tương tác", icon: Code2 },
   IMPACT_LAB: { en: "Theory + Quiz Lab", vi: "Lab Lý thuyết + Quiz", icon: GitFork },
   RUNTIME_LAB: {
-    en: "Theory + Quiz + Studio Lab",
-    vi: "Lab Lý thuyết + Quiz + Studio",
+    en: "Practice",
+    vi: "Thực hành",
     icon: Play,
   },
 };

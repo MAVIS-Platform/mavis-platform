@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   buildUrlWithParams,
   parsePositiveIntParam,
@@ -401,7 +401,9 @@ export function Workspaces() {
                                 : "text-xs font-medium text-emerald-700"
                             }
                           >
-                            {inactive ? t("Inactive", "Không hoạt động") : t("Active", "Đang hoạt động")}
+                            {inactive
+                              ? t("Inactive", "Không hoạt động")
+                              : t("Active", "Đang hoạt động")}
                           </span>
                         )}
                       </div>
@@ -543,6 +545,40 @@ export function Workspaces() {
   );
 }
 
+function CourseAuthoringFlow({
+  workspaceId,
+  workspaceName,
+  canCreateModules,
+  currentStep,
+  contentStep,
+  flowMode,
+}: {
+  workspaceId: string;
+  workspaceName: string;
+  canCreateModules: boolean;
+  currentStep: "arrange";
+  contentStep: CourseContentStep;
+  flowMode: "setup" | "content";
+}) {
+  const [footerAction, setFooterAction] = useState<ReactNode | null>(null);
+  return (
+    <CourseSetupFlowFrame
+      workspaceId={workspaceId}
+      currentStep={currentStep}
+      contentStep={contentStep}
+      flowMode={flowMode}
+      footerAction={footerAction}
+    >
+      <CourseBuilder
+        workspaceId={workspaceId}
+        workspaceName={workspaceName}
+        canCreateModules={canCreateModules}
+        onFooterActionChange={setFooterAction}
+      />
+    </CourseSetupFlowFrame>
+  );
+}
+
 export function WorkspaceOverview() {
   const { t } = useLocale();
   const { workspaceId } = useSelection();
@@ -628,18 +664,14 @@ export function WorkspaceOverview() {
               />
             )}
             {activeTab === "authoring" && canManage && canEdit && (
-              <CourseSetupFlowFrame
+              <CourseAuthoringFlow
                 workspaceId={workspace.id}
+                workspaceName={workspace.name}
+                canCreateModules={courseAccess.canCreateModules}
                 currentStep={requestedFlowStep}
                 contentStep={contentStep}
                 flowMode={params.get("flow") === "setup" ? "setup" : "content"}
-              >
-                <CourseBuilder
-                  workspaceId={workspace.id}
-                  workspaceName={workspace.name}
-                  canCreateModules={courseAccess.canCreateModules}
-                />
-              </CourseSetupFlowFrame>
+              />
             )}
             {activeTab === "content-actions" && canManage && canEdit && (
               <CourseContentHub workspaceId={workspace.id} />

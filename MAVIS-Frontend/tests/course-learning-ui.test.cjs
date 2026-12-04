@@ -137,10 +137,7 @@ test("Lab UI keeps unavailable progress gates honest and runs the 3-phase Studio
   assert.ok(access.includes("course-roadmap"));
   assert.ok(access.includes('state: "LOCKED" | "UNLOCKED" | "PASSED"'));
   assert.match(access, /\/lab\?workspace=.*&assignment=.*&step=1/s);
-  assert.match(
-    course,
-    /Lab thực hành Studio Live/,
-  );
+  assert.match(course, /Lab thực hành Studio Live/);
   assert.match(course, /job\.status === "completed" && job\.analysisState !== "PARTIAL"/);
   assert.match(course, /Runtime Studio is not available yet/);
   assert.doesNotMatch(course, /<CourseQuiz/);
@@ -179,7 +176,10 @@ test("lecturer Lab authoring selects a repository before entering Studio Live", 
   assert.ok(authoring.includes("LabRepositoryLink"));
   assert.ok(authoring.includes('query.set("start", "repository")'));
   assert.ok(authoring.includes("referenceModelId: reference.runtimeSourceModelId"));
-  assert.doesNotMatch(authoring, /LabInfoForm|Lab information|LabSourceSection|LabPublishSection|Check & add to class/);
+  assert.doesNotMatch(
+    authoring,
+    /LabInfoForm|Lab information|LabSourceSection|LabPublishSection|Check & add to class/,
+  );
   assert.ok(repositoryLink.includes("Select repository for Studio Live"));
   assert.ok(repositoryLink.includes("function repositoryName"));
   assert.doesNotMatch(repositoryLink, /Analyzed revision|Select a revision/);
@@ -231,7 +231,10 @@ test("assignment authoring keeps Lab details and Studio while Course owns source
   assert.ok(!studio.includes("runtime-config?project="));
   assert.ok(publish.includes("CourseSetupPanel"));
   assert.doesNotMatch(publish, /theoryReady|tab: "theory"/);
-  assert.doesNotMatch(read("src/features/assignments/lab-authoring.tsx"), /LabSourceSection|LabPublishSection/);
+  assert.doesNotMatch(
+    read("src/features/assignments/lab-authoring.tsx"),
+    /LabSourceSection|LabPublishSection/,
+  );
 });
 
 test("Class code is configured during class creation and Settings only displays the fixed code", () => {
@@ -919,7 +922,10 @@ test("Lab v2 info removes diagram submission and sends authoring directly to ref
   assert.doesNotMatch(info, /Required architecture views/);
   assert.doesNotMatch(info, /DIAGRAM_REQUIREMENTS/);
   assert.doesNotMatch(info, /Lab learning flow/);
-  assert.doesNotMatch(read("src/features/assignments/lab-publish-section.tsx"), /BR-06 Quiz Gate|tab: "quiz"/);
+  assert.doesNotMatch(
+    read("src/features/assignments/lab-publish-section.tsx"),
+    /BR-06 Quiz Gate|tab: "quiz"/,
+  );
   assert.doesNotMatch(info, /Lab Theory|Lý thuyết Lab/);
   assert.ok(theory.includes("MarkdownEditor"));
   assert.ok(theory.includes("MarkdownPreview"));
@@ -995,7 +1001,14 @@ test("Quiz builder supports manual types, material generation settings, versions
   const quiz = read("src/features/courses/course-quiz.tsx");
   const types = read("src/features/assignments/quiz-types.ts");
 
-  for (const label of ["Questions", "Preview", "Versions", "Generate from materials", "Theory chapters", "Static C1–C3 & Sample Repo"])
+  for (const label of [
+    "Questions",
+    "Preview",
+    "Versions",
+    "Generate from materials",
+    "Theory chapters",
+    "Static C1–C3 & Sample Repo",
+  ])
     assert.ok(builder.includes(label), label);
   assert.ok(builder.includes("SINGLE_CHOICE"));
   assert.ok(builder.includes("MULTI_CHOICE"));
@@ -1564,7 +1577,10 @@ test("Lecturer Studio Live authoring uses unified single top bar, non-red health
   assert.match(live, /Expand telemetry dock/);
   assert.doesNotMatch(live, /aria-label="Lecturer Lab Setup Guide"/);
   assert.match(standalone, /Done · Course Builder/);
-  assert.match(standalone, /\/workspace-overview\?workspace=.*view=course-authoring&flowStep=arrange/);
+  assert.match(
+    standalone,
+    /\/workspace-overview\?workspace=.*view=course-authoring&flowStep=arrange/,
+  );
   assert.match(standalone, /setQueryData\(\["api", "runtimeConfiguration"/);
   assert.match(standalone, /cause\.status === 409/);
   assert.match(access, /queryKey: \["api", "runtimeConfiguration"\]/);
@@ -1583,7 +1599,10 @@ test("Lecturer Studio Live authoring uses unified single top bar, non-red health
   assert.match(parity, /Drag onto block/);
   assert.doesNotMatch(parity, /Scale ×8 Max Load/);
   assert.doesNotMatch(live, /Preview · Select a block/);
-  assert.match(live, /Cluster Overview[\s\S]*<StudioRedCharts[\s\S]*Traffic &amp; reliability[\s\S]*Resource capacity/);
+  assert.match(
+    live,
+    /Cluster Overview[\s\S]*<StudioRedCharts[\s\S]*Traffic &amp; reliability[\s\S]*Resource capacity/,
+  );
   assert.doesNotMatch(live, /Decrease \$\{service\} replicas|Increase \$\{service\} replicas/);
   assert.match(live, /Service Telemetry[\s\S]*p95 \/ Traffic & Err%[\s\S]*detailed telemetry/);
   assert.match(live, /<LiveTerminalConsole/);
@@ -1706,7 +1725,10 @@ test("Step 2 Reference Architecture and C1-C3 native SVG preview eliminate Draw.
   assert.match(svgViewer, /exitX !== null && edge\.exitY !== null/);
   assert.match(svgViewer, /aria-label="Architecture diagram SVG preview"/);
   assert.match(svgViewer, /preserveAspectRatio="xMidYMid meet"/);
-  assert.match(svgViewer, /translate3d\(\$\{view\.pan\.x\}px, \$\{view\.pan\.y\}px, 0\) scale\(\$\{view\.zoom\}\)/);
+  assert.match(
+    svgViewer,
+    /translate3d\(\$\{view\.pan\.x\}px, \$\{view\.pan\.y\}px, 0\) scale\(\$\{view\.zoom\}\)/,
+  );
   assert.match(svgViewer, /<DiagramViewportToolbar/);
   assert.match(svgViewer, /No elements in this diagram scope\./);
   assert.doesNotMatch(svgViewer, /<iframe|diagrams\.net|127\.0\.0\.1:8090/);
@@ -1851,12 +1873,29 @@ test("Bug #01: useCourseAuthoring and CourseOutline gate course/published fetche
 test("Bug #02: CourseBuilder resolves linked Lab assignment tiers and keeps module headers tag-free", () => {
   const builder = read("src/features/courses/course-builder.tsx");
   const outline = read("src/features/courses/course-outline.tsx");
+  const lecturerPreview = read("src/features/courses/lecturer-active-course-preview.tsx");
+  const setupFlow = read("src/features/courses/course-setup-flow-navigation.tsx");
+  const workspaceScreens = read("src/features/workspaces/screens.tsx");
 
   assert.match(builder, /resolveBuilderItemType/);
   assert.match(builder, /itemTypeForAssignment\(linked\)/);
   assert.doesNotMatch(builder, /meta\.tone/);
   assert.doesNotMatch(builder, /inspectedMeta\.tone/);
   assert.doesNotMatch(outline, /Theory Only|Full Studio/);
+  assert.doesNotMatch(`${builder}\n${outline}\n${lecturerPreview}`, /Theory \+ Quiz \+ Studio Lab/);
+  assert.match(builder, /RUNTIME_LAB:\s*\{\s*en: "Practice"/);
+  assert.match(outline, /RUNTIME_LAB:\s*\{ en: "Practice"/);
+  assert.match(lecturerPreview, /RUNTIME_LAB:\s*\{\s*en: "Practice"/);
+  assert.match(builder, /t\("Course", "Khóa học"\)/);
+  assert.match(builder, /DndContext/);
+  assert.match(builder, /SortableContext/);
+  assert.doesNotMatch(builder, /Link to Lab \(optional\)/);
+  assert.match(
+    builder,
+    /Preserve a[\s\S]*pre-existing Lab relation[\s\S]*if \(draft\.assignmentId\) body\.assignmentId = draft\.assignmentId/,
+  );
+  assert.match(setupFlow, /footerAction/);
+  assert.match(workspaceScreens, /CourseAuthoringFlow/);
 });
 
 test("Bug #03: decodePlainTextEntities decodes escaped entities and StudentCourseSyllabus shows empty roadmap notice", () => {
@@ -2310,7 +2349,6 @@ test("CourseOutline header renders course description and step-by-step learning 
   assert.ok(outline.includes("published?.snapshot.description"));
 });
 
-
 test("Workflow V2 Item #01 & Commit #03: expandModuleFlowItems is 1-to-1 WYSIWYG with Lecturer outline (zero phantom items) and CourseBuilder exposes Interactive Diagram", () => {
   const {
     expandModuleFlowItems,
@@ -2322,7 +2360,13 @@ test("Workflow V2 Item #01 & Commit #03: expandModuleFlowItems is 1-to-1 WYSIWYG
     { id: "th-1", type: "THEORY", title: "Chapter 1", position: 1 },
     { id: "diag-1", type: "STATIC_LAB", title: "Sơ đồ C1–C3", position: 2, assignmentId: "lab-1" },
     { id: "quiz-1", type: "QUIZ", title: "Module 1 Quiz", position: 3, assignmentId: "lab-1" },
-    { id: "lab-1-item", type: "RUNTIME_LAB", title: "Studio Lab 1", position: 4, assignmentId: "lab-1" },
+    {
+      id: "lab-1-item",
+      type: "RUNTIME_LAB",
+      title: "Studio Lab 1",
+      position: 4,
+      assignmentId: "lab-1",
+    },
   ];
   const assignmentsRuntime = [
     {
@@ -2348,7 +2392,15 @@ test("Workflow V2 Item #01 & Commit #03: expandModuleFlowItems is 1-to-1 WYSIWYG
 
   // Single-Lab class without authored Theory/Quiz/Diagram: ZERO phantom items injected
   const singleLabOnly = expandModuleFlowItems(
-    [{ id: "lab-only", type: "RUNTIME_LAB", title: "Only Lab", position: 1, assignmentId: "lab-2" }],
+    [
+      {
+        id: "lab-only",
+        type: "RUNTIME_LAB",
+        title: "Only Lab",
+        position: 1,
+        assignmentId: "lab-2",
+      },
+    ],
     [{ id: "lab-2", title: "Only Lab", labMode: "THEORY_QUIZ_STUDIO", requireRuntimeTrace: true }],
     "vi",
   );
@@ -2361,7 +2413,13 @@ test("Workflow V2 Item #01 & Commit #03: expandModuleFlowItems is 1-to-1 WYSIWYG
   const standaloneDiag = expandModuleFlowItems(
     [
       { id: "th-1", type: "THEORY", title: "Lesson 1", position: 1 },
-      { id: "diag-solo", type: "STATIC_LAB", title: "C1-C3 Diagram", position: 2, assignmentId: null },
+      {
+        id: "diag-solo",
+        type: "STATIC_LAB",
+        title: "C1-C3 Diagram",
+        position: 2,
+        assignmentId: null,
+      },
     ],
     [],
     "vi",
@@ -2408,13 +2466,32 @@ test("Workflow V2 Item #01 & Commit #03: expandModuleFlowItems is 1-to-1 WYSIWYG
 
 test("Commit #01: /home and /courses use lifecycle status for Archived and syllabus resets state per workspaceId", () => {
   const { isArchivedOrQaCourse } = require("../src/features/courses/mavis-pages.tsx");
-  assert.equal(isArchivedOrQaCourse({ status: "ACTIVE", name: "Java Microservices", code: "JAVA-MS-2026" }), false);
-  assert.equal(isArchivedOrQaCourse({ status: "ARCHIVED", name: "Java Old", code: "JAVA-OLD" }), true);
-  assert.equal(isArchivedOrQaCourse({ status: "ACTIVE", name: "[QA-AUTO] Smoke", code: "SMOKE" }), false);
-  assert.equal(isArchivedOrQaCourse({ status: "ACTIVE", name: "[QA] MAVIS backend BM04", code: "QA-BM04-123" }), false);
+  assert.equal(
+    isArchivedOrQaCourse({ status: "ACTIVE", name: "Java Microservices", code: "JAVA-MS-2026" }),
+    false,
+  );
+  assert.equal(
+    isArchivedOrQaCourse({ status: "ARCHIVED", name: "Java Old", code: "JAVA-OLD" }),
+    true,
+  );
+  assert.equal(
+    isArchivedOrQaCourse({ status: "ACTIVE", name: "[QA-AUTO] Smoke", code: "SMOKE" }),
+    false,
+  );
+  assert.equal(
+    isArchivedOrQaCourse({
+      status: "ACTIVE",
+      name: "[QA] MAVIS backend BM04",
+      code: "QA-BM04-123",
+    }),
+    false,
+  );
 
   const syllabus = read("src/features/courses/student-course-syllabus.tsx");
-  assert.match(syllabus, /useEffect\(\(\) => \{\s*setSelectedItemId\(""\);[\s\S]*\}, \[workspaceId\]\);/);
+  assert.match(
+    syllabus,
+    /useEffect\(\(\) => \{\s*setSelectedItemId\(""\);[\s\S]*\}, \[workspaceId\]\);/,
+  );
   assert.match(syllabus, /COURSE_ARCHIVED/);
   const pages = read("src/features/courses/mavis-pages.tsx");
   const dashboard = read("src/features/courses/student-courses-dashboard.tsx");
@@ -2444,7 +2521,10 @@ test("Commit #04: single-row bottom lesson nav removes clutter note and deduplic
   const runner = read("src/features/courses/chapter-quiz-runner.tsx");
   const courseQuiz = read("src/features/courses/course-quiz.tsx");
 
-  assert.doesNotMatch(screens, /Progress is saved directly in this Lab workspace\.|Tiến độ được lưu trực tiếp trong không gian Lab này\.|Clock3/);
+  assert.doesNotMatch(
+    screens,
+    /Progress is saved directly in this Lab workspace\.|Tiến độ được lưu trực tiếp trong không gian Lab này\.|Clock3/,
+  );
   assert.match(screens, /flex items-center justify-between gap-4 rounded-xl border bg-card/);
   assert.match(screens, /t\("Previous", "Trước"\)/);
   assert.doesNotMatch(syllabus, /onNextLesson=/);
@@ -2458,8 +2538,14 @@ test("Commit #05: Studio Live links route directly to standalone studio-live wit
   const screens = read("src/features/courses/screens.tsx");
   const standalone = read("src/features/runtime/standalone-studio-live.tsx");
 
-  assert.match(syllabus, /if \(targetStep === 2 && itemRequiresRuntime\)[\s\S]*buildStudioLiveHref\(/);
-  assert.match(screens, /resolvedStep === 2 && requiresRuntime && !preview[\s\S]*buildStudioLiveHref\(/);
+  assert.match(
+    syllabus,
+    /if \(targetStep === 2 && itemRequiresRuntime\)[\s\S]*buildStudioLiveHref\(/,
+  );
+  assert.match(
+    screens,
+    /resolvedStep === 2 && requiresRuntime && !preview[\s\S]*buildStudioLiveHref\(/,
+  );
   assert.match(screens, /shouldAutoOpenStudio[\s\S]*router\.replace\(standaloneStudioHref\)/);
   assert.doesNotMatch(screens, /2\.1 \{t\("Start Studio Session"/);
   assert.doesNotMatch(screens, /2\.2 \{t\("Operate & Finish Studio"/);
@@ -2515,7 +2601,6 @@ test("Sprint 2 #01: learning pages unlock window scroll and use concise Previous
   assert.match(screens, /<span>\{t\("Next", "Tiếp theo"\)\}<\/span>/);
 });
 
-
 test("Sprint 2 #03 Module Submit: streamlines step=3 to Lab review, visual media gallery, and confirmation without redundant Module/Quiz sections", () => {
   const lab = read("src/features/courses/screens.tsx");
   const subV2 = read("src/features/courses/lab-submission-v2.tsx");
@@ -2523,10 +2608,12 @@ test("Sprint 2 #03 Module Submit: streamlines step=3 to Lab review, visual media
   assert.ok(!lab.includes("2. Kết quả bài kiểm tra (Quiz)"));
   assert.ok(subV2.includes("Written Assignment & Submission"));
   assert.ok(subV2.includes("StudioSnapshotPreviewCard"));
-  assert.doesNotMatch(lab, /Telemetry & service interactions|Before \/ After studio actions|Verified Studio session/);
+  assert.doesNotMatch(
+    lab,
+    /Telemetry & service interactions|Before \/ After studio actions|Verified Studio session/,
+  );
   assert.doesNotMatch(subV2, /4\. Kết quả nộp bài/);
 });
-
 
 test("Sprint 2 #04 Syllabus & Quiz Copy: removes fake 15-min label, deduplicates Module/Quiz titles, and cleans Quiz Gate wording", () => {
   const syllabus = read("src/features/courses/student-course-syllabus.tsx");
@@ -2539,23 +2626,31 @@ test("Sprint 2 #04 Syllabus & Quiz Copy: removes fake 15-min label, deduplicates
   assert.match(quizRunner, /hideTitle\?: boolean \| undefined/);
 });
 
-
 test("Sprint 2 #05 Banners & Nav: left-aligns all Back buttons, declutters hero banners, and normalizes VI sentence case", () => {
   const submissions = read("src/features/submissions/screens.tsx");
   const syllabus = read("src/features/courses/student-course-syllabus.tsx");
   const dashboard = read("src/features/courses/student-courses-dashboard.tsx");
   const lab = read("src/features/courses/screens.tsx");
 
-  assert.ok(submissions.indexOf('t("Back to class"') < submissions.indexOf('t("Submissions & Grades"'));
+  assert.ok(
+    submissions.indexOf('t("Back to class"') < submissions.indexOf('t("Submissions & Grades"'),
+  );
   const syllabusHeroStart = syllabus.indexOf('<section className="mavis-hero-surface');
-  assert.ok(syllabusHeroStart !== -1 && syllabus.indexOf('t("Back to courses"', syllabusHeroStart) < syllabus.indexOf("{workspace.name}", syllabusHeroStart));
+  assert.ok(
+    syllabusHeroStart !== -1 &&
+      syllabus.indexOf('t("Back to courses"', syllabusHeroStart) <
+        syllabus.indexOf("{workspace.name}", syllabusHeroStart),
+  );
   const lecturerHero = lab.indexOf("from-teal-900 via-teal-800");
-  assert.ok(lecturerHero !== -1 && lab.indexOf('t("Back to courses"', lecturerHero) < lab.indexOf("{workspace.name}", lecturerHero));
+  assert.ok(
+    lecturerHero !== -1 &&
+      lab.indexOf('t("Back to courses"', lecturerHero) <
+        lab.indexOf("{workspace.name}", lecturerHero),
+  );
   assert.doesNotMatch(syllabus, /Học Tiếp Bài Hiện Tại|Tiến Độ Hoàn Thành Khóa Học/);
   assert.doesNotMatch(dashboard, /Tiến Độ Khóa Học/);
   assert.doesNotMatch(lab, /Biên nhận Studio|Điều kiện khóa học/);
 });
-
 
 test("Sprint 3 #01 Quiz Scoring: grades exact latest attempt and never overwrites retake score with prior pass", () => {
   const runner = read("src/features/courses/chapter-quiz-runner.tsx");
@@ -2572,13 +2667,15 @@ test("Sprint 3 #01 Quiz Scoring: grades exact latest attempt and never overwrite
   assert.match(screens, /bestPassedQuizCorrect/);
 });
 
-
 test("Sprint 3 #02 Syllabus Duration & Grounded AI Quiz: hides ~45m notes, grounds AI quiz in theory + C1-C3 diagrams, and supports NotebookLM import", () => {
   const syllabus = read("src/features/courses/student-course-syllabus.tsx");
   const builder = read("src/features/assignments/quiz-builder.tsx");
   const { parseNotebookLmQuiz } = require("../src/features/assignments/quiz-types.ts");
 
-  assert.doesNotMatch(syllabus, /~\$\{item\.estimatedMinutes\}|~\$\{activeItem\.estimatedMinutes\}/);
+  assert.doesNotMatch(
+    syllabus,
+    /~\$\{item\.estimatedMinutes\}|~\$\{activeItem\.estimatedMinutes\}/,
+  );
   assert.match(builder, /AI tạo từ học liệu/);
   assert.match(builder, /includeStaticDiagrams/);
   assert.match(builder, /Nhập từ NotebookLM/);
@@ -2598,7 +2695,11 @@ test("Sprint 3 #02 Syllabus Duration & Grounded AI Quiz: hides ~45m notes, groun
         {
           question: "Which edge connects gateway and order?",
           answerOptions: [
-            { text: "HTTP_REST", isCorrect: true, rationale: "[Static Diagram] Gateway calls order over HTTP." },
+            {
+              text: "HTTP_REST",
+              isCorrect: true,
+              rationale: "[Static Diagram] Gateway calls order over HTTP.",
+            },
             { text: "GRPC_STREAM", isCorrect: false },
           ],
         },
@@ -2609,13 +2710,15 @@ test("Sprint 3 #02 Syllabus Duration & Grounded AI Quiz: hides ~45m notes, groun
   assert.equal(jsonQuiz.draft.questions[0].correctOption, 0);
 });
 
-
 test("Sprint 3 #03 Hero Banners: aligns top-row CTAs on /roadmap and two-row action layout on /lab", () => {
   const syllabus = read("src/features/courses/student-course-syllabus.tsx");
   const lab = read("src/features/courses/screens.tsx");
 
   const roadmapHero = syllabus.indexOf('<section className="mavis-hero-surface p-6 text-white">');
-  const roadmapTopRowEnd = syllabus.indexOf("</div>", syllabus.indexOf('t("Continue learning"', roadmapHero));
+  const roadmapTopRowEnd = syllabus.indexOf(
+    "</div>",
+    syllabus.indexOf('t("Continue learning"', roadmapHero),
+  );
   assert.ok(
     roadmapHero !== -1 &&
       roadmapTopRowEnd !== -1 &&
@@ -2634,7 +2737,6 @@ test("Sprint 3 #03 Hero Banners: aligns top-row CTAs on /roadmap and two-row act
   );
 });
 
-
 test("Sprint 3 #04 Section 3 Essay Panel: streamlines to essay prompt, full student response, and bottom-right Submit", () => {
   const subV2 = read("src/features/courses/lab-submission-v2.tsx");
   const screens = read("src/features/courses/screens.tsx");
@@ -2645,27 +2747,27 @@ test("Sprint 3 #04 Section 3 Essay Panel: streamlines to essay prompt, full stud
   assert.match(screens, /essayPrompt=\{labInstructions\}/);
 });
 
-
 test("Sprint 3 #05 Lab Header Row 1 & Quiz AI/Date i18n: keeps /lab Row 1 single-line and localizes AI error + date format", () => {
   const screens = read("src/features/courses/screens.tsx");
   const builder = read("src/features/assignments/quiz-builder.tsx");
   const runner = read("src/features/courses/chapter-quiz-runner.tsx");
 
   assert.match(screens, /className="flex items-center justify-between gap-3"/);
-  assert.match(screens, /className="flex min-w-0 flex-1 items-center gap-1\.5 overflow-hidden text-xs text-sky-100"/);
+  assert.match(
+    screens,
+    /className="flex min-w-0 flex-1 items-center gap-1\.5 overflow-hidden text-xs text-sky-100"/,
+  );
   assert.match(screens, /shrink-0 whitespace-nowrap border-white\/30 bg-white\/12 text-white/);
   assert.match(builder, /function localizeQuizGenerationError/);
   assert.match(builder, /localizeQuizGenerationError\(generateFromTheory\.error\.message, t\)/);
   assert.match(runner, /locale === "vi" \? "vi-VN" : "en-US"/);
 });
 
-
 test("E2E #01 Class code is fixed at class creation and has no renewal controls", () => {
   const access = read("src/features/workspaces/course-access.tsx");
   assert.match(access, /export function CourseClassCode/);
   assert.doesNotMatch(access, /maxUsesInvalid|setMaxUses|Create new Passkey|Revoke passkey/);
 });
-
 
 test("E2E #02 Inline Quiz Gate: locks Studio Live until required inline Module Quiz is passed", () => {
   const runner = read("src/features/courses/chapter-quiz-runner.tsx");
@@ -2680,7 +2782,6 @@ test("E2E #02 Inline Quiz Gate: locks Studio Live until required inline Module Q
   assert.match(studio, /Boolean\(inlineQuizGateItem\)/);
 });
 
-
 test("E2E #04 Curated Repos & Runner Error i18n: exposes all 7 curated repos and translates PREFLIGHT_FAILED in VI", () => {
   const picker = read("src/features/assignments/source-picker.tsx");
   const localeCtx = read("src/lib/i18n/locale-context.tsx");
@@ -2694,11 +2795,16 @@ test("E2E #04 Curated Repos & Runner Error i18n: exposes all 7 curated repos and
     "mavis-omnishop-studio",
     "eshop-bookstore-dotnet-microservices",
   ]) {
-    assert.ok(picker.includes(`https://github.com/MAVIS-Platform/${repo}`), `Missing curated repo ${repo}`);
+    assert.ok(
+      picker.includes(`https://github.com/MAVIS-Platform/${repo}`),
+      `Missing curated repo ${repo}`,
+    );
   }
-  assert.match(localeCtx, /The Lab source failed Runner validation\. Ask your lecturer to check the Studio configuration\./);
+  assert.match(
+    localeCtx,
+    /The Lab source failed Runner validation\. Ask your lecturer to check the Studio configuration\./,
+  );
 });
-
 
 test("E2E #07 RBAC & Navigation: guards /workspace-overview for students, scopes /workspaces pending banner to lecturers, and defaults /lab assignment", () => {
   const workspaces = read("src/features/workspaces/screens.tsx");
@@ -2706,7 +2812,10 @@ test("E2E #07 RBAC & Navigation: guards /workspace-overview for students, scopes
 
   assert.match(workspaces, /const isLecturerRole = session\.data\?\.user\?\.role === "lecturer"/);
   assert.match(workspaces, /useApiQuery\("submissions", \{\}, \{ enabled: isLecturerRole \}\)/);
-  assert.match(workspaces, /if \(session\.data\?\.user\?\.role === "student" && !query\.isPending && !canManage\)/);
+  assert.match(
+    workspaces,
+    /if \(session\.data\?\.user\?\.role === "student" && !query\.isPending && !canManage\)/,
+  );
   assert.match(workspaces, /t\("Access unavailable", "Không thể truy cập"\)/);
 
   assert.match(courses, /const requestedAssignmentId = params\.get\("assignment"\) \|\| "";/);
@@ -2716,7 +2825,6 @@ test("E2E #07 RBAC & Navigation: guards /workspace-overview for students, scopes
   );
 });
 
-
 test("E2E #08 Backend Quiz Gate & /studio SSR Hydration: gates runtime studio behind backend lab quiz and uses deterministic SSR state", () => {
   const syllabus = read("src/features/courses/student-course-syllabus.tsx");
   const standalone = read("src/features/runtime/standalone-studio-live.tsx");
@@ -2725,7 +2833,10 @@ test("E2E #08 Backend Quiz Gate & /studio SSR Hydration: gates runtime studio be
 
   assert.match(syllabus, /const activeModuleBackendQuiz = useCourseQuiz\(/);
   assert.match(syllabus, /function isBackendQuizPassed|const isBackendQuizPassed =/);
-  assert.match(syllabus, /activeModuleBackendQuiz\.data != null &&\s*!isBackendQuizPassed\(backendQuiz\.assignmentId\)/);
+  assert.match(
+    syllabus,
+    /activeModuleBackendQuiz\.data != null &&\s*!isBackendQuizPassed\(backendQuiz\.assignmentId\)/,
+  );
   assert.match(standalone, /const backendQuizGateItem = useMemo/);
 
   assert.doesNotMatch(studio, /const nowIso = new Date\(\)\.toISOString\(\);/);
@@ -2733,14 +2844,18 @@ test("E2E #08 Backend Quiz Gate & /studio SSR Hydration: gates runtime studio be
   assert.match(live, /const \[freshnessNow, setFreshnessNow\] = useState\(0\);/);
 });
 
-
 test("E2E #09 StudioWorkbench SSR Guard: defers StudioWorkbench mount to client and gates runtimeReadSessions on projectId", () => {
   const studio = read("src/features/runtime/studio-workbench.tsx");
-  assert.match(studio, /export function StudioWorkbench\(\) \{\s*const \[mounted, setMounted\] = useState\(false\);/);
+  assert.match(
+    studio,
+    /export function StudioWorkbench\(\) \{\s*const \[mounted, setMounted\] = useState\(false\);/,
+  );
   assert.match(studio, /function StudioWorkbenchInner\(\)/);
-  assert.match(studio, /useApiQuery\(\s*"runtimeReadSessions",\s*\{ projectId: projectId \|\| "\*" \},\s*\{ enabled: Boolean\(projectId\) \}/);
+  assert.match(
+    studio,
+    /useApiQuery\(\s*"runtimeReadSessions",\s*\{ projectId: projectId \|\| "\*" \},\s*\{ enabled: Boolean\(projectId\) \}/,
+  );
 });
-
 
 test("Written Assignment & Submission Refactor: streamlines /roadmap card & single step=3 panel without jargon", () => {
   const steps = read("src/features/courses/module-steps.ts");
@@ -2780,7 +2895,10 @@ test("Commit #01: Lecturer login routes directly to /workspaces without JAVA-MS-
   const loginSrc = read("app/login/page.tsx");
   assert.doesNotMatch(loginSrc, /router\.replace\(`\/workspace-overview\?workspace=/);
 
-  const { defaultLoginDestination, loginDestination } = require("../src/lib/auth/login-destination.ts");
+  const {
+    defaultLoginDestination,
+    loginDestination,
+  } = require("../src/lib/auth/login-destination.ts");
   assert.equal(defaultLoginDestination("lecturer"), "/workspaces");
   assert.equal(defaultLoginDestination("student"), "/home");
   assert.equal(defaultLoginDestination("admin"), "/administration/health");
@@ -2830,12 +2948,6 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
   assert.match(studioLive, /step=3#lab-submit/);
   assert.ok(!studioLive.includes("step=2"));
 
-  assert.doesNotMatch(
-    syllabus,
-    /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo: `\/lab\?/,
-  );
-  assert.doesNotMatch(
-    screens,
-    /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo:\s*submitHref/,
-  );
+  assert.doesNotMatch(syllabus, /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo: `\/lab\?/);
+  assert.doesNotMatch(screens, /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo:\s*submitHref/);
 });

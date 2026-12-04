@@ -6,12 +6,7 @@ import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n/locale-context";
 
 export type CourseSetupStep =
-  | "repository"
-  | "interactive-diagram"
-  | "lesson"
-  | "quiz"
-  | "lab"
-  | "arrange";
+  "repository" | "interactive-diagram" | "lesson" | "quiz" | "lab" | "arrange";
 
 export type CourseContentStep = Extract<
   CourseSetupStep,
@@ -37,7 +32,8 @@ export function courseSetupStepHref(
   const workspace = encodeURIComponent(workspaceId);
   const flow = flowMode === "setup" ? "setup" : "content";
   if (step === "repository") return `/references?workspace=${workspace}&flow=${flow}`;
-  if (step === "interactive-diagram") return `/interactive-diagrams?workspace=${workspace}&flow=${flow}`;
+  if (step === "interactive-diagram")
+    return `/interactive-diagrams?workspace=${workspace}&flow=${flow}`;
   if (step === "lesson") return `/theory-library?workspace=${workspace}&flow=${flow}`;
   if (step === "quiz")
     return `/workspace-overview?workspace=${workspace}&view=quiz-library&flow=${flow}`;
@@ -51,12 +47,14 @@ export function CourseSetupFlowFrame({
   currentStep,
   contentStep,
   flowMode = "content",
+  footerAction,
   children,
 }: {
   workspaceId: string;
   currentStep: CourseSetupStep;
   contentStep?: CourseContentStep;
   flowMode?: CourseSetupFlowMode;
+  footerAction?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { t } = useLocale();
@@ -68,13 +66,14 @@ export function CourseSetupFlowFrame({
     currentStep === "lab"
       ? currentStep
       : (contentStep ?? "lesson");
-  const flowSteps = flowMode === "setup"
-    ? steps
-    : entryStep === "repository"
-      // A repository is only a source for diagrams and Studio Live, so adding one
-      // to an existing course must not imply that it belongs in the curriculum.
-      ? steps.filter((step) => step.id === "repository")
-      : steps.filter((step) => step.id === entryStep || step.id === "arrange");
+  const flowSteps =
+    flowMode === "setup"
+      ? steps
+      : entryStep === "repository"
+        ? // A repository is only a source for diagrams and Studio Live, so adding one
+          // to an existing course must not imply that it belongs in the curriculum.
+          steps.filter((step) => step.id === "repository")
+        : steps.filter((step) => step.id === entryStep || step.id === "arrange");
   const currentIndex = flowSteps.findIndex((step) => step.id === currentStep);
   const previous = currentIndex > 0 ? flowSteps[currentIndex - 1] : null;
   const next = currentIndex < flowSteps.length - 1 ? flowSteps[currentIndex + 1] : null;
@@ -115,7 +114,9 @@ export function CourseSetupFlowFrame({
               <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />
             </Link>
           </Button>
-        ) : <span aria-hidden="true" />}
+        ) : (
+          (footerAction ?? <span aria-hidden="true" />)
+        )}
       </div>
     </section>
   );

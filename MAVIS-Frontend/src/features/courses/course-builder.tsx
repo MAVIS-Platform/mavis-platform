@@ -2,15 +2,30 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  type DragEndEvent,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
 import {
   BookOpen,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ChevronUp,
   ChevronsDownUp,
   ChevronsUpDown,
   Clock,
@@ -18,6 +33,7 @@ import {
   ExternalLink,
   FileText,
   GitFork,
+  GripVertical,
   HelpCircle,
   Loader2,
   Lock,
@@ -101,10 +117,10 @@ const TYPE_META: Record<
     tone: "text-indigo-700 bg-indigo-500/10 border-indigo-500/25 dark:text-indigo-300",
   },
   RUNTIME_LAB: {
-    en: "Theory + Quiz + Studio Lab",
-    vi: "Lab Lý thuyết + Quiz + Studio",
-    shortEn: "Full Studio",
-    shortVi: "Có cả Studio",
+    en: "Practice",
+    vi: "Thực hành",
+    shortEn: "Practice",
+    shortVi: "Thực hành",
     icon: Play,
     tone: "text-emerald-700 bg-emerald-500/10 border-emerald-500/25 dark:text-emerald-300",
   },
@@ -130,6 +146,57 @@ type Module = {
   items: Item[];
 };
 
+const moduleSortableId = (moduleId: string) => `module:${moduleId}`;
+const itemSortableId = (moduleId: string, itemId: string) => `item:${moduleId}:${itemId}`;
+
+function SortableListItem({
+  id,
+  disabled,
+  dragLabel,
+  children,
+}: {
+  id: string;
+  disabled: boolean;
+  dragLabel: string;
+  children: (dragHandle: ReactNode) => ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id, disabled });
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+  const dragHandle = disabled ? null : (
+    <button
+      ref={setActivatorNodeRef}
+      type="button"
+      className="touch-none cursor-grab rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+      title={dragLabel}
+      aria-label={dragLabel}
+      {...attributes}
+      {...listeners}
+    >
+      <GripVertical className="size-4" aria-hidden="true" />
+    </button>
+  );
+  return (
+    <li
+      ref={setNodeRef}
+      style={style}
+      className={isDragging ? "relative z-10 opacity-45" : undefined}
+    >
+      {children(dragHandle)}
+    </li>
+  );
+}
+
 type AssignmentRow = {
   id: string;
   title: string;
@@ -138,10 +205,13 @@ type AssignmentRow = {
   labMode?: string | null;
   requireRuntimeTrace?: boolean;
   aiPolicy?: unknown;
-  referenceSource?: {
-    modelId?: string | null | undefined;
-    snapshotId?: string | null | undefined;
-  } | null | undefined;
+  referenceSource?:
+    | {
+        modelId?: string | null | undefined;
+        snapshotId?: string | null | undefined;
+      }
+    | null
+    | undefined;
 };
 
 type TheoryAssetRow = {
@@ -284,8 +354,7 @@ function contentFromDraft(draft: ItemDraft): Record<string, unknown> {
     ...(draft.referenceVersionId ? { referenceVersionId: draft.referenceVersionId } : {}),
     ...(draft.referenceModelId ? { referenceModelId: draft.referenceModelId } : {}),
     ...(draft.body.trim() ? { body: draft.body.trim() } : {}),
-    dueAt:
-      parsedDue && !Number.isNaN(parsedDue.getTime()) ? parsedDue.toISOString() : null,
+    dueAt: parsedDue && !Number.isNaN(parsedDue.getTime()) ? parsedDue.toISOString() : null,
   };
 }
 
@@ -309,8 +378,7 @@ function draftFromItem(item: Item): ItemDraft {
     quizQuestions: Array.isArray(content["questions"])
       ? (content["questions"] as InlineQuizQuestion[])
       : [],
-    passPercent:
-      typeof content["passPercent"] === "number" ? Number(content["passPercent"]) : 70,
+    passPercent: typeof content["passPercent"] === "number" ? Number(content["passPercent"]) : 70,
     assignmentId: item.assignmentId ?? "",
     estimatedMinutes:
       typeof content["estimatedMinutes"] === "number" && content["estimatedMinutes"] > 0
@@ -393,7 +461,12 @@ function collectPublishIssues(
   t: (en: string, vi: string) => string,
 ): string[] {
   if (modules.length === 0) {
-    return [t("Add at least one Module before publishing.", "Hãy thêm ít nhất một học phần trước khi công bố.")];
+    return [
+      t(
+        "Add at least one Module before publishing.",
+        "Hãy thêm ít nhất một học phần trước khi công bố.",
+      ),
+    ];
   }
   const issues: string[] = [];
   for (const module of modules) {
@@ -413,12 +486,16 @@ function collectPublishIssues(
         item.type === "THEORY" &&
         (typeof item.content?.["body"] !== "string" || !item.content["body"].trim())
       ) {
-        issues.push(t(`${itemLabel} is missing Theory content.`, `${itemLabel} chưa có nội dung Theory.`));
+        issues.push(
+          t(`${itemLabel} is missing Theory content.`, `${itemLabel} chưa có nội dung Theory.`),
+        );
       }
       if (item.type === "QUIZ" && !item.assignmentId) {
         const questions = item.content?.["questions"];
         if (!Array.isArray(questions) || questions.length === 0) {
-          issues.push(t(`${itemLabel} has no Quiz questions.`, `${itemLabel} chưa có câu hỏi Quiz.`));
+          issues.push(
+            t(`${itemLabel} has no Quiz questions.`, `${itemLabel} chưa có câu hỏi Quiz.`),
+          );
         }
       }
       if (["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type)) {
@@ -433,10 +510,10 @@ function collectPublishIssues(
           issues.push(
             t(
               item.type === "STATIC_LAB"
-                ? `${itemLabel} needs a linked Reference Repository diagram or an available Lab in this class.`
+                ? `${itemLabel} needs a prepared Reference Repository diagram.`
                 : `${itemLabel} is not linked to an available Lab in this class.`,
               item.type === "STATIC_LAB"
-                ? `${itemLabel} cần chọn phiên bản Repository đã phân tích hoặc liên kết với Lab khả dụng trong lớp.`
+                ? `${itemLabel} cần chọn phiên bản Repository đã phân tích.`
                 : `${itemLabel} chưa liên kết với Lab khả dụng trong lớp này.`,
             ),
           );
@@ -530,11 +607,13 @@ function ItemFields({
               });
             }}
           >
-            {(["THEORY", "QUIZ", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const).map((type) => (
-              <option key={type} value={type}>
-                {t(TYPE_META[type].en, TYPE_META[type].vi)}
-              </option>
-            ))}
+            {(["THEORY", "QUIZ", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const).map(
+              (type) => (
+                <option key={type} value={type}>
+                  {t(TYPE_META[type].en, TYPE_META[type].vi)}
+                </option>
+              ),
+            )}
           </select>
         </label>
         <label className="block space-y-1 text-xs font-medium">
@@ -630,7 +709,9 @@ function ItemFields({
                   aria-label={t("Remove question", "Xóa câu hỏi")}
                   onClick={() =>
                     onChange({
-                      quizQuestions: draft.quizQuestions.filter((_, index) => index !== questionIndex),
+                      quizQuestions: draft.quizQuestions.filter(
+                        (_, index) => index !== questionIndex,
+                      ),
                     })
                   }
                 >
@@ -770,7 +851,8 @@ function AddContentDialog({
   const studioLabs = assignments.filter((assignment) => assignment.requireRuntimeTrace);
   const selectedTheory = theoryAssets.find((asset) => asset.id === draft.theoryAssetId);
   const selectedReference = referenceVersions.find(
-    (version) => version.id === draft.referenceVersionId || version.model.id === draft.referenceModelId,
+    (version) =>
+      version.id === draft.referenceVersionId || version.model.id === draft.referenceModelId,
   );
   const selectedQuiz = quizAssets.find((asset) => asset.id === draft.quizAssetId);
   const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
@@ -801,7 +883,7 @@ function AddContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="max-w-3xl overflow-hidden p-0">
+      <DialogContent className="max-w-4xl overflow-hidden p-0">
         <form className="min-w-0" onSubmit={onSubmit}>
           <DialogHeader className="border-b px-6 py-5">
             <DialogTitle>
@@ -818,38 +900,48 @@ function AddContentDialog({
 
           <div className="max-h-[70svh] min-w-0 space-y-5 overflow-x-hidden overflow-y-auto px-6 py-5">
             <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">{t("Content type", "Loại nội dung")}</legend>
-              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {([
-                  ["LESSON", BookOpen, t("Lesson", "Bài đọc Lý thuyết")],
-                  ["DIAGRAM", GitFork, t("Interactive Diagram", "Sơ đồ tương tác")],
-                  ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
-                  ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
-                ] as const).map(([kind, Icon, label]) => (
+              <legend className="text-sm font-semibold">
+                {t("Content type", "Loại nội dung")}
+              </legend>
+              <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
+                {(
+                  [
+                    ["LESSON", BookOpen, t("Lesson", "Bài đọc Lý thuyết")],
+                    ["DIAGRAM", GitFork, t("Interactive Diagram", "Sơ đồ tương tác")],
+                    ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
+                    ["PRACTICE", Play, t("Practice · Studio Lab", "Thực hành · Studio Lab")],
+                  ] as const
+                ).map(([kind, Icon, label]) => (
                   <button
                     key={kind}
                     type="button"
                     onClick={() => selectKind(kind)}
-                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
+                    className={`flex min-h-12 min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
                       contentKind === kind
                         ? "border-primary bg-primary/10 text-primary"
                         : "hover:border-primary/50 hover:bg-muted/40"
                     }`}
                   >
                     <Icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{label}</span>
+                    <span className="min-w-0 whitespace-normal leading-tight">{label}</span>
                   </button>
                 ))}
               </div>
             </fieldset>
 
             {loading && (
-              <div role="status" className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
+              <div
+                role="status"
+                className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground"
+              >
                 {t("Loading available content…", "Đang tải nội dung có sẵn…")}
               </div>
             )}
             {loadError && (
-              <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+              >
                 {loadError}
               </div>
             )}
@@ -871,14 +963,20 @@ function AddContentDialog({
                         title: asset?.title ?? draft.title,
                         body: asset?.body ?? draft.body,
                         description: asset
-                          ? asset.body.replace(/[#*_`>\n]/g, " ").trim().slice(0, 160)
+                          ? asset.body
+                              .replace(/[#*_`>\n]/g, " ")
+                              .trim()
+                              .slice(0, 160)
                           : draft.description,
                       });
                     }}
                   >
                     <option value="">
                       {draft.body.trim() && mode === "edit"
-                        ? t("Keep inline curriculum content", "Giữ nguyên nội dung bài học hiện tại")
+                        ? t(
+                            "Keep inline curriculum content",
+                            "Giữ nguyên nội dung bài học hiện tại",
+                          )
                         : t("Choose a Lesson…", "Chọn một bài đọc Lý thuyết…")}
                     </option>
                     {theoryAssets.map((asset) => (
@@ -914,8 +1012,8 @@ function AddContentDialog({
               <div className="space-y-4">
                 <p className="rounded-lg border border-indigo-500/25 bg-indigo-500/5 px-3 py-2 text-xs leading-5 text-muted-foreground">
                   {t(
-                    "C1–C3 Architecture Theory & Interactive Diagram: pick a repository prepared in Interactive Diagram Preview, or link a Lab, so Students inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
-                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn repository đã được chuẩn bị ở phần Xem trước sơ đồ tương tác, hoặc gắn với bài Lab, để Sinh viên xem trực tiếp trên lộ trình.",
+                    "C1–C3 Architecture Theory & Interactive Diagram: pick a repository prepared in Interactive Diagram Preview so Students can inspect the C1–C3 diagrams and Dependency Graph directly in their roadmap.",
+                    "Sơ đồ tương tác C1–C3 & Đồ thị phụ thuộc: chọn repository đã được chuẩn bị ở phần Xem trước sơ đồ tương tác để Sinh viên xem trực tiếp trên lộ trình.",
                   )}
                 </p>
                 <label className="block space-y-1.5 text-sm font-medium">
@@ -924,25 +1022,28 @@ function AddContentDialog({
                     className="w-full rounded-md border bg-background px-3 py-2.5"
                     value={draft.referenceVersionId || selectedReference?.id || ""}
                     onChange={(event) => {
-                      const version = referenceVersions.find((entry) => entry.id === event.target.value);
+                      const version = referenceVersions.find(
+                        (entry) => entry.id === event.target.value,
+                      );
                       const model = version?.model;
                       onChange({
                         referenceVersionId: event.target.value,
                         referenceModelId: model?.id ?? "",
                         title: draft.title.trim() ? draft.title : (model?.label ?? ""),
-                        description:
-                          draft.description.trim()
-                            ? draft.description
-                            : model
-                              ? t(
-                                  `Interactive C1–C3 architecture & dependency graph · revision ${model.revision}`,
-                                  `Sơ đồ kiến trúc C1–C3 & đồ thị phụ thuộc · bản ${model.revision}`,
-                                )
-                              : "",
+                        description: draft.description.trim()
+                          ? draft.description
+                          : model
+                            ? t(
+                                `Interactive C1–C3 architecture & dependency graph · revision ${model.revision}`,
+                                `Sơ đồ kiến trúc C1–C3 & đồ thị phụ thuộc · bản ${model.revision}`,
+                              )
+                            : "",
                       });
                     }}
                   >
-                    <option value="">{t("Choose a prepared repository…", "Chọn repository đã chuẩn bị…")}</option>
+                    <option value="">
+                      {t("Choose a prepared repository…", "Chọn repository đã chuẩn bị…")}
+                    </option>
                     {referenceVersions.map((version) => (
                       <option key={version.id} value={version.id}>
                         {version.model.label} · {t("Revision", "Revision")} {version.model.revision}
@@ -951,54 +1052,23 @@ function AddContentDialog({
                   </select>
                 </label>
 
-                <label className="block space-y-1.5 text-sm font-medium">
-                  <span>{t("Link to Lab (optional)", "Liên kết với bài Lab (tùy chọn)")}</span>
-                  <select
-                    className="w-full rounded-md border bg-background px-3 py-2.5"
-                    value={draft.assignmentId}
-                    onChange={(event) => {
-                      const lab = assignments.find((entry) => entry.id === event.target.value);
-                      onChange({
-                        assignmentId: event.target.value,
-                        referenceModelId: draft.referenceModelId || lab?.referenceSource?.modelId || "",
-                        title: draft.title.trim() ? draft.title : (lab?.title ?? ""),
-                        description:
-                          draft.description.trim()
-                            ? draft.description
-                            : (lab?.instructions?.split("\n")[0]?.replace(/^#+\s*/, "").slice(0, 160) ?? ""),
-                      });
-                    }}
+                {!loading && referenceVersions.length === 0 && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
                   >
-                    <option value="">
-                      {t("Standalone interactive diagram (no Lab lock)", "Sơ đồ độc lập (không gắn khóa Lab)")}
-                    </option>
-                    {assignments.map((lab) => (
-                      <option key={lab.id} value={lab.id}>
-                        {lab.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                {!loading && referenceVersions.length === 0 && assignments.length === 0 && (
-                  <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
                     {t(
-                      "No prepared C1–C3 model or Lab is available yet. Review a Reference Repository in Interactive Diagram Preview first.",
-                      "Chưa có mô hình C1–C3 đã chuẩn bị hoặc bài Lab khả dụng. Hãy xem Repository tham chiếu ở phần Xem trước sơ đồ tương tác trước.",
+                      "No prepared C1–C3 model is available yet. Review a Reference Repository in Interactive Diagram Preview first.",
+                      "Chưa có mô hình C1–C3 đã chuẩn bị. Hãy xem Repository tham chiếu ở phần Xem trước sơ đồ tương tác trước.",
                     )}
                   </p>
                 )}
-                {(selectedReference || selectedLab) && (
+                {selectedReference && (
                   <div className="rounded-xl border bg-muted/20 p-3.5 text-xs text-muted-foreground">
-                    {selectedReference
-                      ? t(
-                          `Interactive model ready: ${selectedReference.model.label} (${selectedReference.model.elements.length} elements, ${selectedReference.model.edges.length} links).`,
-                          `Sẵn sàng sơ đồ tương tác: ${selectedReference.model.label} (${selectedReference.model.elements.length} thành phần, ${selectedReference.model.edges.length} kết nối).`,
-                        )
-                      : t(
-                          `Linked to Lab: ${selectedLab?.title}. Students will open Step 1 interactive C1–C3 diagrams.`,
-                          `Liên kết với Lab: ${selectedLab?.title}. Sinh viên sẽ mở góc nhìn Sơ đồ C1–C3 (Bước 1).`,
-                        )}
+                    {t(
+                      `Interactive model ready: ${selectedReference.model.label} (${selectedReference.model.elements.length} elements, ${selectedReference.model.edges.length} links).`,
+                      `Sẵn sàng sơ đồ tương tác: ${selectedReference.model.label} (${selectedReference.model.elements.length} thành phần, ${selectedReference.model.edges.length} kết nối).`,
+                    )}
                   </div>
                 )}
               </div>
@@ -1024,11 +1094,16 @@ function AddContentDialog({
                   >
                     <option value="">
                       {draft.assignmentId && mode === "edit"
-                        ? t("Keep linked curriculum Quiz bank", "Giữ nguyên bộ câu hỏi Quiz gắn với Lab")
+                        ? t(
+                            "Keep linked curriculum Quiz bank",
+                            "Giữ nguyên bộ câu hỏi Quiz gắn với Lab",
+                          )
                         : t("Choose a Quiz…", "Chọn một Quiz…")}
                     </option>
                     {quizAssets.map((asset) => (
-                      <option key={asset.id} value={asset.id}>{asset.title}</option>
+                      <option key={asset.id} value={asset.id}>
+                        {asset.title}
+                      </option>
                     ))}
                   </select>
                 </label>
@@ -1042,8 +1117,14 @@ function AddContentDialog({
                 )}
                 {selectedQuiz && (
                   <div className="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
-                    <p className="text-sm"><strong>{t("Questions", "Số câu hỏi")}:</strong> {selectedQuiz.questions.length}</p>
-                    <p className="text-sm"><strong>{t("Pass percentage", "Điểm đạt")}:</strong> {selectedQuiz.passPercent}%</p>
+                    <p className="text-sm">
+                      <strong>{t("Questions", "Số câu hỏi")}:</strong>{" "}
+                      {selectedQuiz.questions.length}
+                    </p>
+                    <p className="text-sm">
+                      <strong>{t("Pass percentage", "Điểm đạt")}:</strong>{" "}
+                      {selectedQuiz.passPercent}%
+                    </p>
                   </div>
                 )}
               </div>
@@ -1061,17 +1142,33 @@ function AddContentDialog({
                       onChange({
                         assignmentId: event.target.value,
                         title: lab?.title ?? "",
-                        description: lab?.instructions?.split("\n")[0]?.replace(/^#+\s*/, "").slice(0, 160) ?? "",
+                        description:
+                          lab?.instructions
+                            ?.split("\n")[0]
+                            ?.replace(/^#+\s*/, "")
+                            .slice(0, 160) ?? "",
                       });
                     }}
                   >
-                    <option value="">{t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}</option>
-                    {studioLabs.map((lab) => <option key={lab.id} value={lab.id}>{lab.title}</option>)}
+                    <option value="">
+                      {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
+                    </option>
+                    {studioLabs.map((lab) => (
+                      <option key={lab.id} value={lab.id}>
+                        {lab.title}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 {!loading && studioLabs.length === 0 && (
-                  <p role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
-                    {t("No Runtime/Studio Lab is ready. Configure Studio Live first.", "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.")}
+                  <p
+                    role="alert"
+                    className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
+                  >
+                    {t(
+                      "No Runtime/Studio Lab is ready. Configure Studio Live first.",
+                      "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.",
+                    )}
                   </p>
                 )}
                 {selectedLab && (
@@ -1088,11 +1185,24 @@ function AddContentDialog({
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_150px]">
               <label className="block space-y-1 text-sm font-medium">
                 <span>{t("Display title", "Tên hiển thị")}</span>
-                <Input required maxLength={255} value={draft.title} onChange={(event) => onChange({ title: event.target.value })} />
+                <Input
+                  required
+                  maxLength={255}
+                  value={draft.title}
+                  onChange={(event) => onChange({ title: event.target.value })}
+                />
               </label>
               <label className="block space-y-1 text-sm font-medium">
                 <span>{t("Estimated duration (min)", "Thời gian dự kiến (phút)")}</span>
-                <Input type="number" min={5} max={600} step={5} placeholder="45" value={draft.estimatedMinutes} onChange={(event) => onChange({ estimatedMinutes: event.target.value })} />
+                <Input
+                  type="number"
+                  min={5}
+                  max={600}
+                  step={5}
+                  placeholder="45"
+                  value={draft.estimatedMinutes}
+                  onChange={(event) => onChange({ estimatedMinutes: event.target.value })}
+                />
               </label>
             </div>
             {contentKind === "PRACTICE" && (
@@ -1107,22 +1217,40 @@ function AddContentDialog({
             )}
             <label className="block space-y-1 text-sm font-medium">
               <span>{t("Short description", "Mô tả ngắn")}</span>
-              <Input value={draft.description} onChange={(event) => onChange({ description: event.target.value })} />
+              <Input
+                value={draft.description}
+                onChange={(event) => onChange({ description: event.target.value })}
+              />
             </label>
             <label className="flex items-center gap-2 text-sm font-medium">
-              <input type="checkbox" className="size-4 accent-primary" checked={draft.required} onChange={(event) => onChange({ required: event.target.checked })} />
+              <input
+                type="checkbox"
+                className="size-4 accent-primary"
+                checked={draft.required}
+                onChange={(event) => onChange({ required: event.target.checked })}
+              />
               {t("Required learning item", "Nội dung học bắt buộc")}
             </label>
 
             {submitError && (
-              <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+              <div
+                role="alert"
+                className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+              >
                 {submitError}
               </div>
             )}
           </div>
 
           <DialogFooter className="border-t px-6 py-4">
-            <Button type="button" variant="ghost" disabled={saving} onClick={() => onOpenChange(false)}>{t("Cancel", "Hủy")}</Button>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
+              {t("Cancel", "Hủy")}
+            </Button>
             <Button disabled={saving || loading}>
               {saving
                 ? mode === "edit"
@@ -1141,10 +1269,12 @@ export function CourseBuilder({
   workspaceId,
   workspaceName,
   canCreateModules = true,
+  onFooterActionChange,
 }: {
   workspaceId: string;
   workspaceName?: string;
   canCreateModules?: boolean;
+  onFooterActionChange?: (action: ReactNode | null) => void;
 }) {
   const { t } = useLocale();
   const params = useSearchParams();
@@ -1211,10 +1341,15 @@ export function CourseBuilder({
     null,
   );
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
 
   const inspectorRef = useRef<HTMLElement>(null);
   const inspectorBodyRef = useRef<HTMLDivElement>(null);
   const intentHandledRef = useRef(false);
+  const publishChangesRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     setTitle(course.data?.title ?? "");
@@ -1364,14 +1499,6 @@ export function CourseBuilder({
       });
   }, [modules, normalizedQuery, assignmentRows]);
 
-  if (course.isPending) {
-    return (
-      <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
-        {t("Loading course builder…", "Đang tải trình tạo khóa học…")}
-      </div>
-    );
-  }
-
   const busy =
     course.save.isPending ||
     course.addModule.isPending ||
@@ -1382,6 +1509,41 @@ export function CourseBuilder({
     course.updateItem.isPending ||
     course.moveItem.isPending ||
     course.deleteItem.isPending;
+  const showPublishAction = Boolean(
+    isDraft &&
+    isArrangeStep &&
+    workspaceName &&
+    data?.modules.some((module) => module.items.length > 0),
+  );
+
+  useEffect(() => {
+    if (!onFooterActionChange) return;
+    if (!showPublishAction) {
+      onFooterActionChange(null);
+      return;
+    }
+    onFooterActionChange(
+      <Button
+        type="button"
+        disabled={busy || activateCourse.isPending}
+        onClick={() => publishChangesRef.current()}
+      >
+        <Send className="mr-1.5 size-4" aria-hidden="true" />
+        {activateCourse.isPending
+          ? t("Publishing…", "Đang công bố…")
+          : t("Publish Changes", "Công bố khóa học")}
+      </Button>,
+    );
+    return () => onFooterActionChange(null);
+  }, [activateCourse.isPending, busy, onFooterActionChange, showPublishAction, t]);
+
+  if (course.isPending) {
+    return (
+      <div className="rounded-xl border bg-card p-6 text-sm text-muted-foreground">
+        {t("Loading course builder…", "Đang tải trình tạo khóa học…")}
+      </div>
+    );
+  }
 
   const inspectedItem = (() => {
     const targetId = editingItem?.itemId ?? selectedItem?.itemId;
@@ -1522,6 +1684,57 @@ export function CourseBuilder({
       },
     );
   };
+  publishChangesRef.current = publishChanges;
+
+  const handleDragEnd = async ({ active, over }: DragEndEvent) => {
+    if (!isDraft || normalizedQuery || !over || active.id === over.id) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    try {
+      if (activeId.startsWith("module:")) {
+        const sourceId = activeId.slice("module:".length);
+        const targetItemMatch = /^item:([^:]+):/.exec(overId);
+        const targetId = overId.startsWith("module:")
+          ? overId.slice("module:".length)
+          : targetItemMatch?.[1];
+        if (!targetId) return;
+        const sourceIndex = modules.findIndex((module) => module.id === sourceId);
+        const targetIndex = modules.findIndex((module) => module.id === targetId);
+        if (sourceIndex < 0 || targetIndex < 0) return;
+        const direction = sourceIndex < targetIndex ? "DOWN" : "UP";
+        for (let step = 0; step < Math.abs(targetIndex - sourceIndex); step += 1) {
+          await course.moveModule.mutateAsync({ moduleId: sourceId, direction });
+        }
+        return;
+      }
+
+      const itemMatch = /^item:([^:]+):([^:]+)$/.exec(activeId);
+      const targetMatch = /^item:([^:]+):([^:]+)$/.exec(overId);
+      const moduleId = itemMatch?.[1];
+      const itemId = itemMatch?.[2];
+      const targetModuleId = targetMatch?.[1];
+      const targetItemId = targetMatch?.[2];
+      if (!moduleId || !itemId || !targetModuleId || !targetItemId || moduleId !== targetModuleId)
+        return;
+      const module = modules.find((candidate) => candidate.id === moduleId);
+      if (!module) return;
+      const sourceIndex = module.items.findIndex((item) => item.id === itemId);
+      const targetIndex = module.items.findIndex((item) => item.id === targetItemId);
+      if (sourceIndex < 0 || targetIndex < 0) return;
+      const direction = sourceIndex < targetIndex ? "DOWN" : "UP";
+      for (let step = 0; step < Math.abs(targetIndex - sourceIndex); step += 1) {
+        await course.moveItem.mutateAsync({
+          moduleId: module.id,
+          itemId,
+          direction,
+        });
+      }
+    } catch {
+      toast.error(
+        t("Could not save the new order. Try again.", "Không thể lưu thứ tự mới. Hãy thử lại."),
+      );
+    }
+  };
 
   const addModule = (event: React.FormEvent) => {
     event.preventDefault();
@@ -1566,20 +1779,25 @@ export function CourseBuilder({
     }
     if (draft.type === "THEORY" && !draft.body.trim()) {
       setAddContentError(
-        t("Select a Lesson from the library or enter lesson content.", "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc."),
+        t(
+          "Select a Lesson from the library or enter lesson content.",
+          "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc.",
+        ),
       );
       return;
     }
     if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
       setAddContentError(
-        t(
-          "Select an analyzed Repository version or a linked Lab.",
-          "Hãy chọn phiên bản Repository đã phân tích hoặc liên kết bài Lab.",
-        ),
+        t("Select an analyzed Repository version.", "Hãy chọn phiên bản Repository đã phân tích."),
       );
       return;
     }
-    if (draft.type === "QUIZ" && !draft.quizAssetId && !draft.assignmentId && draft.quizQuestions.length < 1) {
+    if (
+      draft.type === "QUIZ" &&
+      !draft.quizAssetId &&
+      !draft.assignmentId &&
+      draft.quizQuestions.length < 1
+    ) {
       setAddContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
       return;
     }
@@ -1588,7 +1806,9 @@ export function CourseBuilder({
       return;
     }
     if (!draftValid(draft)) {
-      setAddContentError(t("Complete all required content fields.", "Hãy hoàn thành các trường nội dung bắt buộc."));
+      setAddContentError(
+        t("Complete all required content fields.", "Hãy hoàn thành các trường nội dung bắt buộc."),
+      );
       return;
     }
     const body: {
@@ -1607,13 +1827,17 @@ export function CourseBuilder({
       content: contentFromDraft(draft),
     };
     if (draft.description.trim()) body.description = draft.description.trim();
+    // The selector for new Interactive Diagrams is repository-only. Preserve a
+    // pre-existing Lab relation when editing an older item so its student Lab
+    // and submission flow are not disconnected by an unrelated title/content edit.
     if (draft.assignmentId) body.assignmentId = draft.assignmentId;
     course.addItem.mutate(body, {
       onSuccess: () => {
         setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
         setAddingItemModuleId(null);
         setAddContentError(null);
-        const label = draft.type === "THEORY" ? "Lesson" : draft.type === "QUIZ" ? "Quiz" : "Practice";
+        const label =
+          draft.type === "THEORY" ? "Lesson" : draft.type === "QUIZ" ? "Quiz" : "Practice";
         toast.success(t(`${label} added to the milestone.`, `Đã thêm ${label} vào mốc.`));
       },
       onError: (cause) => {
@@ -1638,20 +1862,25 @@ export function CourseBuilder({
     }
     if (draft.type === "THEORY" && !draft.body.trim()) {
       setEditContentError(
-        t("Select a Lesson from the library or enter lesson content.", "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc."),
+        t(
+          "Select a Lesson from the library or enter lesson content.",
+          "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc.",
+        ),
       );
       return;
     }
     if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
       setEditContentError(
-        t(
-          "Select an analyzed Repository version or a linked Lab.",
-          "Hãy chọn phiên bản Repository đã phân tích hoặc liên kết bài Lab.",
-        ),
+        t("Select an analyzed Repository version.", "Hãy chọn phiên bản Repository đã phân tích."),
       );
       return;
     }
-    if (draft.type === "QUIZ" && !draft.quizAssetId && !draft.assignmentId && draft.quizQuestions.length < 1) {
+    if (
+      draft.type === "QUIZ" &&
+      !draft.quizAssetId &&
+      !draft.assignmentId &&
+      draft.quizQuestions.length < 1
+    ) {
       setEditContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
       return;
     }
@@ -1660,7 +1889,9 @@ export function CourseBuilder({
       return;
     }
     if (!draftValid(draft)) {
-      setEditContentError(t("Complete all required content fields.", "Hãy hoàn thành các trường nội dung bắt buộc."));
+      setEditContentError(
+        t("Complete all required content fields.", "Hãy hoàn thành các trường nội dung bắt buộc."),
+      );
       return;
     }
     const body: {
@@ -1681,7 +1912,7 @@ export function CourseBuilder({
       content: contentFromDraft(draft),
     };
     if (draft.description.trim()) body.description = draft.description.trim();
-    if (draft.assignmentId) body.assignmentId = draft.assignmentId;
+    if (draft.assignmentId && draft.type !== "STATIC_LAB") body.assignmentId = draft.assignmentId;
     course.updateItem.mutate(body, {
       onSuccess: () => {
         setEditingItem(null);
@@ -1692,7 +1923,10 @@ export function CourseBuilder({
         const message =
           cause instanceof Error
             ? cause.message
-            : t("Could not update this content. Try again.", "Không thể cập nhật nội dung. Hãy thử lại.");
+            : t(
+                "Could not update this content. Try again.",
+                "Không thể cập nhật nội dung. Hãy thử lại.",
+              );
         setEditContentError(message);
         toast.error(message);
       },
@@ -1715,8 +1949,8 @@ export function CourseBuilder({
 
   const isDrawerVisible = Boolean(
     (isDraft && canCreateModules && showAddModule) ||
-      (isDraft && editingModule) ||
-      (drawerOpen && inspectedItem),
+    (isDraft && editingModule) ||
+    (drawerOpen && inspectedItem),
   );
 
   const inspectedResolvedType = inspectedItem ? resolveBuilderItemType(inspectedItem.item) : null;
@@ -1743,8 +1977,8 @@ export function CourseBuilder({
     (course.deleteModule.isError && t("Could not delete the module.", "Không xóa được chương.")) ||
     (course.addItem.isError &&
       t(
-        "Could not add the learning item. Verify the linked Lab belongs to this class and required content is filled.",
-        "Không thêm được nội dung. Kiểm tra Lab liên kết thuộc lớp này và nội dung bắt buộc đã nhập.",
+        "Could not add the learning item. Verify the selected source belongs to this class and required content is filled.",
+        "Không thêm được nội dung. Kiểm tra nguồn đã chọn thuộc lớp này và nội dung bắt buộc đã nhập.",
       )) ||
     (course.updateItem.isError &&
       t("Could not update the learning item.", "Không cập nhật được nội dung.")) ||
@@ -1762,7 +1996,7 @@ export function CourseBuilder({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h2 id="course-builder-title" className="text-base font-bold text-foreground">
-            {t("Modules", "Học phần")}
+            {t("Course", "Khóa học")}
           </h2>
           {data?.status === "DRAFT" && (
             <Badge variant="secondary" className="px-2.5 py-0.5 text-xs font-semibold">
@@ -1789,22 +2023,6 @@ export function CourseBuilder({
               <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
               {t("Active · published", "Đang hoạt động · đã xuất bản")}
             </Badge>
-          )}
-          {isDraft &&
-            isArrangeStep &&
-            workspaceName &&
-            data?.modules.some((module) => module.items.length > 0) && (
-            <Button
-              type="button"
-              size="sm"
-              disabled={busy || activateCourse.isPending}
-              onClick={publishChanges}
-            >
-              <Send className="mr-1.5 size-3.5" aria-hidden="true" />
-              {activateCourse.isPending
-                ? t("Publishing…", "Đang công bố…")
-                : t("Publish Changes", "Công bố khóa học")}
-            </Button>
           )}
         </div>
       </div>
@@ -1884,7 +2102,9 @@ export function CourseBuilder({
             <div className="mb-1 flex size-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
               <TriangleAlert className="size-5" aria-hidden="true" />
             </div>
-            <DialogTitle>{t("Course is not ready to publish", "Khóa học chưa thể công bố")}</DialogTitle>
+            <DialogTitle>
+              {t("Course is not ready to publish", "Khóa học chưa thể công bố")}
+            </DialogTitle>
             <DialogDescription>
               {t(
                 "Fix the items below, then publish the course again.",
@@ -1894,7 +2114,10 @@ export function CourseBuilder({
           </DialogHeader>
           <div className="rounded-xl border border-destructive/25 bg-destructive/5 p-4">
             <p className="text-sm font-semibold text-foreground">
-              {t("Complete these items before publishing:", "Hoàn tất các mục sau trước khi công bố:")}
+              {t(
+                "Complete these items before publishing:",
+                "Hoàn tất các mục sau trước khi công bố:",
+              )}
             </p>
             <ul className="mt-2 list-disc space-y-2 pl-5 text-sm leading-5 text-foreground/85">
               {publishIssues.map((issue) => (
@@ -2002,351 +2225,369 @@ export function CourseBuilder({
                   </Button>
                 </div>
               ) : (
-                <ol className="space-y-2.5">
-                  {filteredModules.map(({ module, visibleItems }) => {
-                    const isCollapsed = Boolean(collapsedModules[module.id]) && !normalizedQuery;
-                    const prereqTitle = module.prerequisiteModuleId
-                      ? modules.find((candidate) => candidate.id === module.prerequisiteModuleId)
-                          ?.title
-                      : null;
-                    const isModuleEditing =
-                      editingModule?.id === module.id || addingItemModuleId === module.id;
+                <DndContext
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  onDragEnd={(event) => void handleDragEnd(event)}
+                >
+                  <SortableContext
+                    items={filteredModules.map(({ module }) => moduleSortableId(module.id))}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <ol className="space-y-2.5">
+                      {filteredModules.map(({ module, visibleItems }) => {
+                        const isCollapsed =
+                          Boolean(collapsedModules[module.id]) && !normalizedQuery;
+                        const prereqTitle = module.prerequisiteModuleId
+                          ? modules.find(
+                              (candidate) => candidate.id === module.prerequisiteModuleId,
+                            )?.title
+                          : null;
+                        const isModuleEditing =
+                          editingModule?.id === module.id || addingItemModuleId === module.id;
 
-                    return (
-                      <li
-                        key={module.id}
-                        className={`overflow-hidden rounded-xl border bg-card shadow-2xs transition-colors ${
-                          isModuleEditing
-                            ? "border-primary ring-1 ring-primary/25"
-                            : "border-slate-300/90 dark:border-border"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 px-4 py-3.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCollapsedModules((prev) => ({
-                                ...prev,
-                                [module.id]: !prev[module.id],
-                              }))
+                        return (
+                          <SortableListItem
+                            key={module.id}
+                            id={moduleSortableId(module.id)}
+                            disabled={
+                              !isDraft || !canCreateModules || busy || Boolean(normalizedQuery)
                             }
-                            aria-expanded={!isCollapsed}
-                            title={
-                              prereqTitle
-                                ? `${t("Prerequisite", "Tiên quyết")}: ${prereqTitle}`
-                                : undefined
-                            }
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            dragLabel={t("Drag to reorder", "Kéo để sắp xếp")}
                           >
-                            <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
-                              {module.position}
-                            </span>
-                            <span className="min-w-0 flex-1">
-                              <span className="block text-base font-bold leading-snug text-foreground">
-                                {module.title}
-                              </span>
-                            </span>
-                            <ChevronDown
-                              className={`size-4 shrink-0 text-foreground/70 transition-transform ${
-                                isCollapsed ? "-rotate-90" : ""
-                              }`}
-                              aria-hidden="true"
-                            />
-                          </button>
+                            {(dragHandle) => (
+                              <div
+                                className={`overflow-hidden rounded-xl border bg-card shadow-2xs transition-colors ${
+                                  isModuleEditing
+                                    ? "border-primary ring-1 ring-primary/25"
+                                    : "border-slate-300/90 dark:border-border"
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 px-4 py-3.5">
+                                  {dragHandle}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setCollapsedModules((prev) => ({
+                                        ...prev,
+                                        [module.id]: !prev[module.id],
+                                      }))
+                                    }
+                                    aria-expanded={!isCollapsed}
+                                    title={
+                                      prereqTitle
+                                        ? `${t("Prerequisite", "Tiên quyết")}: ${prereqTitle}`
+                                        : undefined
+                                    }
+                                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                                  >
+                                    <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
+                                      {module.position}
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                      <span className="block text-base font-bold leading-snug text-foreground">
+                                        {module.title}
+                                      </span>
+                                    </span>
+                                    <ChevronDown
+                                      className={`size-4 shrink-0 text-foreground/70 transition-transform ${
+                                        isCollapsed ? "-rotate-90" : ""
+                                      }`}
+                                      aria-hidden="true"
+                                    />
+                                  </button>
 
-                          {isDraft && (
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              <button
-                                type="button"
-                                disabled={busy || module.position <= 1}
-                                onClick={() =>
-                                  course.moveModule.mutate({ moduleId: module.id, direction: "UP" })
-                                }
-                                title={t("Move module up", "Chuyển chương lên")}
-                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                              >
-                                <ChevronUp className="size-3.5" aria-hidden="true" />
-                                <span className="sr-only">{t("Move up", "Lên")}</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy || module.position >= modules.length}
-                                onClick={() =>
-                                  course.moveModule.mutate({
-                                    moduleId: module.id,
-                                    direction: "DOWN",
-                                  })
-                                }
-                                title={t("Move module down", "Chuyển chương xuống")}
-                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                              >
-                                <ChevronDown className="size-3.5" aria-hidden="true" />
-                                <span className="sr-only">{t("Move down", "Xuống")}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEditModule(module)}
-                                title={t("Edit module", "Sửa chương")}
-                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                              >
-                                <Pencil className="size-3.5" aria-hidden="true" />
-                                <span className="sr-only">{t("Edit module", "Sửa chương")}</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      t(
-                                        `Delete module "${module.title}" and all its items?`,
-                                        `Xóa chương "${module.title}" và toàn bộ nội dung bên trong?`,
-                                      ),
-                                    )
-                                  ) {
-                                    course.deleteModule.mutate({ moduleId: module.id });
-                                  }
-                                }}
-                                title={t("Delete module", "Xóa chương")}
-                                className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
-                              >
-                                <Trash2 className="size-3.5" aria-hidden="true" />
-                                <span className="sr-only">{t("Delete module", "Xóa chương")}</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        {!isCollapsed && (
-                          <>
-                            {visibleItems.length > 0 ? (
-                              <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
-                                {visibleItems.map((item) => {
-                                  const mins = itemEstimatedMinutes(item);
-                                  const isInspected =
-                                    drawerOpen &&
-                                    !showAddModule &&
-                                    !editingModule &&
-                                    !addingItemModuleId &&
-                                    inspectedItem?.item.id === item.id;
-
-                                  return (
-                                    <li key={item.id}>
-                                      <div
-                                        className={`group flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
-                                          isInspected
-                                            ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[13px] dark:bg-primary/12"
-                                            : "hover:bg-slate-50 dark:hover:bg-muted/35"
-                                        }`}
+                                  {isDraft && (
+                                    <div className="flex shrink-0 items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => openEditModule(module)}
+                                        title={t("Edit module", "Sửa chương")}
+                                        className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                                       >
-                                        <button
-                                          type="button"
-                                          aria-current={isInspected ? "true" : undefined}
-                                          onClick={() => selectItem(module.id, item.id)}
-                                          className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
-                                        >
-                                          <span
-                                            className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${
-                                              isInspected
-                                                ? "text-primary"
-                                                : "text-foreground group-hover:text-primary"
-                                            }`}
-                                          >
-                                            {item.title}
-                                          </span>
-                                          {mins && (
-                                            <span className="shrink-0 text-xs text-muted-foreground">
-                                              {mins} {t("min", "phút")}
-                                            </span>
-                                          )}
-                                        </button>
+                                        <Pencil className="size-3.5" aria-hidden="true" />
+                                        <span className="sr-only">
+                                          {t("Edit module", "Sửa chương")}
+                                        </span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => {
+                                          if (
+                                            window.confirm(
+                                              t(
+                                                `Delete module "${module.title}" and all its items?`,
+                                                `Xóa chương "${module.title}" và toàn bộ nội dung bên trong?`,
+                                              ),
+                                            )
+                                          ) {
+                                            course.deleteModule.mutate({ moduleId: module.id });
+                                          }
+                                        }}
+                                        title={t("Delete module", "Xóa chương")}
+                                        className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
+                                      >
+                                        <Trash2 className="size-3.5" aria-hidden="true" />
+                                        <span className="sr-only">
+                                          {t("Delete module", "Xóa chương")}
+                                        </span>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
 
-                                        {isDraft && (
-                                          <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-80 transition-opacity group-hover:opacity-100">
-                                            <button
-                                              type="button"
-                                              disabled={busy}
-                                              onClick={() =>
-                                                course.moveItem.mutate({
+                                {!isCollapsed && (
+                                  <>
+                                    {visibleItems.length > 0 ? (
+                                      <SortableContext
+                                        items={visibleItems.map((item) =>
+                                          itemSortableId(module.id, item.id),
+                                        )}
+                                        strategy={verticalListSortingStrategy}
+                                      >
+                                        <ol className="divide-y divide-slate-200 border-t border-slate-200 dark:divide-border dark:border-border">
+                                          {visibleItems.map((item) => {
+                                            const mins = itemEstimatedMinutes(item);
+                                            const isInspected =
+                                              drawerOpen &&
+                                              !showAddModule &&
+                                              !editingModule &&
+                                              !addingItemModuleId &&
+                                              inspectedItem?.item.id === item.id;
+
+                                            return (
+                                              <SortableListItem
+                                                key={item.id}
+                                                id={itemSortableId(module.id, item.id)}
+                                                disabled={
+                                                  !isDraft ||
+                                                  !canCreateModules ||
+                                                  busy ||
+                                                  Boolean(normalizedQuery)
+                                                }
+                                                dragLabel={t("Drag to reorder", "Kéo để sắp xếp")}
+                                              >
+                                                {(dragHandle) => (
+                                                  <div
+                                                    className={`group flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
+                                                      isInspected
+                                                        ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[13px] dark:bg-primary/12"
+                                                        : "hover:bg-slate-50 dark:hover:bg-muted/35"
+                                                    }`}
+                                                  >
+                                                    {dragHandle}
+                                                    <button
+                                                      type="button"
+                                                      aria-current={
+                                                        isInspected ? "true" : undefined
+                                                      }
+                                                      onClick={() => selectItem(module.id, item.id)}
+                                                      className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left"
+                                                    >
+                                                      <span
+                                                        className={`min-w-0 flex-1 text-sm font-semibold leading-snug ${
+                                                          isInspected
+                                                            ? "text-primary"
+                                                            : "text-foreground group-hover:text-primary"
+                                                        }`}
+                                                      >
+                                                        {item.title}
+                                                      </span>
+                                                      {mins && (
+                                                        <span className="shrink-0 text-xs text-muted-foreground">
+                                                          {mins} {t("min", "phút")}
+                                                        </span>
+                                                      )}
+                                                    </button>
+
+                                                    {isDraft && (
+                                                      <div className="flex shrink-0 items-center gap-0.5 pt-0.5 opacity-80 transition-opacity group-hover:opacity-100">
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            openEditItem(module.id, item)
+                                                          }
+                                                          title={t("Edit", "Sửa")}
+                                                          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                        >
+                                                          <Pencil
+                                                            className="size-3.5"
+                                                            aria-hidden="true"
+                                                          />
+                                                          <span className="sr-only">
+                                                            {t("Edit", "Sửa")}
+                                                          </span>
+                                                        </button>
+                                                        <button
+                                                          type="button"
+                                                          disabled={busy}
+                                                          onClick={() => {
+                                                            if (
+                                                              window.confirm(
+                                                                t(
+                                                                  "Remove this Lab from the module?",
+                                                                  "Xóa bài Lab này khỏi chương?",
+                                                                ),
+                                                              )
+                                                            ) {
+                                                              course.deleteItem.mutate({
+                                                                moduleId: module.id,
+                                                                itemId: item.id,
+                                                              });
+                                                            }
+                                                          }}
+                                                          title={t("Delete", "Xóa")}
+                                                          className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
+                                                        >
+                                                          <Trash2
+                                                            className="size-3.5"
+                                                            aria-hidden="true"
+                                                          />
+                                                          <span className="sr-only">
+                                                            {t("Delete", "Xóa")}
+                                                          </span>
+                                                        </button>
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                )}
+                                              </SortableListItem>
+                                            );
+                                          })}
+                                        </ol>
+                                      </SortableContext>
+                                    ) : (
+                                      <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
+                                        <span>
+                                          {t(
+                                            "No Labs assigned to this milestone yet.",
+                                            "Chương (Mốc) này chưa được gắn bài Lab nào.",
+                                          )}
+                                        </span>
+                                        {isDraft && assignmentRows.length > 0 && (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-7 text-xs"
+                                            disabled={busy || Boolean(quickAttaching)}
+                                            onClick={() => {
+                                              void (async () => {
+                                                const ordered = [...assignmentRows].sort((a, b) => {
+                                                  const ao =
+                                                    typeof a.labOrder === "number"
+                                                      ? a.labOrder
+                                                      : Number.MAX_SAFE_INTEGER;
+                                                  const bo =
+                                                    typeof b.labOrder === "number"
+                                                      ? b.labOrder
+                                                      : Number.MAX_SAFE_INTEGER;
+                                                  if (ao !== bo) return ao - bo;
+                                                  return a.title.localeCompare(b.title);
+                                                });
+                                                setQuickAttaching({
                                                   moduleId: module.id,
-                                                  itemId: item.id,
-                                                  direction: "UP",
-                                                })
-                                              }
-                                              title={t("Move up", "Lên")}
-                                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                                            >
-                                              <ChevronUp className="size-3.5" aria-hidden="true" />
-                                              <span className="sr-only">{t("Move up", "Lên")}</span>
-                                            </button>
-                                            <button
-                                              type="button"
-                                              disabled={busy}
-                                              onClick={() =>
-                                                course.moveItem.mutate({
-                                                  moduleId: module.id,
-                                                  itemId: item.id,
-                                                  direction: "DOWN",
-                                                })
-                                              }
-                                              title={t("Move down", "Xuống")}
-                                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-30"
-                                            >
-                                              <ChevronDown
-                                                className="size-3.5"
+                                                  done: 0,
+                                                  total: ordered.length,
+                                                });
+                                                try {
+                                                  let done = 0;
+                                                  for (const a of ordered) {
+                                                    await course.addItem.mutateAsync({
+                                                      moduleId: module.id,
+                                                      type: itemTypeForAssignment(a),
+                                                      title: a.title,
+                                                      description:
+                                                        a.instructions
+                                                          ?.split("\n")[0]
+                                                          ?.replace(/^#+\s*/, "")
+                                                          .slice(0, 160) ?? "",
+                                                      required: true,
+                                                      content: {},
+                                                      assignmentId: a.id,
+                                                    });
+                                                    done++;
+                                                    setQuickAttaching({
+                                                      moduleId: module.id,
+                                                      done,
+                                                      total: ordered.length,
+                                                    });
+                                                  }
+                                                  toast.success(
+                                                    t(
+                                                      `Attached ${ordered.length} Labs in order.`,
+                                                      `Đã gắn nhanh ${ordered.length} Lab đúng thứ tự.`,
+                                                    ),
+                                                  );
+                                                } finally {
+                                                  setQuickAttaching(null);
+                                                }
+                                              })();
+                                            }}
+                                          >
+                                            {quickAttaching?.moduleId === module.id ? (
+                                              <Loader2
+                                                className="mr-1 size-3 animate-spin"
                                                 aria-hidden="true"
                                               />
-                                              <span className="sr-only">
-                                                {t("Move down", "Xuống")}
-                                              </span>
-                                            </button>
-                                            <button
-                                              type="button"
-                                              onClick={() => openEditItem(module.id, item)}
-                                              title={t("Edit", "Sửa")}
-                                              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                                            >
-                                              <Pencil className="size-3.5" aria-hidden="true" />
-                                              <span className="sr-only">{t("Edit", "Sửa")}</span>
-                                            </button>
-                                            <button
-                                              type="button"
-                                              disabled={busy}
-                                              onClick={() => {
-                                                if (
-                                                  window.confirm(
-                                                    t(
-                                                      "Remove this Lab from the module?",
-                                                      "Xóa bài Lab này khỏi chương?",
-                                                    ),
-                                                  )
-                                                ) {
-                                                  course.deleteItem.mutate({
-                                                    moduleId: module.id,
-                                                    itemId: item.id,
-                                                  });
-                                                }
-                                              }}
-                                              title={t("Delete", "Xóa")}
-                                              className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
-                                            >
-                                              <Trash2 className="size-3.5" aria-hidden="true" />
-                                              <span className="sr-only">{t("Delete", "Xóa")}</span>
-                                            </button>
-                                          </div>
+                                            ) : (
+                                              <Zap className="mr-1 size-3" aria-hidden="true" />
+                                            )}
+                                            {quickAttaching?.moduleId === module.id
+                                              ? t(
+                                                  `Attaching ${quickAttaching.done}/${quickAttaching.total}…`,
+                                                  `Đang gắn ${quickAttaching.done}/${quickAttaching.total}…`,
+                                                )
+                                              : t(
+                                                  `Assign all ${assignmentRows.length}`,
+                                                  `Gắn nhanh ${assignmentRows.length} Lab`,
+                                                )}
+                                          </Button>
                                         )}
                                       </div>
-                                    </li>
-                                  );
-                                })}
-                              </ol>
-                            ) : (
-                              <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
-                                <span>
-                                  {t(
-                                    "No Labs assigned to this milestone yet.",
-                                    "Chương (Mốc) này chưa được gắn bài Lab nào.",
-                                  )}
-                                </span>
-                                {isDraft && assignmentRows.length > 0 && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    className="h-7 text-xs"
-                                    disabled={busy || Boolean(quickAttaching)}
-                                    onClick={() => {
-                                      void (async () => {
-                                        const ordered = [...assignmentRows].sort((a, b) => {
-                                          const ao = typeof a.labOrder === "number" ? a.labOrder : Number.MAX_SAFE_INTEGER;
-                                          const bo = typeof b.labOrder === "number" ? b.labOrder : Number.MAX_SAFE_INTEGER;
-                                          if (ao !== bo) return ao - bo;
-                                          return a.title.localeCompare(b.title);
-                                        });
-                                        setQuickAttaching({ moduleId: module.id, done: 0, total: ordered.length });
-                                        try {
-                                          let done = 0;
-                                          for (const a of ordered) {
-                                            await course.addItem.mutateAsync({
-                                              moduleId: module.id,
-                                              type: itemTypeForAssignment(a),
-                                              title: a.title,
-                                              description:
-                                                a.instructions
-                                                  ?.split("\n")[0]
-                                                  ?.replace(/^#+\s*/, "")
-                                                  .slice(0, 160) ?? "",
-                                              required: true,
-                                              content: {},
-                                              assignmentId: a.id,
-                                            });
-                                            done++;
-                                            setQuickAttaching({ moduleId: module.id, done, total: ordered.length });
-                                          }
-                                          toast.success(
-                                            t(
-                                              `Attached ${ordered.length} Labs in order.`,
-                                              `Đã gắn nhanh ${ordered.length} Lab đúng thứ tự.`,
-                                            ),
-                                          );
-                                        } finally {
-                                          setQuickAttaching(null);
-                                        }
-                                      })();
-                                    }}
-                                  >
-                                    {quickAttaching?.moduleId === module.id ? (
-                                      <Loader2 className="mr-1 size-3 animate-spin" aria-hidden="true" />
-                                    ) : (
-                                      <Zap className="mr-1 size-3" aria-hidden="true" />
                                     )}
-                                    {quickAttaching?.moduleId === module.id
-                                      ? t(
-                                          `Attaching ${quickAttaching.done}/${quickAttaching.total}…`,
-                                          `Đang gắn ${quickAttaching.done}/${quickAttaching.total}…`,
-                                        )
-                                      : t(
-                                          `Assign all ${assignmentRows.length}`,
-                                          `Gắn nhanh ${assignmentRows.length} Lab`,
+
+                                    {quickAttaching?.moduleId === module.id && (
+                                      <div className="flex items-center gap-2 border-t bg-primary/5 px-3 py-2 text-xs font-medium text-primary">
+                                        <Loader2
+                                          className="size-3.5 animate-spin"
+                                          aria-hidden="true"
+                                        />
+                                        {t(
+                                          `Attaching Labs in order (${quickAttaching.done}/${quickAttaching.total})…`,
+                                          `Đang gắn các bài Lab theo đúng thứ tự (${quickAttaching.done}/${quickAttaching.total})…`,
                                         )}
-                                  </Button>
+                                      </div>
+                                    )}
+
+                                    {isDraft && canCreateModules && (
+                                      <div className="border-t p-2.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => openAddItem(module.id)}
+                                          className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
+                                        >
+                                          <span className="grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current">
+                                            <Plus className="size-4" aria-hidden="true" />
+                                          </span>
+                                          {t(
+                                            "Add content to this milestone",
+                                            "Thêm nội dung vào Chương / Mốc này",
+                                          )}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </>
                                 )}
                               </div>
                             )}
-
-                            {quickAttaching?.moduleId === module.id && (
-                              <div className="flex items-center gap-2 border-t bg-primary/5 px-3 py-2 text-xs font-medium text-primary">
-                                <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                                {t(
-                                  `Attaching Labs in order (${quickAttaching.done}/${quickAttaching.total})…`,
-                                  `Đang gắn các bài Lab theo đúng thứ tự (${quickAttaching.done}/${quickAttaching.total})…`,
-                                )}
-                              </div>
-                            )}
-
-                            {isDraft && canCreateModules && (
-                              <div className="border-t p-2.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openAddItem(module.id)}
-                                  className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
-                                >
-                                  <span className="grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current">
-                                    <Plus className="size-4" aria-hidden="true" />
-                                  </span>
-                                  {t(
-                                    "Add content to this milestone",
-                                    "Thêm nội dung vào Chương / Mốc này",
-                                  )}
-                                </button>
-                              </div>
-                            )}
-                          </>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ol>
+                          </SortableListItem>
+                        );
+                      })}
+                    </ol>
+                  </SortableContext>
+                </DndContext>
               )}
               {isDraft && canCreateModules && !normalizedQuery && (
                 <button
@@ -2393,12 +2634,7 @@ export function CourseBuilder({
                           )}
                         </h3>
                       </div>
-                      <Button
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                        onClick={closeDrawer}
-                      >
+                      <Button size="sm" type="button" variant="ghost" onClick={closeDrawer}>
                         <X className="size-4" aria-hidden="true" />
                         <span className="sr-only">{t("Close", "Đóng")}</span>
                       </Button>
@@ -2451,12 +2687,7 @@ export function CourseBuilder({
                       </label>
                     </div>
                     <div className="flex items-center justify-end gap-2 border-t bg-muted/15 px-5 py-3">
-                      <Button
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                        onClick={closeDrawer}
-                      >
+                      <Button size="sm" type="button" variant="ghost" onClick={closeDrawer}>
                         {t("Cancel", "Hủy")}
                       </Button>
                       <Button size="sm" disabled={busy || !moduleTitle.trim()}>
@@ -2477,12 +2708,7 @@ export function CourseBuilder({
                         </p>
                         <h3 className="text-sm font-semibold">{editingModule.title}</h3>
                       </div>
-                      <Button
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                        onClick={closeDrawer}
-                      >
+                      <Button size="sm" type="button" variant="ghost" onClick={closeDrawer}>
                         <X className="size-4" aria-hidden="true" />
                         <span className="sr-only">{t("Close", "Đóng")}</span>
                       </Button>
@@ -2529,12 +2755,7 @@ export function CourseBuilder({
                       </label>
                     </div>
                     <div className="flex items-center justify-end gap-2 border-t bg-muted/15 px-5 py-3">
-                      <Button
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                        onClick={closeDrawer}
-                      >
+                      <Button size="sm" type="button" variant="ghost" onClick={closeDrawer}>
                         {t("Cancel", "Hủy")}
                       </Button>
                       <Button size="sm" disabled={busy || !editModuleTitle.trim()}>
