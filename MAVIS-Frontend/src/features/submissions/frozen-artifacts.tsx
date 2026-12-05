@@ -129,7 +129,7 @@ function SubmissionEvidenceHeader({ submission }: { submission: Submission }) {
             {t("Not passed", "Chưa đạt")} ·{" "}
             {quizCorrect}/{quizTotal} ({quizScorePercent}%
             {quizEv.passPercent != null
-              ? ` · ${t("pass", "yêu cầu")} ≥ ${quizEv.passPercent}%`
+              ? ` · ${t("pass", "yêu cầu")} ${quizEv.passPercent >= 100 ? "100%" : `> ${quizEv.passPercent}%`}`
               : ""}
             )
           </span>

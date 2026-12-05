@@ -140,6 +140,8 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
             commitShaOrBranch = request.getCommitSha().trim();
         } else if (request.getBranchName() != null && !request.getBranchName().isBlank()) {
             commitShaOrBranch = request.getBranchName().trim();
+        } else if (project.getDefaultBranch() != null && !project.getDefaultBranch().isBlank()) {
+            commitShaOrBranch = project.getDefaultBranch().trim();
         } else {
             commitShaOrBranch = "main";
         }
@@ -147,7 +149,9 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
         if (request.getCommitSha() != null && !request.getCommitSha().isBlank() && !commitShaOrBranch.matches("[a-fA-F0-9]{40}")) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Commit SHA must be 40 hexadecimal characters");
         }
-        String archiveRef = java.net.URLEncoder.encode(commitShaOrBranch, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20");
+        String archiveRef = java.util.Arrays.stream(commitShaOrBranch.split("/", -1))
+                .map(seg -> java.net.URLEncoder.encode(seg, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20"))
+                .collect(java.util.stream.Collectors.joining("/"));
         String downloadUrl = cleanRepoUrl + "/archive/" + archiveRef + ".zip";
         log.info("Bắt đầu tải archive GitHub từ URL: {}", downloadUrl);
 

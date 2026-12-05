@@ -552,16 +552,14 @@ public class ArchitectureEvaluationServiceImpl implements ArchitectureEvaluation
 
     private UUID getServiceContainerId(ModelElement element, Map<UUID, ModelElement> elementMap) {
         if (element == null) return null;
-        ModelElement resolved = elementMap.getOrDefault(element.getId(), element);
-        if ("SERVICE_CONTAINER".equalsIgnoreCase(resolved.getElementType())) {
-            return resolved.getId();
-        }
-        if (resolved.getParentElement() != null) {
-            UUID parentId = resolved.getParentElement().getId();
-            ModelElement parent = elementMap.get(parentId);
-            if (parent != null && "SERVICE_CONTAINER".equalsIgnoreCase(parent.getElementType())) {
-                return parent.getId();
+        Set<UUID> visited = new HashSet<>();
+        ModelElement current = elementMap.getOrDefault(element.getId(), element);
+        while (current != null && visited.add(current.getId())) {
+            if ("SERVICE_CONTAINER".equalsIgnoreCase(current.getElementType())) {
+                return current.getId();
             }
+            if (current.getParentElement() == null) break;
+            current = elementMap.getOrDefault(current.getParentElement().getId(), current.getParentElement());
         }
         return null;
     }

@@ -69,6 +69,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { ArchitectureGraph, ElementDetailsPanel, type InspectorTab } from "@/features/architecture/components";
 import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
+import type { ImpactHighlight } from "@/features/architecture/architecture-svg-viewer";
+import { syncSelectionForDiagramKind } from "@/features/architecture/diagram-catalog";
 import type { GraphCategory } from "@/features/architecture/graph-projection";
 import {
   adaptAuditLensToModel,
@@ -274,6 +276,7 @@ function toInlineArchitecturalModel(
     projectId: refArch.projectId,
     snapshotId: refArch.snapshotId,
     revision: refArch.revision ?? 1,
+    ...(refArch.systemName ? { systemName: refArch.systemName } : {}),
     label,
     elements,
     edges,
@@ -1141,7 +1144,20 @@ export function LabWorkspace() {
                         ((itemStep === 1 && hasReferenceArch && Boolean(activeModelId)) ||
                           (itemStep === 2 && runtimeEvidenceSatisfied) ||
                           (itemStep === 3 && hasSubmitted));
-                      return (
+                      return lockHint ? (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          title={lockHint}
+                          className="block w-full cursor-not-allowed rounded-lg px-2.5 py-2 text-left text-xs text-muted-foreground/60 opacity-70"
+                        >
+                          <span className="flex items-start justify-between gap-1.5">
+                            <span className="line-clamp-2 min-w-0 flex-1">{item.title}</span>
+                          </span>
+                        </button>
+                      ) : (
                         <Link
                           key={item.id}
                           href={flowItemHref(item)}
@@ -1522,6 +1538,7 @@ function StepContent({
   const initializedLensModelKeyRef = useRef<string | null>(null);
   const [impactAnalysisOpen, setImpactAnalysisOpen] = useState(false);
   const [impactHighlightIds, setImpactHighlightIds] = useState<string[]>([]);
+  const [svgImpactHighlight, setSvgImpactHighlight] = useState<ImpactHighlight | null>(null);
   const [tutorInput, setTutorInput] = useState("");
   const [tutorLoading, setTutorLoading] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
@@ -1580,6 +1597,7 @@ function StepContent({
   const isStudioEvidenceLoading = Boolean(activeStudioSessionId) && studioStateQuery.isLoading;
   const quizTotalQuestions =
     studentContext?.quiz?.questions?.length ??
+    studentContext?.latestSubmission?.courseQuizEvidence?.questionCount ??
     studentContext?.latestSubmission?.frozenQuizTotalQuestions ??
     null;
   const quizPassed =
@@ -1587,7 +1605,10 @@ function StepContent({
     studentContext?.quiz?.latestStatus === "PASSED";
   const rawQuizCorrect = studentContext?.quiz?.latestCorrectCount ?? null;
   const bestPassedQuizCorrect = studentContext?.quiz?.bestPassedCorrectCount ?? null;
-  const frozenQuizCorrect = studentContext?.latestSubmission?.frozenQuizCorrectCount ?? null;
+  const frozenQuizCorrect =
+    studentContext?.latestSubmission?.courseQuizEvidence?.correctCount ??
+    studentContext?.latestSubmission?.frozenQuizCorrectCount ??
+    null;
   const quizCorrectCount = quizPassed
     ? bestPassedQuizCorrect != null && bestPassedQuizCorrect > 0
       ? bestPassedQuizCorrect
@@ -1678,6 +1699,7 @@ function StepContent({
     setTutorInput("");
     setImpactAnalysisOpen(false);
     setImpactHighlightIds([]);
+    setSvgImpactHighlight(null);
     setInspectorTab("overview");
     setGraphHiddenCategories([]);
 
@@ -1701,8 +1723,8 @@ function StepContent({
 
     if (chip.graphHiddenCategories) {
       setGraphHiddenCategories(chip.graphHiddenCategories);
-    } else if (chip.targetView === "GRAPH" && activeLens.defaultGraphHiddenCategories) {
-      setGraphHiddenCategories(activeLens.defaultGraphHiddenCategories);
+    } else if (chip.targetView === "GRAPH" && adaptedLens.defaultGraphHiddenCategories) {
+      setGraphHiddenCategories(adaptedLens.defaultGraphHiddenCategories);
     }
 
     if (activeModel && chip.targetServiceName) {
@@ -1720,7 +1742,7 @@ function StepContent({
       }
     }
 
-    if (activeLens.dimOthersByDefault) {
+    if (adaptedLens.dimOthersByDefault) {
       setLensFocusEnabled(true);
     }
   };
@@ -1791,6 +1813,7 @@ function StepContent({
   const closeImpactAnalysis = () => {
     setImpactAnalysisOpen(false);
     setImpactHighlightIds([]);
+    setSvgImpactHighlight(null);
   };
   useEffect(() => {
     if (inlineC4View !== "GRAPH" && impactAnalysisOpen) {
@@ -1798,6 +1821,12 @@ function StepContent({
       setImpactHighlightIds([]);
     }
   }, [impactAnalysisOpen, inlineC4View]);
+  useEffect(() => {
+    if (!selectedGraphId) {
+      setSvgImpactHighlight(null);
+      setImpactHighlightIds([]);
+    }
+  }, [selectedGraphId]);
   const askAiTutor = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
     if (!q || tutorLoading) return;
@@ -2146,10 +2175,22 @@ function StepContent({
             "Hãy kiểm tra node hoặc kết nối đã chọn, đọc mã nguồn đối chiếu rồi so sánh Reverse BFS với đồ thị phụ thuộc trước khi chuyển bước.",
           ),
           actionLabel: t("Open impact hypothesis", "Mở giả thuyết tác động"),
-          action: () =>
-            document
-              .getElementById("lab-static-impact")
-              ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+          action: () => {
+            if (!selectedGraphId && activeModel?.elements.length) {
+              const firstSvc =
+                activeModel.elements.find((e) => e.elementType === "SERVICE_CONTAINER") ??
+                activeModel.elements[0];
+              if (firstSvc) setSelectedGraphId(firstSvc.id);
+            }
+            setInspectorTab("relationships");
+            onSelectInlineC4View("GRAPH");
+            setImpactAnalysisOpen(true);
+            requestAnimationFrame(() => {
+              document
+                .getElementById("lab-static-impact")
+                ?.scrollIntoView({ behavior: "smooth", block: "start" });
+            });
+          },
         };
     }
   })();
@@ -2295,6 +2336,14 @@ function StepContent({
                       variant={inlineC4View === tab.id ? "default" : "outline"}
                       onClick={() => {
                         setActiveLensChipId(null);
+                        if (activeModel) {
+                          const synced = syncSelectionForDiagramKind(
+                            activeModel,
+                            selectedGraphId,
+                            tab.id,
+                          );
+                          if (synced !== selectedGraphId) setSelectedGraphId(synced);
+                        }
                         onSelectInlineC4View(tab.id);
                       }}
                     >
@@ -2323,6 +2372,14 @@ function StepContent({
                               nextKind === "CONTAINER" ||
                               nextKind === "COMPONENT"
                             ) {
+                              if (activeModel) {
+                                const synced = syncSelectionForDiagramKind(
+                                  activeModel,
+                                  selectedGraphId,
+                                  nextKind,
+                                );
+                                if (synced !== selectedGraphId) setSelectedGraphId(synced);
+                              }
                               onSelectInlineC4View(nextKind);
                             }
                           }}
@@ -2331,15 +2388,13 @@ function StepContent({
                             elements: activeModel.elements,
                             modelSystemName: activeModel.systemName ?? referenceArchitecture?.systemName,
                             repositoryUrl: activeModel.repositoryUrl,
-                            explicitSystemName:
-                              referenceArchitecture?.projectName ||
-                              (adaptedLens.track === "CSHARP"
-                                ? "Mộc Hương Fruit Store (.NET)"
-                                : "Mộc Hương Shop Platform"),
+                            explicitSystemName: referenceArchitecture?.projectName || undefined,
+                            fallback: activeModel.label || "Analyzed system",
                           })}
                           selectedId={selectedGraphId}
                           onSelect={setSelectedGraphId}
                           focusFilter={diagramFocusFilter}
+                          impactHighlight={svgImpactHighlight}
                         />
                       </div>
                       <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
@@ -2352,6 +2407,17 @@ function StepContent({
                             activeTab={inspectorTab}
                             onTabChange={setInspectorTab}
                             onExplainWithAi={() => setInspectorTab("ai")}
+                            onHighlightImpact={setImpactHighlightIds}
+                            onClearHighlight={() => {
+                              setSvgImpactHighlight(null);
+                              setImpactHighlightIds([]);
+                            }}
+                            onImpactHighlightChange={(hl) => {
+                              setSvgImpactHighlight(hl);
+                              setImpactHighlightIds(
+                                hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : [],
+                              );
+                            }}
                             onInspectServiceC3={
                               inlineC4View === "CONTAINER"
                                 ? (svcId) => {
@@ -2419,6 +2485,17 @@ function StepContent({
                           activeTab={inspectorTab}
                           onTabChange={setInspectorTab}
                           onExplainWithAi={() => setInspectorTab("ai")}
+                          onHighlightImpact={setImpactHighlightIds}
+                          onClearHighlight={() => {
+                            setSvgImpactHighlight(null);
+                            setImpactHighlightIds([]);
+                          }}
+                          onImpactHighlightChange={(hl) => {
+                            setSvgImpactHighlight(hl);
+                            setImpactHighlightIds(
+                              hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : [],
+                            );
+                          }}
                         />
                       </div>
                     </aside>

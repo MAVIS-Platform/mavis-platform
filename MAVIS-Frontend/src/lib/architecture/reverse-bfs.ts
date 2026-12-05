@@ -1,5 +1,40 @@
 import { projectGraphModel } from "@/features/architecture/graph-projection";
 import type { ArchitecturalModel } from "@/types/domain";
+import { baseProtocol } from "@/lib/drawio/rules";
+
+export interface ImpactHighlight {
+  targetId: string;
+  hop1Ids: ReadonlySet<string>;
+  hop2Ids: ReadonlySet<string>;
+}
+
+const PREFIX_STRIP_RE = /^(?:projection:|view:|diagram:|c4:)/;
+
+export function matchSvgNodeImpact(
+  node: {
+    id: string;
+    mavisId?: string | null | undefined;
+    canonicalId?: string | null | undefined;
+    underlyingIds?: readonly string[] | undefined;
+  },
+  impactHighlight?: ImpactHighlight | null | undefined,
+): "target" | "hop1" | "hop2" | null {
+  if (!impactHighlight) return null;
+  const rawCandidates = [
+    node.canonicalId,
+    node.mavisId,
+    node.id,
+    ...(node.underlyingIds ?? []),
+  ].filter((v): v is string => Boolean(v));
+  const candidates = rawCandidates.flatMap((id) => {
+    const stripped = id.replace(PREFIX_STRIP_RE, "");
+    return stripped !== id ? [id, stripped] : [id];
+  });
+  if (candidates.includes(impactHighlight.targetId)) return "target";
+  if (candidates.some((id) => impactHighlight.hop1Ids.has(id))) return "hop1";
+  if (candidates.some((id) => impactHighlight.hop2Ids.has(id))) return "hop2";
+  return null;
+}
 
 export type ImpactScopeMode = "all" | "source" | "components" | "strict";
 
@@ -171,7 +206,7 @@ export function computeArchitectureImpact(
     scope === "strict"
       ? {
           elements: model.elements.filter((e) => e.elementType === "SERVICE_CONTAINER"),
-          edges: model.edges.filter((e) => e.protocol === "SERVICE_HTTP_CALL"),
+          edges: model.edges.filter((e) => baseProtocol(e.protocol) === "SERVICE_HTTP_CALL"),
         }
       : projectGraphModel(model, showComponents, originFilter).model;
 
@@ -219,13 +254,14 @@ export function computeArchitectureImpact(
     const toIsChannel =
       toEl.elementType === "MESSAGE_CHANNEL" || toEl.elementType === "QUEUE_BROKER";
 
-    if (edge.protocol === "MESSAGE_SUBSCRIBE" && fromIsChannel) {
-      addDirectedDependency(edge.to, edge.from, edge.protocol, origin);
-    } else if (edge.protocol === "MESSAGE_PUBLISH" && toIsChannel) {
-      addDirectedDependency(edge.from, edge.to, edge.protocol, origin);
-      addDirectedDependency(edge.to, edge.from, edge.protocol, origin);
+    const proto = baseProtocol(edge.protocol);
+    if (proto === "MESSAGE_SUBSCRIBE" && fromIsChannel) {
+      addDirectedDependency(edge.to, edge.from, proto, origin);
+    } else if (proto === "MESSAGE_PUBLISH" && toIsChannel) {
+      addDirectedDependency(edge.from, edge.to, proto, origin);
+      addDirectedDependency(edge.to, edge.from, proto, origin);
     } else {
-      addDirectedDependency(edge.from, edge.to, edge.protocol, origin);
+      addDirectedDependency(edge.from, edge.to, proto || edge.protocol, origin);
     }
   }
 

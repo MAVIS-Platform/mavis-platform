@@ -66,6 +66,8 @@ import {
   safeInternalReturnTo,
 } from "@/lib/list-return-state";
 import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
+import type { ImpactHighlight } from "@/features/architecture/architecture-svg-viewer";
+import { syncSelectionForDiagramKind } from "@/features/architecture/diagram-catalog";
 import {
   ArchitectureGraph,
   ElementDetailsPanel,
@@ -114,8 +116,8 @@ function formatSyllabusItemDescription(
   if (!description) return description;
   if (/Vượt qua\s+Quiz\s*Gate\s*\(\s*>=\s*70%\s*\)/i.test(description)) {
     return t(
-      "Complete the quiz (>= 70%) to unlock the next hands-on lab.",
-      "Hoàn thành bài trắc nghiệm (đạt tối thiểu 70%) để mở khóa bài thực hành tiếp theo.",
+      "Complete the quiz (> 70%) to unlock the next hands-on lab.",
+      "Đạt trên 70% bài trắc nghiệm để mở khóa bài thực hành tiếp theo.",
     );
   }
   return description.replace(/Quiz\s*Gate/gi, t("Quiz", "bài kiểm tra"));
@@ -486,11 +488,21 @@ export function StudentCourseSyllabus({
     );
     if (
       backendQuiz &&
-      backendQuiz.assignmentId === activeModuleBackendQuizItem?.assignmentId &&
-      activeModuleBackendQuiz.data != null &&
-      !isBackendQuizPassed(backendQuiz.assignmentId)
+      client.mode === "backend" &&
+      session.data?.user?.role === "student" &&
+      !activeModuleBackendQuizLocked
     ) {
-      return backendQuiz;
+      if (backendQuiz.assignmentId === activeModuleBackendQuizItem?.assignmentId) {
+        if (
+          activeModuleBackendQuiz.isLoading ||
+          (activeModuleBackendQuiz.data != null &&
+            !isBackendQuizPassed(backendQuiz.assignmentId))
+        ) {
+          return backendQuiz;
+        }
+      } else if (!isBackendQuizPassed(backendQuiz.assignmentId)) {
+        return backendQuiz;
+      }
     }
     return undefined;
   };
@@ -536,6 +548,20 @@ export function StudentCourseSyllabus({
       }),
     );
   }, [safeCourseReturnTo, roadmapBackScope]);
+
+  const clearSelectedItem = (nextModuleId?: string | null) => {
+    setSelectedItemId("");
+    setPracticePanel("none");
+    setTocOpen(false);
+    router.replace(
+      buildUrlWithParams("/roadmap", searchParams, {
+        workspace: workspaceId,
+        module: nextModuleId !== undefined ? nextModuleId : (searchParams.get("module") ?? null),
+        item: null,
+      }),
+      { scroll: false },
+    );
+  };
 
   const selectCurriculumItem = (item: OutlineItemData) => {
     if (isItemLocked(item)) {
@@ -644,8 +670,7 @@ export function StudentCourseSyllabus({
                       disabled={mod.items.length === 0}
                       onClick={() => {
                         setSelectedModuleId(mod.id);
-                        setSelectedItemId("");
-                        setPracticePanel("none");
+                        clearSelectedItem(mod.id);
                         setActiveTab("player");
                       }}
                       className={`w-full rounded-lg px-3 py-2 text-left text-sm transition-colors ${
@@ -855,7 +880,9 @@ export function StudentCourseSyllabus({
                         linkedLab?.state === "PASSED" ||
                         isStandaloneQuizPassed ||
                         (item.type === "QUIZ" && isBackendQuizPassed(item.assignmentId));
-                      const isTheoryDone = item.type === "THEORY" && isTheoryCompleted(item.id);
+                      const isTheoryDone =
+                        (item.type === "THEORY" || isStandaloneDiagramItem(item)) &&
+                        isTheoryCompleted(item.id);
                       const lockedLabRecord = lockedLabForItem(item);
                       const inlineQuizGate = inlineQuizGateItemFor(item);
                       const isLocked = isItemLocked(item);
@@ -897,9 +924,10 @@ export function StudentCourseSyllabus({
                                         const reqPct = parseInlineQuizPassPercent(
                                           inlineQuizGate.content,
                                         );
+                                        const thresholdText = reqPct >= 100 ? "100%" : `> ${reqPct}%`;
                                         return t(
-                                          `Pass the Quiz (>= ${reqPct}%) to unlock Studio Live`,
-                                          `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa MAVIS Studio`,
+                                          `Pass the Quiz (${thresholdText}) to unlock Studio Live`,
+                                          `Đạt bài Quiz (${thresholdText}) để mở khóa MAVIS Studio`,
                                         );
                                       })()
                                     : t(
@@ -973,9 +1001,10 @@ export function StudentCourseSyllabus({
                                       const reqPct = parseInlineQuizPassPercent(
                                         submitQuizGate.content,
                                       );
+                                      const thresholdText = reqPct >= 100 ? "100%" : `> ${reqPct}%`;
                                       return t(
-                                        `Pass the Quiz (>= ${reqPct}%) to unlock submission`,
-                                        `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa nộp bài`,
+                                        `Pass the Quiz (${thresholdText}) to unlock submission`,
+                                        `Đạt bài Quiz (${thresholdText}) để mở khóa nộp bài`,
                                       );
                                     })()
                                   : t(
@@ -1024,10 +1053,7 @@ export function StudentCourseSyllabus({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => {
-                      setSelectedItemId("");
-                      setPracticePanel("none");
-                    }}
+                    onClick={() => clearSelectedItem()}
                   >
                     <ArrowLeft className="mr-1.5 size-4" aria-hidden="true" />
                     {t("Back to course", "Quay lại khóa học")}
@@ -1050,7 +1076,9 @@ export function StudentCourseSyllabus({
                         {activeModule?.items.map((item) => {
                           const selected = item.id === activeItem.id;
                           const locked = isItemLocked(item);
-                          const theoryDone = item.type === "THEORY" && isTheoryCompleted(item.id);
+                          const theoryDone =
+                            (item.type === "THEORY" || isStandaloneDiagramItem(item)) &&
+                            isTheoryCompleted(item.id);
                           return (
                             <button
                               key={item.id}
@@ -1635,8 +1663,25 @@ function StandaloneInteractiveDiagramPanel({
   const [c3Service, setC3Service] = useState<string | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
+  const [impactHighlight, setImpactHighlight] = useState<ImpactHighlight | null>(null);
+  const [graphHighlightIds, setGraphHighlightIds] = useState<string[]>([]);
   const modelQuery = useApiQuery("model", { modelId }, { enabled: Boolean(modelId) });
   const activeModel = modelQuery.data;
+
+  const handleViewChange = (nextView: "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH") => {
+    if (activeModel) {
+      const synced = syncSelectionForDiagramKind(activeModel, selectedId, nextView);
+      if (synced !== selectedId) setSelectedId(synced);
+    }
+    setView(nextView);
+  };
+
+  useEffect(() => {
+    if (!selectedId) {
+      setImpactHighlight(null);
+      setGraphHighlightIds([]);
+    }
+  }, [selectedId]);
 
   if (!modelId) {
     return (
@@ -1671,7 +1716,7 @@ function StandaloneInteractiveDiagramPanel({
             aria-selected={view === id}
             size="sm"
             variant={view === id ? "default" : "outline"}
-            onClick={() => setView(id)}
+            onClick={() => handleViewChange(id)}
           >
             {label}
           </Button>
@@ -1711,7 +1756,7 @@ function StandaloneInteractiveDiagramPanel({
                   nextKind === "CONTAINER" ||
                   nextKind === "COMPONENT"
                 ) {
-                  setView(nextKind);
+                  handleViewChange(nextKind);
                 }
               }}
               hideKindSelector
@@ -1723,6 +1768,7 @@ function StandaloneInteractiveDiagramPanel({
               })}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              impactHighlight={impactHighlight}
             />
           </div>
           <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
@@ -1732,11 +1778,20 @@ function StandaloneInteractiveDiagramPanel({
               onSelect={setSelectedId}
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
+              onHighlightImpact={setGraphHighlightIds}
+              onClearHighlight={() => {
+                setImpactHighlight(null);
+                setGraphHighlightIds([]);
+              }}
+              onImpactHighlightChange={(hl) => {
+                setImpactHighlight(hl);
+                setGraphHighlightIds(hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : []);
+              }}
               onInspectServiceC3={
                 view === "CONTAINER"
                   ? (svcId) => {
                       setC3Service(svcId);
-                      setView("COMPONENT");
+                      handleViewChange("COMPONENT");
                     }
                   : undefined
               }
@@ -1751,6 +1806,11 @@ function StandaloneInteractiveDiagramPanel({
               guidedStatic
               selectedId={selectedId}
               onSelect={setSelectedId}
+              highlightIds={graphHighlightIds}
+              onClearHighlight={() => {
+                setImpactHighlight(null);
+                setGraphHighlightIds([]);
+              }}
             />
           </div>
           <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
@@ -1760,6 +1820,15 @@ function StandaloneInteractiveDiagramPanel({
               onSelect={setSelectedId}
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
+              onHighlightImpact={setGraphHighlightIds}
+              onClearHighlight={() => {
+                setImpactHighlight(null);
+                setGraphHighlightIds([]);
+              }}
+              onImpactHighlightChange={(hl) => {
+                setImpactHighlight(hl);
+                setGraphHighlightIds(hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : []);
+              }}
             />
           </aside>
         </div>

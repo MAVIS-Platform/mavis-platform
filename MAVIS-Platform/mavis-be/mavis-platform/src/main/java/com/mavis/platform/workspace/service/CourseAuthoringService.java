@@ -236,7 +236,10 @@ public class CourseAuthoringService {
         int passPercent = targetItem.path("content").path("passPercent").isNumber()
                 ? Math.max(1, Math.min(100, targetItem.path("content").path("passPercent").asInt(70)))
                 : 70;
-        String status = (correctCount * 100 > total * passPercent) ? "PASSED" : "NEEDS_RETRY";
+        boolean passed = total > 0 && (passPercent >= 100
+                ? correctCount >= total
+                : correctCount * 100 > total * passPercent);
+        String status = passed ? "PASSED" : "NEEDS_RETRY";
         UUID userId = access.requireCurrentActiveUser().getId();
         jdbc.update("""
                 INSERT INTO course_inline_quiz_progress

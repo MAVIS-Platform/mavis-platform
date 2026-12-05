@@ -317,12 +317,14 @@ public class DiagramExportServiceImpl implements DiagramExportService {
         String kind = node.path("kind").asText(node.path("type").asText(""));
         String stereotype = switch (kind.toUpperCase(Locale.ROOT)) {
             case "SERVICE_CONTAINER", "DATABASE", "QUEUE_BROKER" -> "Container";
-            case "EXTERNAL_SYSTEM" -> "Software System";
+            case "SYSTEM", "EXTERNAL_SYSTEM" -> "Software System";
+            case "PERSON", "ACTOR" -> "Person";
             default -> "Component";
         };
         String shape = switch (kind.toUpperCase(Locale.ROOT)) {
             case "DATABASE" -> "database";
             case "QUEUE_BROKER" -> "queue";
+            case "PERSON", "ACTOR" -> "actor";
             default -> "rectangle";
         };
         sb.append(shape).append(" \"").append(escapePlantUml(node.path("name").asText("Element")))

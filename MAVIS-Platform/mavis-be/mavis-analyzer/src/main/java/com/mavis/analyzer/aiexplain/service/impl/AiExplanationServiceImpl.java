@@ -130,8 +130,15 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         }
         // 4. Kiểm tra Cache trong DB (nếu không forceRefresh và không có câu hỏi riêng)
         boolean hasCustomQuestion = request.getUserQuestion() != null && !request.getUserQuestion().isBlank();
+        String expectedLocaleKey = "lang:" + (isVietnamese(request) ? "vi" : "en");
         if (!Boolean.TRUE.equals(request.getForceRefresh()) && !hasCustomQuestion) {
-            Optional<AiExplanation> cached = findCachedExplanation(modelVersion.getId(), scope, request);
+            Optional<AiExplanation> cached = findCachedExplanation(modelVersion.getId(), scope, request)
+                    .filter(c -> {
+                        String ck = c.getContextKey();
+                        if (ck == null || ck.isBlank()) return true;
+                        if (ck.endsWith(":q")) return false;
+                        return !ck.startsWith("lang:") || ck.startsWith(expectedLocaleKey);
+                    });
             final ModelElement cachedTargetElement = targetElement;
             boolean missingNewContext = cached.isPresent() && targetElement != null && "ELEMENT".equals(scope) &&
                 (cached.get().getCitedEvidenceIds() == null || cached.get().getCitedEvidenceIds().isEmpty()) &&
@@ -217,6 +224,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                 .runtimeSession(targetSession)
                 .requestedBy(currentUser)
                 .explanationScope(scope)
+                .contextKey(expectedLocaleKey + (hasCustomQuestion ? ":q" : ""))
                 .explanationText(redactedText)
                 .citedEvidenceIds(citedArray)
                 .secretRedacted(true)
@@ -256,6 +264,21 @@ public class AiExplanationServiceImpl implements AiExplanationService {
     }
 
     private Optional<AiExplanation> findCachedExplanation(UUID modelVersionId, String scope, AiExplainRequestDTO request) {
+        if ("ELEMENT".equals(scope) || "CHANGE_IMPACT".equals(scope)) {
+            if (request.getElementId() == null) return Optional.empty();
+            return aiExplanationRepository.findFirstByModelVersionIdAndExplanationScopeAndElementIdOrderByCreatedAtDesc(
+                    modelVersionId, scope, request.getElementId());
+        }
+        if ("RELATIONSHIP".equals(scope)) {
+            if (request.getRelationshipId() == null) return Optional.empty();
+            return aiExplanationRepository.findFirstByModelVersionIdAndExplanationScopeAndRelationshipIdOrderByCreatedAtDesc(
+                    modelVersionId, scope, request.getRelationshipId());
+        }
+        if ("RUNTIME_TRACE".equals(scope)) {
+            if (request.getRuntimeSessionId() == null) return Optional.empty();
+            return aiExplanationRepository.findFirstByModelVersionIdAndExplanationScopeAndRuntimeSessionIdOrderByCreatedAtDesc(
+                    modelVersionId, scope, request.getRuntimeSessionId());
+        }
         if (request.getElementId() != null) {
             return aiExplanationRepository.findFirstByModelVersionIdAndExplanationScopeAndElementIdOrderByCreatedAtDesc(
                     modelVersionId, scope, request.getElementId());
@@ -346,15 +369,17 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         }
 
         boolean hasCustomUrl = customEndpointUrl != null && !customEndpointUrl.isBlank();
-        boolean useOpenAi = !hasCustomUrl && apiKey != null && apiKey.startsWith("sk-");
+        boolean useOpenAi = apiKey != null && apiKey.startsWith("sk-")
+                && (!hasCustomUrl || !customEndpointUrl.contains("generativelanguage.googleapis.com"));
 
         String jsonText;
         String modelLabel;
 
         if (useOpenAi) {
             boolean deepSeek = apiKey.matches("^sk-[0-9a-f]{32}$");
-            String targetModel = deepSeek ? "deepseek-flash" : "gpt-5-mini";
-            String targetUrl = deepSeek ? "https://api.deepseek.com/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
+            String targetModel = deepSeek ? "deepseek-chat" : "gpt-5-mini";
+            String targetUrl = hasCustomUrl ? customEndpointUrl.trim()
+                    : (deepSeek ? "https://api.deepseek.com/v1/chat/completions" : "https://api.openai.com/v1/chat/completions");
             ObjectNode openAiReq = objectMapper.createObjectNode();
             openAiReq.put("model", targetModel);
             if (!deepSeek) openAiReq.put("reasoning_effort", "minimal");
@@ -420,7 +445,10 @@ public class AiExplanationServiceImpl implements AiExplanationService {
             modelLabel = "gemini-2.5-flash";
         }
 
-        JsonNode parsedPayload = objectMapper.readTree(jsonText);
+        String strippedJson = jsonText.startsWith("```")
+                ? jsonText.replaceFirst("^```[a-zA-Z0-9]*\\s*", "").replaceFirst("\\s*```$", "").trim()
+                : jsonText;
+        JsonNode parsedPayload = objectMapper.readTree(strippedJson);
 
         String explanationText = parsedPayload.path("explanationText").asText("Architectural analysis completed.");
         List<UUID> citedIds = new ArrayList<>();
@@ -599,10 +627,16 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         }
 
         List<EvidenceSummaryDTO> evidenceSummaries = Collections.emptyList();
+        Set<UUID> foreignIds = new HashSet<>();
         if (!citedIds.isEmpty()) {
             List<Evidence> evidences = evidenceRepository.findAllById(citedIds);
+            UUID expectedModelId = entity.getModelVersion().getId();
+            evidences.stream()
+                    .filter(v -> v.getModelVersion() != null && !v.getModelVersion().getId().equals(expectedModelId))
+                    .map(Evidence::getId)
+                    .forEach(foreignIds::add);
             evidenceSummaries = evidences.stream()
-                    .filter(v -> v.getModelVersion() == null || v.getModelVersion().getId().equals(entity.getModelVersion().getId()))
+                    .filter(v -> v.getModelVersion() == null || v.getModelVersion().getId().equals(expectedModelId))
                     .map(v -> EvidenceSummaryDTO.builder()
                             .id(v.getId())
                             .elementId(v.getElement() == null ? null : v.getElement().getId())
@@ -614,6 +648,9 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                             .build())
                     .collect(Collectors.toList());
         }
+        List<UUID> filteredCitedIds = citedIds.stream().filter(id -> !foreignIds.contains(id)).toList();
+        UUID parsedFindingId = parseUuidOrNull(entity.getGroundingContext() == null ? null : entity.getGroundingContext().path("findingId").asText(null));
+        UUID parsedRunId = parseUuidOrNull(entity.getGroundingContext() == null ? null : entity.getGroundingContext().path("evaluationRunId").asText(null));
 
         return AiExplanationResponseDTO.builder()
                 .id(entity.getId())
@@ -626,19 +663,28 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                 .contractVersion(entity.getGroundingContext()==null ? "legacy" : "3e/2")
                 .groundingContext(entity.getGroundingContext())
                 .structuredContent(entity.getGroundingContext()==null ? null : entity.getGroundingContext().path("structuredContent"))
-                .findingId(entity.getGroundingContext()==null ? null : UUID.fromString(entity.getGroundingContext().path("findingId").asText()))
-                .evaluationRunId(entity.getGroundingContext()==null ? null : UUID.fromString(entity.getGroundingContext().path("evaluationRunId").asText()))
-                .ruleSetVersion(entity.getGroundingContext()==null ? null : entity.getGroundingContext().path("ruleSetVersion").asText())
+                .findingId(parsedFindingId)
+                .evaluationRunId(parsedRunId)
+                .ruleSetVersion(entity.getGroundingContext()==null ? null : entity.getGroundingContext().path("ruleSetVersion").asText(null))
                 .explanationText(entity.getExplanationText())
-                .citedEvidenceIds(citedIds)
+                .citedEvidenceIds(filteredCitedIds)
                 .citedEvidences(evidenceSummaries)
                 .secretRedacted(entity.getSecretRedacted())
                 .aiModelName(entity.getAiModelName())
                 .cached(cached)
                 .providerMode(providerMode)
-                .epistemicBadge(isVi ? (citedIds.isEmpty() ? "Tổng hợp từ Mô hình Kiến trúc (Chưa có Bằng chứng Trực tiếp)" : "Tổng hợp từ Bằng chứng Mã nguồn (Đã Xác minh)") : (citedIds.isEmpty() ? "AI-Assisted Interpretation (Model Context Only — No Saved Evidence Cited)" : "AI-Assisted Explanation (Grounded in Saved Model Evidence)"))
+                .epistemicBadge(isVi ? (filteredCitedIds.isEmpty() ? "Tổng hợp từ Mô hình Kiến trúc (Chưa có Bằng chứng Trực tiếp)" : "Tổng hợp từ Bằng chứng Mã nguồn (Đã Xác minh)") : (filteredCitedIds.isEmpty() ? "AI-Assisted Interpretation (Model Context Only — No Saved Evidence Cited)" : "AI-Assisted Explanation (Grounded in Saved Model Evidence)"))
                 .createdAt(entity.getCreatedAt())
                 .build();
+    }
+
+    private static UUID parseUuidOrNull(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return UUID.fromString(raw.trim());
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
     private void checkProjectReadAccess(Project project) {

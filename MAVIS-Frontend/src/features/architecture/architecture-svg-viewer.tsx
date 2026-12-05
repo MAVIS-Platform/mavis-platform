@@ -782,6 +782,10 @@ export interface DiagramFocusFilter {
   focusEdgeIds: ReadonlySet<string>;
 }
 
+import { matchSvgNodeImpact, type ImpactHighlight } from "@/lib/architecture/reverse-bfs";
+
+export { matchSvgNodeImpact, type ImpactHighlight };
+
 export function isSvgNodeFocused(
   node: Pick<ParsedSvgNode, "id" | "mavisId" | "canonicalId" | "underlyingIds" | "shape">,
   filter?: DiagramFocusFilter | undefined,
@@ -842,19 +846,23 @@ export function ArchitectureSvgViewer({
   onSelect,
   onDoubleClickNode,
   focusFilter,
+  impactHighlight,
 }: {
   xml: string;
   selectedId?: string | null | undefined;
   onSelect?: ((id: string) => void) | undefined;
   onDoubleClickNode?: ((id: string) => void) | undefined;
   focusFilter?: DiagramFocusFilter | undefined;
+  impactHighlight?: ImpactHighlight | null | undefined;
 }) {
   const localeCtx = useLocale();
   const t = localeCtx.t;
   const uid = useId().replace(/:/g, "");
   const arrowId = `mavis-arrow-${uid}`;
   const arrowActiveId = `mavis-arrow-active-${uid}`;
+  const arrowImpactId = `mavis-arrow-impact-${uid}`;
   const shadowId = `mavis-shadow-${uid}`;
+  const impactGlowId = `mavis-impact-glow-${uid}`;
   const containerRef = useRef<HTMLDivElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<{ zoom: number; pan: { x: number; y: number } }>({
@@ -899,6 +907,18 @@ export function ArchitectureSvgViewer({
     const anyMatch = nonBoundary.some((n) => isSvgNodeFocused(n, focusFilter));
     return anyMatch ? focusFilter : undefined;
   }, [focusFilter, parsed]);
+
+  const hasImpactHighlight = useMemo(
+    () =>
+      Boolean(
+        impactHighlight &&
+          parsed &&
+          parsed.nodes.some(
+            (n) => n.shape !== "boundary" && matchSvgNodeImpact(n, impactHighlight) !== null,
+          ),
+      ),
+    [impactHighlight, parsed],
+  );
 
   const fitToView = useCallback(() => {
     if (!parsed) return;
@@ -1135,6 +1155,17 @@ export function ArchitectureSvgViewer({
               >
                 <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill={edgeStrokeSelected} />
               </marker>
+              <marker
+                id={arrowImpactId}
+                viewBox="0 0 10 10"
+                refX="8.5"
+                refY="5"
+                markerWidth="6.5"
+                markerHeight="6.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#dc2626" />
+              </marker>
               <filter id={shadowId} x="-8%" y="-10%" width="116%" height="126%">
                 <feDropShadow
                   dx="0"
@@ -1143,6 +1174,9 @@ export function ArchitectureSvgViewer({
                   floodColor={isDark ? "#000000" : "#0f172a"}
                   floodOpacity={isDark ? 0.42 : 0.08}
                 />
+              </filter>
+              <filter id={impactGlowId} x="-12%" y="-12%" width="124%" height="124%">
+                <feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#dc2626" floodOpacity="0.35" />
               </filter>
             </defs>
 
@@ -1200,26 +1234,43 @@ export function ArchitectureSvgViewer({
               const isAsyncEdge =
                 edge.relationType === "MESSAGE_PUBLISH" ||
                 edge.relationType === "MESSAGE_SUBSCRIBE";
-              const strokeColor = isSelected
-                ? edgeStrokeSelected
-                : isAsyncEdge
-                  ? isDark
-                    ? "#a78bfa"
-                    : "#7c3aed"
-                  : edgeStrokeDefault;
+              const srcNode = parsed.resolvedById.get(edge.source);
+              const dstNode = parsed.resolvedById.get(edge.target);
+              const srcImpact = srcNode ? matchSvgNodeImpact(srcNode, impactHighlight) : null;
+              const dstImpact = dstNode ? matchSvgNodeImpact(dstNode, impactHighlight) : null;
+              const isImpactedEdge = Boolean(hasImpactHighlight && srcImpact && dstImpact);
+              const strokeColor = isImpactedEdge
+                ? "#dc2626"
+                : isSelected
+                  ? edgeStrokeSelected
+                  : isAsyncEdge
+                    ? isDark
+                      ? "#a78bfa"
+                      : "#7c3aed"
+                    : edgeStrokeDefault;
               const startPt = allPts[0] ?? { x: 0, y: 0 };
               const endPt = allPts.at(-1) ?? startPt;
-              const mid = allPts[Math.floor(allPts.length / 2)] ?? {
-                x: (startPt.x + endPt.x) / 2,
-                y: (startPt.y + endPt.y) / 2,
-              };
+              const mid =
+                allPts.length === 2
+                  ? { x: (startPt.x + endPt.x) / 2, y: (startPt.y + endPt.y) / 2 }
+                  : (allPts[Math.floor(allPts.length / 2)] ?? {
+                      x: (startPt.x + endPt.x) / 2,
+                      y: (startPt.y + endPt.y) / 2,
+                    });
 
               const isFocusedEdge = isSvgEdgeFocused(edge, effectiveFocusFilter, parsed.resolvedById);
+              const edgeOpacity = hasImpactHighlight
+                ? isImpactedEdge
+                  ? 1
+                  : 0.38
+                : isFocusedEdge
+                  ? 1
+                  : 0.28;
               return (
                 <g
                   key={edge.id}
                   data-svg-edge={edge.id}
-                  opacity={isFocusedEdge ? 1 : 0.28}
+                  opacity={edgeOpacity}
                   onClick={
                     onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
                   }
@@ -1230,10 +1281,14 @@ export function ArchitectureSvgViewer({
                     d={pathD}
                     fill="none"
                     stroke={strokeColor}
-                    strokeWidth={isSelected ? 2.4 : isAsyncEdge ? 1.8 : 1.65}
+                    strokeWidth={isImpactedEdge ? 2.2 : isSelected ? 2.4 : isAsyncEdge ? 1.8 : 1.65}
                     strokeDasharray={edge.dashed ? "6,4" : isAsyncEdge ? "5,3" : undefined}
                     markerEnd={
-                      isSelected ? `url(#${arrowActiveId})` : `url(#${arrowId})`
+                      isImpactedEdge
+                        ? `url(#${arrowImpactId})`
+                        : isSelected
+                          ? `url(#${arrowActiveId})`
+                          : `url(#${arrowId})`
                     }
                   />
                   {edge.label && (
@@ -1288,17 +1343,75 @@ export function ArchitectureSvgViewer({
                 const cylPath = `M 0 ${cylRy} L 0 ${node.height - cylRy} A ${node.width / 2} ${cylRy} 0 0 0 ${node.width} ${node.height - cylRy} L ${node.width} ${cylRy} Z`;
 
                 const isFocusedNode = isSvgNodeFocused(node, effectiveFocusFilter);
+                const impactTier = hasImpactHighlight
+                  ? matchSvgNodeImpact(node, impactHighlight)
+                  : null;
+                const nodeFill =
+                  impactTier === "target"
+                    ? isDark
+                      ? "#450a0a"
+                      : "#fef2f2"
+                    : impactTier === "hop1"
+                      ? isDark
+                        ? "#4c0519"
+                        : "#fff1f2"
+                      : impactTier === "hop2"
+                        ? isDark
+                          ? "#451a03"
+                          : "#fffbeb"
+                        : c.fill;
+                const nodeHeaderFill =
+                  impactTier === "target"
+                    ? isDark
+                      ? "#7f1d1d"
+                      : "#fee2e2"
+                    : impactTier === "hop1"
+                      ? isDark
+                        ? "#881337"
+                        : "#ffe4e6"
+                      : impactTier === "hop2"
+                        ? isDark
+                          ? "#78350f"
+                          : "#fef3c7"
+                        : c.headerFill;
+                const nodeStroke =
+                  impactTier === "target"
+                    ? "#dc2626"
+                    : impactTier === "hop1"
+                      ? "#e11d48"
+                      : impactTier === "hop2"
+                        ? "#d97706"
+                        : isSelected
+                          ? edgeStrokeSelected
+                          : c.stroke;
+                const nodeStrokeWidth =
+                  impactTier === "target"
+                    ? 3
+                    : impactTier === "hop1"
+                      ? 2.5
+                      : impactTier === "hop2"
+                        ? 2.2
+                        : isSelected
+                          ? 2.2
+                          : 1.6;
+                const nodeOpacity = hasImpactHighlight
+                  ? impactTier
+                    ? 1
+                    : 0.38
+                  : isFocusedNode
+                    ? 1
+                    : 0.28;
                 const showFocusHalo = Boolean(
-                  effectiveFocusFilter?.active && isFocusedNode && !isSelected,
+                  !hasImpactHighlight && effectiveFocusFilter?.active && isFocusedNode && !isSelected,
                 );
 
                 return (
                   <g
                     key={node.id}
                     data-svg-node={selectTarget || node.id}
-                    opacity={isFocusedNode ? 1 : 0.28}
+                    opacity={nodeOpacity}
                     transform={`translate(${node.x}, ${node.y})`}
-                    filter={`url(#${shadowId})`}
+                    filter={impactTier === "target" ? `url(#${impactGlowId})` : `url(#${shadowId})`}
                     onClick={
                       onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
                     }
@@ -1312,7 +1425,7 @@ export function ArchitectureSvgViewer({
                     }
                     className={onSelect && selectTarget ? "cursor-pointer" : undefined}
                   >
-                    {(isSelected || showFocusHalo) && (
+                    {(impactTier === "target" || isSelected || showFocusHalo) && (
                       <rect
                         x={-4}
                         y={-4}
@@ -1320,9 +1433,9 @@ export function ArchitectureSvgViewer({
                         height={node.height + 8}
                         rx={14}
                         fill="none"
-                        stroke={edgeStrokeSelected}
-                        strokeWidth={isSelected ? 2 : 1.5}
-                        strokeOpacity={isSelected ? 0.85 : 0.45}
+                        stroke={impactTier === "target" ? "#dc2626" : edgeStrokeSelected}
+                        strokeWidth={isSelected || impactTier === "target" ? 2 : 1.5}
+                        strokeOpacity={isSelected || impactTier === "target" ? 0.85 : 0.45}
                       />
                     )}
 
@@ -1330,18 +1443,18 @@ export function ArchitectureSvgViewer({
                       <>
                         <path
                           d={cylPath}
-                          fill={c.fill}
-                          stroke={isSelected ? edgeStrokeSelected : c.stroke}
-                          strokeWidth={isSelected ? 2.2 : 1.6}
+                          fill={nodeFill}
+                          stroke={nodeStroke}
+                          strokeWidth={nodeStrokeWidth}
                         />
                         <ellipse
                           cx={node.width / 2}
                           cy={cylRy}
                           rx={node.width / 2}
                           ry={cylRy}
-                          fill={c.headerFill}
-                          stroke={isSelected ? edgeStrokeSelected : c.stroke}
-                          strokeWidth={isSelected ? 2.2 : 1.6}
+                          fill={nodeHeaderFill}
+                          stroke={nodeStroke}
+                          strokeWidth={nodeStrokeWidth}
                         />
                       </>
                     ) : node.shape === "channel" ? (
@@ -1350,16 +1463,16 @@ export function ArchitectureSvgViewer({
                           width={node.width}
                           height={node.height}
                           rx={10}
-                          fill={c.fill}
-                          stroke={isSelected ? edgeStrokeSelected : c.stroke}
-                          strokeWidth={isSelected ? 2.2 : 1.6}
+                          fill={nodeFill}
+                          stroke={nodeStroke}
+                          strokeWidth={nodeStrokeWidth}
                         />
                         <line
                           x1={14}
                           y1={1}
                           x2={14}
                           y2={node.height - 1}
-                          stroke={c.accent}
+                          stroke={impactTier ? nodeStroke : c.accent}
                           strokeWidth={1.5}
                           strokeOpacity={0.55}
                         />
@@ -1368,7 +1481,7 @@ export function ArchitectureSvgViewer({
                           y1={1}
                           x2={node.width - 14}
                           y2={node.height - 1}
-                          stroke={c.accent}
+                          stroke={impactTier ? nodeStroke : c.accent}
                           strokeWidth={1.5}
                           strokeOpacity={0.55}
                         />
@@ -1379,16 +1492,16 @@ export function ArchitectureSvgViewer({
                         cy={node.height / 2}
                         rx={node.width / 2}
                         ry={node.height / 2}
-                        fill={c.fill}
-                        stroke={isSelected ? edgeStrokeSelected : c.stroke}
-                        strokeWidth={isSelected ? 2.2 : 1.6}
+                        fill={nodeFill}
+                        stroke={nodeStroke}
+                        strokeWidth={nodeStrokeWidth}
                       />
                     ) : node.shape === "rhombus" ? (
                       <polygon
                         points={`${node.width / 2},0 ${node.width},${node.height / 2} ${node.width / 2},${node.height} 0,${node.height / 2}`}
-                        fill={c.fill}
-                        stroke={isSelected ? edgeStrokeSelected : c.stroke}
-                        strokeWidth={isSelected ? 2.2 : 1.6}
+                        fill={nodeFill}
+                        stroke={nodeStroke}
+                        strokeWidth={nodeStrokeWidth}
                       />
                     ) : (
                       <>
@@ -1396,9 +1509,9 @@ export function ArchitectureSvgViewer({
                           width={node.width}
                           height={node.height}
                           rx={10}
-                          fill={c.fill}
-                          stroke={isSelected ? edgeStrokeSelected : c.stroke}
-                          strokeWidth={isSelected ? 2.2 : 1.5}
+                          fill={nodeFill}
+                          stroke={nodeStroke}
+                          strokeWidth={impactTier ? nodeStrokeWidth : isSelected ? 2.2 : 1.5}
                           strokeDasharray={node.dashed ? "6,4" : undefined}
                         />
                         <rect
@@ -1407,7 +1520,7 @@ export function ArchitectureSvgViewer({
                           width={Math.max(24, node.width - 24)}
                           height={3}
                           rx={1.5}
-                          fill={c.accent}
+                          fill={impactTier ? nodeStroke : c.accent}
                         />
                       </>
                     )}
@@ -1448,16 +1561,32 @@ export function ArchitectureSvgViewer({
               const linkedEdge =
                 parsed.edges.find((e) => e.id === lbl.edgeId || e.mavisId === lbl.edgeId) ?? undefined;
               const isFocusedLabel = linkedEdge
-                ? isSvgEdgeFocused(linkedEdge, focusFilter, parsed.resolvedById)
-                : !focusFilter?.active ||
-                  focusFilter.focusEdgeIds.size === 0 ||
+                ? isSvgEdgeFocused(linkedEdge, effectiveFocusFilter, parsed.resolvedById)
+                : !effectiveFocusFilter?.active ||
+                  effectiveFocusFilter.focusEdgeIds.size === 0 ||
                   [lbl.canonicalId, lbl.edgeId, ...(lbl.underlyingIds ?? [])]
                     .filter((v): v is string => Boolean(v))
-                    .some((id) => focusFilter.focusEdgeIds.has(id));
+                    .some((id) => effectiveFocusFilter.focusEdgeIds.has(id));
+              const lblSrcNode = linkedEdge ? parsed.resolvedById.get(linkedEdge.source) : undefined;
+              const lblDstNode = linkedEdge ? parsed.resolvedById.get(linkedEdge.target) : undefined;
+              const isImpactedLabel = Boolean(
+                hasImpactHighlight &&
+                  lblSrcNode &&
+                  lblDstNode &&
+                  matchSvgNodeImpact(lblSrcNode, impactHighlight) &&
+                  matchSvgNodeImpact(lblDstNode, impactHighlight),
+              );
+              const labelOpacity = hasImpactHighlight
+                ? isImpactedLabel
+                  ? 1
+                  : 0.38
+                : isFocusedLabel
+                  ? 1
+                  : 0.28;
               return (
                 <g
                   key={lbl.id}
-                  opacity={isFocusedLabel ? 1 : 0.28}
+                  opacity={labelOpacity}
                   onClick={
                     onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
                   }
@@ -1471,7 +1600,15 @@ export function ArchitectureSvgViewer({
                     rx={6}
                     fill={isDark ? "#0f172a" : "#ffffff"}
                     fillOpacity={0.94}
-                    stroke={isSelected ? edgeStrokeSelected : isDark ? "#334155" : "#cbd5e1"}
+                    stroke={
+                      isImpactedLabel
+                        ? "#dc2626"
+                        : isSelected
+                          ? edgeStrokeSelected
+                          : isDark
+                            ? "#334155"
+                            : "#cbd5e1"
+                    }
                     strokeWidth={1}
                   />
                   {lines.map((line, idx) => (
@@ -1510,13 +1647,13 @@ export function ArchitectureSvgViewer({
           {parsed.hasDatabase && (
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-3 w-3.5 rounded-full border border-emerald-600 bg-emerald-100 dark:border-emerald-500/70 dark:bg-emerald-500/20" />
-              {t("PostgreSQL DB", "Cơ sở dữ liệu PostgreSQL")}
+              {t("Database", "Cơ sở dữ liệu")}
             </span>
           )}
           {parsed.hasCache && (
             <span className="inline-flex items-center gap-1.5">
               <span className="inline-block h-3 w-3.5 rounded-full border border-rose-600 bg-rose-100 dark:border-rose-500/70 dark:bg-rose-500/20" />
-              {t("Redis Cache", "Bộ nhớ đệm Redis")}
+              {t("Cache", "Bộ nhớ đệm")}
             </span>
           )}
           {parsed.hasChannel && (

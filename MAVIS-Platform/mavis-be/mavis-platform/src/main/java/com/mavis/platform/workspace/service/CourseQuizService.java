@@ -481,7 +481,9 @@ public class CourseQuizService {
     }
 
     static boolean passes(int correct, int total, int threshold) {
-        return total > 0 && correct * 100 > threshold * total;
+        if (total <= 0) return false;
+        if (threshold >= 100) return correct >= total;
+        return correct * 100 > threshold * total;
     }
 
     private static List<List<Integer>> requestedSelections(Submit request) {
@@ -507,7 +509,9 @@ public class CourseQuizService {
             if (node == null || !node.isArray()) throw invalid();
             List<List<Integer>> selections = new ArrayList<>();
             for (JsonNode item : node) {
-                if (item.isArray()) {
+                if (item.isNull()) {
+                    selections.add(List.of());
+                } else if (item.isArray()) {
                     List<Integer> inner = new ArrayList<>();
                     for (JsonNode entry : item) {
                         if (!entry.isInt()) throw invalid();

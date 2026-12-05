@@ -157,6 +157,7 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
         }
 
         // 3. Dò tìm Database container từ SpringConfigDetectorService nếu chưa phát hiện
+        List<DetectedSpringConfigDTO> springConfigs = List.of();
         if (springConfigDetectorService != null && sourcePath != null) {
             try {
                 Set<String> composeBoundServices = new HashSet<>();
@@ -165,8 +166,8 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                         composeBoundServices.add(c.getServiceName().trim().toLowerCase(Locale.ROOT));
                     }
                 }
-                List<DetectedSpringConfigDTO> configs = springConfigDetectorService.detectConfigs(sourcePath);
-                for (DetectedSpringConfigDTO cfg : configs) {
+                springConfigs = springConfigDetectorService.detectConfigs(sourcePath);
+                for (DetectedSpringConfigDTO cfg : springConfigs) {
                     String cfgSvc = cfg.getApplicationName() != null ? cfg.getApplicationName() : cfg.getServiceName();
                     if (cfgSvc != null && composeBoundServices.contains(cfgSvc.trim().toLowerCase(Locale.ROOT))) {
                         continue;
@@ -220,8 +221,31 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
             }
         }
 
-        // 4. Fallback nếu không phát hiện được container nào
-        if (elements.isEmpty()) {
+        // 3b. If no SERVICE_CONTAINER came from Docker or detectedServices, infer from Spring configs.
+        boolean hasServiceContainer = elements.stream().anyMatch(e -> "SERVICE_CONTAINER".equals(e.getElementType()));
+        if (!hasServiceContainer && !springConfigs.isEmpty()) {
+            for (DetectedSpringConfigDTO cfg : springConfigs) {
+                String cfgSvc = cfg.getApplicationName() != null && !cfg.getApplicationName().isBlank()
+                        ? cfg.getApplicationName().trim()
+                        : (cfg.getServiceName() != null ? cfg.getServiceName().trim() : null);
+                if (cfgSvc != null && !cfgSvc.isBlank() && !"default-service".equalsIgnoreCase(cfgSvc)
+                        && addedElementNames.add(cfgSvc.toLowerCase(Locale.ROOT))) {
+                    elements.add(ModelElement.builder()
+                            .modelVersion(modelVersion)
+                            .name(cfgSvc)
+                            .elementType("SERVICE_CONTAINER")
+                            .languageStack("JAVA_SPRING")
+                            .scope(sourcePath)
+                            .properties(createPropertiesNode(sourcePath))
+                            .status("VALIDATED")
+                            .build());
+                }
+            }
+        }
+
+        // 4. Fallback nếu không phát hiện được SERVICE_CONTAINER nào
+        hasServiceContainer = elements.stream().anyMatch(e -> "SERVICE_CONTAINER".equals(e.getElementType()));
+        if (!hasServiceContainer) {
             String projectName = (modelVersion != null && modelVersion.getProject() != null)
                     ? modelVersion.getProject().getName()
                     : "default-service";
@@ -720,7 +744,9 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                             else if (snip.contains("delete(") || snip.contains(".delete()")) method = "DELETE";
                             else method = "HTTP";
                         }
-                        String extractedPath = extractPathFromUrl(ev.getIdentifier());
+                        String rawRequestUrl = ev.getMetadata() != null && ev.getMetadata().get("requestUrl") != null
+                                ? String.valueOf(ev.getMetadata().get("requestUrl")) : ev.getIdentifier();
+                        String extractedPath = extractPathFromUrl(rawRequestUrl);
                         String httpPath = !extractedPath.isBlank() ? extractedPath : ev.getIdentifier();
 
                         ModelElement callerSvc = resolveOwningServiceContainer(sourceElement);
@@ -745,7 +771,7 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                                 .put("calleeService", calleeSvc != null ? calleeSvc.getName() : targetElement.getName())
                                 .put("resolutionStatus", "RESOLVED");
 
-                        List<CodeEvidenceDTO> matchedEndpoints = findMatchingServerEndpoints(targetElement, method, ev.getIdentifier(), evidences, allElements);
+                        List<CodeEvidenceDTO> matchedEndpoints = findMatchingServerEndpoints(targetElement, method, rawRequestUrl, evidences, allElements);
                         if (!matchedEndpoints.isEmpty()) {
                             CodeEvidenceDTO ep = matchedEndpoints.get(0);
                             relProps.put("calleeController", ep.getSourceComponent() != null ? ep.getSourceComponent() : "");
@@ -1325,7 +1351,14 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
         return evidence.getEndpointAlias()+":"+(transport!=null?transport:"unresolved:"+(owner==null?evidence.getFilePath():owner.getName()))+":"+evidence.getIdentifier();
     }
     private ModelElement findOwningContainer(List<ModelElement> elements, String filePath) {
-        return ArchitectureResolver.owner(elements, filePath);
+        ModelElement matched = ArchitectureResolver.owner(elements, filePath);
+        if (matched != null) {
+            return matched;
+        }
+        List<ModelElement> containers = elements.stream()
+                .filter(e -> "SERVICE_CONTAINER".equals(e.getElementType()))
+                .toList();
+        return containers.size() == 1 ? containers.get(0) : null;
     }
     private ModelElement findComponentOrContainer(List<ModelElement> elements, String name, String filePath) {
         ModelElement component = ArchitectureResolver.component(elements, name, filePath);
@@ -1520,6 +1553,7 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                     return prefixMatches;
                 }
             }
+            return List.of();
         }
 
         return targetServiceApis.stream().limit(2).toList();

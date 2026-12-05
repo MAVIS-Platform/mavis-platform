@@ -6,6 +6,8 @@ import { useSearchParams } from "next/navigation";
 import {
   canonicalDiagramCatalog,
   resolveDiagramKind,
+  syncSelectionForDiagramKind,
+  type DiagramKind,
 } from "@/features/architecture/diagram-catalog";
 import { useLocale } from "@/lib/i18n/locale-context";
 import Link from "next/link";
@@ -60,6 +62,11 @@ export function ArchitectureWorkspace({
   const reviewContext = isAdmin ? { returnTo: returnHref } : {};
   const { t } = useLocale();
   const activeKind = resolveDiagramKind(params.get("kind"));
+  const [diagramKind, setDiagramKind] = useState<DiagramKind>(activeKind);
+  const [c3Service, setC3Service] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    setDiagramKind(activeKind);
+  }, [activeKind]);
   const project = useApiQuery(
     "project",
     { projectId: state.projectId },
@@ -238,6 +245,19 @@ export function ArchitectureWorkspace({
                     model={state.model}
                     mode={resolvedMode}
                     selectedId={id}
+                    controlledKind={resolvedMode === "diagram" ? diagramKind : undefined}
+                    controlledService={c3Service}
+                    onServiceChange={setC3Service}
+                    onKindChange={(nextKind, svcId) => {
+                      setDiagramKind(nextKind);
+                      if (svcId) setC3Service(svcId);
+                      if (state.model) {
+                        const synced = syncSelectionForDiagramKind(state.model, id, nextKind);
+                        if (synced !== id) {
+                          setSelected(synced ? { modelId: state.model.id, elementId: synced } : null);
+                        }
+                      }
+                    }}
                     systemName={resolveSystemName({
                       elements: state.model.elements,
                       modelSystemName: state.model.systemName,

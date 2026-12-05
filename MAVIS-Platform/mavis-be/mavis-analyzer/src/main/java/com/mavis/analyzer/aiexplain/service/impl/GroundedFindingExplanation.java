@@ -26,7 +26,9 @@ public class GroundedFindingExplanation {
         var finding=findings.findById(request.getFindingId()).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         var run=finding.getEvaluationRun();
         if(run==null || !run.getId().equals(request.getEvaluationRunId()) || !run.getModelVersion().getId().equals(model.getId())) throw invalid("Finding does not belong to the selected evaluation run or model.");
-        boolean selected=element!=null && (finding.getElement()!=null && finding.getElement().getId().equals(element.getId()) || contains(finding.getDetails(),"relatedElementIds",element.getId()));
+        boolean modelScoped = finding.getElement() == null && finding.getRelationship() == null && element == null && relationship == null;
+        boolean selected = modelScoped;
+        selected |= element!=null && (finding.getElement()!=null && finding.getElement().getId().equals(element.getId()) || contains(finding.getDetails(),"relatedElementIds",element.getId()));
         selected |= relationship!=null && (finding.getRelationship()!=null && finding.getRelationship().getId().equals(relationship.getId()) || contains(finding.getDetails(),"relatedRelationshipIds",relationship.getId()));
         if(!selected) throw invalid("Finding is not related to the currently selected element or relationship.");
         boolean legacy=!Set.of("3e-2","3e-3").contains(Objects.toString(run.getRuleSetVersion(),""));
@@ -125,9 +127,15 @@ public class GroundedFindingExplanation {
         if(model.getSourceSnapshot()!=null)context.put("snapshotId",model.getSourceSnapshot().getId().toString());
         context.put("findingId",finding.getId().toString());context.put("evaluationRunId",run.getId().toString());context.put("ruleSetVersion",run.getRuleSetVersion());context.put("language",isVi ? "vi" : "en");context.put("ruleId",finding.getRuleId());context.put("resultStatus",finding.getStatus());context.put("templateVersion","finding-2");
         context.put("elementId",element==null?"":element.getId().toString());context.put("relationshipId",relationship==null?"":relationship.getId().toString());context.set("structuredContent",content);
+        String redactedQuestion = request.getUserQuestion() != null && !request.getUserQuestion().isBlank()
+                ? SecretRedactor.redactString(request.getUserQuestion().trim())
+                : null;
+        if (redactedQuestion != null) {
+            context.put("userQuestion", redactedQuestion);
+        }
         var basis=context.deepCopy();var evidenceBasis=basis.putArray("evidenceContext");relevant.forEach(e -> evidenceBasis.add(mapper.createObjectNode().put("id",e.getId().toString()).put("sourceType",e.getSourceType()).put("locator",e.getLocator()).put("excerpt",e.getExcerpt())));
         String key=digest(basis.toString());
-        if(!Boolean.TRUE.equals(request.getForceRefresh()) && (request.getUserQuestion()==null || request.getUserQuestion().isBlank())) {
+        if(!Boolean.TRUE.equals(request.getForceRefresh())) {
             var cached=explanations.findFirstByModelVersionIdAndContextKeyOrderByCreatedAtDesc(model.getId(),key);
             if(cached.isPresent())return response(cached.get(),relevant,true);
         }
@@ -135,7 +143,9 @@ public class GroundedFindingExplanation {
         var entity=AiExplanation.builder().modelVersion(model).element(element).relationship(relationship).explanationScope("RULE_FINDING")
             .contextKey(key).groundingContext(context).explanationText(content.path("summary").asText()+"\n\n"+content.path("whyItMatters").asText())
             .citedEvidenceIds(citations).secretRedacted(true).aiModelName("deterministic-finding-2").build();
-        return response(explanations.save(entity),relevant,false);
+        var dto = response(explanations.save(entity),relevant,false);
+        dto.setUserQuestion(redactedQuestion);
+        return dto;
     }
     private AiExplanationResponseDTO response(AiExplanation e,List<Evidence> evidence,boolean cached) {
         var c=e.getGroundingContext();

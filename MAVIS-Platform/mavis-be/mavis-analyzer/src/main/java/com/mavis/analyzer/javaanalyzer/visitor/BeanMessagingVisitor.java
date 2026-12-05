@@ -30,9 +30,14 @@ public final class BeanMessagingVisitor extends VoidVisitorAdapter<List<CodeEvid
         }
         for(var annotation:method.getAnnotations()) {
             if(annotation.getName().getIdentifier().equals("KafkaListener")&&hasImport(method,"org.springframework.kafka")) {
-                if(annotation instanceof NormalAnnotationExpr normal) for(var pair:normal.getPairs()) if(pair.getNameAsString().equals("topics")) {
-                    if(pair.getValue() instanceof ArrayInitializerExpr array)array.getValues().forEach(v->emit(method,v,"MESSAGE_SUBSCRIBE","Kafka topic",output));
-                    else emit(method,pair.getValue(),"MESSAGE_SUBSCRIBE","Kafka topic",output);
+                if(annotation instanceof SingleMemberAnnotationExpr single) {
+                    if(single.getMemberValue() instanceof ArrayInitializerExpr array)array.getValues().forEach(v->emit(method,v,"MESSAGE_SUBSCRIBE","Kafka topic",output));
+                    else emit(method,single.getMemberValue(),"MESSAGE_SUBSCRIBE","Kafka topic",output);
+                } else if(annotation instanceof NormalAnnotationExpr normal) {
+                    for(var pair:normal.getPairs()) if("topics".equals(pair.getNameAsString())||"value".equals(pair.getNameAsString())) {
+                        if(pair.getValue() instanceof ArrayInitializerExpr array)array.getValues().forEach(v->emit(method,v,"MESSAGE_SUBSCRIBE","Kafka topic",output));
+                        else emit(method,pair.getValue(),"MESSAGE_SUBSCRIBE","Kafka topic",output);
+                    }
                 }
             }
         }
@@ -45,7 +50,8 @@ public final class BeanMessagingVisitor extends VoidVisitorAdapter<List<CodeEvid
             if(name.equals("fromChannel")&&scope.contains("SagaCommandHandlersBuilder")&&hasImport(call,"io.eventuate.tram"))emit(call,call.getArgument(0),"MESSAGE_SUBSCRIBE","Eventuate command channel",output);
             if(name.equals("send")&&hasImport(call,"org.springframework.kafka")&&call.getScope().isPresent()) {
                 var owner=call.findAncestor(ClassOrInterfaceDeclaration.class).orElse(null);
-                if(owner!=null&&owner.getFields().stream().anyMatch(field->field.getElementType().asString().contains("KafkaTemplate")&&field.getVariables().stream().anyMatch(v->v.getNameAsString().equals(scope))))emit(call,call.getArgument(0),"MESSAGE_PUBLISH","Kafka topic",output);
+                String fieldName=scope.startsWith("this.")?scope.substring(5):scope;
+                if(owner!=null&&owner.getFields().stream().anyMatch(field->field.getElementType().asString().contains("KafkaTemplate")&&field.getVariables().stream().anyMatch(v->v.getNameAsString().equals(fieldName))))emit(call,call.getArgument(0),"MESSAGE_PUBLISH","Kafka topic",output);
             }
         }
         super.visit(call,output);

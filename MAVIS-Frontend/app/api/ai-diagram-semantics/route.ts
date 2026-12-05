@@ -306,7 +306,7 @@ export async function POST(request: NextRequest) {
       const q = redactEvidenceText(question.trim());
 
       // Layer 1: Zero-token deterministic scope guardrail before any LLM API call
-      const guard = checkThreeEScopeGuardrail(q, tCtx);
+      const guard = checkThreeEScopeGuardrail(q, tCtx, locale);
       if (!guard.allowed) {
         return NextResponse.json({
           answer: guard.refusalMessage,

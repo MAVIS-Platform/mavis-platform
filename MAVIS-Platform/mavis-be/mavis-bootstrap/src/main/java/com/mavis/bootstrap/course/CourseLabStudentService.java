@@ -383,6 +383,7 @@ public class CourseLabStudentService {
         return copy;
     }
 
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RuntimeSessionResponseDTO startLabStudioSession(UUID workspaceId, UUID assignmentId) {
         User actor = access.requireCurrentActiveUser();
         access.requireWorkspaceMember(workspaceId);
@@ -406,9 +407,17 @@ public class CourseLabStudentService {
         JsonNode activeExercise = (isStudentActor || isActivePublishedLab)
                 ? (frozenExercise != null ? frozenExercise : exerciseToNode(exercise))
                 : (exercise != null ? exerciseToNode(exercise) : frozenExercise);
-        UUID runtimeModelId = activeExercise != null && activeExercise.hasNonNull("runtimeModelId")
-                ? UUID.fromString(activeExercise.path("runtimeModelId").asText())
-                : null;
+        UUID runtimeModelId = null;
+        if (activeExercise != null && activeExercise.hasNonNull("runtimeModelId")) {
+            String rawModelId = activeExercise.path("runtimeModelId").asText("").trim();
+            if (!rawModelId.isBlank()) {
+                try {
+                    runtimeModelId = UUID.fromString(rawModelId);
+                } catch (IllegalArgumentException ex) {
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "Invalid studio runtime model ID");
+                }
+            }
+        }
         if (runtimeModelId == null
                 && (refModel == null || refModel.getSourceSnapshot() == null || refModel.getProject() == null)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Lab chưa được gắn kiến trúc tham chiếu hợp lệ");
@@ -429,12 +438,35 @@ public class CourseLabStudentService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Studio runtime source belongs to another workspace");
         }
 
+        UUID runtimeSnapshotId = runtimeModel.getSourceSnapshot().getId();
+        RuntimeConfiguration refConfiguration = runtimeConfigurations.findById(runtimeModel.getProject().getId())
+                .filter(configuration -> runtimeSnapshotId.equals(configuration.getSourceSnapshotId()))
+                .orElse(null);
+        JsonNode refProfile = refConfiguration != null ? refConfiguration.getProfile() : null;
+        String preparedCompose = refProfile != null ? refProfile.path("sandboxCompose").asText("") : "";
+        if (!preparedCompose.isBlank() && runtimePlanningService != null) {
+            String verifiedCompose = runtimePlanningService.ensureLocalImagesPresent(
+                    runtimeModel.getProject().getId(),
+                    runtimeSnapshotId,
+                    preparedCompose);
+            if (verifiedCompose != null && !verifiedCompose.isBlank()) {
+                preparedCompose = verifiedCompose;
+            }
+        }
+        final ModelVersion resolvedRuntimeModel = runtimeModel;
+        final String resolvedCompose = preparedCompose;
+
         int stripe = Math.floorMod(java.util.Objects.hash(actor.getId()), startSessionLocks.length);
         var startLock = startSessionLocks[stripe];
         startLock.lock();
         try {
-            RuntimeSessionResponseDTO started = startLabStudioSessionLocked(
-                    workspaceId, assignmentId, actor, lab, runtimeModel, activeExercise, exercise, isStudentActor);
+            RuntimeSessionResponseDTO started = transactionTemplate != null
+                    ? transactionTemplate.execute(status -> startLabStudioSessionLocked(
+                            workspaceId, assignmentId, actor, lab, resolvedRuntimeModel, activeExercise, exercise,
+                            isStudentActor, refProfile, resolvedCompose))
+                    : startLabStudioSessionLocked(
+                            workspaceId, assignmentId, actor, lab, resolvedRuntimeModel, activeExercise, exercise,
+                            isStudentActor, refProfile, resolvedCompose);
             return isStudentActor ? RuntimeSessionResponseDTO.redactForStudent(started) : started;
         } finally {
             startLock.unlock();
@@ -485,7 +517,9 @@ public class CourseLabStudentService {
             ModelVersion runtimeModel,
             JsonNode activeExercise,
             com.mavis.common.entity.LabStudioExercise exercise,
-            boolean isStudentActor) {
+            boolean isStudentActor,
+            JsonNode refProfile,
+            String preparedCompose) {
         for (RuntimeSessionResponseDTO existing : listStudioSessions(workspaceId, assignmentId)) {
             String exec = existing.getExecutionStatus() == null ? "" : existing.getExecutionStatus().toUpperCase(Locale.ROOT);
             if (ACTIVE_SESSION_STATUSES.contains(exec) && existing.getCancelRequestedAt() == null) {
@@ -535,22 +569,7 @@ public class CourseLabStudentService {
         scenarioConfig.put("interactiveStudio", true);
         ObjectNode profileNode = scenarioConfig.putObject("profile");
         profileNode.set("applications", appsNode);
-        UUID runtimeSnapshotId = runtimeModel.getSourceSnapshot().getId();
-        RuntimeConfiguration refConfiguration = runtimeConfigurations.findById(runtimeModel.getProject().getId())
-                .filter(configuration -> runtimeSnapshotId.equals(configuration.getSourceSnapshotId()))
-                .orElse(null);
-        JsonNode refProfile = refConfiguration != null ? refConfiguration.getProfile() : null;
-        String preparedCompose = refProfile != null ? refProfile.path("sandboxCompose").asText("") : "";
-        if (!preparedCompose.isBlank() && runtimePlanningService != null) {
-            String verifiedCompose = runtimePlanningService.ensureLocalImagesPresent(
-                    runtimeModel.getProject().getId(),
-                    runtimeSnapshotId,
-                    preparedCompose);
-            if (verifiedCompose != null && !verifiedCompose.isBlank()) {
-                preparedCompose = verifiedCompose;
-            }
-        }
-        if (!preparedCompose.isBlank()) {
+        if (preparedCompose != null && !preparedCompose.isBlank()) {
             profileNode.put("sandboxCompose", preparedCompose);
         }
         if (refProfile != null && refProfile.isObject()) {
@@ -929,35 +948,46 @@ public class CourseLabStudentService {
             return;
         }
         Map<UUID, ModelElement> copied = new HashMap<>();
-        for (ModelElement src : sourceElements) {
-            if (src.getParentElement() == null) {
-                ModelElement saved = elements.save(ModelElement.builder()
-                        .modelVersion(targetModel)
-                        .elementType(src.getElementType())
-                        .languageStack(src.getLanguageStack())
-                        .name(src.getName())
-                        .scope(src.getScope())
-                        .properties(src.getProperties())
-                        .status(src.getStatus())
-                        .build());
-                copied.put(src.getId(), saved);
+        List<ModelElement> remaining = new ArrayList<>(sourceElements);
+        while (!remaining.isEmpty()) {
+            List<ModelElement> nextPass = new ArrayList<>();
+            boolean progressed = false;
+            for (ModelElement src : remaining) {
+                ModelElement srcParent = src.getParentElement();
+                if (srcParent == null || copied.containsKey(srcParent.getId())) {
+                    ModelElement parentCopy = srcParent == null ? null : copied.get(srcParent.getId());
+                    ModelElement saved = elements.save(ModelElement.builder()
+                            .modelVersion(targetModel)
+                            .parentElement(parentCopy)
+                            .elementType(src.getElementType())
+                            .languageStack(src.getLanguageStack())
+                            .name(src.getName())
+                            .scope(src.getScope())
+                            .properties(src.getProperties())
+                            .status(src.getStatus())
+                            .build());
+                    copied.put(src.getId(), saved);
+                    progressed = true;
+                } else {
+                    nextPass.add(src);
+                }
             }
-        }
-        for (ModelElement src : sourceElements) {
-            if (src.getParentElement() != null) {
-                ModelElement parentCopy = copied.get(src.getParentElement().getId());
-                ModelElement saved = elements.save(ModelElement.builder()
-                        .modelVersion(targetModel)
-                        .parentElement(parentCopy)
-                        .elementType(src.getElementType())
-                        .languageStack(src.getLanguageStack())
-                        .name(src.getName())
-                        .scope(src.getScope())
-                        .properties(src.getProperties())
-                        .status(src.getStatus())
-                        .build());
-                copied.put(src.getId(), saved);
+            if (!progressed) {
+                for (ModelElement orphan : nextPass) {
+                    ModelElement saved = elements.save(ModelElement.builder()
+                            .modelVersion(targetModel)
+                            .elementType(orphan.getElementType())
+                            .languageStack(orphan.getLanguageStack())
+                            .name(orphan.getName())
+                            .scope(orphan.getScope())
+                            .properties(orphan.getProperties())
+                            .status(orphan.getStatus())
+                            .build());
+                    copied.put(orphan.getId(), saved);
+                }
+                break;
             }
+            remaining = nextPass;
         }
         cloneModelRelationships(sourceModel, targetModel, copied);
     }
@@ -967,51 +997,53 @@ public class CourseLabStudentService {
         if (sourceElements == null || sourceElements.isEmpty()) {
             return;
         }
-        List<ModelElement> sourceRoots = new ArrayList<>();
-        List<ModelElement> rootCopies = new ArrayList<>();
-        for (ModelElement src : sourceElements) {
-            if (src.getParentElement() == null) {
-                sourceRoots.add(src);
-                rootCopies.add(ModelElement.builder()
-                        .modelVersion(targetModel)
-                        .elementType(src.getElementType())
-                        .languageStack(src.getLanguageStack())
-                        .name(src.getName())
-                        .scope(src.getScope())
-                        .properties(src.getProperties())
-                        .status(src.getStatus())
-                        .build());
-            }
-        }
         Map<UUID, ModelElement> copied = new HashMap<>();
-        if (!rootCopies.isEmpty()) {
-            List<ModelElement> savedRoots = elements.saveAll(rootCopies);
-            for (int i = 0; i < Math.min(sourceRoots.size(), savedRoots.size()); i++) {
-                copied.put(sourceRoots.get(i).getId(), savedRoots.get(i));
+        List<ModelElement> remaining = new ArrayList<>(sourceElements);
+        while (!remaining.isEmpty()) {
+            List<ModelElement> layerSources = new ArrayList<>();
+            List<ModelElement> layerCopies = new ArrayList<>();
+            List<ModelElement> nextPass = new ArrayList<>();
+            for (ModelElement src : remaining) {
+                ModelElement srcParent = src.getParentElement();
+                if (srcParent == null || copied.containsKey(srcParent.getId())) {
+                    layerSources.add(src);
+                    layerCopies.add(ModelElement.builder()
+                            .modelVersion(targetModel)
+                            .parentElement(srcParent == null ? null : copied.get(srcParent.getId()))
+                            .elementType(src.getElementType())
+                            .languageStack(src.getLanguageStack())
+                            .name(src.getName())
+                            .scope(src.getScope())
+                            .properties(src.getProperties())
+                            .status(src.getStatus())
+                            .build());
+                } else {
+                    nextPass.add(src);
+                }
             }
-        }
-        List<ModelElement> sourceChildren = new ArrayList<>();
-        List<ModelElement> childCopies = new ArrayList<>();
-        for (ModelElement src : sourceElements) {
-            if (src.getParentElement() != null) {
-                sourceChildren.add(src);
-                childCopies.add(ModelElement.builder()
-                        .modelVersion(targetModel)
-                        .parentElement(copied.get(src.getParentElement().getId()))
-                        .elementType(src.getElementType())
-                        .languageStack(src.getLanguageStack())
-                        .name(src.getName())
-                        .scope(src.getScope())
-                        .properties(src.getProperties())
-                        .status(src.getStatus())
-                        .build());
+            if (layerCopies.isEmpty()) {
+                List<ModelElement> orphanCopies = nextPass.stream()
+                        .map(src -> ModelElement.builder()
+                                .modelVersion(targetModel)
+                                .elementType(src.getElementType())
+                                .languageStack(src.getLanguageStack())
+                                .name(src.getName())
+                                .scope(src.getScope())
+                                .properties(src.getProperties())
+                                .status(src.getStatus())
+                                .build())
+                        .toList();
+                List<ModelElement> savedOrphans = elements.saveAll(orphanCopies);
+                for (int i = 0; i < Math.min(nextPass.size(), savedOrphans.size()); i++) {
+                    copied.put(nextPass.get(i).getId(), savedOrphans.get(i));
+                }
+                break;
             }
-        }
-        if (!childCopies.isEmpty()) {
-            List<ModelElement> savedChildren = elements.saveAll(childCopies);
-            for (int i = 0; i < Math.min(sourceChildren.size(), savedChildren.size()); i++) {
-                copied.put(sourceChildren.get(i).getId(), savedChildren.get(i));
+            List<ModelElement> savedLayer = elements.saveAll(layerCopies);
+            for (int i = 0; i < Math.min(layerSources.size(), savedLayer.size()); i++) {
+                copied.put(layerSources.get(i).getId(), savedLayer.get(i));
             }
+            remaining = nextPass;
         }
         cloneModelRelationshipsBatched(sourceModel, targetModel, copied);
     }

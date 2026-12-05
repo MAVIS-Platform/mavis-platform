@@ -400,11 +400,11 @@ function AttemptForm({
             <span>
               {t(
                 submissionHref
-                  ? `Reach ${quiz.passPercent}% on the current Quiz (v${quiz.version}) before submitting this Lab.`
-                  : `Runtime Studio & Submission is locked until you score at least ${quiz.passPercent}% on the current Quiz version (v${quiz.version}). Review the theory and retry if needed.`,
+                  ? `Score ${quiz.passPercent >= 100 ? "100%" : `> ${quiz.passPercent}%`} on the current Quiz (v${quiz.version}) before submitting this Lab.`
+                  : `Runtime Studio & Submission is locked until you score ${quiz.passPercent >= 100 ? "100%" : `> ${quiz.passPercent}%`} on the current Quiz version (v${quiz.version}). Review the theory and retry if needed.`,
                 submissionHref
-                  ? `Hãy đạt ${quiz.passPercent}% ở Quiz hiện tại (v${quiz.version}) trước khi nộp Lab.`
-                  : `Runtime Studio & Nộp bài đang bị khóa cho đến khi bạn đạt tối thiểu ${quiz.passPercent}% ở phiên bản Quiz hiện tại (v${quiz.version}). Hãy ôn lại lý thuyết và làm lại nếu cần.`,
+                  ? `Hãy đạt ${quiz.passPercent >= 100 ? "100%" : `trên ${quiz.passPercent}%`} ở Quiz hiện tại (v${quiz.version}) trước khi nộp Lab.`
+                  : `Runtime Studio & Nộp bài đang bị khóa cho đến khi bạn đạt ${quiz.passPercent >= 100 ? "100%" : `trên ${quiz.passPercent}%`} ở phiên bản Quiz hiện tại (v${quiz.version}). Hãy ôn lại lý thuyết và làm lại nếu cần.`,
               )}
             </span>
           </div>

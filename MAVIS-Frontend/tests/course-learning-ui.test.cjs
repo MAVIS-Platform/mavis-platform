@@ -1724,7 +1724,7 @@ test("Step 2 Reference Architecture and C1-C3 native SVG preview eliminate Draw.
   assert.doesNotMatch(diagrams, /This view shows the system boundary/);
   assert.match(
     diagrams,
-    /<ArchitectureSvgViewer[\s\S]*selectedId=\{selectedId\}[\s\S]*onSelect=\{onSelect\}/,
+    /<ArchitectureSvgViewer[\s\S]*selectedId=\{selectedId\}[\s\S]*onSelect=\{resolveCanvasSelect\}/,
   );
   assert.match(svgViewer, /getSvgNodePalette/);
   assert.match(svgViewer, /shape === "cylinder"/);
@@ -2967,4 +2967,21 @@ test("Commit #04: Studio Live top-left Back returns Student to Course Roadmap (n
 
   assert.doesNotMatch(syllabus, /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo: `\/lab\?/);
   assert.doesNotMatch(screens, /buildStudioLiveHref\(\{[\s\S]{0,220}returnTo:\s*submitHref/);
+});
+
+test("WF-02 & Student Flow Hardening: syllabus URL clear, STATIC_LAB badge, strict quiz copy, disabled TOC, and blast-radius highlight", () => {
+  const syllabus = read("src/features/courses/student-course-syllabus.tsx");
+  const screens = read("src/features/courses/screens.tsx");
+  const live = read("src/features/runtime/standalone-studio-live.tsx");
+
+  assert.match(syllabus, /const clearSelectedItem =/);
+  assert.match(syllabus, /item: null/);
+  assert.match(syllabus, /item\.type === "THEORY" \|\| isStandaloneDiagramItem\(item\)/);
+  assert.match(live, /Pass the Module Quiz \(> 70%\)/);
+
+  assert.match(screens, /\.\.\.\(refArch\.systemName \? \{ systemName: refArch\.systemName \} : \{\}\)/);
+  assert.doesNotMatch(screens, /explicitSystemName:\s*referenceArchitecture\?\.projectName \|\|\s*\(/);
+  assert.match(screens, /return lockHint \? \(\s*<button[\s\S]{0,120}disabled/);
+  assert.match(screens, /impactHighlight=\{svgImpactHighlight\}/);
+  assert.match(screens, /onImpactHighlightChange=\{\(hl\) =>/);
 });

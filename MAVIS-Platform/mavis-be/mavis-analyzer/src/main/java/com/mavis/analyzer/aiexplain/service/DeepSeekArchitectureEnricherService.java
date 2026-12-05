@@ -98,6 +98,10 @@ public class DeepSeekArchitectureEnricherService {
                 return Optional.empty();
             }
 
+            if (!apiKey.startsWith("sk-") && (customEndpointUrl == null || customEndpointUrl.isBlank()) && (baseUrl == null || baseUrl.isBlank())) {
+                log.debug("DeepSeek C4 Enricher skipped: resolved key is not OpenAI/DeepSeek compatible");
+                return Optional.empty();
+            }
             boolean isDeepSeek = apiKey.matches("^sk-[0-9a-f]{32}$");
             String endpoint = resolveEndpointUrl(isDeepSeek);
             List<String> candidateModels = resolveCandidateModels(isDeepSeek);
@@ -110,15 +114,16 @@ public class DeepSeekArchitectureEnricherService {
                 log.info("DeepSeek C4 Enricher: resolved provider={}, model={}, skeletonChars={}",
                         isDeepSeek ? "DeepSeek" : "OpenAI", targetModel, skeleton.prompt().length());
 
-                Map<String, Object> payload = Map.of(
-                        "model", targetModel,
-                        "temperature", 0.1,
-                        "response_format", Map.of("type", "json_object"),
-                        "messages", List.of(
-                                Map.of("role", "system", "content", skillPrompt),
-                                Map.of("role", "user", "content", skeleton.prompt())
-                        )
-                );
+                Map<String, Object> payload = new java.util.LinkedHashMap<>();
+                payload.put("model", targetModel);
+                if (!targetModel.startsWith("gpt-5")) {
+                    payload.put("temperature", 0.1);
+                }
+                payload.put("response_format", Map.of("type", "json_object"));
+                payload.put("messages", List.of(
+                        Map.of("role", "system", "content", skillPrompt),
+                        Map.of("role", "user", "content", skeleton.prompt())
+                ));
                 String requestBody = objectMapper.writeValueAsString(payload);
                 HttpRequest request = HttpRequest.newBuilder(URI.create(endpoint))
                         .timeout(timeout)
@@ -188,7 +193,7 @@ public class DeepSeekArchitectureEnricherService {
     public String resolveDeepSeekApiKey() {
         if (apiKeyProvider != null) {
             Optional<String> sharedKey = apiKeyProvider.resolveApiKey();
-            if (sharedKey.isPresent() && !sharedKey.get().isBlank()) {
+            if (sharedKey.isPresent() && sharedKey.get().trim().startsWith("sk-")) {
                 return sharedKey.get().trim();
             }
         }

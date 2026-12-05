@@ -40,12 +40,13 @@ public class SpringConfigDetectorServiceImpl implements SpringConfigDetectorServ
         }
 
         List<Path> configFiles = findConfigFiles(rootPath);
+        Path inferRoot = unwrapArchiveRoot(rootPath);
         log.info("Tìm thấy {} file cấu hình Spring trong {}", configFiles.size(), rootPathStr);
 
         List<DetectedSpringConfigDTO> results = new ArrayList<>();
         for (Path configFile : configFiles) {
             try {
-                DetectedSpringConfigDTO dto = parseConfigFile(configFile, rootPath);
+                DetectedSpringConfigDTO dto = parseConfigFile(configFile, inferRoot);
                 if (dto != null) {
                     results.add(dto);
                 }
@@ -55,6 +56,19 @@ public class SpringConfigDetectorServiceImpl implements SpringConfigDetectorServ
         }
 
         return results;
+    }
+
+    private Path unwrapArchiveRoot(Path rootPath) {
+        try (Stream<Path> children = Files.list(rootPath)) {
+            List<Path> nonHidden = children
+                    .filter(p -> !p.getFileName().toString().startsWith("."))
+                    .toList();
+            if (nonHidden.size() == 1 && Files.isDirectory(nonHidden.get(0))) {
+                return nonHidden.get(0);
+            }
+        } catch (IOException ignored) {
+        }
+        return rootPath;
     }
 
     private List<Path> findConfigFiles(Path rootPath) {
@@ -398,6 +412,12 @@ public class SpringConfigDetectorServiceImpl implements SpringConfigDetectorServ
                 String topDir = rel.getName(0).toString();
                 if (!"src".equalsIgnoreCase(topDir)) {
                     return topDir;
+                }
+            }
+            if (rel.getNameCount() >= 1 && "src".equalsIgnoreCase(rel.getName(0).toString()) && rootPath.getFileName() != null) {
+                String rootName = rootPath.getFileName().toString().replaceFirst("-[0-9a-fA-F]{7,40}$", "").trim();
+                if (!rootName.isBlank()) {
+                    return rootName;
                 }
             }
         } catch (Exception ignored) {

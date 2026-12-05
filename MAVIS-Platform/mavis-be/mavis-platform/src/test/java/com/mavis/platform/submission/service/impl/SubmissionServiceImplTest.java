@@ -1609,4 +1609,46 @@ class SubmissionServiceImplTest {
             org.springframework.test.util.ReflectionTestUtils.setField(submissionService, "jdbc", null);
         }
     }
+
+    @Test
+    @DisplayName("submitTheoryV2 rejects resubmission when lecturer review is still DRAFT NEEDS_REVISION")
+    void submitTheoryV2RejectsResubmissionOnDraftReview() {
+        assignment.setLabMode("THEORY_QUIZ");
+        assignment.setReferenceModel(modelVersion);
+        var labWorkspace = Workspace.builder().id(UUID.randomUUID()).status("ACTIVE").courseMode(true).build();
+        assignment.setWorkspace(labWorkspace);
+        project.setWorkspace(labWorkspace);
+        student.setRole(Role.builder().code("STUDENT").build());
+        when(userRepository.findById(userId)).thenReturn(Optional.of(student));
+        when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
+        when(workspaceRepository.findLockedById(labWorkspace.getId())).thenReturn(Optional.of(labWorkspace));
+        when(courseLabs.isQuizNotRequired(assignment)).thenReturn(true);
+
+        SubmissionSnapshot previous = SubmissionSnapshot.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .submittedBy(student)
+                .evidencePackageDigest("old-digest")
+                .build();
+        when(submissionSnapshotRepository
+                .findFirstByAssignmentIdAndSubmittedByIdOrderBySubmittedAtDescIdDesc(assignmentId, userId))
+                .thenReturn(Optional.of(previous));
+        SubmissionReview draftReview = new SubmissionReview();
+        draftReview.setId(UUID.randomUUID());
+        draftReview.setSubmission(previous);
+        draftReview.setStatus("DRAFT");
+        draftReview.setLabOutcome("NEEDS_REVISION");
+        when(submissionReviewRepository.findBySubmissionId(previous.getId())).thenReturn(Optional.of(draftReview));
+
+        var request = SubmissionCreateRequest.builder()
+                .assignmentId(assignmentId)
+                .submissionNotes("Updated notes")
+                .theoryAnswers(List.of(new SubmissionCreateRequest.TheoryAnswerDTO(
+                        "THEORY", "Theory explanation", "Updated explanation")))
+                .build();
+
+        assertThatThrownBy(() -> submissionService.submitAssignment(request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("LAB_SUBMISSION_AWAITING_REVIEW");
+    }
 }

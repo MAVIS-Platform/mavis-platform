@@ -58,21 +58,22 @@ public class DockerDetectorServiceImpl implements DockerDetectorService {
     }
 
     private Optional<Path> findComposeFile(Path rootPath) {
-        Path directYml = rootPath.resolve("docker-compose.yml");
-        if (Files.isRegularFile(directYml)) {
-            return Optional.of(directYml);
-        }
-        Path directYaml = rootPath.resolve("docker-compose.yaml");
-        if (Files.isRegularFile(directYaml)) {
-            return Optional.of(directYaml);
+        for (String name : List.of("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")) {
+            Path direct = rootPath.resolve(name);
+            if (Files.isRegularFile(direct)) {
+                return Optional.of(direct);
+            }
         }
 
         try (Stream<Path> stream = Files.walk(rootPath, 4)) {
             return stream
                     .filter(Files::isRegularFile)
                     .filter(p -> {
-                        String name = p.getFileName().toString();
-                        return "docker-compose.yml".equalsIgnoreCase(name) || "docker-compose.yaml".equalsIgnoreCase(name);
+                        String name = p.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+                        return "docker-compose.yml".equals(name)
+                                || "docker-compose.yaml".equals(name)
+                                || "compose.yml".equals(name)
+                                || "compose.yaml".equals(name);
                     })
                     .sorted().findFirst();
         } catch (IOException e) {

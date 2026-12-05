@@ -10,12 +10,21 @@ import { DrawioEditor } from "./drawio-editor";
 import {
   ArchitectureSvgViewer,
   type DiagramFocusFilter,
+  type ImpactHighlight,
 } from "./architecture-svg-viewer";
 import { ScenarioDiagram } from "./scenario-diagram";
 import { UmlDiagramWorkspace } from "./uml-diagram-workspace";
 import { SearchableThreeESelect } from "./three-e-searchable-select";
 import type { UmlDiagramKind } from "./uml-diagrams";
-import { diagramKinds, guidedDiagramOptions, resolveDiagramKind, resolveGuidedDiagramKind, selectDiagram, type DiagramKind } from "./diagram-catalog";
+import {
+  diagramKinds,
+  guidedDiagramOptions,
+  resolveDiagramKind,
+  resolveGuidedDiagramKind,
+  selectDiagram,
+  syncSelectionForDiagramKind,
+  type DiagramKind,
+} from "./diagram-catalog";
 import {
   applyC4AiEnrichmentToDocument,
   buildC4CompactContext,
@@ -70,6 +79,7 @@ export function ArchitectureDiagrams({
   onKindChange,
   hideKindSelector = false,
   focusFilter,
+  impactHighlight,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -84,6 +94,7 @@ export function ArchitectureDiagrams({
   onKindChange?: ((kind: DiagramKind, targetServiceId?: string) => void) | undefined;
   hideKindSelector?: boolean;
   focusFilter?: DiagramFocusFilter | undefined;
+  impactHighlight?: ImpactHighlight | null | undefined;
 }) {
   const { locale, t } = useLocale();
   const searchParams = useSearchParams();
@@ -301,6 +312,11 @@ export function ArchitectureDiagrams({
       : (currentOption?.label ?? kind);
   function change(nextKind: DiagramKind) {
     setKind(nextKind);
+    onKindChange?.(nextKind);
+    const synced = syncSelectionForDiagramKind(model, selectedId, nextKind);
+    if (synced && synced !== selectedId) {
+      onSelect(synced);
+    }
     if (nextKind !== "SCENARIOS" && nextKind !== "UML_SEQUENCE" && onSelectSequence) {
       onSelectSequence(null, null);
     }
@@ -518,6 +534,7 @@ export function ArchitectureDiagrams({
               xml={xml}
               selectedId={selectedId}
               focusFilter={focusFilter}
+              impactHighlight={impactHighlight}
               onSelect={resolveCanvasSelect}
               onDoubleClickNode={
                 kind === "CONTAINER"
@@ -548,7 +565,7 @@ export function ArchitectureDiagrams({
             generatedXml={generated || xml}
             preferProvidedXml={hasValidSavedXml}
             selectedId={selectedId}
-            onSelect={onSelect}
+            onSelect={resolveCanvasSelect}
             autoSaveWhenReady={Boolean(
               saved.data && !hasValidSavedXml && !saved.error && generated,
             )}
