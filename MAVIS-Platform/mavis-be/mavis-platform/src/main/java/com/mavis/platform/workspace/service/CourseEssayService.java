@@ -70,8 +70,8 @@ public class CourseEssayService {
         User actor = access.requireCurrentActiveUser();
         var workspace = workspaces.findById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
-        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Workspace is archived; essay submissions are closed");
+        if (!"ACTIVE".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Workspace is not active; essay submissions are closed");
         }
 
         var item = courseItems.findById(itemId)
@@ -88,6 +88,13 @@ public class CourseEssayService {
         String markdown = req == null || req.answerMarkdown() == null ? "" : req.answerMarkdown().trim();
         if (markdown.isEmpty()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Essay answer cannot be blank");
+        }
+
+        List<String> existingStatuses = jdbc.query(
+                "SELECT status FROM course_item_submissions WHERE workspace_id = ? AND course_item_id = ? AND student_id = ?",
+                (rs, rowNum) -> rs.getString(1), workspaceId, itemId, actor.getId());
+        if (!existingStatuses.isEmpty() && "GRADED".equalsIgnoreCase(existingStatuses.get(0))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "Essay has already been graded and cannot be overwritten");
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -128,6 +135,16 @@ public class CourseEssayService {
         User lecturer = access.requireCurrentActiveUser();
         if (req == null || req.score() == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Score is required");
+        }
+        if (req.score().compareTo(java.math.BigDecimal.ZERO) < 0
+                || req.score().compareTo(new java.math.BigDecimal("100")) > 0) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Score must be between 0 and 100");
+        }
+        List<UUID> ownerIds = jdbc.query(
+                "SELECT student_id FROM course_item_submissions WHERE id = ? AND workspace_id = ?",
+                (rs, rowNum) -> UUID.fromString(rs.getString(1)), submissionId, workspaceId);
+        if (!ownerIds.isEmpty() && lecturer.getId().equals(ownerIds.get(0))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Lecturers cannot grade their own essay submission");
         }
         String nextStatus = (req.status() != null && ("RETURNED".equalsIgnoreCase(req.status().trim()) || "GRADED".equalsIgnoreCase(req.status().trim())))
                 ? req.status().trim().toUpperCase(java.util.Locale.ROOT)

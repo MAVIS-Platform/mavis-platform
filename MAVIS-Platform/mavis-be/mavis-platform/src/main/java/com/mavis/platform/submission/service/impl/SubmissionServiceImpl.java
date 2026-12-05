@@ -139,6 +139,9 @@ public class SubmissionServiceImpl implements SubmissionService {
         }
 
         // 2. Kiểm tra dự án và quyền sở hữu
+        if (request.getProjectId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "projectId không được để trống khi nộp bài");
+        }
         Project project = projectRepository.findById(request.getProjectId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy dự án với ID: " + request.getProjectId()));
 
@@ -156,6 +159,9 @@ public class SubmissionServiceImpl implements SubmissionService {
         }
 
         // 3. Kiểm tra ModelVersion thuộc đúng project
+        if (request.getModelVersionId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "modelVersionId không được để trống khi nộp bài");
+        }
         ModelVersion modelVersion = modelVersionRepository.findById(request.getModelVersionId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiên bản mô hình với ID: " + request.getModelVersionId()));
         if (!modelVersion.getProject().getId().equals(project.getId())) {
@@ -207,6 +213,9 @@ public class SubmissionServiceImpl implements SubmissionService {
         }
 
         // 6. Kiểm tra DiagramVersion thuộc đúng modelVersion
+        if (request.getDiagramVersionId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "diagramVersionId không được để trống khi nộp bài");
+        }
         DiagramVersion diagramVersion = diagramVersionRepository.findById(request.getDiagramVersionId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy bản vẽ kiến trúc với ID: " + request.getDiagramVersionId()));
         if (!diagramVersion.getModelVersion().getId().equals(modelVersion.getId())) {
@@ -492,8 +501,9 @@ public class SubmissionServiceImpl implements SubmissionService {
                     return SubmissionResponseDTO.fromEntity(previous, 0L);
                 }
                 boolean needsRevision = submissionReviewRepository.findBySubmissionId(previous.getId())
-                        .filter(review -> "RETURNED".equals(review.getStatus())
-                                || "NEEDS_REVISION".equals(review.getLabOutcome())).isPresent();
+                        .filter(review -> !"DRAFT".equalsIgnoreCase(review.getStatus())
+                                && ("RETURNED".equals(review.getStatus())
+                                        || "NEEDS_REVISION".equals(review.getLabOutcome()))).isPresent();
                 if (!needsRevision) {
                     throw new BusinessException(ErrorCode.CONFLICT, "LAB_SUBMISSION_AWAITING_REVIEW");
                 }
