@@ -7233,7 +7233,7 @@ export function LiveStudioWorkbench({
                         >
                           <div className="min-w-0">
                             <span style={{ fontSize: 13.5 }} className="block font-semibold">
-                              {t("Compound Exam (Custom)", "Đề thi Tổng hợp (Tự do)")}
+                              {t("Compound Exam", "Đề thi Tổng hợp")}
                             </span>
                             <span
                               style={{ fontSize: 12 }}
@@ -7256,8 +7256,8 @@ export function LiveStudioWorkbench({
                   {/* STEP 2: 3D Blueprint Visual Setup + Traffic & Rules (Docker ALWAYS OFF) */}
                   {builderStep === "canvas" && (
                     <div data-testid="studio-step-panel-canvas" className="space-y-3">
-                      {/* Goal header + clear Docker-OFF blueprint notice */}
-                      <div className={`space-y-1 px-2.5 py-2 ${themeBox}`}>
+                      {/* Goal header */}
+                      <div className={`px-2.5 py-2 ${themeBox}`}>
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-xs font-semibold">
                             {t("Goal:", "Dạng bài:")}{" "}
@@ -7271,12 +7271,6 @@ export function LiveStudioWorkbench({
                             {t("Change", "Đổi dạng")}
                           </button>
                         </div>
-                        <p className={`text-[11px] leading-snug ${themeSubtleText}`}>
-                          {t(
-                            "Docker is OFF while designing — clicks update 3D colors immediately. Save & Playtest in Step 3 to run real Docker.",
-                            "Docker đang TẮT khi soạn đề — bấm đâu khối 3D đổi màu ngay đó. Sang Bước 3 để chạy thử Docker vai SV.",
-                          )}
-                        </p>
                       </div>
 
                       {/* 3D Service Selector */}
@@ -7288,9 +7282,8 @@ export function LiveStudioWorkbench({
                             className={`font-semibold uppercase tracking-wide ${themeSubtleText}`}
                           >
                             {activeGoalId === null
-                              ? t("1. Select Service for Fault", "1. Chọn service cài sự cố")
-                              : t("1. Target Service on 3D", "1. Chọn service mục tiêu trên 3D")}{" "}
-                            ({stageBlocks.length})
+                              ? t("1. Select Service", "1. Chọn service")
+                              : t("1. Target Service", "1. Chọn service mục tiêu")}
                           </label>
                           {canvasSelected && (
                             <button
@@ -7594,8 +7587,8 @@ export function LiveStudioWorkbench({
                                 ) : (
                                   <p style={{ fontSize: 12, lineHeight: "1.45" }} className={themeSubtleText}>
                                     {t(
-                                      "Click any 3D service block to paint a 0x Outage (red) or CPU throttle (amber).",
-                                      "Bấm vào khối service trên 3D để cài Tắt 0x (đỏ) hoặc Bóp CPU (cam).",
+                                      "Click a 3D block to set Down 0x or CPU cap.",
+                                      "Bấm khối 3D để cài Tắt 0x hoặc Bóp CPU.",
                                     )}
                                   </p>
                                 )}
@@ -7668,7 +7661,7 @@ export function LiveStudioWorkbench({
                                 style={{ fontSize: 11 }}
                                 className={`font-semibold uppercase tracking-wide ${themeSubtleText}`}
                               >
-                                {t("2. Scale-Out Requirement (Optional)", "2. Yêu cầu SV Scale thêm (tùy chọn)")}
+                                {t("2. Scale-Out Requirement", "2. Yêu cầu Scale")}
                               </span>
                               {activeScaleTargets.length > 0 && (
                                 <button
@@ -7901,8 +7894,8 @@ export function LiveStudioWorkbench({
                                   className={themeSubtleText}
                                 >
                                   {t(
-                                    "All services start healthy. Add 1–6 targets (PAUSE = freeze timeout · STOP = kill 0x) — students inspect live Traces, lock Hop 1/2+ predictions, then run them.",
-                                    "Hệ thống mở bài khỏe 100%. Chọn 1–6 mục tiêu (PAUSE = treo timeout · STOP = tắt 0x) — SV xem Trace sống, khóa dự đoán Tầng 1/2+ rồi mới bấm chạy kiểm chứng.",
+                                    "Add 1–6 targets to PAUSE or STOP.",
+                                    "Chọn 1–6 service mục tiêu để PAUSE hoặc STOP.",
                                   )}
                                 </p>
                                 {authorImpactActions.length > 0 && (
@@ -7958,7 +7951,7 @@ export function LiveStudioWorkbench({
                                   >
                                     <div>
                                       <span className={themeSubtleText}>
-                                        {t("Direct · Hop 1 (Reverse BFS):", "Trực tiếp · Tầng 1 (Reverse BFS):")}
+                                        {t("Direct · Hop 1:", "Trực tiếp · Tầng 1:")}
                                       </span>{" "}
                                       <code className={`font-mono font-semibold ${isLight ? "text-amber-800" : "text-amber-300"}`}>
                                         {multiBlastRadius.directImpacted.length > 0
@@ -8136,7 +8129,7 @@ export function LiveStudioWorkbench({
                                   ))
                                 ) : (
                                   <span className={themeSubtleText}>
-                                    {t("None (click a 3D block)", "Chưa chọn (bấm khối 3D)")}
+                                    {t("None", "Chưa chọn")}
                                   </span>
                                 )}
                               </div>
@@ -8289,7 +8282,7 @@ export function LiveStudioWorkbench({
                                     ))
                                   ) : (
                                     <span className={themeSubtleText}>
-                                      {t("None (click a 3D block)", "Chưa chọn (bấm khối 3D)")}
+                                      {t("None", "Chưa chọn")}
                                     </span>
                                   )}
                                 </div>
@@ -8323,7 +8316,7 @@ export function LiveStudioWorkbench({
                             <div ref={endpointDropdownRef} className="space-y-1">
                               <div className="flex items-center justify-between gap-2">
                                 <span className={`text-[11.5px] font-medium ${themeSubtleText}`}>
-                                  {t("Probe APIs (auto-run during lab)", "API tạo tải nền (tự bắn liên tục)")}
+                                  {t("Probe APIs", "API kiểm thử")}
                                 </span>
                                 <span className={`font-mono text-[10.5px] font-semibold ${themeSubtleText}`}>
                                   {baselinePathsDraft.length}/4
@@ -8476,22 +8469,22 @@ export function LiveStudioWorkbench({
                         >
                           {activeGoalId === "change-impact"
                             ? t(
-                                "Students must predict affected upstream services before running PAUSE/STOP.",
-                                "Mặc định: SV phải dự đoán các service bị ảnh hưởng trước khi bấm PAUSE/STOP.",
+                                "Prediction locked before PAUSE/STOP.",
+                                "Khóa dự đoán trước khi chạy PAUSE/STOP.",
                               )
                             : autoBlindMode
                               ? t(
-                                  "Planted faults are hidden on 3D — students read Logs & Traces to diagnose the culprit before fixing.",
-                                  "Mặc định: 3D ẩn service lỗi — SV đọc Log & Trace chẩn đoán đúng thủ phạm trước rồi mới sửa.",
+                                  "Faults stay hidden on 3D until diagnosed.",
+                                  "Ẩn lỗi 3D cho đến khi SV khóa chẩn đoán.",
                                 )
                               : activeGoalId === null && activeScaleTargets.length === 0
                                 ? t(
-                                    "No fault or Scale target set yet — click a 3D block above or pick a Scale target.",
-                                    "Chưa cài sự cố hoặc yêu cầu Scale — hãy bấm khối 3D hoặc chọn Scale ở trên.",
+                                    "Pick at least 1 fault or Scale target above.",
+                                    "Chọn ít nhất 1 sự cố hoặc mục tiêu Scale ở trên.",
                                   )
                                 : t(
-                                    "All services start healthy — students focus on scaling replicas to meet traffic load.",
-                                    "Mặc định: Hệ thống mở bài khỏe 100% — SV tập trung mở rộng replica đáp ứng tải.",
+                                    "All services start healthy · Focus on scaling.",
+                                    "Mở bài khỏe 100% · Tập trung mở rộng replica.",
                                   )}
                         </p>
 
@@ -8500,7 +8493,7 @@ export function LiveStudioWorkbench({
                         <div data-testid="studio-max-actions" className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-[11px] font-medium ${themeSubtleText}`}>
-                              {t("Change Budget (RPS free)", "Ngân sách can thiệp (miễn phí RPS)")}
+                              {t("Change Budget", "Ngân sách lệnh")}
                             </span>
                             <span className="font-mono text-[11px] font-semibold text-foreground">
                               {maxActionsDraft ? `${maxActionsDraft}` : "∞"}
@@ -8602,7 +8595,7 @@ export function LiveStudioWorkbench({
                           <div data-testid="studio-max-extra-replicas" className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className={`text-[11px] font-medium ${themeSubtleText}`}>
-                                {t("Cluster Scale Quota (extra pods)", "Kho mở rộng (pod dự phòng)")}
+                                {t("Scale Quota", "Kho pod mở rộng")}
                               </span>
                               <span className="font-mono text-[11px] font-semibold text-foreground">
                                 {maxExtraReplicasDraft != null

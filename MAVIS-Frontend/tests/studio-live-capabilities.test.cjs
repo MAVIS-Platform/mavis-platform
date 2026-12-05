@@ -1403,9 +1403,9 @@ test("Studio 3D WYSIWYG authoring: Reverse BFS blast radius (incl. cycles), repo
   assert.doesNotMatch(labStudioSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.doesNotMatch(standaloneSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.match(workbenchSrc, /Visual Studio Builder/);
-  assert.match(workbenchSrc, /Direct · Hop 1 \(Reverse BFS\)/);
+  assert.match(workbenchSrc, /Direct · Hop 1:/);
   assert.match(workbenchSrc, /author-design-docker-off-pill/);
-  assert.match(workbenchSrc, /Probe APIs \(auto-run during lab\)/);
+  assert.match(workbenchSrc, /Probe APIs/);
   assert.match(workbenchSrc, /relative z-40 flex h-12 shrink-0/);
   assert.match(threeSrc, /raycastEdgeAt/);
   assert.match(threeSrc, /onSelectEdge/);
@@ -3026,7 +3026,7 @@ test("E2E #03 Studio HUD: shifts 3D camera controls clear of left tool rail and 
   );
   assert.match(obsSrc, /data-tour="studio-3d-controls-group"\s+className="pointer-events-none absolute bottom-\[72px\] left-\[76px\] z-20/);
   assert.match(workbenchSrc, /const stageBlocks = \[/);
-  assert.match(workbenchSrc, /1\. Target Service on 3D[\s\S]{0,120}\(\{stageBlocks\.length\}\)/);
+  assert.match(workbenchSrc, /1\. Target Service/);
 });
 
 test("Accreditation Studio guards: gates pre-prediction Docker actions, omits phantom lab quiz when Module Quiz exists, and excludes prescribed target from prediction chips", () => {
