@@ -360,7 +360,7 @@ export function planArchitectureViews(
       id: `components:${container.id}`,
       title: `${container.name} · Components`,
       purpose:
-        "Source-extracted Spring components inside this service, with directly connected dependencies. Component abstraction remains subject to semantic review.",
+        "Source-extracted components inside this service, with directly connected dependencies. Component abstraction remains subject to semantic review.",
       kind: "component",
       document: {
         ...document(
@@ -617,12 +617,17 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
     });
   }
 
+  const boundedEdges: typeof candidateEdges = [];
+  const HARD_NODE_CAP = 95;
   for (const edge of candidateEdges) {
     const { from, to } = ends(edge);
+    const needed = (selectedIds.has(from) ? 0 : byId.has(from) ? 1 : 0) + (selectedIds.has(to) && to !== from ? 0 : !selectedIds.has(to) && byId.has(to) ? 1 : 0);
+    if (selectedIds.size + needed > HARD_NODE_CAP) continue;
     if (byId.has(from)) selectedIds.add(from);
     if (byId.has(to)) selectedIds.add(to);
+    boundedEdges.push(edge);
   }
-  const mergedCandidateEdges = mergeParallelEdges(candidateEdges, byId);
+  const mergedCandidateEdges = mergeParallelEdges(boundedEdges, byId).slice(0, 190);
 
   const containerGridIndex = new Map<string, number>();
   populatedContainers.forEach((c, idx) => containerGridIndex.set(c.id, idx));

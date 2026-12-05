@@ -1,4 +1,5 @@
 import { projectGraphModel } from "@/features/architecture/graph-projection";
+import { baseProtocol } from "@/lib/drawio/rules";
 import type { ArchitecturalModel } from "@/types/domain";
 
 export type ImpactScopeMode = "all" | "source" | "components" | "strict";
@@ -171,7 +172,7 @@ export function computeArchitectureImpact(
     scope === "strict"
       ? {
           elements: model.elements.filter((e) => e.elementType === "SERVICE_CONTAINER"),
-          edges: model.edges.filter((e) => e.protocol === "SERVICE_HTTP_CALL"),
+          edges: model.edges.filter((e) => baseProtocol(e.protocol) === "SERVICE_HTTP_CALL"),
         }
       : projectGraphModel(model, showComponents, originFilter).model;
 
@@ -219,13 +220,14 @@ export function computeArchitectureImpact(
     const toIsChannel =
       toEl.elementType === "MESSAGE_CHANNEL" || toEl.elementType === "QUEUE_BROKER";
 
-    if (edge.protocol === "MESSAGE_SUBSCRIBE" && fromIsChannel) {
-      addDirectedDependency(edge.to, edge.from, edge.protocol, origin);
-    } else if (edge.protocol === "MESSAGE_PUBLISH" && toIsChannel) {
-      addDirectedDependency(edge.from, edge.to, edge.protocol, origin);
-      addDirectedDependency(edge.to, edge.from, edge.protocol, origin);
+    const proto = baseProtocol(edge.protocol);
+    if (proto === "MESSAGE_SUBSCRIBE" && fromIsChannel) {
+      addDirectedDependency(edge.to, edge.from, proto, origin);
+    } else if (proto === "MESSAGE_PUBLISH" && toIsChannel) {
+      addDirectedDependency(edge.from, edge.to, proto, origin);
+      addDirectedDependency(edge.to, edge.from, proto, origin);
     } else {
-      addDirectedDependency(edge.from, edge.to, edge.protocol, origin);
+      addDirectedDependency(edge.from, edge.to, proto || edge.protocol, origin);
     }
   }
 

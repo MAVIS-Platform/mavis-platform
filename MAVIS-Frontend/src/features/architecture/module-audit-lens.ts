@@ -204,7 +204,18 @@ export function adaptAuditLensToModel(
     return undefined;
   };
 
-  const adaptedFocusNames = Array.from(new Set(lens.focusNodeNames.map(mapServiceName)));
+  let matchedAny = false;
+  const adaptedFocusNames = Array.from(
+    new Set(
+      lens.focusNodeNames
+        .map(mapServiceName)
+        .filter((name) => {
+          const hit = serviceNames.has(name.toLowerCase()) || allElementNames.has(name.toLowerCase());
+          if (hit) matchedAny = true;
+          return hit;
+        }),
+    ),
+  );
   const adaptedChips = lens.quickChips
     .map((chip): AuditLensQuickChip | null => {
       let resolvedSvc = chip.targetServiceName;
@@ -213,6 +224,7 @@ export function adaptAuditLensToModel(
         if (!serviceNames.has(resolvedSvc.toLowerCase())) {
           return null;
         }
+        matchedAny = true;
       }
       const nextLabelEn =
         resolvedSvc && chip.targetServiceName && resolvedSvc !== chip.targetServiceName
@@ -226,6 +238,7 @@ export function adaptAuditLensToModel(
       const resolvedNode = chip.targetNodeName
         ? resolveKnownNode(chip.targetNodeName)
         : undefined;
+      if (resolvedNode) matchedAny = true;
       const nextChip: AuditLensQuickChip = {
         ...chip,
         labelEn: nextLabelEn,
@@ -241,16 +254,44 @@ export function adaptAuditLensToModel(
     })
     .filter((chip): chip is AuditLensQuickChip => chip !== null);
 
+  const primaryService = Array.from(serviceNames.values())[0];
+  const fallbackChips: AuditLensQuickChip[] =
+    !matchedAny && primaryService
+      ? [
+          {
+            id: `repo-c2-${lens.moduleIndex}`,
+            labelEn: "C2 Container Overview",
+            labelVi: "Tổng quan C2 Container",
+            targetView: "CONTAINER",
+            targetNodeName: primaryService,
+          },
+          {
+            id: `repo-c3-${lens.moduleIndex}`,
+            labelEn: `C3 Components: ${primaryService}`,
+            labelVi: `Chi tiết C3: ${primaryService}`,
+            targetView: "COMPONENT",
+            targetServiceName: primaryService,
+            targetNodeName: primaryService,
+          },
+          {
+            id: `repo-graph-${lens.moduleIndex}`,
+            labelEn: `Impact Graph: ${primaryService}`,
+            labelVi: `Đồ thị phụ thuộc: ${primaryService}`,
+            targetView: "GRAPH",
+            targetNodeName: primaryService,
+          },
+        ]
+      : adaptedChips;
+
   const mappedDefaultC3 = lens.defaultC3ServiceName
     ? mapServiceName(lens.defaultC3ServiceName)
     : undefined;
   const resolvedDefaultC3 =
     mappedDefaultC3 && serviceNames.has(mappedDefaultC3.toLowerCase())
       ? mappedDefaultC3
-      : undefined;
+      : primaryService;
   const resolvedDefaultNode = lens.defaultSelectedNodeName
-    ? (resolveKnownNode(lens.defaultSelectedNodeName) ??
-      Array.from(serviceNames.values())[0])
+    ? (resolveKnownNode(lens.defaultSelectedNodeName) ?? primaryService)
     : undefined;
 
   const { defaultC3ServiceName: _origC3, defaultSelectedNodeName: _origNode, ...baseLens } = lens;
@@ -260,7 +301,7 @@ export function adaptAuditLensToModel(
     focusNodeNames: adaptedFocusNames,
     ...(resolvedDefaultC3 ? { defaultC3ServiceName: resolvedDefaultC3 } : {}),
     ...(resolvedDefaultNode ? { defaultSelectedNodeName: resolvedDefaultNode } : {}),
-    quickChips: adaptedChips,
+    quickChips: fallbackChips,
   };
 }
 

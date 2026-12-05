@@ -49,10 +49,18 @@ export const ends = (edge: DiagramDocument["layoutJson"]["edges"][number]) => ({
 export const isMessagingBrokerKind = (kind: string) =>
   kind === "QUEUE_BROKER" || kind === "MESSAGE_CHANNEL";
 
+/** Normalizes runtime/bracket annotations (e.g. "SERVICE_HTTP_CALL · VERIFIED_RUNTIME") to base protocol. */
+export function baseProtocol(raw?: string | null): string {
+  return String(raw ?? "")
+    .replace(/\s*·\s*(?:RUNTIME_OBSERVED|VERIFIED_RUNTIME)\b.*$/i, "")
+    .replace(/\s*\[[^\]]*\]\s*$/, "")
+    .trim();
+}
+
 export function orientMessagingEdge<
   E extends DiagramDocument["layoutJson"]["edges"][number],
 >(edge: E, byId: Map<string, DiagramNode>): E {
-  const type = edge.relationType ?? edge.type ?? "";
+  const type = baseProtocol(edge.relationType ?? edge.type);
   const { from, to } = ends(edge);
   const fromNode = byId.get(from);
   const toNode = byId.get(to);
@@ -71,13 +79,14 @@ export function orientMessagingEdge<
 export type TransportCategory = "ASYNC" | "DATABASE" | "SYNC";
 
 export function transportCategory(type: string): TransportCategory {
-  if (type === "MESSAGE_PUBLISH" || type === "MESSAGE_SUBSCRIBE") return "ASYNC";
-  if (type === "DATABASE_ACCESS" || type === "DATABASE_QUERY") return "DATABASE";
+  const base = baseProtocol(type);
+  if (base === "MESSAGE_PUBLISH" || base === "MESSAGE_SUBSCRIBE") return "ASYNC";
+  if (base === "DATABASE_ACCESS" || base === "DATABASE_QUERY") return "DATABASE";
   return "SYNC";
 }
 
 export function relationPriorityRank(type: string): number {
-  switch (type) {
+  switch (baseProtocol(type)) {
     case "SERVICE_HTTP_CALL":
       return 0;
     case "RUNTIME_OBSERVED":
@@ -124,7 +133,7 @@ export function mergeParallelEdges<
     const edge = byId ? orientMessagingEdge(rawEdge, byId) : rawEdge;
     const { from, to } = ends(edge);
     if (!from || !to) continue;
-    const type = edge.relationType ?? edge.type ?? "UNKNOWN";
+    const type = baseProtocol(edge.relationType ?? edge.type) || "UNKNOWN";
     const key = `${from}::${to}::${transportCategory(type)}`;
     const ids = Array.isArray(edge["underlyingEdgeIds"])
       ? (edge["underlyingEdgeIds"] as string[])
@@ -287,7 +296,7 @@ const relations: Record<string, string> = {
   MESSAGE_SUBSCRIBE: "Delivers messages to",
 };
 export function relationLabel(edge: DiagramDocument["layoutJson"]["edges"][number]) {
-  const raw = edge.relationType ?? edge.type ?? "";
+  const raw = baseProtocol(edge.relationType ?? edge.type);
   const label = relations[raw] ?? (raw.replaceAll("_", " ") || "Unclassified relationship");
   const properties = edge["properties"];
   const profile = properties && typeof properties === "object" ? (properties as Record<string, unknown>)["profile"] : null;
@@ -301,7 +310,7 @@ export function containerDatabaseLabel(
   edge: DiagramDocument["layoutJson"]["edges"][number],
   nodesById: Map<string, DiagramNode>,
 ): string | null {
-  const type = edge.relationType ?? edge.type ?? "";
+  const type = baseProtocol(edge.relationType ?? edge.type);
   if (type !== "DATABASE_ACCESS" && type !== "DATABASE_QUERY") return null;
   const dbId = ends(edge).to;
   const db = nodesById.get(dbId);
@@ -317,7 +326,7 @@ export function containerMessagingLabel(
   edge: DiagramDocument["layoutJson"]["edges"][number],
   nodesById: Map<string, DiagramNode>,
 ): string | null {
-  const type = edge.relationType ?? edge.type ?? "";
+  const type = baseProtocol(edge.relationType ?? edge.type);
   if (type !== "MESSAGE_PUBLISH" && type !== "MESSAGE_SUBSCRIBE") return null;
   const channelId = type === "MESSAGE_PUBLISH" ? ends(edge).to : ends(edge).from;
   const channel = nodesById.get(channelId);

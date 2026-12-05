@@ -6,6 +6,7 @@ import {
 import { contextProjection, logicalProjection, processProjection } from "./diagram-projections";
 import { buildAllServicesComponentDocument, planArchitectureViews } from "@/lib/architecture/view-planner";
 import {
+  baseProtocol,
   isMessagingBrokerKind,
   kindOf,
   mergeOriginLayer,
@@ -139,12 +140,38 @@ export function resolveGuidedDiagramKind(value: string | null): DiagramKind {
   return guidedDiagramOptions.find((option) => option.value === value)?.value ?? "CONTEXT";
 }
 export function modelDocument(model: ArchitecturalModel): DiagramDocument {
+  const hasCsharpStack = model.elements.some((el) =>
+    /CSHARP|DOTNET/i.test(String(el.technology ?? "")),
+  );
+  const hasJavaStack = model.elements.some((el) =>
+    /JAVA|SPRING/i.test(String(el.technology ?? "")),
+  );
   const nodes: DiagramDocument["layoutJson"]["nodes"] = model.elements.map((node) => {
     const isClient = isDeclarativeClientElement(node);
     const isGrpc = isClient && /grpc/i.test(node.name);
-    const defaultClientTech = isGrpc ? "Java / gRPC Client" : "Java / Spring Cloud Feign";
+    const techUpper = String(node.technology ?? "").toUpperCase();
+    const isCsharpNode = /CSHARP|DOTNET/.test(techUpper) || (!techUpper && hasCsharpStack && !hasJavaStack);
+    const isJavaNode = /JAVA|SPRING/.test(techUpper) || (!techUpper && hasJavaStack && !hasCsharpStack);
+    const defaultClientTech = isCsharpNode
+      ? isGrpc
+        ? "C# / gRPC Client"
+        : "C# / HttpClient"
+      : isJavaNode
+        ? isGrpc
+          ? "Java / gRPC Client"
+          : "Java / Spring Cloud Feign"
+        : isGrpc
+          ? "gRPC Client"
+          : "Declarative HTTP Client";
+    const isRawTech =
+      techUpper === "JAVA_SPRING" ||
+      techUpper === "JAVA" ||
+      techUpper === "CSHARP_DOTNET" ||
+      techUpper === "DOTNET_CSHARP" ||
+      techUpper === "CSHARP" ||
+      techUpper === "DOTNET";
     const resolvedTech = isClient
-      ? node.technology && node.technology !== "JAVA_SPRING" && node.technology !== "JAVA"
+      ? node.technology && !isRawTech
         ? node.technology
         : defaultClientTech
       : node.technology;
@@ -179,12 +206,10 @@ export function modelDocument(model: ArchitecturalModel): DiagramDocument {
 
   for (const elem of model.elements) {
     if (!isDeclarativeClientElement(elem)) continue;
-    const hasOutboundHttp = edges.some(
-      (e) =>
-        (e.from === elem.id || e.from === elem.parentId) &&
-        (e.type === "SERVICE_HTTP_CALL" || e.relationType === "SERVICE_HTTP_CALL") &&
-        e.from === elem.id,
-    );
+    const hasOutboundHttp = edges.some((e) => {
+      const edgeBase = baseProtocol(e.relationType ?? e.type);
+      return (e.from === elem.id || e.from === elem.parentId) && edgeBase === "SERVICE_HTTP_CALL";
+    });
     if (hasOutboundHttp) continue;
     const targetServiceName = extractDeclarativeClientTarget(elem);
     if (!targetServiceName) continue;
@@ -311,7 +336,7 @@ export function selectDiagram(
       };
     const links = new Map<string, DiagramDocument["layoutJson"]["edges"][number]>();
     for (const edge of model.edges) {
-      if (edge.protocol !== "CODE_DEPENDENCY") continue;
+      if (baseProtocol(edge.protocol) !== "CODE_DEPENDENCY") continue;
       const from = membership.get(edge.from),
         to = membership.get(edge.to);
       if (!from || !to || from === to) continue;

@@ -1,13 +1,15 @@
 import { candidateSchema, keyOf } from "./context-candidates";
 import type { ArchitecturalModel } from "@/types/domain";
-import { palette, type DiagramDocument, type DiagramNode, type DrawioTheme } from "@/lib/drawio/rules";
+import { baseProtocol, palette, type DiagramDocument, type DiagramNode, type DrawioTheme } from "@/lib/drawio/rules";
 import { isDeclarativeClientElement } from "./classifier-semantics";
 import { compressCodeToAstSkeleton } from "./scenario-design";
 import { resolveSystemName } from "@/lib/architecture/system-name";
 
 type Edge = DiagramDocument["layoutJson"]["edges"][number];
-const deployed = (edge: Edge) =>
-  edge.type === "DECLARED_COMPOSE" || edge.type === "DECLARED_LINK" || edge.originLayer === "DEPLOYMENT";
+const deployed = (edge: Edge) => {
+  const edgeType = baseProtocol(edge.relationType ?? edge.type);
+  return edgeType === "DECLARED_COMPOSE" || edgeType === "DECLARED_LINK" || edge.originLayer === "DEPLOYMENT";
+};
 const INTERACTION_TYPES = [
   "SERVICE_HTTP_CALL",
   "RUNTIME_OBSERVED",
@@ -20,14 +22,18 @@ const INTERACTION_TYPES = [
 ];
 const interaction = (edge: Edge, allEdges?: Edge[]) => {
   if (deployed(edge)) return false;
-  const edgeType = edge.type ?? "";
+  const edgeType = baseProtocol(edge.relationType ?? edge.type);
   if (!INTERACTION_TYPES.includes(edgeType)) return false;
   if (edgeType === "CONFIGURED_ENDPOINT" && allEdges?.length) {
     const hasExplicitHttp = allEdges.some(
-      (other) =>
-        other.from === edge.from &&
-        other.to === edge.to &&
-        (other.type === "SERVICE_HTTP_CALL" || other.type === "GATEWAY_ROUTE"),
+      (other) => {
+        const otherType = baseProtocol(other.relationType ?? other.type);
+        return (
+          other.from === edge.from &&
+          other.to === edge.to &&
+          (otherType === "SERVICE_HTTP_CALL" || otherType === "GATEWAY_ROUTE")
+        );
+      },
     );
     if (hasExplicitHttp) return false;
   }
@@ -225,6 +231,7 @@ export function contextProjection(
   }
 
   const serviceContainers = model.elements.filter((el) => el.elementType === "SERVICE_CONTAINER");
+  let usedSynthetic = false;
   if (nodes.length === 1 && serviceContainers.length >= 2) {
     const pushSynthetic = (
       node: DiagramNode,
@@ -233,6 +240,7 @@ export function contextProjection(
       label: string,
     ) => {
       if (nodeIds.has(node.id)) return;
+      usedSynthetic = true;
       nodes.push(node);
       nodeIds.add(node.id);
       edges.push({
@@ -251,11 +259,11 @@ export function contextProjection(
         id: "synth:person:end-user",
         name: "End User / Client",
         kind: "PERSON",
-        description: "Người dùng cuối truy cập hệ thống qua API / Web",
+        description: "End user accessing the system via API / Web",
       },
       "INBOUND",
       "HTTPS_REQUEST",
-      "Gửi yêu cầu HTTPS / REST API",
+      "Sends HTTPS / REST API requests",
     );
     if (serviceContainers.some((s) => /auth|admin|gateway/i.test(s.name))) {
       pushSynthetic(
@@ -263,11 +271,11 @@ export function contextProjection(
           id: "synth:person:admin",
           name: "System Administrator",
           kind: "PERSON",
-          description: "Quản trị viên vận hành & giám sát hệ thống",
+          description: "Administrator managing and monitoring the system",
         },
         "INBOUND",
         "HTTPS_REQUEST",
-        "Quản trị & cấu hình",
+        "Administers & configures",
       );
     }
     if (serviceContainers.some((s) => /payment|billing/i.test(s.name))) {
@@ -276,11 +284,11 @@ export function contextProjection(
           id: "synth:ext:payment",
           name: "External Payment Gateway",
           kind: "EXTERNAL_SYSTEM",
-          description: "Cổng thanh toán bên ngoài",
+          description: "External payment processing gateway",
         },
         "OUTBOUND",
         "SERVICE_HTTP_CALL",
-        "Ủy quyền & xử lý thanh toán",
+        "Authorizes & processes payments",
       );
     }
     if (serviceContainers.some((s) => /notification|mail|sms/i.test(s.name))) {
@@ -289,11 +297,11 @@ export function contextProjection(
           id: "synth:ext:notification",
           name: "External Notification / Email Service",
           kind: "EXTERNAL_SYSTEM",
-          description: "Dịch vụ gửi thông báo / email bên ngoài",
+          description: "External email / notification delivery provider",
         },
         "OUTBOUND",
         "SERVICE_HTTP_CALL",
-        "Gửi email / thông báo",
+        "Delivers emails & notifications",
       );
     }
   }
@@ -310,7 +318,9 @@ export function contextProjection(
         edges,
       },
     },
-    notice: nodes.some((node) => node.kind === "PERSON")
+    notice: usedSynthetic
+      ? "No explicit actors were declared in the model; standard system-boundary actors are shown as inferred context candidates and require review."
+      : nodes.some((node) => node.kind === "PERSON")
       ? "Only explicit model actors and declared dependencies are shown; no roles are inferred from endpoint or entity names."
       : entrypoints.length
         ? `The analysis declares ${entrypoints.length} HTTP entrypoint component(s), but no external caller or actor is established by this model; the context shows the system alone and callers require review.`

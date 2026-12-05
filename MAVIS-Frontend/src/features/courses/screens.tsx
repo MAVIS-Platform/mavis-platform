@@ -276,6 +276,7 @@ function toInlineArchitecturalModel(
     projectId: refArch.projectId,
     snapshotId: refArch.snapshotId,
     revision: refArch.revision ?? 1,
+    ...(refArch.systemName ? { systemName: refArch.systemName } : {}),
     label,
     elements,
     edges,
@@ -1705,8 +1706,8 @@ function StepContent({
 
     if (chip.graphHiddenCategories) {
       setGraphHiddenCategories(chip.graphHiddenCategories);
-    } else if (chip.targetView === "GRAPH" && activeLens.defaultGraphHiddenCategories) {
-      setGraphHiddenCategories(activeLens.defaultGraphHiddenCategories);
+    } else if (chip.targetView === "GRAPH" && adaptedLens.defaultGraphHiddenCategories) {
+      setGraphHiddenCategories(adaptedLens.defaultGraphHiddenCategories);
     }
 
     if (activeModel && chip.targetServiceName) {
@@ -1724,7 +1725,7 @@ function StepContent({
       }
     }
 
-    if (activeLens.dimOthersByDefault) {
+    if (adaptedLens.dimOthersByDefault) {
       setLensFocusEnabled(true);
     }
   };
@@ -2358,11 +2359,8 @@ function StepContent({
                             elements: activeModel.elements,
                             modelSystemName: activeModel.systemName ?? referenceArchitecture?.systemName,
                             repositoryUrl: activeModel.repositoryUrl,
-                            explicitSystemName:
-                              referenceArchitecture?.projectName ||
-                              (adaptedLens.track === "CSHARP"
-                                ? "Mộc Hương Fruit Store (.NET)"
-                                : "Mộc Hương Shop Platform"),
+                            explicitSystemName: referenceArchitecture?.projectName || undefined,
+                            fallback: activeModel.label || "Analyzed system",
                           })}
                           selectedId={selectedGraphId}
                           onSelect={setSelectedGraphId}
