@@ -105,6 +105,8 @@ class MigrationTest(unittest.TestCase):
                 run.return_value.stdout = b"missing\n"
                 self.assertEqual(client.probe(), "missing")
                 self.assertIn(marker, run.call_args.args[-1])
+                if version == 53:
+                    self.assertIn("CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions", run.call_args.args[-1])
                 client.apply(migration)
                 self.assertIn(f"pg_advisory_xact_lock(1296127049, {version})".encode(), run.call_args.kwargs["input_data"])
                 if version == 53:

@@ -166,8 +166,15 @@ SELECT CASE
     ELSE 'missing' END;
 """),
     "V53__Quiz_Pass_Threshold_Above_70.sql": (53, """
+-- V53 is intentionally tracked outside Flyway because production migrations are
+-- prepared before the application containers are replaced.  Create the marker
+-- table before querying it: PostgreSQL resolves relation names while parsing
+-- the statement, so a CASE guard around a missing table is not sufficient.
+CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions (
+    migration_version INTEGER PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 SELECT CASE
-    WHEN to_regclass('mavis_deployment_schema_versions') IS NULL THEN 'missing'
     WHEN EXISTS (SELECT FROM mavis_deployment_schema_versions WHERE migration_version = 53) THEN 'ready'
     ELSE 'missing' END;
 """),
