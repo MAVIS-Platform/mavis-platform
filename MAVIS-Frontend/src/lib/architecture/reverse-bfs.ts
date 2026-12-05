@@ -1,6 +1,40 @@
 import { projectGraphModel } from "@/features/architecture/graph-projection";
-import { baseProtocol } from "@/lib/drawio/rules";
 import type { ArchitecturalModel } from "@/types/domain";
+import { baseProtocol } from "@/lib/drawio/rules";
+
+export interface ImpactHighlight {
+  targetId: string;
+  hop1Ids: ReadonlySet<string>;
+  hop2Ids: ReadonlySet<string>;
+}
+
+const PREFIX_STRIP_RE = /^(?:projection:|view:|diagram:|c4:)/;
+
+export function matchSvgNodeImpact(
+  node: {
+    id: string;
+    mavisId?: string | null | undefined;
+    canonicalId?: string | null | undefined;
+    underlyingIds?: readonly string[] | undefined;
+  },
+  impactHighlight?: ImpactHighlight | null | undefined,
+): "target" | "hop1" | "hop2" | null {
+  if (!impactHighlight) return null;
+  const rawCandidates = [
+    node.canonicalId,
+    node.mavisId,
+    node.id,
+    ...(node.underlyingIds ?? []),
+  ].filter((v): v is string => Boolean(v));
+  const candidates = rawCandidates.flatMap((id) => {
+    const stripped = id.replace(PREFIX_STRIP_RE, "");
+    return stripped !== id ? [id, stripped] : [id];
+  });
+  if (candidates.includes(impactHighlight.targetId)) return "target";
+  if (candidates.some((id) => impactHighlight.hop1Ids.has(id))) return "hop1";
+  if (candidates.some((id) => impactHighlight.hop2Ids.has(id))) return "hop2";
+  return null;
+}
 
 export type ImpactScopeMode = "all" | "source" | "components" | "strict";
 

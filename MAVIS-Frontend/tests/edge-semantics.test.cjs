@@ -1152,3 +1152,74 @@ test('C3 rolls up external components to owning container, merges parallel edges
  assert.equal(c2Sub.from,'mq');
  assert.equal(c2Sub.to,'noti');
 });
+
+test('blast-radius matchSvgNodeImpact, C3-to-C2 selection sync, runtime baseProtocol, and arbitrary-repo C1-C3 hardening',()=>{
+ const {matchSvgNodeImpact,computeArchitectureImpact}=require('../src/lib/architecture/reverse-bfs.ts');
+ const {syncSelectionForDiagramKind,selectDiagram}=require('../src/features/architecture/diagram-catalog.ts');
+ const {baseProtocol,orientMessagingEdge,transportCategory,relationLabel}=require('../src/lib/drawio/rules.ts');
+ const {adaptAuditLensToModel,resolveModuleAuditLens}=require('../src/features/architecture/module-audit-lens.ts');
+ const {buildAllServicesComponentDocument}=require('../src/lib/architecture/view-planner.ts');
+
+ const hl={targetId:'db',hop1Ids:new Set(['ord']),hop2Ids:new Set(['gw'])};
+ assert.equal(matchSvgNodeImpact({id:'projection:db',canonicalId:'db',mavisId:'db',underlyingIds:[]},hl),'target');
+ assert.equal(matchSvgNodeImpact({id:'n1',canonicalId:'ord',mavisId:undefined,underlyingIds:[]},hl),'hop1');
+ assert.equal(matchSvgNodeImpact({id:'n2',canonicalId:undefined,mavisId:undefined,underlyingIds:['gw']},hl),'hop2');
+ assert.equal(matchSvgNodeImpact({id:'n3',canonicalId:'other',mavisId:undefined,underlyingIds:[]},hl),null);
+
+ assert.equal(baseProtocol('SERVICE_HTTP_CALL · VERIFIED_RUNTIME'),'SERVICE_HTTP_CALL');
+ assert.equal(baseProtocol('MESSAGE_SUBSCRIBE · RUNTIME_OBSERVED'),'MESSAGE_SUBSCRIBE');
+ assert.equal(transportCategory('MESSAGE_SUBSCRIBE · RUNTIME_OBSERVED'),'ASYNC');
+ assert.equal(relationLabel({id:'e1',relationType:'SERVICE_HTTP_CALL · VERIFIED_RUNTIME'}),'HTTP call (declared)');
+
+ const byId=new Map([
+  ['mq',{id:'mq',name:'kafka',kind:'QUEUE_BROKER'}],
+  ['noti',{id:'noti',name:'noti-ctrl',kind:'COMPONENT'}],
+ ]);
+ const oriented=orientMessagingEdge({id:'e-sub',from:'noti',to:'mq',relationType:'MESSAGE_SUBSCRIBE · RUNTIME_OBSERVED'},byId);
+ assert.equal(oriented.from,'mq');
+ assert.equal(oriented.to,'noti');
+
+ const repoModel={
+  id:'arb-m',projectId:'arb-p',snapshotId:'arb-s',revision:1,label:'Payments Mesh',
+  elements:[
+   {id:'gw',name:'payments-gateway',elementType:'SERVICE_CONTAINER',parentId:null,layer:'edge',description:'',properties:{},evidence:[]},
+   {id:'ord',name:'settlement-engine',elementType:'SERVICE_CONTAINER',parentId:null,layer:'domain',description:'',properties:{},evidence:[]},
+   {id:'db',name:'ledger-db',elementType:'DATABASE',parentId:null,layer:'data',description:'',properties:{},evidence:[]},
+   {id:'ord-ctrl',name:'SettlementController',elementType:'COMPONENT',parentId:'ord',layer:'domain',description:'',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+  ],
+  edges:[
+   {id:'e1',from:'gw',to:'ord',protocol:'SERVICE_HTTP_CALL · VERIFIED_RUNTIME',originLayer:'STATIC_AND_RUNTIME',uncertain:false,properties:{},evidence:[]},
+   {id:'e2',from:'ord',to:'db',protocol:'DATABASE_ACCESS',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+  ],
+ };
+ assert.equal(syncSelectionForDiagramKind(repoModel,'ord-ctrl','CONTAINER'),'ord');
+ assert.equal(syncSelectionForDiagramKind(repoModel,'ord-ctrl','GRAPH'),'ord');
+ assert.equal(syncSelectionForDiagramKind(repoModel,'ord','CONTAINER'),'ord');
+
+ const impact=computeArchitectureImpact(repoModel,'db','all');
+ assert.ok(impact.upstreamImpacted.some(u=>u.elementId==='ord'));
+ const strictImpact=computeArchitectureImpact(repoModel,'ord','strict');
+ assert.ok(strictImpact.upstreamImpacted.some(u=>u.elementId==='gw'));
+
+ const c1=selectDiagram(repoModel,'CONTEXT');
+ assert.match(c1.notice,/inferred context candidates/i);
+
+ const adapted=adaptAuditLensToModel(resolveModuleAuditLens('JAVA',1),repoModel);
+ assert.ok(adapted.quickChips.length>=2);
+ assert.ok(adapted.quickChips.every(c=>!/moc huong|fruit|catalog-service/i.test(c.labelEn)));
+
+ // Dense C3 ALL stays bounded below generateDrawio hard limits (<= 95 nodes, <= 190 edges)
+ const denseEls=[];
+ const denseEdges=[];
+ for(let i=0;i<60;i++){
+  const sid='s'+i, cid='c'+i, qid='q'+i;
+  denseEls.push({id:sid,name:'svc-'+i,elementType:'SERVICE_CONTAINER',parentId:null,layer:'domain',description:'',properties:{},evidence:[]});
+  denseEls.push({id:cid,name:'Ctrl'+i,elementType:'COMPONENT',parentId:sid,layer:'domain',description:'',properties:{},evidence:[]});
+  denseEls.push({id:qid,name:'topic-'+i,elementType:'MESSAGE_CHANNEL',parentId:null,layer:'platform',description:'',properties:{},evidence:[]});
+  denseEdges.push({id:'em'+i,from:cid,to:qid,protocol:'MESSAGE_PUBLISH',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]});
+ }
+ const {modelDocument}=require('../src/features/architecture/diagram-catalog.ts');
+ const denseDoc=buildAllServicesComponentDocument(modelDocument({id:'dm',projectId:'dp',revision:1,label:'Dense',elements:denseEls,edges:denseEdges}));
+ assert.ok(denseDoc.layoutJson.nodes.length<=95);
+ assert.ok(denseDoc.layoutJson.edges.length<=190);
+});

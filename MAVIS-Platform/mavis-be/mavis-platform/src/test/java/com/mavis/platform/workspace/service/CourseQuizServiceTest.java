@@ -499,4 +499,46 @@ class CourseQuizServiceTest {
         assertEquals(11, result.questionResults().stream().filter(r -> !r.correct()).count());
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    void supports100PercentPassThresholdAndNullIdempotentRetryAnswers() throws Exception {
+        assertTrue(CourseQuizService.passes(10, 10, 100));
+        assertFalse(CourseQuizService.passes(9, 10, 100));
+        assertFalse(CourseQuizService.passes(7, 10, 70));
+
+        UUID workspaceId = UUID.randomUUID();
+        UUID labId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        var ws = Workspace.builder().id(workspaceId).courseMode(true).status("ACTIVE").build();
+        var lab = Assignment.builder().id(labId).workspace(ws).labOrder(1)
+                .referenceModel(ModelVersion.builder().id(UUID.randomUUID()).build()).build();
+        var student = User.builder().id(UUID.randomUUID()).role(Role.builder().code("STUDENT").build()).build();
+
+        var assignments = mock(AssignmentRepository.class);
+        var access = mock(AccessPolicyService.class);
+        var policy = mock(CourseLabPolicy.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var json = new ObjectMapper();
+        var service = new CourseQuizService(assignments, access, policy, jdbc, json);
+        when(assignments.findLockedById(labId)).thenReturn(Optional.of(lab));
+        when(access.requireCurrentActiveUser()).thenReturn(student);
+
+        List<CourseQuizService.Question> questions = List.of(
+                new CourseQuizService.Question("q1", "Q1?", "SINGLE_CHOICE", List.of("A", "B"), 0, null, "E1", 1),
+                new CourseQuizService.Question("q2", "Q2?", "SINGLE_CHOICE", List.of("C", "D"), 1, null, "E2", 1));
+        var row = mock(java.sql.ResultSet.class);
+        when(row.getInt(1)).thenReturn(1);
+        when(row.getString(2)).thenReturn("[0, null]");
+        when(row.getInt(3)).thenReturn(1);
+        when(row.getBoolean(4)).thenReturn(false);
+        when(row.getString(5)).thenReturn(json.writeValueAsString(questions));
+        when(jdbc.query(contains("FROM course_quiz_attempts"), any(RowMapper.class), eq(labId), eq(student.getId()), eq(attemptId)))
+                .thenAnswer(call -> List.of(call.<RowMapper<?>>getArgument(1).mapRow(row, 0)));
+
+        var retryAnswers = java.util.Arrays.asList(0, null);
+        var retry = service.submit(workspaceId, labId, new CourseQuizService.Submit(attemptId, 1, retryAnswers, null));
+        assertEquals(1, retry.correctCount());
+        assertEquals("NEEDS_RETRY", retry.status());
+    }
+
 }

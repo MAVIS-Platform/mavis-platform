@@ -580,4 +580,43 @@ class CourseLabStudentServiceTest {
         verify(jdbc).queryForObject(org.mockito.ArgumentMatchers.contains("progress.course_version <= v.version"),
                 eq(Boolean.class), eq(workspaceId), eq(labId.toString()), eq(student.getId()), eq(workspaceId));
     }
+
+    @Test
+    void startLabStudioSessionClonesThreeLevelHierarchyAndHandlesBlankRuntimeModelId() {
+        ObjectNode exerciseNode = json.createObjectNode().put("runtimeModelId", "");
+        lab.setStudioExerciseSnapshot(exerciseNode);
+        when(courseLabs.hasPassedCurrentQuiz(lab, student.getId())).thenReturn(true);
+        when(runtimeSessions.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(labId, student.getId())).thenReturn(List.of());
+        when(runtimeSessions.findByProject_Workspace_IdAndTriggeredBy_IdOrderByCreatedAtDesc(workspaceId, student.getId())).thenReturn(List.of());
+        when(projects.findByOwnerIdOrderByCreatedAtDesc(student.getId())).thenReturn(List.of());
+        when(projects.saveAndFlush(any())).thenAnswer(inv -> { Project p = inv.getArgument(0); p.setId(UUID.randomUUID()); return p; });
+        when(snapshots.saveAndFlush(any())).thenAnswer(inv -> { SourceSnapshot s = inv.getArgument(0); s.setId(UUID.randomUUID()); return s; });
+        when(models.saveAndFlush(any())).thenAnswer(inv -> { ModelVersion m = inv.getArgument(0); m.setId(UUID.randomUUID()); return m; });
+        when(runtimeConfigurations.findById(refProject.getId())).thenReturn(Optional.empty());
+
+        ModelElement container = ModelElement.builder().id(UUID.randomUUID()).elementType("SERVICE_CONTAINER").name("orders").status("CONFIRMED").build();
+        ModelElement component = ModelElement.builder().id(UUID.randomUUID()).parentElement(container).elementType("COMPONENT").name("OrderModule").status("CONFIRMED").build();
+        ModelElement grandChild = ModelElement.builder().id(UUID.randomUUID()).parentElement(component).elementType("CLASS_INTERFACE").name("OrderEntity").status("CONFIRMED").build();
+        when(elements.findByModelVersionId(refModel.getId())).thenReturn(List.of(container, component, grandChild));
+
+        List<ModelElement> persistedClones = new java.util.ArrayList<>();
+        when(elements.save(any())).thenAnswer(inv -> {
+            ModelElement el = inv.getArgument(0);
+            el.setId(UUID.randomUUID());
+            persistedClones.add(el);
+            return el;
+        });
+
+        UUID createdId = UUID.randomUUID();
+        when(runtimeSessionService.createRuntimeSession(any())).thenReturn(RuntimeSessionResponseDTO.builder().id(createdId).build());
+        when(runtimeSessionService.approveAndStartSession(createdId)).thenReturn(
+                RuntimeSessionResponseDTO.builder().id(createdId).executionStatus("READY_FOR_DISPATCH").assignmentId(labId).build());
+
+        var started = service.startLabStudioSession(workspaceId, labId);
+        assertThat(started.getId()).isEqualTo(createdId);
+        ModelElement clonedGrandChild = persistedClones.stream()
+                .filter(e -> "OrderEntity".equals(e.getName())).findFirst().orElseThrow();
+        assertThat(clonedGrandChild.getParentElement()).isNotNull();
+        assertThat(clonedGrandChild.getParentElement().getName()).isEqualTo("OrderModule");
+    }
 }

@@ -121,4 +121,35 @@ class CourseEssayServiceTest {
         assertEquals(ErrorCode.CONFLICT, assertThrows(BusinessException.class,
                 () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("text"))).getErrorCode());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void protectsGradedEssayAndEnforcesScoreBoundsAndSelfGradingGuard() {
+        UUID workspaceId = UUID.randomUUID();
+        UUID itemId = UUID.randomUUID();
+        UUID studentId = UUID.randomUUID();
+        Workspace ws = Workspace.builder().id(workspaceId).status("ACTIVE").build();
+        CourseDefinition course = CourseDefinition.builder().id(UUID.randomUUID()).workspace(ws).build();
+        CourseModule module = CourseModule.builder().id(UUID.randomUUID()).course(course).build();
+        CourseItem essayItem = CourseItem.builder()
+                .id(itemId).module(module).itemType("ESSAY").title("Essay 1").build();
+
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(studentId).build());
+        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(ws));
+        when(courseItems.findById(itemId)).thenReturn(Optional.of(essayItem));
+        when(jdbc.query(contains("SELECT status FROM course_item_submissions"), any(RowMapper.class),
+                eq(workspaceId), eq(itemId), eq(studentId))).thenReturn(List.of("GRADED"));
+
+        assertEquals(ErrorCode.CONFLICT, assertThrows(BusinessException.class,
+                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("Overwrite attempt"))).getErrorCode());
+
+        UUID subId = UUID.randomUUID();
+        assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
+                () -> service.gradeEssay(workspaceId, subId, new GradeEssayRequest(new BigDecimal("105"), "Bad", "GRADED"))).getErrorCode());
+
+        when(jdbc.query(contains("SELECT student_id FROM course_item_submissions"), any(RowMapper.class),
+                eq(subId), eq(workspaceId))).thenReturn(List.of(studentId));
+        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BusinessException.class,
+                () -> service.gradeEssay(workspaceId, subId, new GradeEssayRequest(new BigDecimal("85"), "Self", "GRADED"))).getErrorCode());
+    }
 }
