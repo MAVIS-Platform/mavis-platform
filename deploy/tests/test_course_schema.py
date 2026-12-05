@@ -93,6 +93,8 @@ class MigrationTest(unittest.TestCase):
             ("V50__Lecturer_Submission_Notification_Workflow.sql", 50, "action_required"),
             ("V51__Persist_Inline_Quiz_Progress.sql", 51, "course_inline_quiz_progress"),
             ("V52__Backfill_Curated_Static_Diagram_Items.sql", 52, "mavis_v52_static_diagram_backfill_applied"),
+            ("V53__Quiz_Pass_Threshold_Above_70.sql", 53, "mavis_deployment_schema_versions"),
+            ("V54__Course_Pause_Lifecycle.sql", 54, "course_pause_reason"),
         ):
             registered, probe = module.MIGRATIONS[filename]
             self.assertEqual(registered, version)
@@ -105,6 +107,8 @@ class MigrationTest(unittest.TestCase):
                 self.assertIn(marker, run.call_args.args[-1])
                 client.apply(migration)
                 self.assertIn(f"pg_advisory_xact_lock(1296127049, {version})".encode(), run.call_args.kwargs["input_data"])
+                if version == 53:
+                    self.assertIn(b"INSERT INTO mavis_deployment_schema_versions", run.call_args.kwargs["input_data"])
 
     def test_tls_url_preserves_connection_identity(self):
         env = module.connection({

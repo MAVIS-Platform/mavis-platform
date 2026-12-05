@@ -286,6 +286,18 @@ if [ -e "$static_diagram_backfill_migration" ]; then
   compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
     python3 "$schema_tool" "$static_diagram_backfill_migration" /opt/mavis/db-backups/static-diagram-backfill-before-v52.dump
 fi
+quiz_pass_threshold_migration="$incoming/V53__Quiz_Pass_Threshold_Above_70.sql"
+if [ -e "$quiz_pass_threshold_migration" ]; then
+  test -f "$static_diagram_backfill_migration" && test -f "$schema_tool" || { echo "Incomplete Quiz Pass Threshold schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$quiz_pass_threshold_migration" /opt/mavis/db-backups/quiz-pass-threshold-before-v53.dump
+fi
+course_pause_migration="$incoming/V54__Course_Pause_Lifecycle.sql"
+if [ -e "$course_pause_migration" ]; then
+  test -f "$quiz_pass_threshold_migration" && test -f "$schema_tool" || { echo "Incomplete Course Pause Lifecycle schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$course_pause_migration" /opt/mavis/db-backups/course-pause-lifecycle-before-v54.dump
+fi
 # Ensure persistent data volume upload and worker directories are writable by app user 1654:1654
 docker run --rm --mount source=mavis_data,target=/data alpine:3.20 sh -c "mkdir -p /data/uploads /data/worker-artifacts && chown -R 1654:1654 /data/uploads /data/worker-artifacts" >/dev/null 2>&1 || true
 drain_deadline=$((SECONDS + 360))

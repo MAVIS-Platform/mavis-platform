@@ -165,6 +165,31 @@ SELECT CASE
     WHEN to_regprocedure('mavis_v52_static_diagram_backfill_applied()') IS NOT NULL THEN 'ready'
     ELSE 'missing' END;
 """),
+    "V53__Quiz_Pass_Threshold_Above_70.sql": (53, """
+SELECT CASE
+    WHEN to_regclass('mavis_deployment_schema_versions') IS NULL THEN 'missing'
+    WHEN EXISTS (SELECT FROM mavis_deployment_schema_versions WHERE migration_version = 53) THEN 'ready'
+    ELSE 'missing' END;
+"""),
+    "V54__Course_Pause_Lifecycle.sql": (54, """
+WITH expected(present) AS (VALUES
+    (EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+             AND table_name = 'workspaces' AND column_name = 'course_pause_reason'
+             AND data_type = 'character varying')),
+    (EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+             AND table_name = 'workspaces' AND column_name = 'course_resume_at'
+             AND data_type = 'timestamp with time zone')),
+    (EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+             AND table_name = 'workspaces' AND column_name = 'course_pause_note'
+             AND data_type = 'text')),
+    (to_regprocedure('mavis_course_lifecycle_notification()') IS NOT NULL),
+    (EXISTS (SELECT FROM pg_trigger
+             WHERE tgname = 'trg_course_lifecycle_notification' AND NOT tgisinternal))
+)
+SELECT CASE WHEN bool_and(present) THEN 'ready'
+            WHEN bool_or(present) THEN 'partial'
+            ELSE 'missing' END FROM expected;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'
@@ -427,10 +452,22 @@ class PostgresClient:
             temporary.unlink(missing_ok=True)
 
     def apply(self, migration):
+        deployment_marker = ""
+        if self.migration_version == 53:
+            deployment_marker = """
+CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions (
+    migration_version INTEGER PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+INSERT INTO mavis_deployment_schema_versions (migration_version)
+VALUES (53)
+ON CONFLICT (migration_version) DO NOTHING;
+"""
         script = (
             "BEGIN;\nSET LOCAL lock_timeout = '5s';\nSET LOCAL statement_timeout = '60s';\n"
             f"SELECT pg_advisory_xact_lock(1296127049, {self.migration_version});\n"
             + migration.read_text(encoding="utf-8-sig")
+            + deployment_marker
             + "\nCOMMIT;\n"
         )
         self.run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", input_data=script.encode())
