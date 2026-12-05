@@ -1,14 +1,35 @@
 "use client";
 import { useApi, useApiQuery } from "@/hooks/use-api";
+import { api as backend } from "@/lib/mainflow-api";
 import { RequestState } from "@/components/shared/request-state";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  CheckCircle2,
+  FileCode2,
+  Flame,
+  Loader2,
+  Send,
+  ShieldCheck,
+  Sparkles,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { DetailPanel } from "@/components/shared/data";
 import { EmptyState } from "@/components/shared/request-state";
 import { FilterControls, SearchInput, SelectField } from "@/components/shared/forms";
 import type { ArchitecturalModel, Evidence, ModelSummary } from "@/types/domain";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { computeArchitectureImpact } from "@/lib/architecture/reverse-bfs";
+import { getRuleNameVi, translateFindingExplanationVi } from "@/lib/i18n/three-e-vi";
+import {
+  buildDeterministicThreeESimplified,
+  buildThreeEAiContext,
+  buildThreeESubjectContext,
+  checkThreeEScopeGuardrail,
+  collectConcreteThreeEEvidences,
+} from "./three-e-content";
 import { projectGraphModel } from "./graph-projection";
 import { DependencyNetwork } from "./dependency-network";
 
@@ -180,31 +201,48 @@ export function EvidenceViewer({
   evidence: readonly Evidence[];
   subject?: "element" | "relationship";
 }) {
+  const { locale, t } = useLocale();
   if (!evidence.length)
     return (
       <EmptyState
-        title="No evidence attached"
+        title={t("No evidence attached", "Chưa có bằng chứng đính kèm")}
         description={
           subject === "element"
-            ? "No source or runtime evidence is attached to this element. This does not mean it has no connections; see the relationships above."
-            : "This relationship is present in the model, but no source or runtime evidence is attached to it. Its mapping is not verified."
+            ? t(
+                "No source or runtime evidence is attached to this element. This does not mean it has no connections; see the relationships above.",
+                "Thành phần này chưa có bằng chứng gắn trực tiếp. Bạn có thể xem bằng chứng ở các kết nối liên quan.",
+              )
+            : t(
+                "This relationship is present in the model, but no source or runtime evidence is attached to it. Its mapping is not verified.",
+                "Kết nối này có trong mô hình nhưng chưa gắn bằng chứng mã nguồn hay runtime cụ thể.",
+              )
         }
       />
     );
   return (
     <div className="space-y-3">
       {evidence.map((entry) => (
-        <article key={entry.id} className="overflow-hidden rounded-lg border">
-          <div className="flex flex-wrap items-center gap-2 border-b bg-muted/50 p-3">
-            <Badge variant={entry.kind}>
-              {entry.kind === "source" ? "Source-inferred" : "Runtime-observed"}
-            </Badge>
-            <span className="min-w-0 flex-1 truncate font-mono text-xs" title={entry.location}>
-              {shortEvidenceLocation(entry.location)}
+        <article key={entry.id} className="overflow-hidden rounded-lg border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2">
+            <span
+              className="inline-flex min-w-0 items-center gap-1.5 break-all font-mono text-xs font-medium text-foreground"
+              title={entry.location}
+            >
+              <FileCode2 className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+              {formatEvidenceLocation(entry.location, locale)}
             </span>
-            {entry.complete === false && <Badge variant="warning">Incomplete evidence</Badge>}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge variant={entry.kind} className="text-[10px]">
+                {friendlyEvidenceSourceBadge(entry, t)}
+              </Badge>
+              {entry.complete === false && (
+                <Badge variant="warning" className="text-[10px]">
+                  {t("Partial", "Chưa đủ")}
+                </Badge>
+              )}
+            </div>
           </div>
-          <pre className="overflow-auto p-3 text-xs">
+          <pre className="whitespace-pre-wrap break-words bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-100">
             <code>{entry.snippet}</code>
           </pre>
         </article>
@@ -213,10 +251,33 @@ export function EvidenceViewer({
   );
 }
 
-function shortEvidenceLocation(location: string): string {
-  if (!location) return "Unknown location";
+function formatEvidenceLocation(location: string, locale: "en" | "vi"): string {
+  if (!location) return locale === "vi" ? "Chưa rõ tệp nguồn" : "Unknown location";
   const normalized = location.replace(/\\/g, "/");
-  return normalized.match(/([^/]+(?::\d+(?::\d+)?)?)$/)?.[1] ?? normalized;
+  const baseWithLine = normalized.match(/([^/]+)$/)?.[1] ?? normalized;
+  const lineMatch = baseWithLine.match(/^(.+?):(\d+)(?::\d+)?$/);
+  if (lineMatch) {
+    const [, fileName, line] = lineMatch;
+    return locale === "vi" ? `${fileName} · dòng ${line}` : `${fileName} · line ${line}`;
+  }
+  return baseWithLine;
+}
+
+function friendlyEvidenceSourceBadge(
+  entry: Pick<Evidence, "kind" | "sourceType">,
+  t: (en: string, vi?: string) => string,
+): string {
+  const raw = (entry.sourceType ?? "").toUpperCase();
+  if (entry.kind === "runtime" || raw.startsWith("RUNTIME")) {
+    return t("Runtime Observed", "Quan sát từ Runtime");
+  }
+  if (raw.includes("COMPOSE")) {
+    return t("Docker Compose Config", "Cấu hình Docker Compose");
+  }
+  if (raw.includes("CONFIG") || raw.includes("YAML") || raw.includes("PROPERTIES")) {
+    return t("Config File", "Tệp cấu hình");
+  }
+  return t("Java / C# Source", "Mã nguồn Java/C#");
 }
 
 function ElementEvidenceContext({
@@ -299,8 +360,8 @@ function ElementEvidenceContext({
                   {protocols.length > 0 && (
                     <div className="flex flex-wrap gap-1">
                       {protocols.map((protocol) => (
-                        <Badge key={protocol} variant="outline" className="font-mono text-[10px]">
-                          {protocol}
+                        <Badge key={protocol} variant="secondary" className="text-[10px]">
+                          {humanizeProtocolLabel(protocol, edge ? `${name(edge.from)} ${name(edge.to)}` : "", t)}
                         </Badge>
                       ))}
                     </div>
@@ -380,6 +441,131 @@ function summarizeSwdRole(
   );
 }
 
+function humanizeElementRole(
+  element: ArchitecturalModel["elements"][number] | undefined,
+  edge: ArchitecturalModel["edges"][number] | undefined,
+  t: (en: string, vi?: string) => string,
+): string {
+  if (edge && !element) {
+    return t("Service Connection", "Kết nối kiến trúc");
+  }
+  const type = (element?.elementType ?? "").toUpperCase();
+  const name = (element?.name ?? "").toLowerCase();
+  const layer = (element?.layer ?? "").toLowerCase();
+  if (type === "SERVICE_CONTAINER") {
+    if (name.includes("gateway") || layer === "edge") {
+      return t("API Gateway", "Cổng vào (API Gateway)");
+    }
+    if (name.includes("worker")) {
+      return t("Background Worker", "Dịch vụ nền (Worker)");
+    }
+    if (name.includes("discovery") || name.includes("eureka") || name.includes("config")) {
+      return t("Platform Service", "Dịch vụ Nền tảng");
+    }
+    return t("Domain Microservice", "Microservice Nghiệp vụ");
+  }
+  if (type === "DATABASE") return t("Database", "Cơ sở dữ liệu");
+  if (type === "QUEUE_BROKER" || type === "MESSAGE_CHANNEL") {
+    return t("Message Broker / Queue", "Hàng đợi / Kênh thông điệp");
+  }
+  if (type === "COMPONENT") {
+    if (/(controller|resource|endpoint|handler)$/i.test(element?.name ?? "")) {
+      return t("API Controller", "Điểm tiếp nhận API (Controller)");
+    }
+    if (/repository$/i.test(element?.name ?? "")) {
+      return t("Data Repository", "Kho dữ liệu (Repository)");
+    }
+    if (/(client|feign|proxy|grpc)$/i.test(element?.name ?? "")) {
+      return t("Outbound Service Client", "Client gọi dịch vụ ngoài");
+    }
+    return t("Internal Component", "Thành phần nội bộ");
+  }
+  if (type === "CLASS_INTERFACE") return t("Class / Interface", "Lớp / Giao diện mã nguồn");
+  if (type === "EXTERNAL_SYSTEM") return t("External System", "Hệ thống bên ngoài");
+  if (type === "PERSON") return t("End User / Actor", "Người dùng cuối");
+  return t("Architecture Element", "Thành phần kiến trúc");
+}
+
+function humanizeTechnology(tech: string | null | undefined): string | null {
+  const raw = tech?.trim();
+  if (!raw) return null;
+  const upper = raw.toUpperCase();
+  if (upper === "JAVA_SPRING") return "Java / Spring Boot";
+  if (upper === "JAVA") return "Java";
+  if (upper === "CSHARP" || upper === "DOTNET" || upper === "ASPNET") return ".NET / C#";
+  if (upper.includes("POSTGRES")) return "PostgreSQL";
+  if (upper.includes("MYSQL")) return "MySQL";
+  if (upper.includes("MONGO")) return "MongoDB";
+  if (upper.includes("REDIS")) return "Redis";
+  if (upper.includes("RABBIT")) return "RabbitMQ";
+  if (upper.includes("KAFKA")) return "Apache Kafka";
+  return raw.replaceAll("_", " ");
+}
+
+function humanizeProtocolLabel(
+  protocol: string,
+  peerHint: string,
+  t: (en: string, vi?: string) => string,
+): string {
+  const raw = protocol.split("·")[0]?.trim().toUpperCase() ?? protocol.toUpperCase();
+  const isKafka = /kafka/i.test(peerHint);
+  const broker = isKafka ? "Kafka" : "RabbitMQ";
+  switch (raw) {
+    case "DECLARED_COMPOSE":
+      return t("Docker Compose dependency", "Khai báo Docker Compose");
+    case "DECLARED_LINK":
+      return t("Compose network link", "Liên kết Docker Compose");
+    case "CONFIGURED_ENDPOINT":
+      return t("Configured endpoint", "Cấu hình Endpoint");
+    case "SERVICE_HTTP_CALL":
+      return t("HTTP API call", "Gọi API HTTP");
+    case "GATEWAY_ROUTE":
+      return t("API Gateway route", "Định tuyến Gateway");
+    case "DATABASE_ACCESS":
+    case "DATABASE_QUERY":
+      return t("Database access", "Truy cập Cơ sở dữ liệu");
+    case "MESSAGE_PUBLISH":
+      return t(`Publish ${broker} event`, `Phát sự kiện ${broker}`);
+    case "MESSAGE_SUBSCRIBE":
+      return t(`Consume ${broker} event`, `Nhận sự kiện ${broker}`);
+    case "SERVICE_DISCOVERY":
+      return t("Service discovery", "Khám phá dịch vụ");
+    case "TRACING_EXPORT":
+      return t("Distributed tracing", "Xuất dấu vết OTLP");
+    case "CONFIGURATION_DEPENDENCY":
+      return t("Config server dependency", "Nạp cấu hình tập trung");
+    case "CODE_DEPENDENCY":
+      return t("Code dependency", "Phụ thuộc mã nguồn");
+    case "RUNTIME_OBSERVED":
+      return t("Runtime observed call", "Ghi nhận lúc chạy");
+    case "HTTPS_REQUEST":
+      return t("HTTPS request", "Yêu cầu HTTPS");
+    default:
+      return raw.replaceAll("_", " ").toLowerCase();
+  }
+}
+
+function dedupeElementsByName<T extends { id: string; name: string }>(items: readonly T[]): T[] {
+  const seenIds = new Set<string>();
+  const seenNames = new Set<string>();
+  const result: T[] = [];
+  for (const item of items) {
+    const normName = item.name.trim().toLowerCase();
+    if (seenIds.has(item.id) || (normName && seenNames.has(normName))) continue;
+    seenIds.add(item.id);
+    if (normName) seenNames.add(normName);
+    result.push(item);
+  }
+  return result;
+}
+
+type GroundedAiAnswer = {
+  summary: string;
+  details: string;
+  cited: Array<{ label: string; location: string }>;
+  isFallback: boolean;
+};
+
 export function ElementDetailsPanel({
   model,
   selectedId,
@@ -387,8 +573,10 @@ export function ElementDetailsPanel({
   aiPanel,
   activeTab: controlledTab,
   onTabChange,
-  onExplainWithAi: _onExplainWithAi,
+  onExplainWithAi,
   onInspectServiceC3,
+  onHighlightImpact,
+  onClearHighlight,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -398,18 +586,28 @@ export function ElementDetailsPanel({
   onTabChange?: ((tab: InspectorTab) => void) | undefined;
   onExplainWithAi?: (() => void) | undefined;
   onInspectServiceC3?: ((serviceId: string) => void) | undefined;
+  onHighlightImpact?: ((ids: string[]) => void) | undefined;
+  onClearHighlight?: (() => void) | undefined;
 }) {
   const localeCtx = useLocale();
-  const t = localeCtx.t;
+  const { locale, t } = localeCtx;
+  const api = useApi();
   const [internalTab, setInternalTab] = useState<InspectorTab>("overview");
   const currentTab = controlledTab ?? internalTab;
   const selectTab = (next: InspectorTab) => {
     if (onTabChange) onTabChange(next);
     else setInternalTab(next);
   };
+  const [impactHighlighted, setImpactHighlighted] = useState(false);
+  const [questionInput, setQuestionInput] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiAnswersByScope, setAiAnswersByScope] = useState<Record<string, GroundedAiAnswer[]>>({});
+
   useEffect(() => {
     if (!onTabChange) setInternalTab("overview");
+    setImpactHighlighted(false);
   }, [selectedId, onTabChange]);
+
   const normalizedSelectedId = selectedId?.replace(/^projection:/, "") ?? selectedId;
   const element =
     model.elements.find((e) => e.id === selectedId) ??
@@ -418,62 +616,328 @@ export function ElementDetailsPanel({
     model.edges.find((e) => e.id === selectedId) ??
     model.edges.find((e) => e.id === normalizedSelectedId) ??
     model.edges.find((e) => (selectedId ? e.underlyingEdgeIds?.includes(selectedId) : false));
+
+  const byId = useMemo(() => new Map(model.elements.map((e) => [e.id, e])), [model.elements]);
   const incoming = element ? model.edges.filter((relation) => relation.to === element.id) : [];
   const outgoing = element ? model.edges.filter((relation) => relation.from === element.id) : [];
-  const parent = element?.parentId
-    ? model.elements.find((node) => node.id === element.parentId)
-    : undefined;
-  const children = element ? model.elements.filter((node) => node.parentId === element.id) : [];
-  const nameOf = (id: string) => model.elements.find((node) => node.id === id)?.name ?? id;
+  const parent = element?.parentId ? byId.get(element.parentId) : undefined;
+  const rawChildren = element ? model.elements.filter((node) => node.parentId === element.id) : [];
+  const children = useMemo(() => dedupeElementsByName(rawChildren), [rawChildren]);
+  const nameOf = (id: string) => byId.get(id)?.name ?? id;
   const cleanedDescription = cleanArchitectureDescription(element?.description);
-  function connectionList(title: string, titleVi: string, relations: ArchitecturalModel["edges"]) {
-    const grouped = new Map<string, ArchitecturalModel["edges"]>();
-    for (const relation of relations) {
-      const key = `${relation.from}:${relation.to}`;
-      grouped.set(key, [...(grouped.get(key) ?? []), relation]);
+
+  const incomingPeers = useMemo(
+    () =>
+      dedupeElementsByName(
+        incoming.map((r) => ({ id: r.from, name: nameOf(r.from) })),
+      ),
+    [incoming, byId],
+  );
+  const outgoingPeers = useMemo(
+    () =>
+      dedupeElementsByName(
+        outgoing.map((r) => ({ id: r.to, name: nameOf(r.to) })),
+      ),
+    [outgoing, byId],
+  );
+
+  // Reverse-BFS outage simulation for the selected node (or target of selected edge).
+  const impactTargetId = element?.id ?? edge?.to ?? "";
+  const reverseImpact = useMemo(() => {
+    if (!impactTargetId) return null;
+    try {
+      const normalizedModel: ArchitecturalModel = {
+        ...model,
+        elements: model.elements.map((e) => ({
+          ...e,
+          layer: e.layer ?? "unclassified",
+          description: e.description ?? "",
+          evidence: e.evidence ?? [],
+        })),
+      };
+      return computeArchitectureImpact(
+        normalizedModel,
+        impactTargetId,
+        element?.elementType === "COMPONENT" ? "components" : "all",
+      );
+    } catch {
+      return null;
     }
-    const relationshipGroups = [...grouped.values()];
+  }, [model, impactTargetId, element?.elementType]);
+
+  const hop1Impact = useMemo(
+    () => (reverseImpact?.upstreamImpacted ?? []).filter((u) => u.distance === 1),
+    [reverseImpact],
+  );
+  const hop2PlusImpact = useMemo(
+    () => (reverseImpact?.upstreamImpacted ?? []).filter((u) => u.distance > 1),
+    [reverseImpact],
+  );
+
+  // Evaluation runs & 3E architectural smells for the selected subject.
+  const runs = useApiQuery("evaluations", { modelId: model.id }, { enabled: api.mode === "backend" });
+  const latestRunId = useMemo(() => {
+    const sorted = [...(runs.data ?? [])].sort((a, b) =>
+      String(b.result?.["createdAt"] ?? "").localeCompare(String(a.result?.["createdAt"] ?? "")),
+    );
+    return sorted[0]?.id ?? "";
+  }, [runs.data]);
+  const evaluationFindings = useApiQuery(
+    "evaluationFindings",
+    { modelId: model.id, evaluationId: latestRunId },
+    { enabled: api.mode === "backend" && !!latestRunId },
+  );
+
+  const threeECtx = useMemo(
+    () =>
+      buildThreeESubjectContext({
+        model,
+        selectedId: selectedId ?? element?.id ?? edge?.id ?? "",
+        projectedEdge: edge,
+      }),
+    [model, selectedId, element?.id, edge],
+  );
+
+  const matchingFindings = useMemo(() => {
+    const raw = (evaluationFindings.data ?? []) as Array<Record<string, unknown>>;
+    if (!raw.length || (!element && !edge)) return [];
+    const filtered = threeECtx.filterFindings(raw);
+    return filtered.filter((f) => String(f["status"] ?? "").toUpperCase() !== "PASS");
+  }, [evaluationFindings.data, element, edge, threeECtx]);
+
+  const evidence = useApiQuery(
+    element ? "elementEvidence" : "relationshipEvidence",
+    element
+      ? { modelId: model.id, elementId: element.id }
+      : { modelId: model.id, relationshipId: edge?.id ?? "" },
+    { enabled: api.mode === "backend" && !!edge && !element },
+  );
+
+  const scopeKey = element?.id ?? edge?.id ?? "none";
+  const concreteEvidences = useMemo(
+    () => collectConcreteThreeEEvidences(model, threeECtx, evidence.data),
+    [model, threeECtx, evidence.data],
+  );
+  const deterministicSummary = useMemo(
+    () => buildDeterministicThreeESimplified(model, threeECtx, concreteEvidences, matchingFindings, locale),
+    [model, threeECtx, concreteEvidences, matchingFindings, locale],
+  );
+  const threeEAiCtx = useMemo(
+    () => buildThreeEAiContext(model, threeECtx, concreteEvidences, matchingFindings),
+    [model, threeECtx, concreteEvidences, matchingFindings],
+  );
+
+  const askGroundedAi = async (rawQuestion: string, finding?: Record<string, unknown>) => {
+    const question = rawQuestion.trim();
+    if (!question || aiLoading || (!element && !edge)) return;
+    setQuestionInput("");
+
+    const guard = checkThreeEScopeGuardrail(question, threeEAiCtx, locale);
+    if (!guard.allowed && guard.refusalMessage) {
+      setAiAnswersByScope((prev) => ({
+        ...prev,
+        [scopeKey]: [
+          ...(prev[scopeKey] ?? []),
+          { summary: question, details: guard.refusalMessage!, cited: [], isFallback: true },
+        ],
+      }));
+      return;
+    }
+
+    setAiLoading(true);
+    try {
+      let answerText = "";
+      let cited: Array<{ label: string; location: string }> = [];
+
+      if (api.mode === "backend") {
+        try {
+          const payload = {
+            ...threeECtx.buildExplainRequest({
+              ...(finding ? { finding } : {}),
+              runId: latestRunId,
+              forceRefresh: false,
+            }),
+            question,
+            focus: question,
+            locale,
+          };
+          const raw = await backend<{
+            explanationText?: string;
+            structuredContent?: { summary?: string; whyItMatters?: string };
+            citedEvidences?: Array<{ locator?: string | null }>;
+          }>("analyzer/ai/explain", {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+          answerText =
+            raw?.structuredContent?.summary?.trim() ||
+            raw?.explanationText?.trim() ||
+            "";
+          if (raw?.structuredContent?.whyItMatters?.trim()) {
+            answerText = `${answerText}\n\n${raw.structuredContent.whyItMatters.trim()}`;
+          }
+          cited = (raw?.citedEvidences ?? [])
+            .map((c) => c.locator ?? "")
+            .filter(Boolean)
+            .slice(0, 4)
+            .map((loc) => ({ label: formatEvidenceLocation(loc, locale), location: loc }));
+        } catch {
+          // Fall back to conversational endpoint or deterministic grounded explanation below.
+        }
+      }
+
+      if (!answerText) {
+        try {
+          const res = await fetch("/api/ai-diagram-semantics", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              threeEChat: {
+                threeEContext: threeEAiCtx,
+                currentExplanation: {
+                  explainSimple: deterministicSummary.explainSimple,
+                  exploreSimple: deterministicSummary.exploreSimple,
+                  evaluateSimple: deterministicSummary.evaluateSimple,
+                },
+                history: [],
+                question,
+                locale,
+              },
+            }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { answer?: string } | null;
+            answerText = data?.answer?.trim() ?? "";
+          }
+        } catch {
+          // Keep deterministic grounded fallback.
+        }
+      }
+
+      if (!cited.length) {
+        cited = concreteEvidences
+          .filter((ev) => ev.location)
+          .slice(0, 3)
+          .map((ev) => ({
+            label: formatEvidenceLocation(ev.location, locale),
+            location: ev.location,
+          }));
+      }
+
+      const fallbackText = [
+        deterministicSummary.explainSimple,
+        hop1Impact.length > 0
+          ? t(
+              `Direct impact if down: ${hop1Impact.map((h) => h.name).join(", ")}.`,
+              `Nếu gặp sự cố, ảnh hưởng trực tiếp đến: ${hop1Impact.map((h) => h.name).join(", ")}.`,
+            )
+          : deterministicSummary.evaluateSimple,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      setAiAnswersByScope((prev) => ({
+        ...prev,
+        [scopeKey]: [
+          ...(prev[scopeKey] ?? []),
+          {
+            summary: question,
+            details: answerText || fallbackText,
+            cited,
+            isFallback: !answerText,
+          },
+        ],
+      }));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  function toggleImpactHighlight() {
+    if (!reverseImpact) return;
+    if (impactHighlighted) {
+      setImpactHighlighted(false);
+      onClearHighlight?.();
+    } else {
+      const impactedIds = [
+        impactTargetId,
+        ...hop1Impact.map((h) => h.elementId),
+        ...hop2PlusImpact.map((h) => h.elementId),
+      ].filter(Boolean);
+      setImpactHighlighted(true);
+      onHighlightImpact?.(impactedIds);
+    }
+  }
+
+  function localizedRelationList(title: string, titleVi: string, relations: ArchitecturalModel["edges"]) {
+    // Roll up duplicate container + controller rows sharing the same peer container and protocol.
+    const grouped = new Map<
+      string,
+      { primary: ArchitecturalModel["edges"][number]; protocols: Set<string>; uncertain: boolean }
+    >();
+    const ownerContainerId = (id: string) => {
+      const node = byId.get(id);
+      if (node?.elementType === "COMPONENT" && node.parentId && node.parentId !== element?.id) {
+        return node.parentId;
+      }
+      return id;
+    };
+    for (const relation of relations) {
+      const rolledFrom = ownerContainerId(relation.from);
+      const rolledTo = ownerContainerId(relation.to);
+      const key = `${rolledFrom}:${rolledTo}`;
+      const existing = grouped.get(key);
+      if (!existing) {
+        grouped.set(key, {
+          primary: { ...relation, from: rolledFrom, to: rolledTo },
+          protocols: new Set([relation.protocol]),
+          uncertain: relation.uncertain,
+        });
+      } else {
+        existing.protocols.add(relation.protocol);
+        existing.uncertain = existing.uncertain || relation.uncertain;
+      }
+    }
+    const groups = [...grouped.values()];
     return (
       <section aria-label={`${title} relationships`} className="space-y-2">
-        <h4 className="text-sm font-semibold">
-          {t(title, titleVi)} ({relations.length}{" "}
-          {t(relations.length === 1 ? "relationship" : "relationships", "quan hệ")} ·{" "}
-          {relationshipGroups.length}{" "}
-          {t(relationshipGroups.length === 1 ? "peer" : "peers", "thành phần")})
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t(title, titleVi)} ({groups.length})
         </h4>
-        {relationshipGroups.length ? (
+        {groups.length ? (
           <ul className="space-y-2">
-            {relationshipGroups.map((group) => {
-              const relation = group[0]!;
-              const protocols = [...new Set(group.map((item) => item.protocol))];
-              const uncertain = group.some((item) => item.uncertain);
+            {groups.map(({ primary, protocols, uncertain }) => {
+              const peerId = primary.from === element?.id ? primary.to : primary.from;
+              const peerName = nameOf(peerId);
               return (
                 <li
-                  key={`${relation.from}:${relation.to}`}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 p-2.5 text-xs"
+                  key={`${primary.from}:${primary.to}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-2.5 text-xs"
                 >
                   <div className="min-w-0 flex-1">
                     {onSelect ? (
                       <button
                         type="button"
-                        className="w-full break-words text-left font-medium text-primary underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2"
-                        onClick={() => onSelect(relation.id)}
+                        className="w-full break-words text-left font-medium text-foreground underline-offset-4 hover:text-primary hover:underline"
+                        onClick={() => onSelect(primary.id)}
                       >
-                        {nameOf(relation.from)} → {nameOf(relation.to)}
+                        {nameOf(primary.from)} → {nameOf(primary.to)}
                       </button>
                     ) : (
                       <p className="break-words font-medium">
-                        {nameOf(relation.from)} → {nameOf(relation.to)}
+                        {nameOf(primary.from)} → {nameOf(primary.to)}
                       </p>
                     )}
                     <div className="mt-1.5 flex flex-wrap gap-1">
-                      {protocols.map((protocol) => (
-                        <Badge key={protocol} variant="outline" className="font-mono text-[10px]">
-                          {protocol}
+                      {[...protocols].map((protocol) => (
+                        <Badge key={protocol} variant="secondary" className="text-[11px] font-normal">
+                          {humanizeProtocolLabel(protocol, peerName, t)}
                         </Badge>
                       ))}
                       {uncertain && (
-                        <Badge variant="warning">{t("Needs verification", "Cần đối chiếu")}</Badge>
+                        <Badge variant="warning" className="text-[10px]">
+                          {t("Needs review", "Cần kiểm chứng")}
+                        </Badge>
                       )}
                     </div>
                   </div>
@@ -483,11 +947,9 @@ export function ElementDetailsPanel({
                       size="sm"
                       variant="ghost"
                       className="h-7 px-2 text-[11px]"
-                      onClick={() =>
-                        onSelect(relation.from === element?.id ? relation.to : relation.from)
-                      }
+                      onClick={() => onSelect(peerId)}
                     >
-                      {t("Inspect peer →", "Xem thành phần →")}
+                      {t("Inspect →", "Xem →")}
                     </Button>
                   )}
                 </li>
@@ -497,22 +959,15 @@ export function ElementDetailsPanel({
         ) : (
           <p className="text-xs text-muted-foreground">
             {title === "Incoming"
-              ? t("No incoming callers in this model.", "Không có thành phần gọi đến.")
-              : t("No outgoing dependencies in this model.", "Không có phụ thuộc gọi ra.")}
+              ? t("No incoming callers in this model.", "Không có thành phần nào gọi vào.")
+              : t("No outgoing dependencies in this model.", "Không có kết nối gọi ra ngoài.")}
           </p>
         )}
       </section>
     );
   }
-  const api = useApi();
-  const evidence = useApiQuery(
-    element ? "elementEvidence" : "relationshipEvidence",
-    element
-      ? { modelId: model.id, elementId: element.id }
-      : { modelId: model.id, relationshipId: edge?.id ?? "" },
-    { enabled: api.mode === "backend" && !!edge && !element },
-  );
-  const resolved =
+
+  const resolvedEvidence =
     api.mode === "backend" && element ? (
       <ElementEvidenceContext
         key={`${model.id}:${element.id}`}
@@ -533,42 +988,72 @@ export function ElementDetailsPanel({
         subject={element ? "element" : "relationship"}
       />
     );
+
   const detailTabs: Array<{ id: InspectorTab; label: string }> = [
     { id: "overview", label: t("Overview", "Tổng quan") },
-    {
-      id: "relationships",
-      label: element
-        ? `${t("Relationships", "Quan hệ")} (${incoming.length + outgoing.length})`
-        : edge
-          ? `${t("Relationships", "Quan hệ")} (2)`
-          : t("Relationships", "Quan hệ"),
-    },
+    { id: "relationships", label: t("Issues & Impact", "Lỗi & Tác động") },
     { id: "evidence", label: t("Evidence", "Bằng chứng") },
-    ...(aiPanel ? [{ id: "ai" as const, label: t("Ask AI", "Hỏi AI") }] : []),
+    { id: "ai", label: t("✨ Ask AI", "✨ Hỏi AI") },
   ];
   const visibleTab = detailTabs.some((tab) => tab.id === currentTab)
     ? currentTab
     : (detailTabs[0]?.id ?? "overview");
 
+  const headerTitle = element
+    ? element.name
+    : edge
+      ? `${nameOf(edge.from)} → ${nameOf(edge.to)}`
+      : t("Select a node or edge", "Chọn khối hoặc mũi tên trên sơ đồ");
+  const roleBadge = element || edge ? humanizeElementRole(element, edge, t) : null;
+  const techBadge = element ? humanizeTechnology(element.technology) : null;
+  const layerBadge = element ? formatArchitectureLayerLabel(element.layer, t) : null;
+  const currentAiAnswers = aiAnswersByScope[scopeKey] ?? [];
+  const starterQuestions = [
+    t("What does this service do?", "Service này làm nhiệm vụ gì?"),
+    t(
+      "What happens if this service goes down?",
+      "Nếu service này bị sập thì hệ thống ảnh hưởng sao?",
+    ),
+    t("Explain architectural warnings", "Giải thích các cảnh báo lỗi kiến trúc"),
+  ];
+
   return (
-    <DetailPanel
-      title={
-        edge && !element
-          ? t("Relationship details", "Chi tiết quan hệ kết nối")
-          : element
-            ? t("Element details", "Chi tiết thành phần kiến trúc")
-            : t("Architecture Inspector", "Kiểm tra Kiến trúc")
-      }
-    >
-      {detailTabs.length > 0 && (
+    <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
+      {/* Dark-slate Header Bar */}
+      <header className="bg-slate-900 px-4 py-3.5 text-white">
+        <p className="text-[11px] font-medium uppercase tracking-wider text-slate-300">
+          {t("Architecture Inspector · 3E", "Trợ lý Kiểm tra Kiến trúc (3E)")}
+        </p>
+        <h2 className="mt-1 break-words text-base font-bold leading-snug text-white">
+          {headerTitle}
+        </h2>
+        {(roleBadge || techBadge || layerBadge) && (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {roleBadge && (
+              <span className="inline-flex items-center rounded-md bg-blue-500/20 px-2 py-0.5 text-[11px] font-medium text-blue-200 ring-1 ring-blue-400/30">
+                {roleBadge}
+              </span>
+            )}
+            {techBadge && (
+              <span className="inline-flex items-center rounded-md bg-slate-700/80 px-2 py-0.5 text-[11px] text-slate-200">
+                {techBadge}
+              </span>
+            )}
+            {layerBadge && (
+              <span className="inline-flex items-center rounded-md bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                {t("Layer", "Tầng")}: {layerBadge}
+              </span>
+            )}
+          </div>
+        )}
+      </header>
+
+      <div className="space-y-4 p-4">
+        {/* 4 Student-Friendly Tabs */}
         <div
           role="tablist"
-          aria-label={t(
-            element ? "Element detail sections" : "Architecture inspector tabs",
-            "Các mục kiểm tra kiến trúc",
-          )}
-          className="grid gap-1 rounded-lg border bg-muted/40 p-1"
-          style={{ gridTemplateColumns: `repeat(${detailTabs.length}, minmax(0, 1fr))` }}
+          aria-label={t("Architecture inspector tabs", "Các mục kiểm tra kiến trúc")}
+          className="grid grid-cols-4 gap-1 rounded-lg border bg-muted/40 p-1"
         >
           {detailTabs.map((tab) => (
             <button
@@ -587,270 +1072,476 @@ export function ElementDetailsPanel({
             </button>
           ))}
         </div>
-      )}
-      {element ? (
-        <>
-          <div
-            role="tabpanel"
-            hidden={visibleTab !== "overview"}
-            className="space-y-2.5 rounded-lg border bg-muted/20 p-3"
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
-              {element.elementType && (
-                <Badge variant="outline" className="font-mono text-[11px]">
-                  {element.elementType}
-                </Badge>
-              )}
-              {(() => {
-                const layerLabel = formatArchitectureLayerLabel(element.layer, t);
-                return layerLabel ? (
-                  <Badge variant="secondary" className="text-[11px]">
-                    {t("Layer", "Tầng")}: {layerLabel}
-                  </Badge>
-                ) : null;
-              })()}
-              {element.technology && (
-                <Badge variant="outline" className="text-[11px]">
-                  {element.technology}
-                </Badge>
-              )}
-            </div>
-            <h3 className="font-mono text-base font-semibold">{element.name}</h3>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {summarizeSwdRole(element, undefined, t)}
-            </p>
-            {cleanedDescription && cleanedDescription !== element.name && (
-              <p className="text-xs text-muted-foreground">{cleanedDescription}</p>
-            )}
-            {parent && (
-              <p className="text-xs text-muted-foreground">
-                {t("Parent container:", "Thuộc Container:")}{" "}
-                {onSelect ? (
-                  <button
-                    type="button"
-                    className="font-mono font-medium text-primary underline-offset-4 hover:underline"
-                    onClick={() => onSelect(parent.id)}
-                  >
-                    {parent.name}
-                  </button>
-                ) : (
-                  <span className="font-mono font-medium text-foreground">{parent.name}</span>
-                )}
-              </p>
-            )}
-            {children.length > 0 && (
-              <div className="space-y-1.5 pt-1">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t(
-                    `Contained components / classifiers (${children.length}):`,
-                    `Thành phần con bên trong (${children.length}):`,
-                  )}
+
+        {element || edge ? (
+          <>
+            {/* Tab 1 — Tổng quan (Explore) */}
+            <div role="tabpanel" hidden={visibleTab !== "overview"} className="space-y-3">
+              <div className="rounded-lg border bg-muted/20 p-3">
+                <p className="text-xs leading-5 text-foreground">
+                  {summarizeSwdRole(element, edge, t)}
                 </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {children.slice(0, 12).map((child) =>
-                    onSelect ? (
+                {cleanedDescription && cleanedDescription !== element?.name && (
+                  <p className="mt-1.5 text-xs text-muted-foreground">{cleanedDescription}</p>
+                )}
+                {edge && !element && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                    <Badge variant="secondary" className="text-[11px]">
+                      {humanizeProtocolLabel(edge.protocol, `${nameOf(edge.from)} ${nameOf(edge.to)}`, t)}
+                    </Badge>
+                    {onSelect && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={() => onSelect(edge.from)}
+                        >
+                          {t("Caller", "Bên gọi")}: {nameOf(edge.from)}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={() => onSelect(edge.to)}
+                        >
+                          {t("Target", "Bên nhận")}: {nameOf(edge.to)}
+                        </Button>
+                      </>
+                    )}
+                  </div>
+                )}
+                {parent && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    {t("Belongs to service:", "Thuộc dịch vụ:")}{" "}
+                    {onSelect ? (
                       <button
-                        key={child.id}
                         type="button"
-                        onClick={() => onSelect(child.id)}
-                        className="rounded border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-primary hover:text-primary"
+                        className="font-medium text-primary underline-offset-4 hover:underline"
+                        onClick={() => onSelect(parent.id)}
                       >
-                        {child.name}
+                        {parent.name}
                       </button>
                     ) : (
-                      <span
-                        key={child.id}
-                        className="rounded border bg-card px-2 py-0.5 font-mono text-[11px]"
-                      >
-                        {child.name}
+                      <span className="font-medium text-foreground">{parent.name}</span>
+                    )}
+                  </p>
+                )}
+              </div>
+
+              {element && (
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <p className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                      <ArrowDownLeft className="size-3.5 text-emerald-600" aria-hidden="true" />
+                      {t("Callers", "Ai gọi vào nó")}
+                    </p>
+                    <p className="mt-1 text-lg font-bold text-foreground">{incomingPeers.length}</p>
+                    <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+                      {incomingPeers.length > 0
+                        ? incomingPeers
+                            .slice(0, 3)
+                            .map((p) => p.name)
+                            .join(", ") +
+                          (incomingPeers.length > 3 ? ` +${incomingPeers.length - 3}` : "")
+                        : t("None", "Chưa ghi nhận")}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border bg-muted/20 p-3">
+                    <p className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                      <ArrowUpRight className="size-3.5 text-blue-600" aria-hidden="true" />
+                      {t("Calls out", "Nó gọi ra ngoài")}
+                    </p>
+                    <p className="mt-1 text-lg font-bold text-foreground">{outgoingPeers.length}</p>
+                    <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+                      {outgoingPeers.length > 0
+                        ? outgoingPeers
+                            .slice(0, 3)
+                            .map((p) => p.name)
+                            .join(", ") +
+                          (outgoingPeers.length > 3 ? ` +${outgoingPeers.length - 3}` : "")
+                        : t("None", "Chưa ghi nhận")}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {children.length > 0 && (
+                <div className="space-y-1.5 rounded-lg border bg-muted/10 p-3">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t(
+                      `Internal components (${children.length})`,
+                      `Thành phần bên trong (${children.length})`,
+                    )}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {children.slice(0, 12).map((child) =>
+                      onSelect ? (
+                        <button
+                          key={child.id}
+                          type="button"
+                          onClick={() => onSelect(child.id)}
+                          className="rounded-md border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-primary hover:text-primary"
+                        >
+                          {child.name}
+                        </button>
+                      ) : (
+                        <span
+                          key={child.id}
+                          className="rounded-md border bg-card px-2 py-0.5 font-mono text-[11px]"
+                        >
+                          {child.name}
+                        </span>
+                      ),
+                    )}
+                    {children.length > 12 && (
+                      <span className="self-center text-[11px] text-muted-foreground">
+                        +{children.length - 12} {t("more", "nữa")}
                       </span>
-                    ),
-                  )}
-                  {children.length > 12 && (
-                    <span className="self-center text-[11px] text-muted-foreground">
-                      +{children.length - 12} {t("more", "nữa")}
-                    </span>
-                  )}
+                    )}
+                  </div>
                 </div>
+              )}
+
+              <div className="space-y-2 pt-1">
+                {element?.elementType === "SERVICE_CONTAINER" &&
+                  children.length > 0 &&
+                  onInspectServiceC3 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="w-full"
+                      onClick={() => onInspectServiceC3(element.id)}
+                    >
+                      {t("View C3 diagram for this service →", "Xem sơ đồ C3 của service này →")}
+                    </Button>
+                  )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="w-full border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                  onClick={() => selectTab("relationships")}
+                >
+                  {t(
+                    "View warnings & outage impact →",
+                    "Xem cảnh báo lỗi & tác động sập service →",
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="default"
+                  className="w-full bg-blue-600 text-white hover:bg-blue-700"
+                  onClick={() => {
+                    selectTab("ai");
+                    onExplainWithAi?.();
+                    void askGroundedAi(starterQuestions[0]!);
+                  }}
+                >
+                  <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
+                  {t("✨ Ask AI for a simple explanation", "✨ Hỏi AI giải thích dễ hiểu")}
+                </Button>
               </div>
-            )}
-            {element.elementType === "SERVICE_CONTAINER" && children.length > 0 && onInspectServiceC3 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="default"
-                className="w-full"
-                onClick={() => onInspectServiceC3(element.id)}
+            </div>
+
+            {/* Tab 2 — Lỗi & Tác động (Evaluate — E2) */}
+            <div role="tabpanel" hidden={visibleTab !== "relationships"} className="space-y-4">
+              {reverseImpact && (
+                <section className="space-y-2.5 rounded-lg border bg-muted/20 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <Flame className="size-3.5 text-red-500" aria-hidden="true" />
+                      {t("Outage Simulation (Reverse-BFS)", "Mô phỏng sập service (Reverse-BFS)")}
+                    </h4>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={impactHighlighted ? "destructive" : "outline"}
+                      className="h-7 px-2 text-[11px]"
+                      onClick={toggleImpactHighlight}
+                    >
+                      {impactHighlighted
+                        ? t("Clear red highlight", "Tắt tô đỏ")
+                        : t("Highlight red on diagram", "Tô đỏ trên sơ đồ")}
+                    </Button>
+                  </div>
+                  <div className="space-y-2 text-xs">
+                    <div>
+                      <p className="mb-1 text-[11px] font-medium text-red-700 dark:text-red-300">
+                        {t(
+                          `Direct impact (Hop 1 · ${hop1Impact.length})`,
+                          `Ảnh hưởng trực tiếp (Bậc 1 · ${hop1Impact.length})`,
+                        )}
+                      </p>
+                      {hop1Impact.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {hop1Impact.map((item) => (
+                            <span
+                              key={item.elementId}
+                              className="rounded-full border border-red-200 bg-red-100 px-2 py-0.5 text-[11px] font-medium text-red-800 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300"
+                            >
+                              {item.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("No direct upstream dependents.", "Không có thành phần phụ thuộc trực tiếp.")}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <p className="mb-1 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                        {t(
+                          `Indirect impact (Hop 2+ · ${hop2PlusImpact.length})`,
+                          `Ảnh hưởng gián tiếp (Bậc 2+ · ${hop2PlusImpact.length})`,
+                        )}
+                      </p>
+                      {hop2PlusImpact.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {hop2PlusImpact.map((item) => (
+                            <span
+                              key={item.elementId}
+                              className="rounded-full border border-amber-200 bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:border-amber-900 dark:bg-amber-950/60 dark:text-amber-300"
+                            >
+                              {item.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("No indirect cascade detected.", "Không phát hiện ảnh hưởng dây chuyền bậc 2+.")}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {/* 3E Architectural Smells / Findings */}
+              <section className="space-y-2">
+                <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <AlertTriangle className="size-3.5 text-amber-500" aria-hidden="true" />
+                  {t("3E Architectural Findings", "Cảnh báo kiến trúc 3E")}
+                </h4>
+                {matchingFindings.length > 0 ? (
+                  <ul className="space-y-2">
+                    {matchingFindings.map((finding, idx) => {
+                      const ruleId = String(finding["ruleId"] ?? `RULE-${idx + 1}`);
+                      const severity = String(finding["severity"] ?? "WARNING").toUpperCase();
+                      const isCritical = severity === "CRITICAL" || severity === "HIGH" || severity === "ERROR";
+                      const rawMsg = String(finding["message"] ?? "");
+                      const friendlyMsg =
+                        locale === "vi" ? translateFindingExplanationVi(rawMsg) : rawMsg;
+                      return (
+                        <li
+                          key={String(finding["id"] ?? `${ruleId}-${idx}`)}
+                          className="space-y-2 rounded-lg border bg-card p-3 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-semibold text-foreground">
+                              {locale === "vi" ? getRuleNameVi(ruleId) : ruleId}
+                            </span>
+                            <Badge variant={isCritical ? "destructive" : "warning"} className="text-[10px]">
+                              {isCritical
+                                ? t("Important", "Quan trọng")
+                                : t("Note", "Lưu ý")}
+                            </Badge>
+                          </div>
+                          {friendlyMsg && (
+                            <p className="leading-5 text-muted-foreground">{friendlyMsg}</p>
+                          )}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-[11px]"
+                            onClick={() => {
+                              selectTab("ai");
+                              onExplainWithAi?.();
+                              void askGroundedAi(
+                                t(
+                                  `Explain finding: ${ruleId}`,
+                                  `Giải thích lỗi: ${getRuleNameVi(ruleId)}`,
+                                ),
+                                finding,
+                              );
+                            }}
+                          >
+                            {t("Ask AI to explain this issue →", "Nhờ AI giải thích lỗi này →")}
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
+                    {t(
+                      "✓ No critical architectural issues detected",
+                      "✓ Không phát hiện lỗi kiến trúc nghiêm trọng",
+                    )}
+                  </div>
+                )}
+              </section>
+
+              {element ? (
+                <div className="space-y-3">
+                  {localizedRelationList("Incoming", "Thành phần gọi đến", incoming)}
+                  {localizedRelationList("Outgoing", "Phụ thuộc gọi ra", outgoing)}
+                </div>
+              ) : (
+                edge && (
+                  <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">
+                    <p className="font-semibold text-foreground">
+                      {nameOf(edge.from)} → {nameOf(edge.to)}
+                    </p>
+                    <Badge variant="secondary" className="text-[11px]">
+                      {humanizeProtocolLabel(edge.protocol, `${nameOf(edge.from)} ${nameOf(edge.to)}`, t)}
+                    </Badge>
+                  </div>
+                )
+              )}
+            </div>
+
+            {/* Tab 3 — Bằng chứng (Source Evidence) */}
+            <div role="tabpanel" hidden={visibleTab !== "evidence"} className="space-y-3">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("Source Code Evidence", "Bằng chứng mã nguồn")}
+              </h4>
+              {resolvedEvidence}
+            </div>
+
+            {/* Tab 4 — ✨ Hỏi AI (Explain — E3) */}
+            <div role="tabpanel" hidden={visibleTab !== "ai"} className="space-y-3">
+              <div className="flex items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-[11px] font-medium text-blue-900 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+                <ShieldCheck className="size-4 shrink-0 text-blue-600" aria-hidden="true" />
+                <span>
+                  {t(
+                    "AI explains from source evidence (Sensitive data filtered)",
+                    "AI giải thích từ bằng chứng mã nguồn (Đã lọc dữ liệu nhạy cảm)",
+                  )}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {starterQuestions.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    disabled={aiLoading}
+                    onClick={() => void askGroundedAi(q)}
+                    className="rounded-full border bg-muted/40 px-2.5 py-1 text-left text-[11px] font-medium text-foreground transition-colors hover:border-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+
+              <form
+                className="flex gap-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void askGroundedAi(questionInput);
+                }}
               >
-                {t("View C3 diagram for this service →", "Xem sơ đồ C3 của service này →")}
-              </Button>
-            )}
-          </div>
-          <div role="tabpanel" hidden={visibleTab !== "relationships"} className="space-y-4">
-            {connectionList("Incoming", "Thành phần gọi đến", incoming)}
-            {connectionList("Outgoing", "Phụ thuộc gọi ra", outgoing)}
-          </div>
-          <div role="tabpanel" hidden={visibleTab !== "evidence"} className="space-y-3">
-            <h4 className="text-sm font-semibold">
-              {t("Saved evidence context", "Bằng chứng mã nguồn đã lưu")}
-            </h4>
-            {resolved}
-          </div>
-          {aiPanel && (
-            <div role="tabpanel" hidden={visibleTab !== "ai"} className="space-y-3">
-              {aiPanel}
-            </div>
-          )}
-        </>
-      ) : edge ? (
-        <>
-          <div role="tabpanel" hidden={visibleTab !== "overview"} className="space-y-3">
-            <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge variant="outline" className="font-mono text-[11px]">
-                  {edge.protocol}
-                </Badge>
-                <Badge variant={edge.uncertain ? "warning" : "secondary"} className="text-[11px]">
-                  {edge.resolutionStatus ?? (edge.uncertain ? "UNRESOLVED" : "RESOLVED")}
-                </Badge>
-                {edge.originLayer && (
-                  <Badge variant="outline" className="text-[11px]">
-                    {t("Origin", "Nguồn gốc")}: {edge.originLayer}
-                  </Badge>
-                )}
-              </div>
-              <h3 className="font-mono text-sm font-semibold">
-                {nameOf(edge.from)} → {nameOf(edge.to)} · {edge.protocol}
-              </h3>
-              <p className="text-xs leading-5 text-muted-foreground">
-                {summarizeSwdRole(undefined, edge, t)}
-              </p>
-              {onSelect && (
-                <div className="flex flex-wrap gap-2 pt-1">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() => onSelect(edge.from)}
-                  >
-                    {t("Source", "Bên gọi")}: {nameOf(edge.from)}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 text-xs"
-                    onClick={() => onSelect(edge.to)}
-                  >
-                    {t("Target", "Bên nhận")}: {nameOf(edge.to)}
-                  </Button>
+                <input
+                  type="text"
+                  value={questionInput}
+                  onChange={(event) => setQuestionInput(event.target.value)}
+                  placeholder={t("Ask about this component…", "Nhập câu hỏi cho trợ lý AI…")}
+                  className="h-9 min-w-0 flex-1 rounded-md border bg-background px-3 text-xs focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                />
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={aiLoading || !questionInput.trim()}
+                  className="h-9 px-3"
+                >
+                  {aiLoading ? (
+                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send className="size-3.5" aria-hidden="true" />
+                  )}
+                </Button>
+              </form>
+
+              {aiLoading && (
+                <div className="flex items-center gap-2 rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                  {t("Reading evidence and generating answer…", "Đang đọc bằng chứng mã nguồn…")}
                 </div>
               )}
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {t("Linked evidence:", "Bằng chứng liên kết:")}{" "}
-              <span className="font-medium text-foreground">
-                {edge.evidenceCount === null || edge.evidenceCount === undefined
-                  ? t("— (not verified yet)", "— (chưa đối chiếu)")
-                  : edge.evidenceCount === 0
-                    ? t("0 (verified: no evidence attached)", "0 (đã kiểm tra: chưa gắn mã nguồn)")
-                    : `${edge.evidenceCount} ${t("verified evidence item(s)", "bằng chứng đã xác minh")}${
-                        edge.underlyingEdgeIds && edge.underlyingEdgeIds.length > 1
-                          ? ` (${t("grouped across", "gộp từ")} ${edge.underlyingEdgeIds.length} ${t("relationships", "quan hệ")})`
-                          : ""
-                      }`}
-              </span>
-            </p>
-          </div>
-          <div role="tabpanel" hidden={visibleTab !== "relationships"} className="space-y-3">
-            <h4 className="text-sm font-semibold">
-              {t("Connected components", "Hai đầu kết nối")}
-            </h4>
-            <div className="space-y-2 rounded-lg border bg-muted/20 p-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground">{t("Caller / Source", "Thành phần gọi")}</span>
-                {onSelect ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 font-mono text-xs"
-                    onClick={() => onSelect(edge.from)}
-                  >
-                    {nameOf(edge.from)}
-                  </Button>
-                ) : (
-                  <span className="font-mono font-medium">{nameOf(edge.from)}</span>
-                )}
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground">{t("Target / Callee", "Thành phần nhận")}</span>
-                {onSelect ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="h-7 font-mono text-xs"
-                    onClick={() => onSelect(edge.to)}
-                  >
-                    {nameOf(edge.to)}
-                  </Button>
-                ) : (
-                  <span className="font-mono font-medium">{nameOf(edge.to)}</span>
-                )}
-              </div>
-            </div>
-          </div>
-          <div role="tabpanel" hidden={visibleTab !== "evidence"} className="space-y-3">
-            <h4 className="text-sm font-semibold">
-              {t("Saved evidence context", "Bằng chứng mã nguồn đã lưu")}
-            </h4>
-            {resolved}
-          </div>
-          {aiPanel && (
-            <div role="tabpanel" hidden={visibleTab !== "ai"} className="space-y-3">
+
+              {currentAiAnswers.length > 0 && (
+                <div className="space-y-2.5">
+                  {currentAiAnswers.map((item, idx) => (
+                    <article key={idx} className="space-y-2 rounded-lg border bg-card p-3 text-xs">
+                      <p className="font-semibold text-blue-700 dark:text-blue-300">
+                        {item.summary}
+                      </p>
+                      <p className="whitespace-pre-line leading-5 text-foreground">
+                        {item.details}
+                      </p>
+                      {item.cited.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {item.cited.map((c, cIdx) => (
+                            <span
+                              key={`${c.location}-${cIdx}`}
+                              title={c.location}
+                              className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                            >
+                              [{c.label}]
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+
               {aiPanel}
             </div>
-          )}
-        </>
-      ) : (
-        <>
-          <div role="tabpanel" hidden={visibleTab !== "overview"} className="space-y-2">
-            <p className="text-xs leading-5 text-muted-foreground">
-              {t(
-                "Select a service, container, or connection in the diagram to inspect its role, inbound/outbound dependencies, and source code evidence.",
-                "Chọn một service, container hoặc kết nối trên sơ đồ để xem vai trò, quan hệ gọi đến/đi và bằng chứng mã nguồn.",
-              )}
+          </>
+        ) : (
+          <div className="space-y-2 rounded-lg border border-dashed bg-muted/20 p-3.5 text-xs text-muted-foreground">
+            <p className="font-semibold text-foreground">
+              {t("Quick 3-step guide", "Hướng dẫn nhanh 3 bước")}
             </p>
+            <ol className="space-y-1.5 leading-5">
+              <li>
+                {t(
+                  "(1) Click any block or arrow on the diagram",
+                  "(1) Bấm chọn 1 khối hoặc mũi tên trên sơ đồ",
+                )}
+              </li>
+              <li>
+                {t(
+                  "(2) Inspect its role, 3E findings & outage simulation",
+                  "(2) Xem vai trò, lỗi 3E & mô phỏng sập service",
+                )}
+              </li>
+              <li>
+                {t(
+                  '(3) Click "Ask AI" for explanations grounded in source code',
+                  '(3) Bấm "Hỏi AI" để được giải thích từ dòng code thật',
+                )}
+              </li>
+            </ol>
+            {aiPanel && <div className="pt-2">{aiPanel}</div>}
           </div>
-          <div role="tabpanel" hidden={visibleTab !== "relationships"} className="space-y-2">
-            <p className="text-xs leading-5 text-muted-foreground">
-              {t(
-                "Select any component or connection on the diagram to explore incoming callers and outgoing dependencies.",
-                "Chọn một thành phần hoặc kết nối trên sơ đồ để xem các luồng gọi đến và gọi ra.",
-              )}
-            </p>
-          </div>
-          <div role="tabpanel" hidden={visibleTab !== "evidence"} className="space-y-2">
-            <p className="text-xs leading-5 text-muted-foreground">
-              {t(
-                "Select any component or connection on the diagram to inspect verified source code snippets.",
-                "Chọn một thành phần hoặc kết nối trên sơ đồ để xem đoạn mã nguồn chứng minh.",
-              )}
-            </p>
-          </div>
-          {aiPanel && (
-            <div role="tabpanel" hidden={visibleTab !== "ai"} className="space-y-3">
-              {aiPanel}
-            </div>
-          )}
-        </>
-      )}
-      <p className="text-[11px] text-muted-foreground">
-        {t(`Model revision r${model.revision}`, `Mô hình phiên bản r${model.revision}`)}
-      </p>
-    </DetailPanel>
+        )}
+
+        <p className="text-[11px] text-muted-foreground">
+          {t(`Model revision r${model.revision}`, `Mô hình phiên bản r${model.revision}`)}
+        </p>
+      </div>
+    </section>
   );
 }
 export function ArchitectureGraph({
