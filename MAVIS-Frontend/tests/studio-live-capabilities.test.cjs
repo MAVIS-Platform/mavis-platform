@@ -2195,7 +2195,7 @@ test("3D SE block polish + authoring & reliability fixes: distance-compensated l
   assert.ok(standalone.includes("stateless.find((s) => /payment|billing/i.test(s))"));
   assert.ok(labStudio.includes('baselineRequest.path !== "/api/gateway/orders"'));
   assert.ok(grading.includes("formatGradeRowTitle"));
-  assert.ok(grading.includes('id="mavis-simple-score"'));
+  assert.ok(grading.includes("Snapshot scores"));
   assert.ok(proxyRoute.includes("canRetrySocketReset"));
 
   // WF-03/WF-04 wording consistency: Studio runtime criteria use Auto-Check (grading hint), never Auto-Grade
@@ -2522,8 +2522,8 @@ test("End-to-end Studio -> Lab Review & Submit -> Simplified Lecturer Grading re
   assert.match(subEvidence, /<video/);
   assert.match(subEvidence, /data:video\/webm/);
   assert.match(exercisePanel, /whitespace-normal/);
-  assert.match(grading, /id="mavis-simple-score"/);
-  assert.match(grading, /<details/);
+  assert.match(grading, /Snapshot scores/);
+  assert.match(grading, /buildInitialSnapshotGrades/);
 });
 
 test("3D Sharpness Overhaul + Remaining UX Fixes: 2D vector tags, 1.5x SSAA, 1.5Mbps HD video, 409 recovery, top-center toast & CPU maxErr sync", () => {
