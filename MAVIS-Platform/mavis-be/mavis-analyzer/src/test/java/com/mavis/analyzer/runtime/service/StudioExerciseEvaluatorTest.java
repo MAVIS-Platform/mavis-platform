@@ -481,6 +481,109 @@ class StudioExerciseEvaluatorTest {
         ObjectNode eval = StudioExerciseEvaluator.evaluate(mapper, criteria, control, afterFrame, List.of(beforeFrame, afterFrame));
         assertEquals(1.0, eval.path("impact").path("f1Score").asDouble(), 0.001);
         assertTrue(eval.path("passed").asBoolean());
+        JsonNode targetRule = findRule(eval, "TARGET_ACTIONS");
+        assertNotNull(targetRule);
+        assertTrue(targetRule.path("passed").asBoolean());
+    }
+
+    @Test
+    void changeImpactFailsWhenOnlyOneOfTwoRequiredTargetsExecuted() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CHANGE_IMPACT")
+                .put("predictionRequired", true)
+                .put("minImpactF1", 0.70);
+        ArrayNode targets = criteria.putArray("targetChangeActions");
+        targets.addObject().put("action", "STOP").put("service", "catalog-service");
+        targets.addObject().put("action", "PAUSE").put("service", "payment-service");
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("prediction").putArray("predictedServices").add("cart-service");
+        control.putArray("actions").addObject()
+                .put("action", "STOP").put("service", "catalog-service").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T07:00:10Z").put("completedAt", "2026-12-05T07:00:12Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 0);
+
+        ObjectNode beforeFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:05Z");
+        beforeFrame.putArray("serviceGraph").addObject()
+                .put("client", "cart-service").put("server", "catalog-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 15.0);
+        ObjectNode afterFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:22Z");
+        afterFrame.putArray("serviceGraph").addObject()
+                .put("client", "cart-service").put("server", "catalog-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 200.0);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(mapper, criteria, control, afterFrame, List.of(beforeFrame, afterFrame));
+        assertFalse(eval.path("passed").asBoolean(), "Executing only 1/2 required targets must fail");
+        assertEquals(1, eval.path("missingTargetActions").size());
+        assertEquals("PAUSE payment-service", eval.path("missingTargetActions").get(0).asText());
+        JsonNode targetRule = findRule(eval, "TARGET_ACTIONS");
+        assertNotNull(targetRule);
+        assertFalse(targetRule.path("passed").asBoolean());
+    }
+
+    @Test
+    void changeImpactDoesNotScoreZeroAgainstHiddenTargetWhenNoUpstreamDegraded() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CHANGE_IMPACT")
+                .put("predictionRequired", true)
+                .put("minImpactF1", 0.70);
+        criteria.putArray("targetChangeActions").addObject().put("action", "STOP").put("service", "catalog-service");
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("prediction").putArray("predictedServices").add("api-gateway").add("cart-service");
+        control.putArray("actions").addObject()
+                .put("action", "STOP").put("service", "catalog-service").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T07:00:10Z").put("completedAt", "2026-12-05T07:00:12Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 0);
+
+        ObjectNode beforeFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:05Z");
+        beforeFrame.putArray("services").addObject().put("service", "catalog-service").put("runningReplicas", 1);
+        ObjectNode afterFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:16Z");
+        afterFrame.putArray("services").addObject().put("service", "catalog-service").put("runningReplicas", 0);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(mapper, criteria, control, afterFrame, List.of(beforeFrame, afterFrame));
+        assertFalse(eval.path("upstreamDegradationObserved").asBoolean(true));
+        assertFalse(eval.has("impact"), "Must not fabricate a 0% F1 by grading upstream chips against hidden target itself");
+        JsonNode f1Rule = findRule(eval, "IMPACT_F1");
+        assertNotNull(f1Rule);
+        assertTrue(f1Rule.path("reason").asText().contains("No upstream degradation observed"));
+    }
+
+    @Test
+    void changeImpactGradesDirectVsCascadingTierPriority() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CHANGE_IMPACT")
+                .put("predictionRequired", true)
+                .put("minImpactF1", 0.70);
+        criteria.putArray("targetChangeActions").addObject().put("action", "STOP").put("service", "catalog-service");
+
+        ObjectNode control = mapper.createObjectNode();
+        ObjectNode pred = control.putObject("prediction");
+        pred.putArray("predictedServices").add("api-gateway").add("cart-service").add("order-service");
+        pred.putArray("directServices").add("cart-service");
+        pred.putArray("cascadingServices").add("order-service").add("api-gateway");
+        control.putArray("actions").addObject()
+                .put("action", "STOP").put("service", "catalog-service").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T07:00:10Z").put("completedAt", "2026-12-05T07:00:12Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 0);
+
+        ObjectNode beforeFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:05Z");
+        ArrayNode bSg = beforeFrame.putArray("serviceGraph");
+        bSg.addObject().put("client", "cart-service").put("server", "catalog-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 15.0);
+        bSg.addObject().put("client", "order-service").put("server", "cart-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 20.0);
+        bSg.addObject().put("client", "api-gateway").put("server", "order-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 25.0);
+
+        ObjectNode afterFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:25Z");
+        ArrayNode aSg = afterFrame.putArray("serviceGraph");
+        aSg.addObject().put("client", "cart-service").put("server", "catalog-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 200.0);
+        aSg.addObject().put("client", "order-service").put("server", "cart-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 250.0);
+        aSg.addObject().put("client", "api-gateway").put("server", "order-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 300.0);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(mapper, criteria, control, afterFrame, List.of(beforeFrame, afterFrame));
+        JsonNode tier = eval.path("impact").path("tierEvaluation");
+        assertTrue(tier.isObject());
+        assertEquals(1.0, tier.path("tierAccuracy").asDouble(), 0.001);
+        assertEquals("cart-service", tier.path("directObserved").get(0).asText());
+        assertEquals(2, tier.path("cascadingObserved").size());
+        assertEquals(0, tier.path("tierSwapped").size());
     }
 
     private ObjectNode frame(String observedAt, int ordersRep, int paymentRep,

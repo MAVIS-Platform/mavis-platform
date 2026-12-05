@@ -3040,7 +3040,7 @@ test("Accreditation Studio guards: gates pre-prediction Docker actions, omits ph
     path.join(__dirname, "../src/features/courses/module-steps.ts"),
     "utf8",
   );
-  assert.ok(workbenchSrc.includes('disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("PAUSE")}'));
+  assert.ok(workbenchSrc.includes('disabled={!canLiveAct || busy || needsPrediction || isOutsideImpactScope || selPhase !== "running" || !isAllowed("PAUSE")}'));
   assert.ok(panelSrc.includes(".filter((svc) => !prescribedTargetSet.has(svc))"));
   assert.ok(!stepsSrc.includes("lab-quiz:"));
 });
@@ -3754,5 +3754,85 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(
     !workbenchSrc.includes('t("Playtest SV",'),
     "Step 3 EN footer button must not read 'Playtest SV'",
+  );
+
+  // Change Impact P0/P1/P2 audit hardening:
+  // 1. Paused containers stay amber PAUSED on 3D & 2D (never masked as red 0x STOPPED)
+  assert.ok(
+    obsSrc.includes('const isPaused = !authorStartsDown && lastLifecycleAction?.action === "PAUSE";') &&
+      obsSrc.includes("const isStopped = !isPaused && ((live !== undefined && live.runningReplicas === 0) || authorStartsDown);"),
+    "3D node state must evaluate PAUSE before STOPPED so paused containers do not turn red 0x",
+  );
+  assert.ok(
+    obsSrc.includes('const isPaused2D = last2DLifecycle?.action === "PAUSE";'),
+    "2D node state must evaluate PAUSE before STOPPED",
+  );
+  // 2. Finish Studio enforces all required target actions + observation window; out-of-scope manual faults disabled; 0-target Playtest guarded
+  assert.ok(
+    workbenchSrc.includes("missingImpactTargets.length > 0") &&
+      workbenchSrc.includes("remainingObserveSec > 0") &&
+      workbenchSrc.includes("const isOutsideImpactScope =") &&
+      workbenchSrc.includes('data-testid="studio-impact-empty-warning"'),
+    "Workbench must enforce complete Change Impact targets, observation window, target scoping, and non-empty targets on Playtest",
+  );
+  // 3. Applied prescribed buttons lock after completion and lockPrediction sends structured Hop 1 / Hop 2+ tiers
+  assert.ok(
+    panelSrcCheck.includes("disabled={done || busy || (predictionRequired && !predictionLocked)}") &&
+      panelSrcCheck.includes("directServices: direct") &&
+      panelSrcCheck.includes("cascadingServices: indirect"),
+    "StudioExercisePanel must disable completed Apply buttons and pass structured Hop 1/2+ tiers",
+  );
+  // 4. Smart Snapshot multi-target sync excludes ALL target services from liveDerivedAffected
+  const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
+  const multiPlan = buildSmartSnapshotPlan(
+    {
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "catalog-service", "payment-service"],
+      actions: [
+        { actionId: "a1", action: "STOP", service: "catalog-service", status: "CONFIRMED" },
+        { actionId: "a2", action: "PAUSE", service: "payment-service", status: "CONFIRMED" },
+      ],
+      exerciseCriteria: {
+        exerciseType: "CHANGE_IMPACT",
+        targetChangeActions: [
+          { action: "STOP", service: "catalog-service" },
+          { action: "PAUSE", service: "payment-service" },
+        ],
+      },
+      telemetry: {
+        observedAt: "2026-12-05T08:00:00Z",
+        services: [
+          { service: "catalog-service", replicas: 1, runningReplicas: 0, stats: [], logs: "" },
+          { service: "payment-service", replicas: 1, runningReplicas: 0, stats: [], logs: "" },
+        ],
+        serviceGraph: [
+          { client: "order-service", server: "payment-service", rps: 4, errorRatePercent: 100, p95Ms: 2200 },
+        ],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false },
+  );
+  const targetStat = multiPlan.stats.find((s) => s.label === "Targets");
+  assert.ok(targetStat && targetStat.value.includes("catalog-service (STOPPED)") && targetStat.value.includes("payment-service (PAUSED)"));
+  const impactedStat = multiPlan.stats.find((s) => s.label === "Observed Impact");
+  assert.ok(impactedStat && impactedStat.value.includes("order-service") && !impactedStat.value.includes("payment-service"));
+  // 5. Launchpad & SpeedGrader multi-target + integrity surfaces
+  const labStudioSrcCheck = fs.readFileSync(
+    path.join(__dirname, "../src/features/assignments/lab-studio-section.tsx"),
+    "utf8",
+  );
+  const evidenceSrcCheck = fs.readFileSync(
+    path.join(__dirname, "../src/features/submissions/studio-evidence.tsx"),
+    "utf8",
+  );
+  assert.ok(labStudioSrcCheck.includes("computeMultiTargetBlastRadius(impactTargets, topologyEdges)"));
+  assert.ok(
+    evidenceSrcCheck.includes('data-testid="studio-attempt-integrity-banner"') &&
+      evidenceSrcCheck.includes('data-testid="studio-required-targets-checklist"') &&
+      evidenceSrcCheck.includes('data-testid="studio-tier-priority-breakdown"') &&
+      evidenceSrcCheck.includes("latestEval.impactDetails"),
+    "SpeedGrader StudioSubmissionEvidence must surface attempt integrity, required targets checklist, tier priority, and impactDetails",
   );
 });

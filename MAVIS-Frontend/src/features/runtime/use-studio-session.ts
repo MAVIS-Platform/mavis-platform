@@ -462,7 +462,11 @@ export function useStudioSession(sessionId: string) {
     }
   }
 
-  async function submitPrediction(predictedServices: string[], rationale: string) {
+  async function submitPrediction(
+    predictedServices: string[],
+    rationale: string,
+    tiers?: { directServices?: string[]; cascadingServices?: string[] },
+  ) {
     if (!data || predictedServices.length === 0) return;
     setActionError(null);
     try {
@@ -470,6 +474,8 @@ export function useStudioSession(sessionId: string) {
         sessionId,
         predictedServices,
         ...(rationale.trim() ? { rationale: rationale.trim() } : {}),
+        ...(tiers?.directServices?.length ? { directServices: tiers.directServices } : {}),
+        ...(tiers?.cascadingServices?.length ? { cascadingServices: tiers.cascadingServices } : {}),
       });
       await state.refetch();
     } catch (error) {

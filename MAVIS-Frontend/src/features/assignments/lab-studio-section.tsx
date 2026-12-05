@@ -26,7 +26,7 @@ import {
 } from "@/features/runtime/standalone-studio-live";
 import {
   computeMiniTopologyLayout,
-  computeStaticBlastRadius,
+  computeMultiTargetBlastRadius,
   resolveModelServiceEdges,
 } from "@/features/runtime/studio-authoring-helpers";
 import { type Assignment } from "./requirements";
@@ -202,7 +202,20 @@ export function LabStudioSection({
       ),
     [exercise.data?.successCriteria?.minReplicas],
   );
-  const impactTarget = exercise.data?.successCriteria?.targetChangeAction?.service ?? null;
+  const impactTargetActions = useMemo(() => {
+    const raw =
+      exercise.data?.successCriteria?.targetChangeActions?.length
+        ? exercise.data.successCriteria.targetChangeActions
+        : exercise.data?.successCriteria?.targetChangeAction?.service
+          ? [exercise.data.successCriteria.targetChangeAction]
+          : [];
+    return raw.filter((item) => Boolean(item?.service));
+  }, [exercise.data?.successCriteria?.targetChangeActions, exercise.data?.successCriteria?.targetChangeAction]);
+  const impactTargets = useMemo(
+    () => impactTargetActions.map((item) => item.service),
+    [impactTargetActions],
+  );
+  const impactTargetSet = useMemo(() => new Set(impactTargets), [impactTargets]);
   const displayServices = useMemo(
     () =>
       previewTopology?.blocks.length
@@ -302,10 +315,10 @@ export function LabStudioSection({
 
   const blastRadius = useMemo(
     () =>
-      impactTarget && exercise.data?.successCriteria?.exerciseType === "CHANGE_IMPACT"
-        ? computeStaticBlastRadius(impactTarget, topologyEdges)
+      impactTargets.length > 0 && exercise.data?.successCriteria?.exerciseType === "CHANGE_IMPACT"
+        ? computeMultiTargetBlastRadius(impactTargets, topologyEdges)
         : null,
-    [impactTarget, exercise.data?.successCriteria?.exerciseType, topologyEdges],
+    [impactTargets, exercise.data?.successCriteria?.exerciseType, topologyEdges],
   );
   const impactedUpstreamSet = useMemo(
     () => new Set(blastRadius?.upstreamImpacted ?? []),
@@ -315,18 +328,26 @@ export function LabStudioSection({
   const miniLayout = useMemo(() => {
     const priority = [
       ...Array.from(stoppedSet),
-      ...(impactTarget ? [impactTarget] : []),
+      ...impactTargets,
       ...Array.from(minReplicaMap.keys()),
     ];
     return computeMiniTopologyLayout(displayServices, topologyEdges, {
       priorityServices: priority,
       maxNodes: 12,
     });
-  }, [displayServices, topologyEdges, stoppedSet, impactTarget, minReplicaMap]);
+  }, [displayServices, topologyEdges, stoppedSet, impactTargets, minReplicaMap]);
 
   const criteriaItems = useMemo(() => {
     const items: string[] = [];
-    if (targetAction?.service) {
+    if (impactTargetActions.length > 0) {
+      for (const act of impactTargetActions) {
+        if (act.action === "THROTTLE_CPU") {
+          items.push(`CPU ${act.cpuPercent ?? 25}% ${act.service}`);
+        } else {
+          items.push(`${act.action} ${act.service}`);
+        }
+      }
+    } else if (targetAction?.service) {
       if (targetAction.action === "THROTTLE_CPU") {
         items.push(`CPU ${targetAction.cpuPercent ?? 25}% ${targetAction.service}`);
       } else {
@@ -351,12 +372,12 @@ export function LabStudioSection({
       );
     }
     return items;
-  }, [targetAction, stoppedSet, minReplicaMap, exercise.data?.successCriteria, t]);
+  }, [impactTargetActions, targetAction, stoppedSet, minReplicaMap, exercise.data?.successCriteria, t]);
 
   const hasConfiguredExercise = Boolean(
     goalSummary ||
       stoppedSet.size > 0 ||
-      impactTarget ||
+      impactTargets.length > 0 ||
       minReplicaMap.size > 0 ||
       exercise.data?.successCriteria?.requiredTraceEdge ||
       exercise.data?.successCriteria?.maxP95Ms != null ||
@@ -385,7 +406,7 @@ export function LabStudioSection({
 
   const hasLegendDown = miniLayout.nodes.some((n) => stoppedSet.has(n.service));
   const hasLegendTarget = miniLayout.nodes.some(
-    (n) => impactTarget === n.service && !stoppedSet.has(n.service),
+    (n) => impactTargetSet.has(n.service) && !stoppedSet.has(n.service),
   );
   const hasLegendImpacted = miniLayout.nodes.some((n) => impactedUpstreamSet.has(n.service));
   const hasLegendScale = miniLayout.nodes.some((n) => (minReplicaMap.get(n.service) ?? 0) > 1);
@@ -781,7 +802,7 @@ export function LabStudioSection({
 
                     {miniLayout.nodes.map((node) => {
                       const startsDown = stoppedSet.has(node.service);
-                      const isTarget = impactTarget === node.service;
+                      const isTarget = impactTargetSet.has(node.service);
                       const isImpacted = impactedUpstreamSet.has(node.service);
                       const minRep = minReplicaMap.get(node.service);
                       const tagText = startsDown

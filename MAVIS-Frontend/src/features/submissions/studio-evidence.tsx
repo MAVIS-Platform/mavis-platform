@@ -28,6 +28,17 @@ const evaluationRuleSchema = z
   })
   .passthrough();
 
+const evaluationTierSchema = z
+  .object({
+    directObserved: z.array(z.string()).default([]),
+    cascadingObserved: z.array(z.string()).default([]),
+    directCorrect: z.array(z.string()).default([]),
+    cascadingCorrect: z.array(z.string()).default([]),
+    tierSwapped: z.array(z.string()).default([]),
+    tierAccuracy: z.number(),
+  })
+  .passthrough();
+
 const evaluationImpactSchema = z
   .object({
     precision: z.number(),
@@ -36,6 +47,18 @@ const evaluationImpactSchema = z
     truePositives: z.array(z.string()).default([]),
     falsePositives: z.array(z.string()).default([]),
     falseNegatives: z.array(z.string()).default([]),
+    tierEvaluation: evaluationTierSchema.nullish(),
+  })
+  .passthrough();
+
+const impactDetailSchema = z
+  .object({
+    service: z.string(),
+    reasons: z.array(z.string()).default([]),
+    errorDeltaPct: z.number().nullish(),
+    p95DeltaMs: z.number().nullish(),
+    replicasBefore: z.number().nullish(),
+    replicasAfter: z.number().nullish(),
   })
   .passthrough();
 
@@ -45,6 +68,9 @@ const exerciseEvaluationSchema = z
     predictionLocked: z.boolean().optional(),
     predictedServices: z.array(z.string()).optional(),
     observedAffectedServices: z.array(z.string()).optional(),
+    missingTargetActions: z.array(z.string()).optional(),
+    upstreamDegradationObserved: z.boolean().optional(),
+    impactDetails: z.array(impactDetailSchema).optional(),
     impact: evaluationImpactSchema.nullish(),
     rules: z.array(evaluationRuleSchema).optional(),
     passedRules: z.number().optional(),
@@ -75,6 +101,33 @@ const frozenStudio = z
         receiptDigest: z.string(),
         receiptSignature: z.string().nullable().optional(),
         actions: z.array(studioActionSchema).optional(),
+        prediction: z
+          .object({
+            predictedServices: z.array(z.string()).optional(),
+            directServices: z.array(z.string()).optional(),
+            cascadingServices: z.array(z.string()).optional(),
+            rationale: z.string().nullish(),
+          })
+          .passthrough()
+          .nullish(),
+        requiredTargetActions: z
+          .array(
+            z
+              .object({
+                action: z.string().optional(),
+                service: z.string(),
+              })
+              .passthrough(),
+          )
+          .optional(),
+        attemptSummary: z
+          .object({
+            totalSessions: z.number(),
+            currentAttemptNumber: z.number(),
+            priorSessionsWithFaults: z.number().default(0),
+          })
+          .passthrough()
+          .nullish(),
         finalExerciseEvaluation: exerciseEvaluationSchema.nullish(),
         snapshots: z.array(
           z
@@ -158,6 +211,7 @@ function localizeRuleLabel(label: string, locale: string): string {
     .replace(/^TRACE_EDGE\(([^)]+)\)/i, "Luồng gọi bắt buộc ($1)")
     .replace(/^Root Cause Diagnosis F1\b/i, "Chẩn đoán nguyên nhân gốc (F1)")
     .replace(/^Change Impact F1\b/i, "Độ chính xác dự đoán (F1)")
+    .replace(/^Required target actions executed\b/i, "Thực thi đủ thao tác mục tiêu")
     .replace(/^(?:Required|Observed) trace\b/i, "Luồng gọi bắt buộc")
     .replace(/<=/g, "≤")
     .replace(/>=/g, "≥");
@@ -171,8 +225,20 @@ function localizeRuleReason(reason: string, locale: string): string {
       "Chưa khóa dự đoán ảnh hưởng trước khi chạy thao tác",
     )
     .replace(
-      /^Apply the change action to measure real impact$/i,
-      "Chưa thực thi thao tác thay đổi để đo ảnh hưởng thực tế",
+      /^Apply the (?:required )?change action(?:\(s\))? to measure real impact$/i,
+      "Chưa thực thi thao tác mục tiêu để đo ảnh hưởng thực tế",
+    )
+    .replace(
+      /^No upstream degradation observed in runtime telemetry.*$/i,
+      "Chưa ghi nhận lan truyền lỗi/độ trễ lên các nhánh upstream trong telemetry thực tế",
+    )
+    .replace(
+      /^Executed all (\d+)\/(\d+) required target actions$/i,
+      "Đã thực thi đủ $1/$2 thao tác mục tiêu",
+    )
+    .replace(
+      /^Executed (\d+)\/(\d+) target actions \(missing: ([^)]+)\)$/i,
+      "Mới chạy $1/$2 thao tác mục tiêu (thiếu: $3)",
     )
     .replace(/^Waiting for impact telemetry$/i, "Đang chờ số liệu telemetry lan truyền")
     .replace(/^No observed samples yet for\s+/i, "Chưa có mẫu quan sát cho ")
@@ -276,10 +342,17 @@ export function StudioSubmissionEvidence({
       null)
     : null;
   const predictionRationale = evidence.success
-    ? [...snapshots]
-        .reverse()
-        .find((snapshot) => snapshot.prediction?.rationale?.trim())?.prediction?.rationale?.trim() ??
-      null
+    ? (evidence.data.studioEvidence.prediction?.rationale?.trim() ||
+        [...snapshots]
+          .reverse()
+          .find((snapshot) => snapshot.prediction?.rationale?.trim())?.prediction?.rationale?.trim() ||
+        null)
+    : null;
+  const requiredTargetActions = evidence.success
+    ? (evidence.data.studioEvidence.requiredTargetActions ?? [])
+    : [];
+  const attemptSummary = evidence.success
+    ? (evidence.data.studioEvidence.attemptSummary ?? null)
     : null;
   const throttleAction = actions.find((a) => a.action.toUpperCase() === "THROTTLE_CPU");
   const displayRules =
@@ -336,6 +409,62 @@ export function StudioSubmissionEvidence({
           </div>
         )}
       </div>
+
+      {canReview && attemptSummary && attemptSummary.totalSessions > 1 && (
+        <div
+          data-testid="studio-attempt-integrity-banner"
+          className="rounded-lg border border-amber-300 bg-amber-50/80 px-3 py-2 text-[11.5px] text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/35 dark:text-amber-100"
+        >
+          <span className="font-semibold">
+            {t(
+              `Session attempt #${attemptSummary.currentAttemptNumber} of ${attemptSummary.totalSessions}`,
+              `Phiên thực hành lần #${attemptSummary.currentAttemptNumber}/${attemptSummary.totalSessions}`,
+            )}
+          </span>
+          {attemptSummary.priorSessionsWithFaults > 0 && (
+            <span className="ml-1.5">
+              ·{" "}
+              {t(
+                `${attemptSummary.priorSessionsWithFaults} prior session(s) already locked a prediction or injected faults before this submission.`,
+                `Đã có ${attemptSummary.priorSessionsWithFaults} phiên trước đó khóa dự đoán hoặc chạy sự cố trước lần nộp này.`,
+              )}
+            </span>
+          )}
+        </div>
+      )}
+
+      {requiredTargetActions.length > 0 && (
+        <div
+          data-testid="studio-required-targets-checklist"
+          className="flex flex-wrap items-center gap-1.5 text-[11px]"
+        >
+          <span className="font-medium text-muted-foreground">
+            {t("Required targets:", "Mục tiêu đề yêu cầu:")}
+          </span>
+          {requiredTargetActions.map((req, idx) => {
+            const wantAct = (req.action ?? "").toUpperCase();
+            const matched = actions.some(
+              (a) =>
+                (a.service ?? a.serviceName ?? "") === req.service &&
+                (!wantAct || a.action.toUpperCase() === wantAct),
+            );
+            return (
+              <span
+                key={`req-${wantAct}-${req.service}-${idx}`}
+                className={`rounded-md border px-2 py-0.5 font-mono font-medium ${
+                  matched
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                    : "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+                }`}
+              >
+                {matched ? "✓" : "✕"} {wantAct ? `${wantAct} ` : ""}
+                {req.service}
+                {!matched ? ` · ${t("Missing", "Thiếu")}` : ""}
+              </span>
+            );
+          })}
+        </div>
+      )}
 
       {actions.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -413,6 +542,78 @@ export function StudioSubmissionEvidence({
               </span>
               {predictionRationale}
             </p>
+          )}
+          {latestEval.impact.tierEvaluation && (
+            <div
+              data-testid="studio-tier-priority-breakdown"
+              className="rounded border bg-muted/20 px-2.5 py-1.5 text-[11px] text-foreground"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-muted-foreground">
+                  {t("Hop 1 / Hop 2+ priority check:", "Đối chiếu tầng ưu tiên Hop 1 / Hop 2+:")}
+                </span>
+                <span className="font-mono font-semibold">
+                  {Math.round(latestEval.impact.tierEvaluation.tierAccuracy * 100)}%
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-muted-foreground">
+                <span>
+                  {t("Observed Hop 1:", "Thực tế Tầng 1:")}{" "}
+                  <code className="font-mono text-foreground">
+                    {latestEval.impact.tierEvaluation.directObserved.join(", ") || t("None", "Không có")}
+                  </code>
+                </span>
+                <span>
+                  {t("Observed Hop 2+:", "Thực tế Tầng 2+:")}{" "}
+                  <code className="font-mono text-foreground">
+                    {latestEval.impact.tierEvaluation.cascadingObserved.join(", ") || t("None", "Không có")}
+                  </code>
+                </span>
+                {latestEval.impact.tierEvaluation.tierSwapped.length > 0 && (
+                  <span className="text-amber-700 dark:text-amber-300">
+                    {t("Swapped tier:", "Nhầm tầng:")}{" "}
+                    <code className="font-mono">
+                      {latestEval.impact.tierEvaluation.tierSwapped.join(", ")}
+                    </code>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          {latestEval.impactDetails && latestEval.impactDetails.length > 0 && (
+            <details className="rounded border bg-muted/15 px-2.5 py-1.5 text-[11px]">
+              <summary className="cursor-pointer font-medium text-muted-foreground">
+                {t(
+                  `Runtime impact evidence (${latestEval.impactDetails.length} services)`,
+                  `Bằng chứng ảnh hưởng Docker (${latestEval.impactDetails.length} dịch vụ)`,
+                )}
+              </summary>
+              <ul className="mt-1.5 space-y-1 font-mono text-[10.5px] text-foreground">
+                {latestEval.impactDetails.map((item) => (
+                  <li key={`detail-${item.service}`} className="flex flex-wrap items-baseline gap-1.5">
+                    <span className="font-semibold">{item.service}:</span>
+                    {typeof item.errorDeltaPct === "number" && (
+                      <span className="text-rose-700 dark:text-rose-300">
+                        +{item.errorDeltaPct}% err
+                      </span>
+                    )}
+                    {typeof item.p95DeltaMs === "number" && (
+                      <span className="text-amber-700 dark:text-amber-300">
+                        +{item.p95DeltaMs}ms p95
+                      </span>
+                    )}
+                    {typeof item.replicasBefore === "number" && typeof item.replicasAfter === "number" && (
+                      <span>
+                        {item.replicasBefore}→{item.replicasAfter}x
+                      </span>
+                    )}
+                    {item.reasons.length > 0 && (
+                      <span className="text-muted-foreground">({item.reasons.join(", ")})</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
         </div>
       )}

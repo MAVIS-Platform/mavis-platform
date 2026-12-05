@@ -62,7 +62,13 @@ public class RuntimeStudioService {
     }
     public record PredictionRequest(
             @NotEmpty @Size(max = 20) java.util.List<@NotBlank @Size(max = 128) String> predictedServices,
-            @Size(max = 2000) String rationale) {}
+            @Size(max = 2000) String rationale,
+            @Size(max = 20) java.util.List<@NotBlank @Size(max = 128) String> directServices,
+            @Size(max = 20) java.util.List<@NotBlank @Size(max = 128) String> cascadingServices) {
+        public PredictionRequest(java.util.List<String> predictedServices, String rationale) {
+            this(predictedServices, rationale, null, null);
+        }
+    }
     public record AckRequest(@NotNull UUID actionId, @NotNull UUID sessionId, @NotBlank String resourceProject,
                              @NotNull @Pattern(regexp="CONFIRMED|FAILED") String status, JsonNode result) {}
     public record TelemetryRequest(@NotNull UUID sessionId, @NotBlank String resourceProject,
@@ -273,12 +279,26 @@ public class RuntimeStudioService {
         var allowedServices = session.getConfirmedServiceMappings() == null
                 ? Set.<String>of()
                 : session.getConfirmedServiceMappings().keySet();
-        java.util.List<String> cleaned = request.predictedServices().stream()
-                .map(s -> s == null ? "" : s.trim())
-                .filter(s -> !s.isBlank())
-                .distinct()
-                .sorted()
-                .toList();
+        java.util.List<String> directClean = request.directServices() == null ? java.util.List.of()
+                : request.directServices().stream()
+                        .map(s -> s == null ? "" : s.trim())
+                        .filter(s -> !s.isBlank())
+                        .distinct()
+                        .toList();
+        java.util.List<String> cascadingClean = request.cascadingServices() == null ? java.util.List.of()
+                : request.cascadingServices().stream()
+                        .map(s -> s == null ? "" : s.trim())
+                        .filter(s -> !s.isBlank() && !directClean.contains(s))
+                        .distinct()
+                        .toList();
+        var merged = new java.util.LinkedHashSet<String>();
+        for (String s : request.predictedServices()) {
+            String trimmed = s == null ? "" : s.trim();
+            if (!trimmed.isBlank()) merged.add(trimmed);
+        }
+        merged.addAll(directClean);
+        merged.addAll(cascadingClean);
+        java.util.List<String> cleaned = merged.stream().sorted().toList();
         if (cleaned.isEmpty()) {
             throw error(ErrorCode.BAD_REQUEST, "Select at least one service to predict.");
         }
@@ -290,6 +310,14 @@ public class RuntimeStudioService {
         ObjectNode prediction = mapper.createObjectNode();
         var arr = prediction.putArray("predictedServices");
         cleaned.forEach(arr::add);
+        if (!directClean.isEmpty()) {
+            var directArr = prediction.putArray("directServices");
+            directClean.forEach(directArr::add);
+        }
+        if (!cascadingClean.isEmpty()) {
+            var cascadingArr = prediction.putArray("cascadingServices");
+            cascadingClean.forEach(cascadingArr::add);
+        }
         prediction.put("rationale", request.rationale() == null ? "" : request.rationale().trim());
         prediction.put("lockedAt", OffsetDateTime.now().toString());
         control.set("prediction", prediction);
@@ -375,6 +403,18 @@ public class RuntimeStudioService {
                     "ROOT_CAUSE".equalsIgnoreCase(predMode)
                             ? "Lock your Root Cause diagnosis before running a Docker action."
                             : "Lock your Change Impact prediction before running a Docker action.");
+        }
+        // On Change Impact labs, restrict student fault/recovery commands to prescribed target services so unrelated faults cannot pollute ground-truth F1.
+        if (isStudentActor() && Set.of("PAUSE", "STOP", "RESUME", "START").contains(request.action().toUpperCase(Locale.ROOT))) {
+            var prescribedTargets = collectChangeImpactTargets(extractExerciseCriteria(session));
+            if (!prescribedTargets.isEmpty()) {
+                var targetServices = prescribedTargets.stream().map(t -> t.path("service").asText("").trim()).collect(java.util.stream.Collectors.toSet());
+                if (!targetServices.contains(request.service())) {
+                    throw new BusinessException(ErrorCode.FORBIDDEN, "STUDIO_TARGET_SCOPE_RESTRICTED",
+                            "On Change Impact labs, run fault/recovery actions only on prescribed target service(s): "
+                                    + String.join(", ", targetServices));
+                }
+            }
         }
         expireStaleActions(control);
         // SET_LOAD only adjusts probe traffic to observe bottlenecks; keep it free of the change budget (global 32-action cap still applies).
@@ -574,6 +614,52 @@ public class RuntimeStudioService {
             if (!confirmed) throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "INCOMPLETE_SCENARIO",
                     "Perform a confirmed action before saving Studio evidence. Cancel the session to discard it.");
             JsonNode exerciseCriteria = extractExerciseCriteria(session);
+            // On Change Impact labs with prescribed target actions, require all target actions to be executed before sealing.
+            var requiredTargets = collectChangeImpactTargets(exerciseCriteria);
+            if (!requiredTargets.isEmpty()) {
+                java.util.List<String> missingTargets = new java.util.ArrayList<>();
+                java.time.Instant latestTargetCompletedAt = null;
+                for (JsonNode spec : requiredTargets) {
+                    String wantAct = spec.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+                    String wantSvc = spec.path("service").asText("").trim();
+                    JsonNode matched = null;
+                    for (JsonNode act : control.withArray("actions")) {
+                        if (!act.path("systemSetup").asBoolean(false)
+                                && "CONFIRMED".equals(act.path("status").asText())
+                                && (wantAct.isBlank() || wantAct.equalsIgnoreCase(act.path("action").asText("")))
+                                && wantSvc.equals(act.path("service").asText(""))) {
+                            matched = act;
+                            break;
+                        }
+                    }
+                    if (matched == null) {
+                        missingTargets.add((wantAct.isBlank() ? "" : wantAct + " ") + wantSvc);
+                    } else {
+                        String rawTs = matched.path("completedAt").asText(matched.path("requestedAt").asText(""));
+                        try {
+                            if (!rawTs.isBlank()) {
+                                java.time.Instant ts = OffsetDateTime.parse(rawTs).toInstant();
+                                if (latestTargetCompletedAt == null || ts.isAfter(latestTargetCompletedAt)) {
+                                    latestTargetCompletedAt = ts;
+                                }
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                }
+                if (!missingTargets.isEmpty()) {
+                    int doneCount = requiredTargets.size() - missingTargets.size();
+                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "INCOMPLETE_SCENARIO",
+                            "Execute all required target actions before finishing (" + doneCount + "/" + requiredTargets.size()
+                                    + "): missing " + String.join(", ", missingTargets) + ".");
+                }
+                if (!control.path("simulatedSandbox").asBoolean(false)
+                        && telemetryHub != null
+                        && latestTargetCompletedAt != null
+                        && java.time.Duration.between(latestTargetCompletedAt, java.time.Instant.now()).getSeconds() < 4) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
+                            "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.");
+                }
+            }
             if (exerciseCriteria != null || control.hasNonNull("prediction")) {
                 StudioTelemetryHub.SessionSnapshot liveSnapshot = telemetryHub != null ? telemetryHub.latest(id).orElse(null) : null;
                 JsonNode effectiveTelemetry = liveSnapshot != null && liveSnapshot.latestTelemetry() != null
@@ -1062,6 +1148,26 @@ public class RuntimeStudioService {
             return java.util.Map.entry(svc, pct);
         }
         return null;
+    }
+
+    private static java.util.List<JsonNode> collectChangeImpactTargets(JsonNode exerciseCriteria) {
+        if (exerciseCriteria == null || !exerciseCriteria.isObject()) return java.util.List.of();
+        if (!"CHANGE_IMPACT".equalsIgnoreCase(exerciseCriteria.path("exerciseType").asText(""))) {
+            return java.util.List.of();
+        }
+        java.util.List<JsonNode> targets = new java.util.ArrayList<>();
+        if (exerciseCriteria.path("targetChangeActions").isArray() && !exerciseCriteria.path("targetChangeActions").isEmpty()) {
+            for (JsonNode entry : exerciseCriteria.path("targetChangeActions")) {
+                if (entry != null && entry.isObject() && !entry.path("service").asText("").isBlank()) {
+                    targets.add(entry);
+                }
+            }
+        }
+        if (targets.isEmpty() && exerciseCriteria.path("targetChangeAction").isObject()
+                && !exerciseCriteria.path("targetChangeAction").path("service").asText("").isBlank()) {
+            targets.add(exerciseCriteria.path("targetChangeAction"));
+        }
+        return targets;
     }
 
     private static JsonNode extractInitialState(RuntimeSession session) {

@@ -61,12 +61,20 @@ public final class StudioExerciseEvaluator {
 
         List<JsonNode> confirmedActions = collectConfirmedActions(control);
         List<JsonNode> targetSpecs = collectTargetActionSpecs(criteria);
+        boolean isChangeImpact = "CHANGE_IMPACT".equals(exerciseType);
         List<JsonNode> matchedChanges = selectMatchedChangeActions(targetSpecs, confirmedActions);
+        List<String> missingTargets = isChangeImpact
+                ? collectMissingTargetLabels(targetSpecs, confirmedActions)
+                : List.of();
         JsonNode primaryChange = !matchedChanges.isEmpty()
                 ? matchedChanges.get(0)
-                : selectPrimaryChangeAction(criteria, confirmedActions);
+                : (isChangeImpact && !targetSpecs.isEmpty() ? null : selectPrimaryChangeAction(criteria, confirmedActions));
         boolean hasTelemetry = latestTelemetry != null && latestTelemetry.isObject();
         boolean hasChange = primaryChange != null;
+        if (!missingTargets.isEmpty()) {
+            ArrayNode missingArr = out.putArray("missingTargetActions");
+            missingTargets.forEach(missingArr::add);
+        }
 
         List<JsonNode> frames = historyFrames != null ? historyFrames : List.of();
         Map<String, String> canonicalServices = buildCanonicalServiceIndex(confirmedActions, frames, latestTelemetry);
@@ -106,58 +114,75 @@ public final class StudioExerciseEvaluator {
                 : Set.of();
 
         Double f1Score = null;
+        boolean noUpstreamObserved = false;
         if (predictionLocked && (isRootCauseMode ? (!rootCauseExpected.isEmpty() || hasChange || !observedMap.isEmpty()) : (hasChange || !observedMap.isEmpty()))) {
+            Set<String> targetServices = new LinkedHashSet<>();
+            for (JsonNode spec : targetSpecs) {
+                String s = spec.path("service").asText("").trim();
+                if (!s.isBlank()) targetServices.add(normalizeServiceName(s, canonicalServices).toLowerCase(Locale.ROOT));
+            }
+            if (targetServices.isEmpty() && primaryChange != null) {
+                String s = primaryChange.path("service").asText("").trim();
+                if (!s.isBlank()) targetServices.add(normalizeServiceName(s, canonicalServices).toLowerCase(Locale.ROOT));
+            }
             Set<String> effectiveObserved;
             if (isRootCauseMode && !rootCauseExpected.isEmpty()) {
                 effectiveObserved = rootCauseExpected;
             } else {
-                Set<String> targetServices = new LinkedHashSet<>();
-                for (JsonNode spec : targetSpecs) {
-                    String s = spec.path("service").asText("").trim();
-                    if (!s.isBlank()) targetServices.add(normalizeServiceName(s, canonicalServices).toLowerCase(Locale.ROOT));
-                }
-                if (targetServices.isEmpty() && primaryChange != null) {
-                    String s = primaryChange.path("service").asText("").trim();
-                    if (!s.isBlank()) targetServices.add(normalizeServiceName(s, canonicalServices).toLowerCase(Locale.ROOT));
-                }
                 Set<String> observed = observedMap.keySet();
-                // Step 1 asks students to predict propagated callers; do not penalize omitting the fault targets themselves when callers exist.
-                boolean omittedAllTargets = !targetServices.isEmpty()
-                        && predicted.stream().noneMatch(s -> targetServices.contains(s.toLowerCase(Locale.ROOT)))
-                        && observed.stream().anyMatch(s -> !targetServices.contains(s.toLowerCase(Locale.ROOT)));
-                effectiveObserved = omittedAllTargets
-                        ? observed.stream()
+                boolean predictedAnyTarget = !targetServices.isEmpty()
+                        && predicted.stream().anyMatch(s -> targetServices.contains(s.toLowerCase(Locale.ROOT)));
+                boolean hasNonTargetObserved = observed.stream()
+                        .anyMatch(s -> !targetServices.contains(s.toLowerCase(Locale.ROOT)));
+                // Student UI excludes prescribed targets from prediction chips; never grade upstream predictions against hidden targets.
+                if (!targetServices.isEmpty() && !predictedAnyTarget) {
+                    if (hasNonTargetObserved) {
+                        effectiveObserved = observed.stream()
                                 .filter(s -> !targetServices.contains(s.toLowerCase(Locale.ROOT)))
-                                .collect(java.util.stream.Collectors.toCollection(TreeSet::new))
-                        : observed;
+                                .collect(java.util.stream.Collectors.toCollection(TreeSet::new));
+                    } else {
+                        effectiveObserved = Set.of();
+                        noUpstreamObserved = true;
+                        out.put("upstreamDegradationObserved", false);
+                    }
+                } else {
+                    effectiveObserved = observed;
+                }
             }
-            List<String> tp = predicted.stream().filter(effectiveObserved::contains).sorted().toList();
-            List<String> fp = predicted.stream().filter(s -> !effectiveObserved.contains(s)).sorted().toList();
-            List<String> fn = effectiveObserved.stream().filter(s -> !predicted.contains(s)).sorted().toList();
-            double precision = predicted.isEmpty() ? (effectiveObserved.isEmpty() ? 1.0 : 0.0) : (double) tp.size() / predicted.size();
-            double recall = effectiveObserved.isEmpty() ? (predicted.isEmpty() ? 1.0 : 0.0) : (double) tp.size() / effectiveObserved.size();
-            double f1 = (precision + recall) <= 0.0 ? 0.0 : (2.0 * precision * recall) / (precision + recall);
-            f1Score = round4(f1);
+            if (!noUpstreamObserved) {
+                List<String> tp = predicted.stream().filter(effectiveObserved::contains).sorted().toList();
+                List<String> fp = predicted.stream().filter(s -> !effectiveObserved.contains(s)).sorted().toList();
+                List<String> fn = effectiveObserved.stream().filter(s -> !predicted.contains(s)).sorted().toList();
+                double precision = predicted.isEmpty() ? (effectiveObserved.isEmpty() ? 1.0 : 0.0) : (double) tp.size() / predicted.size();
+                double recall = effectiveObserved.isEmpty() ? (predicted.isEmpty() ? 1.0 : 0.0) : (double) tp.size() / effectiveObserved.size();
+                double f1 = (precision + recall) <= 0.0 ? 0.0 : (2.0 * precision * recall) / (precision + recall);
+                f1Score = round4(f1);
 
-            ObjectNode impactNode = out.putObject("impact");
-            ArrayNode tpArr = impactNode.putArray("truePositives");
-            tp.forEach(tpArr::add);
-            ArrayNode fpArr = impactNode.putArray("falsePositives");
-            fp.forEach(fpArr::add);
-            ArrayNode fnArr = impactNode.putArray("falseNegatives");
-            fn.forEach(fnArr::add);
-            impactNode.put("precision", round4(precision));
-            impactNode.put("recall", round4(recall));
-            impactNode.put("f1Score", f1Score);
+                ObjectNode impactNode = out.putObject("impact");
+                ArrayNode tpArr = impactNode.putArray("truePositives");
+                tp.forEach(tpArr::add);
+                ArrayNode fpArr = impactNode.putArray("falsePositives");
+                fp.forEach(fpArr::add);
+                ArrayNode fnArr = impactNode.putArray("falseNegatives");
+                fn.forEach(fnArr::add);
+                impactNode.put("precision", round4(precision));
+                impactNode.put("recall", round4(recall));
+                impactNode.put("f1Score", f1Score);
+
+                if (!isRootCauseMode && prediction != null
+                        && (prediction.path("directServices").isArray() || prediction.path("cascadingServices").isArray())) {
+                    attachTierEvaluation(impactNode, prediction, targetServices, effectiveObserved, tp, split, latestTelemetry, canonicalServices);
+                }
+            }
         }
 
         // Build unified rule list (legacy fields + C3 declarative rules)
-        List<RuleSpec> specs = extractRuleSpecs(criteria, predictionRequired, isRootCauseMode);
+        List<RuleSpec> specs = extractRuleSpecs(criteria, predictionRequired, isRootCauseMode, isChangeImpact ? targetSpecs : List.of());
         ArrayNode rulesArr = out.putArray("rules");
         int passedCount = 0;
         for (int i = 0; i < specs.size(); i++) {
             RuleSpec spec = specs.get(i);
-            RuleOutcome outcome = evaluateRule(spec, split, frames, latestTelemetry, confirmedActions, f1Score, predictionLocked, hasChange, canonicalServices);
+            RuleOutcome outcome = evaluateRule(spec, split, frames, latestTelemetry, confirmedActions, f1Score, predictionLocked, hasChange, noUpstreamObserved, targetSpecs, matchedChanges, missingTargets, canonicalServices);
             if (outcome.passed) passedCount++;
             ObjectNode r = rulesArr.addObject()
                     .put("id", "rule-" + (i + 1))
@@ -522,7 +547,100 @@ public final class StudioExerciseEvaluator {
         return targets;
     }
 
-    private static List<RuleSpec> extractRuleSpecs(JsonNode criteria, boolean predictionRequired, boolean isRootCauseMode) {
+    private static List<String> collectMissingTargetLabels(List<JsonNode> targetSpecs, List<JsonNode> confirmedActions) {
+        if (targetSpecs.isEmpty()) return List.of();
+        List<String> missing = new ArrayList<>();
+        for (JsonNode spec : targetSpecs) {
+            String wantedAction = spec.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+            String wantedService = spec.path("service").asText("").trim();
+            boolean found = false;
+            for (JsonNode a : confirmedActions) {
+                boolean actionMatch = wantedAction.isBlank() || wantedAction.equalsIgnoreCase(a.path("action").asText(""));
+                boolean svcMatch = wantedService.isBlank() || wantedService.equals(a.path("service").asText(""));
+                if (actionMatch && svcMatch) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                missing.add((wantedAction.isBlank() ? "" : wantedAction + " ") + wantedService);
+            }
+        }
+        return missing;
+    }
+
+    private static void attachTierEvaluation(
+            ObjectNode impactNode,
+            JsonNode prediction,
+            Set<String> targetServicesLower,
+            Set<String> effectiveObserved,
+            List<String> tp,
+            WindowSplit split,
+            JsonNode latestTelemetry,
+            Map<String, String> canonicalServices) {
+        Set<String> predDirect = new TreeSet<>();
+        for (JsonNode n : prediction.path("directServices")) {
+            String s = normalizeServiceName(n.asText(""), canonicalServices);
+            if (!s.isBlank()) predDirect.add(s);
+        }
+        Set<String> predCascading = new TreeSet<>();
+        for (JsonNode n : prediction.path("cascadingServices")) {
+            String s = normalizeServiceName(n.asText(""), canonicalServices);
+            if (!s.isBlank() && !predDirect.contains(s)) predCascading.add(s);
+        }
+        if (predDirect.isEmpty() && predCascading.isEmpty()) return;
+
+        // Observed Hop 1 = any affected service that directly called a target service in observed frames.
+        Set<String> observedDirect = new TreeSet<>();
+        List<JsonNode> allFrames = new ArrayList<>();
+        allFrames.addAll(split.before());
+        allFrames.addAll(split.after());
+        if (latestTelemetry != null && latestTelemetry.isObject()) allFrames.add(latestTelemetry);
+        for (JsonNode frame : allFrames) {
+            for (JsonNode sg : frame.path("serviceGraph")) {
+                String client = normalizeServiceName(sg.path("client").asText(""), canonicalServices);
+                String server = normalizeServiceName(sg.path("server").asText(""), canonicalServices);
+                if (effectiveObserved.contains(client) && targetServicesLower.contains(server.toLowerCase(Locale.ROOT))) {
+                    observedDirect.add(client);
+                }
+            }
+            for (JsonNode edge : frame.path("interactions")) {
+                String client = normalizeServiceName(edge.path("fromService").asText(""), canonicalServices);
+                String server = normalizeServiceName(edge.path("toService").asText(""), canonicalServices);
+                if (effectiveObserved.contains(client) && targetServicesLower.contains(server.toLowerCase(Locale.ROOT))) {
+                    observedDirect.add(client);
+                }
+            }
+        }
+        Set<String> observedCascading = new TreeSet<>();
+        for (String svc : effectiveObserved) {
+            if (!observedDirect.contains(svc)) observedCascading.add(svc);
+        }
+        List<String> directCorrect = predDirect.stream().filter(observedDirect::contains).sorted().toList();
+        List<String> cascadingCorrect = predCascading.stream().filter(observedCascading::contains).sorted().toList();
+        List<String> tierSwapped = tp.stream()
+                .filter(svc -> (predDirect.contains(svc) && observedCascading.contains(svc))
+                        || (predCascading.contains(svc) && observedDirect.contains(svc)))
+                .sorted()
+                .toList();
+        int gradedTp = directCorrect.size() + cascadingCorrect.size() + tierSwapped.size();
+        double tierAccuracy = gradedTp > 0 ? round4((double) (directCorrect.size() + cascadingCorrect.size()) / gradedTp) : 0.0;
+
+        ObjectNode tierNode = impactNode.putObject("tierEvaluation");
+        ArrayNode dObs = tierNode.putArray("directObserved");
+        observedDirect.forEach(dObs::add);
+        ArrayNode cObs = tierNode.putArray("cascadingObserved");
+        observedCascading.forEach(cObs::add);
+        ArrayNode dOk = tierNode.putArray("directCorrect");
+        directCorrect.forEach(dOk::add);
+        ArrayNode cOk = tierNode.putArray("cascadingCorrect");
+        cascadingCorrect.forEach(cOk::add);
+        ArrayNode swapped = tierNode.putArray("tierSwapped");
+        tierSwapped.forEach(swapped::add);
+        tierNode.put("tierAccuracy", tierAccuracy);
+    }
+
+    private static List<RuleSpec> extractRuleSpecs(JsonNode criteria, boolean predictionRequired, boolean isRootCauseMode, List<JsonNode> requiredImpactTargets) {
         List<RuleSpec> specs = new ArrayList<>();
         if (criteria == null || !criteria.isObject()) return specs;
 
@@ -567,6 +685,14 @@ public final class StudioExerciseEvaluator {
                 specs.add(new RuleSpec(label, metric, target, op, threshold));
             }
         }
+        if (requiredImpactTargets != null && !requiredImpactTargets.isEmpty()) {
+            specs.add(new RuleSpec(
+                    "Required target actions executed (" + requiredImpactTargets.size() + ")",
+                    "TARGET_ACTIONS",
+                    "TARGETS",
+                    "GTE",
+                    requiredImpactTargets.size()));
+        }
         if ((predictionRequired || criteria.hasNonNull("minImpactF1")) && !hasExplicitF1Rule) {
             double minF1 = criteria.hasNonNull("minImpactF1")
                     ? criteria.path("minImpactF1").asDouble(DEFAULT_MIN_IMPACT_F1)
@@ -588,7 +714,20 @@ public final class StudioExerciseEvaluator {
             Double f1Score,
             boolean predictionLocked,
             boolean hasChange,
+            boolean noUpstreamObserved,
+            List<JsonNode> targetSpecs,
+            List<JsonNode> matchedChanges,
+            List<String> missingTargets,
             Map<String, String> canonicalServices) {
+        if ("TARGET_ACTIONS".equals(spec.metric)) {
+            int total = targetSpecs.size();
+            int done = matchedChanges.size();
+            boolean passed = missingTargets.isEmpty() && done >= total;
+            String reason = passed
+                    ? "Executed all " + done + "/" + total + " required target actions"
+                    : "Executed " + done + "/" + total + " target actions (missing: " + String.join(", ", missingTargets) + ")";
+            return new RuleOutcome((double) done, passed, reason);
+        }
         Double observed = switch (spec.metric) {
             case "IMPACT_F1" -> f1Score;
             case "REPLICAS" -> resolveReplicas(spec.target, latestTelemetry, confirmedActions);
@@ -603,7 +742,11 @@ public final class StudioExerciseEvaluator {
         if ("IMPACT_F1".equals(spec.metric) && observed == null) {
             String msg = !predictionLocked
                     ? "Lock your Change Impact prediction before running the change"
-                    : (!hasChange ? "Apply the change action to measure real impact" : "Waiting for impact telemetry");
+                    : (!hasChange
+                            ? "Apply the required change action(s) to measure real impact"
+                            : (noUpstreamObserved
+                                    ? "No upstream degradation observed in runtime telemetry — verify Probe API covers target(s) and allow propagation window"
+                                    : "Waiting for impact telemetry"));
             return new RuleOutcome(null, false, msg);
         }
         if (observed == null || !Double.isFinite(observed)) {

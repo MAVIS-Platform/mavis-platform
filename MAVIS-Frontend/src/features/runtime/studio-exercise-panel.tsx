@@ -34,7 +34,11 @@ export function StudioExercisePanel({
   services: readonly string[];
   busy: boolean;
   submittingPrediction: boolean;
-  onLockPrediction: (predictedServices: string[], rationale: string) => Promise<void> | void;
+  onLockPrediction: (
+    predictedServices: string[],
+    rationale: string,
+    tiers?: { directServices: string[]; cascadingServices: string[] },
+  ) => Promise<void> | void;
   onRunPrescribedChange: (
     action: StudioActionKind,
     service: string,
@@ -148,7 +152,10 @@ export function StudioExercisePanel({
     ]
       .filter(Boolean)
       .join(" — ");
-    void onLockPrediction(ordered, combinedRationale);
+    void onLockPrediction(ordered, combinedRationale, {
+      directServices: direct,
+      cascadingServices: indirect,
+    });
   };
 
   const runPrescribedItem = (item: PrescribedChange) => {
@@ -417,6 +424,14 @@ export function StudioExercisePanel({
                   )}
                 </p>
               )}
+            {prescribedList.length > 1 && (
+              <div className="flex items-center justify-between text-[10.5px] font-medium text-muted-foreground">
+                <span>{t("Required target actions", "Thao tác mục tiêu bắt buộc")}</span>
+                <span className="font-mono font-semibold">
+                  {prescribedList.filter((item) => isPrescribedDone(item)).length}/{prescribedList.length}
+                </span>
+              </div>
+            )}
             {prescribedList.map((item, idx) => {
               const done = isPrescribedDone(item);
               return (
@@ -425,7 +440,7 @@ export function StudioExercisePanel({
                   type="button"
                   size="sm"
                   variant="outline"
-                  disabled={busy || (predictionRequired && !predictionLocked)}
+                  disabled={done || busy || (predictionRequired && !predictionLocked)}
                   onClick={() => runPrescribedItem(item)}
                   className={`h-auto min-h-8 w-full whitespace-normal px-2.5 py-1.5 text-center font-mono text-[11px] leading-snug ${
                     done

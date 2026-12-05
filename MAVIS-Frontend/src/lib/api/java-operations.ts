@@ -841,6 +841,8 @@ export async function executeJava(
       return post(`analyzer/runtime/sessions/${id(input, "sessionId")}/studio/prediction`, {
         predictedServices: input["predictedServices"],
         rationale: input["rationale"] ?? "",
+        ...(Array.isArray(input["directServices"]) ? { directServices: input["directServices"] } : {}),
+        ...(Array.isArray(input["cascadingServices"]) ? { cascadingServices: input["cascadingServices"] } : {}),
       });
     case "studioFinish":
       return post(`analyzer/runtime/sessions/${id(input, "sessionId")}/studio/finish`, {});

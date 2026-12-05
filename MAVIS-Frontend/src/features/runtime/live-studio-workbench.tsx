@@ -2434,6 +2434,84 @@ export function LiveStudioWorkbench({
       : statusLabel;
 
   const showLiveSessionControls = !authoring || !isPreviewMode || isBooting;
+  const liveExerciseType = String(
+    (data.exerciseCriteria as { exerciseType?: string } | null | undefined)?.exerciseType ??
+      data.exerciseEvaluation?.exerciseType ??
+      "",
+  ).toUpperCase();
+  const requiredImpactTargets = useMemo(() => {
+    if (liveExerciseType !== "CHANGE_IMPACT") return [] as Array<{ action: string; service: string }>;
+    const criteria = data.exerciseCriteria as
+      | {
+          targetChangeAction?: { action?: string; service?: string } | null;
+          targetChangeActions?: Array<{ action?: string; service?: string }> | null;
+        }
+      | null
+      | undefined;
+    const raw =
+      criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
+        ? criteria.targetChangeActions
+        : criteria?.targetChangeAction?.service
+          ? [criteria.targetChangeAction]
+          : [];
+    return raw
+      .filter((item): item is { action?: string; service: string } => Boolean(item?.service))
+      .map((item) => ({ action: (item.action ?? "").toUpperCase(), service: item.service }));
+  }, [liveExerciseType, data.exerciseCriteria]);
+  const requiredImpactTargetSet = useMemo(
+    () => new Set(requiredImpactTargets.map((item) => item.service)),
+    [requiredImpactTargets],
+  );
+  const missingImpactTargets = useMemo(() => {
+    if (requiredImpactTargets.length === 0) return [] as Array<{ action: string; service: string }>;
+    return requiredImpactTargets.filter(
+      (req) =>
+        !data.actions.some(
+          (a) =>
+            a.status === "CONFIRMED" &&
+            a.service === req.service &&
+            (!req.action || a.action.toUpperCase() === req.action),
+        ),
+    );
+  }, [requiredImpactTargets, data.actions]);
+  const lastRequiredImpactCompletedMs = useMemo(() => {
+    if (requiredImpactTargets.length === 0 || missingImpactTargets.length > 0) return null;
+    let latestMs: number | null = null;
+    for (const req of requiredImpactTargets) {
+      const match = data.actions.find(
+        (a) =>
+          a.status === "CONFIRMED" &&
+          a.service === req.service &&
+          (!req.action || a.action.toUpperCase() === req.action),
+      );
+      const rawTs = match?.completedAt ?? match?.requestedAt;
+      if (!rawTs) continue;
+      const ms = Date.parse(rawTs);
+      if (Number.isFinite(ms) && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    }
+    return latestMs;
+  }, [requiredImpactTargets, missingImpactTargets.length, data.actions]);
+  const [observeNowMs, setObserveNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    if (lastRequiredImpactCompletedMs !== null) {
+      setObserveNowMs(Date.now());
+    }
+  }, [lastRequiredImpactCompletedMs]);
+  const remainingObserveSec =
+    !authoring &&
+    !isPreviewMode &&
+    !data.simulatedSandbox &&
+    data.executionStatus === "RUNNING" &&
+    lastRequiredImpactCompletedMs !== null
+      ? Math.min(5, Math.max(0, Math.ceil((lastRequiredImpactCompletedMs + 5000 - observeNowMs) / 1000)))
+      : 0;
+  useEffect(() => {
+    if (remainingObserveSec <= 0) return;
+    const timer = window.setInterval(() => setObserveNowMs(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, [remainingObserveSec]);
   const finishDisabledReason =
     data.finishRequested || finish.isPending
       ? t(
@@ -2455,15 +2533,25 @@ export function LiveStudioWorkbench({
                 "Run at least one confirmed action (Pause, Resume, Stop, Start, Scale, CPU Throttle, or Set Load) and capture a snapshot before finishing",
                 "Thực hiện ít nhất 1 thao tác được xác nhận (Tạm dừng, Tiếp tục, Dừng, Khởi động, Scale, Giới hạn CPU hoặc Đổi tải RPS) và chụp 1 Snapshot trước khi kết thúc",
               )
-            : (data.snapshots?.length ?? 0) === 0
+            : missingImpactTargets.length > 0
               ? t(
-                  "Capture at least one evidence snapshot before finishing.",
-                  "Chụp ít nhất 1 snapshot bằng chứng trước khi kết thúc.",
+                  `Run all required target actions first (${requiredImpactTargets.length - missingImpactTargets.length}/${requiredImpactTargets.length} done): missing ${missingImpactTargets.map((m) => `${m.action} ${m.service}`).join(", ")}`,
+                  `Cần chạy đủ tất cả thao tác mục tiêu (${requiredImpactTargets.length - missingImpactTargets.length}/${requiredImpactTargets.length}): còn thiếu ${missingImpactTargets.map((m) => `${m.action} ${m.service}`).join(", ")}`,
                 )
-              : t(
-                  "Finish Studio and seal your verifiable RuntimeReceipt",
-                  "Kết thúc Studio và ký niêm phong RuntimeReceipt",
-                );
+              : remainingObserveSec > 0
+                ? t(
+                    `Observing live error propagation (${remainingObserveSec}s remaining)…`,
+                    `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
+                  )
+                : (data.snapshots?.length ?? 0) === 0
+                  ? t(
+                      "Capture at least one evidence snapshot before finishing.",
+                      "Chụp ít nhất 1 snapshot bằng chứng trước khi kết thúc.",
+                    )
+                  : t(
+                      "Finish Studio and seal your verifiable RuntimeReceipt",
+                      "Kết thúc Studio và ký niêm phong RuntimeReceipt",
+                    );
   const finishDisabled =
     finish.isPending ||
     action.isPending ||
@@ -2472,6 +2560,8 @@ export function LiveStudioWorkbench({
     waiting ||
     !hasConfirmedAction ||
     (data.snapshots?.length ?? 0) === 0 ||
+    missingImpactTargets.length > 0 ||
+    remainingObserveSec > 0 ||
     data.finishRequested ||
     data.executionStatus !== "RUNNING";
   const liveProbeMetrics = data.telemetry?.probe;
@@ -6057,6 +6147,10 @@ export function LiveStudioWorkbench({
                     missionCard?.allowedActions && missionCard.allowedActions.length > 0
                       ? new Set(missionCard.allowedActions.map((a) => a.toUpperCase()))
                       : null;
+                  const isOutsideImpactScope =
+                    requiredImpactTargets.length > 0 &&
+                    Boolean(selSvc) &&
+                    !requiredImpactTargetSet.has(selSvc);
                   const isAllowed = (act: string) => !allowedSet || allowedSet.has(act);
                   const disabledHint = (act: string) =>
                     actionBudgetExhausted && act !== "SET_LOAD"
@@ -6074,9 +6168,14 @@ export function LiveStudioWorkbench({
                               "Lock your impact prediction above before running a Docker action",
                               "Hãy khóa dự đoán phạm vi ảnh hưởng ở khung bên trên trước khi chạy thao tác Docker",
                             )
-                        : !isAllowed(act)
-                          ? t("Disabled by exercise configuration", "Thao tác bị tắt trong cấu hình đề bài")
-                          : undefined;
+                        : isOutsideImpactScope && ["STOP", "START", "PAUSE", "RESUME"].includes(act)
+                          ? t(
+                              `On Change Impact labs, run fault/recovery actions only on prescribed target service(s): ${requiredImpactTargets.map((r) => r.service).join(", ")}`,
+                              `Trong bài Change Impact, chỉ thao tác trên service mục tiêu của đề: ${requiredImpactTargets.map((r) => r.service).join(", ")}`,
+                            )
+                          : !isAllowed(act)
+                            ? t("Disabled by exercise configuration", "Thao tác bị tắt trong cấu hình đề bài")
+                            : undefined;
                   const selThrottleAct = [...data.actions]
                     .reverse()
                     .find(
@@ -6131,8 +6230,8 @@ export function LiveStudioWorkbench({
                             busy={busy}
                             isLight={isLight}
                             submittingPrediction={studio.prediction.isPending}
-                            onLockPrediction={(svcs, rationale) =>
-                              void studio.submitPrediction(svcs, rationale)
+                            onLockPrediction={(svcs, rationale, tiers) =>
+                              void studio.submitPrediction(svcs, rationale, tiers)
                             }
                             onRunPrescribedChange={handleRunPrescribedChange}
                           />
@@ -6319,7 +6418,7 @@ export function LiveStudioWorkbench({
                             size="sm"
                             variant="outline"
                             title={disabledHint("STOP")}
-                            disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("STOP")}
+                            disabled={!canLiveAct || busy || needsPrediction || isOutsideImpactScope || selPhase !== "running" || !isAllowed("STOP")}
                             onClick={() => void dispatchCommand("STOP", selSvc)}
                             className={`h-9 whitespace-nowrap text-xs font-semibold disabled:opacity-40 ${
                               isLight
@@ -6337,7 +6436,7 @@ export function LiveStudioWorkbench({
                             size="sm"
                             variant="outline"
                             title={disabledHint("START")}
-                            disabled={!canLiveAct || busy || needsPrediction || selPhase !== "stopped" || !isAllowed("START")}
+                            disabled={!canLiveAct || busy || needsPrediction || isOutsideImpactScope || selPhase !== "stopped" || !isAllowed("START")}
                             onClick={() => void dispatchCommand("START", selSvc)}
                             className={`h-9 whitespace-nowrap text-xs font-semibold disabled:opacity-40 ${
                               isLight
@@ -6355,7 +6454,7 @@ export function LiveStudioWorkbench({
                             size="sm"
                             variant="outline"
                             title={disabledHint("PAUSE")}
-                            disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("PAUSE")}
+                            disabled={!canLiveAct || busy || needsPrediction || isOutsideImpactScope || selPhase !== "running" || !isAllowed("PAUSE")}
                             onClick={() => void studio.send("PAUSE", selSvc)}
                             className={`h-9 whitespace-nowrap text-xs font-semibold disabled:opacity-40 ${
                               isLight
@@ -6372,7 +6471,7 @@ export function LiveStudioWorkbench({
                             size="sm"
                             variant="outline"
                             title={disabledHint("RESUME")}
-                            disabled={!canLiveAct || busy || needsPrediction || selPhase !== "paused" || !isAllowed("RESUME")}
+                            disabled={!canLiveAct || busy || needsPrediction || isOutsideImpactScope || selPhase !== "paused" || !isAllowed("RESUME")}
                             onClick={() => void studio.send("RESUME", selSvc)}
                             className={`h-9 whitespace-nowrap text-xs font-semibold disabled:opacity-40 ${
                               isLight
@@ -6623,8 +6722,8 @@ export function LiveStudioWorkbench({
                             busy={busy}
                             isLight={isLight}
                             submittingPrediction={studio.prediction.isPending}
-                            onLockPrediction={(svcs, rationale) =>
-                              studio.submitPrediction(svcs, rationale)
+                            onLockPrediction={(svcs, rationale, tiers) =>
+                              studio.submitPrediction(svcs, rationale, tiers)
                             }
                             onRunPrescribedChange={handleRunPrescribedChange}
                           />
@@ -8601,6 +8700,21 @@ export function LiveStudioWorkbench({
                                   .join(" · ")}
                           </code>
                         </p>
+                        {activeGoalId === "change-impact" && authorImpactActions.length === 0 && (
+                          <p
+                            data-testid="studio-impact-empty-warning"
+                            className={`rounded border px-2 py-1.5 text-[11px] font-medium ${
+                              isLight
+                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                            }`}
+                          >
+                            {t(
+                              "Select at least 1 target service (PAUSE or STOP) in Step 2 before playtesting.",
+                              "Cần chọn ít nhất 1 service mục tiêu (PAUSE hoặc STOP) ở Bước 2 trước khi chạy thử.",
+                            )}
+                          </p>
+                        )}
                         {activeGoalId === "change-impact" && authorImpactActions.length > 0 && (
                           <p className={isLight ? "text-slate-700" : "text-slate-300"}>
                             {t("Target Actions:", "Thao tác mục tiêu:")}{" "}
@@ -8788,7 +8902,11 @@ export function LiveStudioWorkbench({
                         type="button"
                         size="sm"
                         data-testid="studio-save-playtest-btn"
-                        disabled={authoring.saving || authoring.playtesting}
+                        disabled={
+                          authoring.saving ||
+                          authoring.playtesting ||
+                          (activeGoalId === "change-impact" && authorImpactActions.length === 0)
+                        }
                         onClick={() => {
                           setP95ValidationError("");
                           void authoring.onPlaytestAsStudent?.(buildSavePayload());

@@ -57,6 +57,13 @@ type ExerciseCriteriaLike = {
     cpuPercent?: number | null;
     targetRps?: number | null;
   } | null;
+  targetChangeActions?: Array<{
+    action?: string;
+    service?: string;
+    replicas?: number | null;
+    cpuPercent?: number | null;
+    targetRps?: number | null;
+  }> | null;
   minReplicas?: Array<{ service?: string; count?: number }> | null;
   requiredTraceEdge?: { from?: string; to?: string } | null;
   maxErrorRatePercent?: number | null;
@@ -256,12 +263,22 @@ export function buildSmartSnapshotPlan(
   if (exerciseType === "CHANGE_IMPACT") {
     badge = t("CHANGE IMPACT", "PHÂN TÍCH ẢNH HƯỞNG");
     accentColor = "#f59e0b";
+    const prescribedTargets =
+      criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
+        ? criteria.targetChangeActions.filter((item): item is { action?: string; service: string } =>
+            Boolean(item?.service),
+          )
+        : criteria?.targetChangeAction?.service
+          ? [{ action: criteria.targetChangeAction.action, service: criteria.targetChangeAction.service }]
+          : [];
+    const targetServices = prescribedTargets.map((item) => item.service);
     primaryService =
-      criteria?.targetChangeAction?.service ??
+      targetServices[0] ??
       faultService ??
       options?.authoringTargetService ??
       options?.selectedService ??
       null;
+    const targetSet = new Set(targetServices.length > 0 ? targetServices : primaryService ? [primaryService] : []);
 
     const failingEdges = (data.telemetry?.serviceGraph ?? [])
       .filter((sg) => sg.errorRatePercent > 0)
@@ -283,40 +300,52 @@ export function buildSmartSnapshotPlan(
         [...failingEdges, ...failingSpanServices, ...failingProbeServices].filter(
           (svc): svc is string =>
             Boolean(svc) &&
-            svc !== primaryService &&
+            !targetSet.has(svc) &&
             !ignoredActors.has(svc.trim().toLowerCase()),
         ),
       ),
     );
     const observedAffected =
       evaluation?.observedAffectedServices && evaluation.observedAffectedServices.length > 0
-        ? evaluation.observedAffectedServices
+        ? evaluation.observedAffectedServices.filter((svc) => !targetSet.has(svc))
         : liveDerivedAffected;
     const liveProbeErr = data.telemetry?.probe?.errorRatePercent ?? 0;
     const hasLiveErrorSignal = observedAffected.length > 0 || liveProbeErr > 0;
     const predicted = evaluation?.predictedServices ?? data.prediction?.predictedServices ?? [];
-    const upstreamFallback = primaryService ? findDirectNeighbors(primaryService, data, "upstream") : [];
+    const upstreamFallback = Array.from(
+      new Set(
+        (targetServices.length > 0 ? targetServices : primaryService ? [primaryService] : []).flatMap(
+          (tgt) => findDirectNeighbors(tgt, data, "upstream"),
+        ),
+      ),
+    );
 
     focusCandidates = [
-      primaryService,
+      ...(targetServices.length > 0 ? targetServices : [primaryService]),
       ...observedAffected,
       ...failingEdges,
       ...(observedAffected.length === 0 ? predicted.slice(0, 3) : []),
       ...(observedAffected.length === 0 && predicted.length === 0 ? upstreamFallback.slice(0, 3) : []),
     ];
 
-    const targetAction = primaryService
-      ? [...confirmed].reverse().find((a) => a.service === primaryService)
-      : undefined;
-    const targetLive = readServiceCpuMem(data, primaryService);
-    const targetState =
-      targetAction?.action === "PAUSE"
-        ? "PAUSED"
-        : targetLive.runningReplicas === 0 || targetAction?.action === "STOP"
-          ? "STOPPED"
-          : targetLive.runningReplicas !== null
-            ? `RUNNING ×${targetLive.runningReplicas}`
-            : "READY";
+    const describeTargetState = (svcName: string) => {
+      const act = [...confirmed].reverse().find((a) => a.service === svcName);
+      const liveInfo = readServiceCpuMem(data, svcName);
+      if (act?.action === "PAUSE") return "PAUSED";
+      if (liveInfo.runningReplicas === 0 || act?.action === "STOP") return "STOPPED";
+      if (liveInfo.runningReplicas !== null) return `RUNNING ×${liveInfo.runningReplicas}`;
+      return "READY";
+    };
+    const targetStates = (targetServices.length > 0 ? targetServices : primaryService ? [primaryService] : []).map(
+      (svcName) => ({ svc: svcName, state: describeTargetState(svcName) }),
+    );
+    const anyTargetFaulted = targetStates.some((item) => item.state === "PAUSED" || item.state === "STOPPED");
+    const targetSummaryValue =
+      targetStates.length === 0
+        ? "READY"
+        : targetStates.length === 1
+          ? `${targetStates[0]!.svc} · ${targetStates[0]!.state}`
+          : targetStates.map((item) => `${item.svc} (${item.state})`).join(", ");
 
     const affectedLabel =
       observedAffected.length > 0
@@ -334,9 +363,9 @@ export function buildSmartSnapshotPlan(
 
     stats = [
       {
-        label: t("Target", "Mục tiêu"),
-        value: primaryService ? `${primaryService} · ${targetState}` : targetState,
-        tone: targetState === "PAUSED" || targetState === "STOPPED" ? "warn" : "neutral",
+        label: targetStates.length > 1 ? t("Targets", "Mục tiêu") : t("Target", "Mục tiêu"),
+        value: targetSummaryValue,
+        tone: anyTargetFaulted ? "warn" : "neutral",
       },
       {
         label: t("Observed Impact", "Ảnh hưởng thực tế"),

@@ -823,4 +823,57 @@ class RuntimeStudioServiceTest {
         assertEquals("orders", predicted.path("prediction").path("predictedServices").get(0).asText());
         assertThrows(BusinessException.class, () -> service.finish(id));
     }
+
+    @Test
+    void changeImpactEnforcesTargetScopeCompleteTargetsAndStructuredTiers() {
+        var studentUser = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .role(com.mavis.common.entity.Role.builder().code("STUDENT").build())
+                .build();
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+        session.setTriggeredBy(studentUser);
+        session.setConfirmedServiceMappings(Map.of(
+                "api-gateway", UUID.randomUUID().toString(),
+                "orders", UUID.randomUUID().toString(),
+                "catalog", UUID.randomUUID().toString(),
+                "payment", UUID.randomUUID().toString()));
+        ObjectNode criteria = ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria");
+        criteria.put("exerciseType", "CHANGE_IMPACT").put("predictionRequired", true).put("minImpactF1", 0.7);
+        var targets = criteria.putArray("targetChangeActions");
+        targets.addObject().put("action", "STOP").put("service", "catalog");
+        targets.addObject().put("action", "PAUSE").put("service", "payment");
+
+        // Structured Hop 1 / Hop 2+ tiers persist cleanly
+        var predView = service.submitPrediction(id, new RuntimeStudioService.PredictionRequest(
+                java.util.List.of("orders", "api-gateway"),
+                "Direct orders then gateway",
+                java.util.List.of("orders"),
+                java.util.List.of("api-gateway")));
+        assertEquals("orders", predView.path("prediction").path("directServices").get(0).asText());
+        assertEquals("api-gateway", predView.path("prediction").path("cascadingServices").get(0).asText());
+
+        // Student cannot fault an unrelated service outside prescribed Change Impact targets
+        var scopeEx = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
+        assertEquals("STUDIO_TARGET_SCOPE_RESTRICTED", scopeEx.getStableCode());
+
+        // Executing only 1 of 2 targets cannot finish Studio
+        UUID stopId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(stopId, "STOP", "catalog", null));
+        service.poll(id, session.getResourceProject());
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(stopId, id, session.getResourceProject(), "CONFIRMED",
+                mapper.createObjectNode().put("confirmed", true).put("action", "STOP").put("service", "catalog").put("replicasBefore", 1).put("replicasAfter", 0)));
+        var incompleteEx = assertThrows(BusinessException.class, () -> service.finish(id));
+        assertEquals("INCOMPLETE_SCENARIO", incompleteEx.getStableCode());
+        assertTrue(incompleteEx.getMessage().contains("PAUSE payment"));
+
+        // Executing 2nd target unlocks finish()
+        UUID pauseId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(pauseId, "PAUSE", "payment", null));
+        service.poll(id, session.getResourceProject());
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(pauseId, id, session.getResourceProject(), "CONFIRMED",
+                mapper.createObjectNode().put("confirmed", true).put("action", "PAUSE").put("service", "payment").put("replicasBefore", 1).put("replicasAfter", 0)));
+        var finished = service.finish(id);
+        assertTrue(finished.path("finishRequested").asBoolean());
+    }
 }

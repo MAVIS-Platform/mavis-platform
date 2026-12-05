@@ -975,12 +975,75 @@ public class SubmissionServiceImpl implements SubmissionService {
             }
             evidence.set("actions", userActions);
         }
+        if (control.hasNonNull("prediction") && control.get("prediction").isObject()) {
+            evidence.set("prediction", control.get("prediction").deepCopy());
+        }
+        var criteria = runtime.getScenarioConfig().path("exerciseCriteria");
+        if (criteria.isObject() && "CHANGE_IMPACT".equalsIgnoreCase(criteria.path("exerciseType").asText(""))) {
+            var reqTargets = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.arrayNode();
+            if (criteria.path("targetChangeActions").isArray() && !criteria.path("targetChangeActions").isEmpty()) {
+                for (var entry : criteria.path("targetChangeActions")) {
+                    if (entry != null && entry.isObject() && !entry.path("service").asText("").isBlank()) {
+                        reqTargets.add(entry.deepCopy());
+                    }
+                }
+            } else if (criteria.path("targetChangeAction").isObject()
+                    && !criteria.path("targetChangeAction").path("service").asText("").isBlank()) {
+                reqTargets.add(criteria.path("targetChangeAction").deepCopy());
+            }
+            if (!reqTargets.isEmpty()) {
+                evidence.set("requiredTargetActions", reqTargets);
+            }
+        }
+        if (runtime.getAssignment() != null && runtime.getAssignment().getId() != null
+                && runtime.getTriggeredBy() != null && runtime.getTriggeredBy().getId() != null
+                && runtimeSessionRepository != null) {
+            var priorSessions = runtimeSessionRepository
+                    .findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(
+                            runtime.getAssignment().getId(), runtime.getTriggeredBy().getId());
+            if (priorSessions != null && !priorSessions.isEmpty()) {
+                int totalReal = 0;
+                int priorWithFaultsOrPred = 0;
+                int currentRank = 1;
+                for (var s : priorSessions) {
+                    var sc = s.getStudioControl();
+                    if (sc != null && sc.path("simulatedSandbox").asBoolean(false)) continue;
+                    totalReal++;
+                    if (runtime.getId() != null && runtime.getId().equals(s.getId())) continue;
+                    if (s.getCreatedAt() != null && runtime.getCreatedAt() != null
+                            && s.getCreatedAt().isBefore(runtime.getCreatedAt())) {
+                        currentRank++;
+                    }
+                    boolean hadInteraction = sc != null && (sc.hasNonNull("prediction") || hasFaultAction(sc));
+                    if (hadInteraction) priorWithFaultsOrPred++;
+                }
+                if (totalReal > 0) {
+                    var summary = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode()
+                            .put("totalSessions", totalReal)
+                            .put("currentAttemptNumber", Math.min(currentRank, totalReal))
+                            .put("priorSessionsWithFaults", priorWithFaultsOrPred);
+                    evidence.set("attemptSummary", summary);
+                }
+            }
+        }
         if (control.hasNonNull("finalExerciseEvaluation") && control.get("finalExerciseEvaluation").isObject()) {
             evidence.set("finalExerciseEvaluation", control.get("finalExerciseEvaluation").deepCopy());
         }
         evidence.set("receiptSignature", control.path("receiptSignature").deepCopy());
         evidence.set("receipt", runtime.getRunnerReceiptJson().deepCopy());
         return evidence;
+    }
+
+    private static boolean hasFaultAction(JsonNode control) {
+        if (control == null || !control.path("actions").isArray()) return false;
+        for (var act : control.path("actions")) {
+            if (!act.path("systemSetup").asBoolean(false)
+                    && "CONFIRMED".equalsIgnoreCase(act.path("status").asText(""))
+                    && java.util.Set.of("STOP", "PAUSE", "THROTTLE_CPU").contains(act.path("action").asText("").toUpperCase(java.util.Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<StudentSnapshotItemDTO> guidedSnapshots(List<StudentSnapshotItemDTO> submitted, ModelVersion model,

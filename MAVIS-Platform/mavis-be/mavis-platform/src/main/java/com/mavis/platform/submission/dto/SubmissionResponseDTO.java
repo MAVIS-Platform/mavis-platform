@@ -17,7 +17,7 @@ import java.util.UUID;
 public class SubmissionResponseDTO {
     private static void stripLecturerEvaluationFields(com.fasterxml.jackson.databind.JsonNode node) {
         if (node instanceof com.fasterxml.jackson.databind.node.ObjectNode obj) {
-            obj.remove(java.util.List.of("exerciseEvaluation", "finalExerciseEvaluation"));
+            obj.remove(java.util.List.of("exerciseEvaluation", "finalExerciseEvaluation", "attemptSummary"));
             obj.elements().forEachRemaining(SubmissionResponseDTO::stripLecturerEvaluationFields);
         } else if (node instanceof com.fasterxml.jackson.databind.node.ArrayNode arr) {
             arr.elements().forEachRemaining(SubmissionResponseDTO::stripLecturerEvaluationFields);

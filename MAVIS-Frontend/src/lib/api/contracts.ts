@@ -939,6 +939,8 @@ export const contracts = {
       prediction: z
         .object({
           predictedServices: z.array(z.string()),
+          directServices: z.array(z.string()).optional(),
+          cascadingServices: z.array(z.string()).optional(),
           rationale: z.string().optional(),
           lockedAt: z.string().optional(),
         })
@@ -952,6 +954,8 @@ export const contracts = {
           predictionLocked: z.boolean(),
           predictedServices: z.array(z.string()),
           observedAffectedServices: z.array(z.string()),
+          missingTargetActions: z.array(z.string()).optional(),
+          upstreamDegradationObserved: z.boolean().optional(),
           impactDetails: z
             .array(
               z.object({
@@ -972,6 +976,16 @@ export const contracts = {
               precision: z.number(),
               recall: z.number(),
               f1Score: z.number(),
+              tierEvaluation: z
+                .object({
+                  directObserved: z.array(z.string()).default([]),
+                  cascadingObserved: z.array(z.string()).default([]),
+                  directCorrect: z.array(z.string()).default([]),
+                  cascadingCorrect: z.array(z.string()).default([]),
+                  tierSwapped: z.array(z.string()).default([]),
+                  tierAccuracy: z.number(),
+                })
+                .optional(),
             })
             .nullish(),
           rules: z.array(
@@ -1068,6 +1082,8 @@ export const contracts = {
       sessionId: id,
       predictedServices: z.array(z.string().min(1).max(128)).min(1).max(20),
       rationale: z.string().max(2000).optional(),
+      directServices: z.array(z.string().min(1).max(128)).max(20).optional(),
+      cascadingServices: z.array(z.string().min(1).max(128)).max(20).optional(),
     }),
     z.unknown(),
     true,

@@ -1643,7 +1643,6 @@ export function StudioObservability({
       const authorImpactHop = isNotLiveSession
         ? (authorHighlights?.predictedHopByService?.[name] ?? null)
         : null;
-      const isStopped = (live !== undefined && live.runningReplicas === 0) || authorStartsDown;
       const lastLifecycleAction = [...confirmedActions]
         .reverse()
         .find(
@@ -1654,7 +1653,9 @@ export function StudioObservability({
               a.action === "STOP" ||
               a.action === "START"),
         );
-      const isPaused = !isStopped && lastLifecycleAction?.action === "PAUSE";
+      // Paused containers report runningReplicas=0 in Docker telemetry; check PAUSE before STOPPED so 3D renders amber PAUSED instead of red 0x.
+      const isPaused = !authorStartsDown && lastLifecycleAction?.action === "PAUSE";
+      const isStopped = !isPaused && ((live !== undefined && live.runningReplicas === 0) || authorStartsDown);
       const lastCpuAction = [...confirmedActions]
         .reverse()
         .find(
@@ -3172,7 +3173,16 @@ export function StudioObservability({
               }
               const isDropTarget = dropTargetNode === name ||
                 (linkPreview?.target === name && linkPreview.from !== name);
-              const isStopped = live !== undefined && live.runningReplicas === 0;
+              const last2DLifecycle = [...(data.actions ?? [])]
+                .reverse()
+                .find(
+                  (a) =>
+                    a.service === name &&
+                    a.status === "CONFIRMED" &&
+                    (a.action === "PAUSE" || a.action === "RESUME" || a.action === "STOP" || a.action === "START"),
+                );
+              const isPaused2D = last2DLifecycle?.action === "PAUSE";
+              const isStopped = !isPaused2D && live !== undefined && live.runningReplicas === 0;
               const selectedIsStopped = selected ? resolveLiveReplicas(selected) === 0 : false;
               const isImpactedByOutage = isAffected && selectedIsStopped && !isStopped;
               const depthScale = view === "3D" ? Math.max(0.86, Math.min(1.12, point.persp)) : 1;
@@ -3445,7 +3455,7 @@ export function StudioObservability({
                     const lastSvcAction = [...(data.actions ?? [])]
                       .reverse()
                       .find((a) => a.service === name && a.status === "CONFIRMED");
-                    const isPaused = !isStopped && lastSvcAction?.action === "PAUSE";
+                    const isPaused = isPaused2D || (!isStopped && lastSvcAction?.action === "PAUSE");
                     const isThrottled =
                       !isStopped &&
                       !isPaused &&
