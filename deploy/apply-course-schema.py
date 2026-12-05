@@ -197,6 +197,12 @@ SELECT CASE WHEN bool_and(present) THEN 'ready'
             WHEN bool_or(present) THEN 'partial'
             ELSE 'missing' END FROM expected;
 """),
+    "V55__Fix_Course_Lifecycle_Notification_Trigger.sql": (55, """
+SELECT CASE
+    WHEN to_regprocedure('mavis_course_lifecycle_notification()') IS NULL THEN 'missing'
+    WHEN pg_get_functiondef(to_regprocedure('mavis_course_lifecycle_notification()')) LIKE '%v_event_key%' THEN 'ready'
+    ELSE 'missing' END;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'
