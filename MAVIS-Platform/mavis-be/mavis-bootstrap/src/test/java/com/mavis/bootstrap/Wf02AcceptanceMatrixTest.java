@@ -668,7 +668,7 @@ class Wf02AcceptanceMatrixTest {
     }
 
     @Test
-    @DisplayName("F06-003: Submitting Quiz >= 70% returns PASSED bound to assignmentId and quizVersion")
+    @DisplayName("F06-003: Submitting Quiz > 70% returns PASSED bound to assignmentId and quizVersion")
     void f06_003_quizPassRecordsAttemptAndVersion() throws Exception {
         UUID wsId = UUID.randomUUID(), labId = UUID.randomUUID(), modelId = UUID.randomUUID(), attemptId = UUID.randomUUID();
         var ctx = newQuizFixture(wsId, labId, modelId, 1, 70);
@@ -681,7 +681,7 @@ class Wf02AcceptanceMatrixTest {
     }
 
     @Test
-    @DisplayName("F06-004: Submitting Quiz < 70% returns NEEDS_RETRY and keeps Runtime locked with FORBIDDEN (403)")
+    @DisplayName("F06-004: Submitting Quiz <= 70% returns NEEDS_RETRY and keeps Runtime locked with FORBIDDEN (403)")
     void f06_004_quizFailReturnsNeedsRetryAndLocksRuntime() throws Exception {
         UUID wsId = UUID.randomUUID(), labId = UUID.randomUUID(), modelId = UUID.randomUUID(), attemptId = UUID.randomUUID();
         var ctx = newQuizFixture(wsId, labId, modelId, 1, 70);
@@ -870,13 +870,13 @@ class Wf02AcceptanceMatrixTest {
                         .put("canonicalMapping", "MATCHED")).build().getAnalysisState());
 
         try {
-            var pass75 = newQuizFixture(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, 75);
-            assertEquals("PASSED", pass75.service.submit(
-                    pass75.workspace.getId(), pass75.lab.getId(),
+            var pass74 = newQuizFixture(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, 74);
+            assertEquals("PASSED", pass74.service.submit(
+                    pass74.workspace.getId(), pass74.lab.getId(),
                     new CourseQuizService.Submit(UUID.randomUUID(), 1, List.of(0, 1, 0, 0))).status());
-            var pass76 = newQuizFixture(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, 76);
-            assertEquals("NEEDS_RETRY", pass76.service.submit(
-                    pass76.workspace.getId(), pass76.lab.getId(),
+            var fail75 = newQuizFixture(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 1, 75);
+            assertEquals("NEEDS_RETRY", fail75.service.submit(
+                    fail75.workspace.getId(), fail75.lab.getId(),
                     new CourseQuizService.Submit(UUID.randomUUID(), 1, List.of(0, 1, 0, 0))).status());
         } catch (Exception e) {
             throw new IllegalStateException(e);
