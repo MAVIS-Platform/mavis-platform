@@ -218,13 +218,15 @@ public class WorkerModelPublisher {
                         : null;
                 if(target==null) target=fallbackTarget;
                 String relType=normalizeRelationType(actor.relationType(),"SERVICE_HTTP_CALL");
-                if(target!=null && !actorEl.equals(target) && relKeys.add(relKey(actorEl.getId(),target.getId(),relType))) {
+                ModelElement src="EXTERNAL_SYSTEM".equals(actorType)?target:actorEl;
+                ModelElement tgt="EXTERNAL_SYSTEM".equals(actorType)?actorEl:target;
+                if(src!=null && tgt!=null && !src.equals(tgt) && relKeys.add(relKey(src.getId(),tgt.getId(),relType))) {
                     ObjectNode relProps=json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL");
                     if(actor.relationType()!=null && !actor.relationType().isBlank()) relProps.put("protocol",actor.relationType().trim());
                     ModelRelationship savedRel=relationships.save(ModelRelationship.builder().modelVersion(version)
-                            .sourceElement(actorEl).targetElement(target).relationType(relType).originLayer("STATIC").direction("DIRECTED")
+                            .sourceElement(src).targetElement(tgt).relationType(relType).originLayer("STATIC").direction("DIRECTED")
                             .properties(relProps).build());
-                    newEvidences.add(relationshipEvidence(snapshot,version,savedRel,actor.evidencePath(),actorEl.getName()+" -> "+target.getName()));
+                    newEvidences.add(relationshipEvidence(snapshot,version,savedRel,actor.evidencePath(),src.getName()+" -> "+tgt.getName()));
                 }
             }
         }

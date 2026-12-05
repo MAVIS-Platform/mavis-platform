@@ -2,6 +2,7 @@ import { candidateSchema, keyOf } from "./context-candidates";
 import type { ArchitecturalModel } from "@/types/domain";
 import { baseProtocol, palette, type DiagramDocument, type DiagramNode, type DrawioTheme } from "@/lib/drawio/rules";
 import { isDeclarativeClientElement } from "./classifier-semantics";
+import { orientAiExternalEdge } from "@/lib/architecture/view-planner";
 import { compressCodeToAstSkeleton } from "./scenario-design";
 import { resolveSystemName } from "@/lib/architecture/system-name";
 
@@ -169,8 +170,11 @@ export function contextProjection(
     ...(systemDescription ? { description: systemDescription } : {}),
     underlyingNodeIds: [...inside],
   };
+  const rawNodeById = new Map(raw.layoutJson.nodes.map((node) => [node.id, node]));
   const links = aggregate(
-    raw.layoutJson.edges.filter((edge) => !deployed(edge)),
+    raw.layoutJson.edges
+      .filter((edge) => !deployed(edge))
+      .map((edge) => orientAiExternalEdge(edge, rawNodeById)),
     (id) => (inside.has(id) ? system.id : external.some((node) => node.id === id) ? id : undefined),
   ).map((edge) => {
     const customLabel =
@@ -538,7 +542,14 @@ export function deriveC4ContextModel(model: ArchitecturalModel): {
           (edge.from === el.id && internalSet.has(edge.to))),
     );
     if (!relatedEdges.length) continue;
-    const inboundCount = relatedEdges.filter((edge) => edge.from === el.id).length;
+    const inboundCount = relatedEdges.filter(
+      (edge) =>
+        edge.from === el.id &&
+        !(
+          edge.properties?.["evidenceBasis"] === "AI_C4_SKILL" &&
+          el.properties?.["contextFactOrigin"] !== "USER_CONFIRMED"
+        ),
+    ).length;
     const outboundCount = relatedEdges.length - inboundCount;
     const direction: "OUTBOUND" | "INBOUND" = inboundCount > outboundCount ? "INBOUND" : "OUTBOUND";
     externals.push({

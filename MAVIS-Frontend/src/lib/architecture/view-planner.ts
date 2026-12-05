@@ -24,14 +24,88 @@ export type ArchitectureView = {
 // This classification is MAVISS projection policy based on the verified model contract — it is
 // NOT a universal C4 rule that every SERVICE_CONTAINER/MESSAGE_CHANNEL belongs to one system.
 const SYSTEM_BOUNDARY_ID = "system:boundary";
+
+export function propsOf(node: unknown): Record<string, unknown> | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  const props = (node as Record<string, unknown>)["properties"];
+  return props && typeof props === "object" ? (props as Record<string, unknown>) : undefined;
+}
+
+export function isLogicalDatastore(node: unknown): boolean {
+  if (!node || typeof node !== "object") return false;
+  const record = node as Record<string, unknown>;
+  const kind = String(record["kind"] ?? record["type"] ?? record["elementType"] ?? "");
+  return kind === "DATABASE" && propsOf(node)?.["resourceRole"] === "LOGICAL_DATASTORE";
+}
+
+export function physicalHostOf(node: unknown): string | null {
+  if (!node || typeof node !== "object") return null;
+  const rawHost = propsOf(node)?.["physicalHost"];
+  if (typeof rawHost === "string" && rawHost.trim()) return rawHost.trim().toLowerCase();
+  const name = (node as Record<string, unknown>)["name"];
+  if (isLogicalDatastore(node) && typeof name === "string" && name.includes(" @ ")) {
+    const idx = name.lastIndexOf(" @ ");
+    const suffix = name.slice(idx + 3).trim().toLowerCase();
+    if (suffix) return suffix;
+  }
+  return null;
+}
+
+/** Orients AI-enriched EXTERNAL_SYSTEM links as outbound unless explicitly confirmed inbound. */
+export function orientAiExternalEdge<
+  T extends {
+    from?: string | undefined;
+    to?: string | undefined;
+    source?: string | undefined;
+    target?: string | undefined;
+    properties?: unknown;
+  },
+>(edge: T, byId: ReadonlyMap<string, object>): T {
+  const edgeProps = propsOf(edge);
+  if (edgeProps?.["evidenceBasis"] !== "AI_C4_SKILL") return edge;
+  const fromId = edge.from ?? edge.source ?? "";
+  const toId = edge.to ?? edge.target ?? "";
+  const fromNode = byId.get(fromId) as Record<string, unknown> | undefined;
+  const toNode = byId.get(toId) as Record<string, unknown> | undefined;
+  const fromKind = fromNode ? String(fromNode["kind"] ?? fromNode["type"] ?? fromNode["elementType"] ?? "") : "";
+  const toKind = toNode ? String(toNode["kind"] ?? toNode["type"] ?? toNode["elementType"] ?? "") : "";
+  if (
+    fromKind === "EXTERNAL_SYSTEM" &&
+    toKind === "SERVICE_CONTAINER" &&
+    propsOf(fromNode)?.["contextFactOrigin"] !== "USER_CONFIRMED"
+  ) {
+    return { ...edge, from: toId, to: fromId, source: toId, target: fromId };
+  }
+  return edge;
+}
+
+const hasRepoOwnership = (node: DiagramDocument["layoutJson"]["nodes"][number]): boolean => {
+  const props = propsOf(node);
+  if (!props) return false;
+  if (
+    props["resourceRole"] === "LOGICAL_DATASTORE" ||
+    props["sourceType"] === "DOCKER_COMPOSE" ||
+    props["enrichmentSource"] === "AI_C4_SKILL"
+  ) {
+    return true;
+  }
+  for (const key of ["ownerService", "classificationSource", "sourcePath"] as const) {
+    const val = props[key];
+    if (typeof val === "string" && val.trim().length > 0) return true;
+  }
+  const deployMeta = props["deploymentMetadata"];
+  if (deployMeta && typeof deployMeta === "object") {
+    const composePath = (deployMeta as Record<string, unknown>)["composeFilePath"];
+    if (typeof composePath === "string" && composePath.trim().length > 0) return true;
+  }
+  return false;
+};
+
 const insideSystemScope = (node: DiagramDocument["layoutJson"]["nodes"][number]) => {
   const kind = kindOf(node);
   if (kind === "SERVICE_CONTAINER" || kind === "MESSAGE_CHANNEL") return true;
-  const role =
-    node["properties"] && typeof node["properties"] === "object"
-      ? (node["properties"] as Record<string, unknown>)["resourceRole"]
-      : undefined;
-  return kind === "DATABASE" && role === "LOGICAL_DATASTORE";
+  if (kind === "DATABASE" || kind === "QUEUE_BROKER") return hasRepoOwnership(node);
+  return false;
 };
 const outsideAsExternal = (node: DiagramDocument["layoutJson"]["nodes"][number]) =>
   ["EXTERNAL_SYSTEM", "PERSON"].includes(kindOf(node));
@@ -110,14 +184,113 @@ export function planArchitectureViews(
       layoutJson: { nodes: selectedNodes, edges },
     };
   }
+  // Deduplicate logical datastores (`schema @ host`) with their physical compose DB container (`host`).
+  const logicalByHost = new Map<string, (typeof roots)[number][]>();
+  for (const node of roots) {
+    if (!isLogicalDatastore(node)) continue;
+    const host = physicalHostOf(node);
+    if (!host) continue;
+    const list = logicalByHost.get(host) ?? [];
+    list.push(node);
+    logicalByHost.set(host, list);
+  }
+  const physicalHostsById = new Map<
+    string,
+    { hostName: string; hostNode: (typeof roots)[number]; logicals: (typeof roots)[number][] }
+  >();
+  const dedicatedHostAlias = new Map<string, string>();
+  const mergedHostByLogicalId = new Map<string, (typeof roots)[number]>();
+  for (const node of roots) {
+    if (kindOf(node) !== "DATABASE" || isLogicalDatastore(node)) continue;
+    const hostKey = node.name.trim().toLowerCase();
+    const logicals = logicalByHost.get(hostKey);
+    if (!logicals || logicals.length === 0) continue;
+    physicalHostsById.set(node.id, { hostName: hostKey, hostNode: node, logicals });
+    if (logicals.length === 1) {
+      dedicatedHostAlias.set(node.id, logicals[0]!.id);
+      mergedHostByLogicalId.set(logicals[0]!.id, node);
+    }
+  }
+  const serviceIdByLowerName = new Map<string, string>();
+  for (const node of roots) {
+    if (kindOf(node) === "SERVICE_CONTAINER") {
+      serviceIdByLowerName.set(node.name.trim().toLowerCase(), node.id);
+    }
+  }
+  const serviceLogicalOnHost = new Map<string, string[]>();
+  const addServiceLogical = (svcId: string, hostName: string, logicalId: string) => {
+    const key = `${svcId}:::${hostName}`;
+    const list = serviceLogicalOnHost.get(key) ?? [];
+    if (!list.includes(logicalId)) {
+      list.push(logicalId);
+      serviceLogicalOnHost.set(key, list);
+    }
+  };
+  for (const [hostName, logicals] of logicalByHost.entries()) {
+    for (const logical of logicals) {
+      const ownerService = propsOf(logical)?.["ownerService"];
+      if (typeof ownerService === "string" && ownerService.trim()) {
+        const svcId = serviceIdByLowerName.get(ownerService.trim().toLowerCase());
+        if (svcId) addServiceLogical(svcId, hostName, logical.id);
+      }
+    }
+  }
+  for (const rawEdge of model.layoutJson.edges) {
+    if (deployment(rawEdge)) continue;
+    const { from: edgeFrom, to: edgeTo } = ends(rawEdge);
+    const ownerFrom = owner(edgeFrom);
+    const ownerTo = owner(edgeTo);
+    const fromNode = byId.get(ownerFrom);
+    const toNode = byId.get(ownerTo);
+    if (fromNode && isLogicalDatastore(fromNode)) {
+      const host = physicalHostOf(fromNode);
+      if (host) addServiceLogical(ownerTo, host, fromNode.id);
+    }
+    if (toNode && isLogicalDatastore(toNode)) {
+      const host = physicalHostOf(toNode);
+      if (host) addServiceLogical(ownerFrom, host, toNode.id);
+    }
+  }
+  const resolveDatastoreNodeId = (nodeId: string, peerOwnerId?: string): string => {
+    const dedicated = dedicatedHostAlias.get(nodeId);
+    if (dedicated) return dedicated;
+    const hostInfo = physicalHostsById.get(nodeId);
+    if (hostInfo && peerOwnerId) {
+      const matches = serviceLogicalOnHost.get(`${peerOwnerId}:::${hostInfo.hostName}`);
+      if (matches && matches.length === 1) return matches[0]!;
+    }
+    return nodeId;
+  };
+  const mergeLogicalAndHostNode = (node: (typeof roots)[number]) => {
+    const host = mergedHostByLogicalId.get(node.id);
+    if (!host) return node;
+    const existingTech = node.languageStack?.trim() ?? "";
+    const hostTech = host.languageStack?.trim() ?? "";
+    const upgradedTech =
+      (!existingTech || existingTech === "SQL" || existingTech.endsWith(" protocol")) && hostTech
+        ? hostTech
+        : node.languageStack;
+    const existingUnderlying = Array.isArray(node["underlyingNodeIds"])
+      ? (node["underlyingNodeIds"] as string[])
+      : [node.id];
+    const underlyingNodeIds = Array.from(new Set([...existingUnderlying, host.id]));
+    return {
+      ...node,
+      ...(upgradedTech ? { languageStack: upgradedTech } : {}),
+      underlyingNodeIds,
+    };
+  };
+
   // Container edges are architectural interactions; draw one merged link per connected pair.
   const rankType = relationPriorityRank;
   const aggregated = new Map<string, (typeof model.layoutJson.edges)[number]>();
   for (const rawEdge of model.layoutJson.edges.filter((edge) => !deployment(edge))) {
-    const edge = orientMessagingEdge(rawEdge, byId);
+    const edge = orientAiExternalEdge(orientMessagingEdge(rawEdge, byId), byId);
     const points = ends(edge),
-      from = owner(points.from),
-      to = owner(points.to);
+      rawFrom = owner(points.from),
+      rawTo = owner(points.to),
+      from = resolveDatastoreNodeId(rawFrom, rawTo),
+      to = resolveDatastoreNodeId(rawTo, rawFrom);
     if (from === to || !byId.has(from) || !byId.has(to)) continue;
     const type = edge.relationType ?? edge.type ?? "UNKNOWN";
     const pair: [string, string] = from < to ? [from, to] : [to, from];
@@ -172,14 +345,20 @@ export function planArchitectureViews(
       })
       .flatMap((edge) => [ends(edge).from, ends(edge).to]),
   );
+  const aggregatedEndpoints = new Set(
+    [...aggregated.values()].flatMap((edge) => [ends(edge).from, ends(edge).to]),
+  );
   const knownContainers = roots.filter(
     (node) =>
-      ["SERVICE_CONTAINER", "DATABASE", "QUEUE_BROKER", "MESSAGE_CHANNEL", "EXTERNAL_SYSTEM", "PERSON"].includes(
+      !dedicatedHostAlias.has(node.id) &&
+      !(physicalHostsById.has(node.id) && !aggregatedEndpoints.has(node.id)) &&
+      (["SERVICE_CONTAINER", "DATABASE", "QUEUE_BROKER", "MESSAGE_CHANNEL", "EXTERNAL_SYSTEM", "PERSON"].includes(
         kindOf(node),
       ) ||
-      (kindOf(node) === "COMPONENT" && architecturalRootIds.has(node.id)),
+        (kindOf(node) === "COMPONENT" && architecturalRootIds.has(node.id))),
   );
-  const containerSelection = knownContainers.length ? knownContainers : applicationRoots.length ? applicationRoots : roots;
+  const rawSelection = knownContainers.length ? knownContainers : applicationRoots.length ? applicationRoots : roots;
+  const containerSelection = rawSelection.map(mergeLogicalAndHostNode);
   const insideNodes = containerSelection.filter(insideSystemScope);
   const externalNodes = containerSelection.filter(outsideAsExternal);
   const unresolvedNodes = containerSelection.filter(
@@ -345,17 +524,35 @@ export function planArchitectureViews(
     );
     if (!children.length) continue;
     const scoped = projectDiagram({ ...model, notation: "C4", level: "COMPONENT" }, container.id);
-    const edges = mergeParallelEdges(
-      scoped.layoutJson.edges.filter((edge) => !deployment(edge)),
-      byId,
-    );
+    const remappedScopedEdges = scoped.layoutJson.edges
+      .filter((edge) => !deployment(edge))
+      .map((edge) => {
+        const oriented = orientAiExternalEdge(edge, byId);
+        const { from: rawFrom, to: rawTo } = ends(oriented);
+        const effFrom = resolveDatastoreNodeId(rawFrom, container.id);
+        const effTo = resolveDatastoreNodeId(rawTo, container.id);
+        if (effFrom === rawFrom && effTo === rawTo) return oriented;
+        return {
+          ...oriented,
+          from: effFrom,
+          to: effTo,
+          source: effFrom,
+          target: effTo,
+          underlyingEdgeIds: Array.isArray(oriented["underlyingEdgeIds"])
+            ? oriented["underlyingEdgeIds"]
+            : [oriented.id],
+        };
+      });
+    const edges = mergeParallelEdges(remappedScopedEdges, byId);
     const ids = new Set([container.id, ...children.map((node) => node.id)]);
     for (const edge of edges) {
       const { from, to } = ends(edge);
       ids.add(from);
       ids.add(to);
     }
-    const scopedNodes = scoped.layoutJson.nodes.filter((node) => ids.has(node.id));
+    const scopedNodes = scoped.layoutJson.nodes
+      .filter((node) => ids.has(node.id))
+      .map(mergeLogicalAndHostNode);
     views.push({
       id: `components:${container.id}`,
       title: `${container.name} · Components`,
