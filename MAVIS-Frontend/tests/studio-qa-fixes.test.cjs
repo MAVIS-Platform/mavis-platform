@@ -145,7 +145,9 @@ test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, V
 
   const manage = read("src/features/workspaces/manage.tsx");
   assert.ok(manage.includes('setLifecycleAction("deactivate")'));
-  assert.ok(manage.includes('t("Switch to Inactive", "Chuyển sang Chưa hoạt động")'));
+  assert.ok(manage.includes('t("Inactivation Reason", "Lý do chuyển sang chưa hoạt động")'));
+  assert.ok(manage.includes('t("Expected Time", "Thời điểm dự kiến mở lại")'));
+  assert.ok(manage.includes('t("Message for students (optional)", "Thông báo cho sinh viên (tùy chọn)")'));
 
   const labAuth = read("src/features/assignments/lab-authoring.tsx");
   assert.ok(labAuth.includes("LabRepositoryLink"));

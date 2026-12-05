@@ -417,13 +417,13 @@ export function WorkspaceControls({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               {lifecycleAction === "archive"
                 ? t("Archive this class?", "Lưu trữ lớp học này?")
                 : lifecycleAction === "deactivate"
-                  ? t("Switch this class to Inactive?", "Chuyển lớp về Chưa hoạt động?")
+                  ? t("Pause this class?", "Tạm ngưng lớp học này?")
                   : lifecycleAction === "activate"
                     ? t("Activate this class?", "Kích hoạt lớp học này?")
                   : t("Restore this class?", "Khôi phục lớp học này?")}
@@ -451,8 +451,14 @@ export function WorkspaceControls({
             </DialogDescription>
           </DialogHeader>
           {lifecycleAction === "deactivate" && (
-            <div className="space-y-4">
-              <FormField label={t("Reason for pausing", "Lý do tạm ngưng")}>
+            <div className="space-y-4 rounded-lg border bg-muted/30 p-4">
+              <div>
+                <p className="text-sm font-semibold">{t("Pause details", "Thông tin tạm ngưng")}</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("Students receive the reason and expected reopening time.", "Sinh viên sẽ nhận được lý do và thời điểm dự kiến mở lại.")}
+                </p>
+              </div>
+              <FormField label={t("Inactivation Reason", "Lý do chuyển sang chưa hoạt động")}>
                 {(props) => (
                   <Textarea
                     {...props}
@@ -464,7 +470,7 @@ export function WorkspaceControls({
                   />
                 )}
               </FormField>
-              <FormField label={t("Expected resume time", "Thời điểm dự kiến mở lại")}>
+              <FormField label={t("Expected Time", "Thời điểm dự kiến mở lại")}>
                 {(props) => (
                   <Input
                     {...props}
@@ -475,12 +481,13 @@ export function WorkspaceControls({
                   />
                 )}
               </FormField>
-              <FormField label={t("Additional note (optional)", "Ghi chú thêm (tùy chọn)")}>
+              <FormField label={t("Message for students (optional)", "Thông báo cho sinh viên (tùy chọn)")}>
                 {(props) => (
                   <Textarea
                     {...props}
                     maxLength={5000}
                     value={pauseNote}
+                    placeholder={t("Add an optional message for enrolled students", "Thêm thông báo tùy chọn cho sinh viên trong lớp")}
                     onChange={(event) => setPauseNote(event.target.value)}
                   />
                 )}
@@ -557,7 +564,7 @@ export function WorkspaceControls({
                 : lifecycleAction === "archive"
                   ? t("Archive class", "Lưu trữ lớp")
                     : lifecycleAction === "deactivate"
-                      ? t("Switch to Inactive", "Chuyển về Chưa hoạt động")
+                      ? t("Pause Class", "Tạm ngưng lớp")
                       : lifecycleAction === "activate"
                         ? t("Activate class", "Kích hoạt lớp")
                       : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
