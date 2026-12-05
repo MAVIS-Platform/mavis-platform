@@ -173,4 +173,37 @@ class SubmissionReviewServiceTest {
   assertThat(result.labOutcome()).isEqualTo("NEEDS_REVISION");
   verify(courseProgression).recordFinalizedResult(id, 1, false);
  }
+
+ @Test
+ void guidedStudioLabAllowsIndependentSnapshotGradingWithoutTheoryGradeWhileKeepingTheoryOnlyRequired() throws Exception {
+  submission.getAssignment().setLabOrder(1);
+  submission.setStudentSnapshots(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+          "[{\"snapshotId\":\"THEORY_THEORY\",\"title\":\"Written assignment\"},"
+                  + "{\"snapshotId\":\"STUDIO_snap1\",\"title\":\"Studio snapshot 1\"},"
+                  + "{\"snapshotId\":\"STUDIO_snap2\",\"title\":\"Studio snapshot 2\"}]"));
+  when(access.requireCurrentActiveUser()).thenReturn(teacher);
+  when(reviews.findBySubmissionId(id)).thenReturn(Optional.empty());
+  when(reviews.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+  var snap1 = new SubmissionReviewService.SnapshotGrade("STUDIO_snap1", "Studio snapshot 1", new BigDecimal("9.50"), "");
+  var snap2 = new SubmissionReviewService.SnapshotGrade("STUDIO_snap2", "Studio snapshot 2", new BigDecimal("9.50"), "");
+  var theory = new SubmissionReviewService.SnapshotGrade("THEORY_THEORY", "Written assignment", new BigDecimal("8.50"), "");
+
+  assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(0, "GRADED", null, "Missing snap2", List.of(snap1))))
+          .isInstanceOf(BusinessException.class).hasMessage("SNAPSHOT_GRADES_INCOMPLETE");
+
+  var independent = service.save(id, new SubmissionReviewService.Save(0, "GRADED", null, "Verified snapshots", List.of(snap1, snap2)));
+  assertThat(independent.labOutcome()).isEqualTo("PASSED");
+  assertThat(independent.score()).isEqualByComparingTo("95.00");
+  assertThat(independent.snapshotGrades()).hasSize(2);
+
+  var legacy = service.save(id, new SubmissionReviewService.Save(0, "GRADED", null, "Legacy review", List.of(theory, snap1, snap2)));
+  assertThat(legacy.labOutcome()).isEqualTo("PASSED");
+  assertThat(legacy.snapshotGrades()).hasSize(3);
+
+  submission.setStudentSnapshots(new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+          "[{\"snapshotId\":\"THEORY_THEORY\",\"title\":\"Written assignment\"}]"));
+  assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(0, "GRADED", new BigDecimal("90"), "Missing theory", List.of())))
+          .isInstanceOf(BusinessException.class).hasMessage("SNAPSHOT_GRADES_INCOMPLETE");
+ }
 }

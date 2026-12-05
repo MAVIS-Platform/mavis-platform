@@ -180,3 +180,44 @@ test("Branch 4 hardening: CSV formula injection defense, DOM-attached artifact d
   assert.match(grading, /t\("Return this submission with change requests\?", "Trả lại bài nộp này kèm yêu cầu chỉnh sửa\?"\)/);
   assert.match(workspacesScreens, /Xóa \$\{m\.name\} khỏi lớp học này\?/);
 });
+
+test("buildInitialSnapshotGrades scores Studio snapshots independently while preserving theory-only submissions", () => {
+  const ts = require("typescript");
+  const grading = read("src/features/submissions/grading.tsx");
+  const helpersMatch = grading.match(
+    /function isStudentSubmissionGrade[\s\S]*?function selectGradableSnapshots[\s\S]*?\n\}/,
+  );
+  const builderMatch = grading.match(/export function buildInitialSnapshotGrades[\s\S]*?\n\}/);
+  assert.ok(helpersMatch && builderMatch, "grading snapshot helpers must exist");
+  const compiled = ts.transpileModule(`${helpersMatch[0]}\n${builderMatch[0]}`, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const mod = { exports: {} };
+  new Function("exports", "module", compiled)(mod.exports, mod);
+  const { buildInitialSnapshotGrades } = mod.exports;
+
+  const emptyReview = {
+    submissionId: "sub-1",
+    revision: 0,
+    status: "PENDING",
+    score: null,
+    summary: "",
+    lecturerId: null,
+    lecturerName: null,
+    updatedAt: null,
+    snapshotGrades: [],
+    labOutcome: "PENDING",
+  };
+
+  const studioRows = buildInitialSnapshotGrades(emptyReview, [
+    { snapshotId: "THEORY_THEORY", step: "THEORY", title: "Written assignment", writtenExplanation: "Summary" },
+    { snapshotId: "STUDIO_1", step: "STEP_4_RUNTIME", title: "Studio snapshot 1", writtenExplanation: "Before" },
+    { snapshotId: "STUDIO_2", step: "STEP_4_RUNTIME", title: "Studio snapshot 2", writtenExplanation: "After" },
+  ]);
+  assert.deepEqual(studioRows.map((r) => r.snapshotId), ["STUDIO_1", "STUDIO_2"]);
+
+  const theoryOnlyRows = buildInitialSnapshotGrades(emptyReview, [
+    { snapshotId: "THEORY_THEORY", step: "THEORY", title: "Written assignment", writtenExplanation: "Essay" },
+  ]);
+  assert.deepEqual(theoryOnlyRows.map((r) => r.snapshotId), ["THEORY_THEORY"]);
+});

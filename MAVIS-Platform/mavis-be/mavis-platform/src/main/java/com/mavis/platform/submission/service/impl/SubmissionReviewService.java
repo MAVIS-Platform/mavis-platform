@@ -136,23 +136,31 @@ public class SubmissionReviewService {
             throw new BusinessException(ErrorCode.CONFLICT, "PASSED_LAB_REVIEW_FINAL");
         }
         if (guidedLab && (publishing || hasSnapshotGrades)) {
-            var required = new HashSet<String>();
+            var allowed = new HashSet<String>();
+            var nonSubmissionSnapshots = new HashSet<String>();
             JsonNode snapshots = submission.getStudentSnapshots();
             if (snapshots != null && snapshots.isArray()) {
                 for (JsonNode snapshot : snapshots) {
                     String snapshotId = snapshot.path("snapshotId").textValue();
-                    if (snapshotId == null || snapshotId.isBlank() || !required.add(snapshotId)) {
+                    if (snapshotId == null || snapshotId.isBlank() || !allowed.add(snapshotId)) {
                         throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_SUBMISSION_SNAPSHOTS");
+                    }
+                    if (!isStudentSubmissionSnapshot(snapshotId, snapshot.path("title").textValue())) {
+                        nonSubmissionSnapshots.add(snapshotId);
                     }
                 }
             }
-            if (required.isEmpty()) {
+            if (allowed.isEmpty()) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "SUBMISSION_SNAPSHOTS_REQUIRED");
             }
+            // Independent Studio snapshot grading omits THEORY_* when concrete snapshots exist; theory-only labs still require THEORY_*.
+            var required = new HashSet<String>(nonSubmissionSnapshots.isEmpty() ? allowed : nonSubmissionSnapshots);
+            var seen = new HashSet<String>();
             for (SnapshotGrade grade : normalizedGrades) {
-                if (!required.remove(grade.snapshotId())) {
+                if (!allowed.contains(grade.snapshotId()) || !seen.add(grade.snapshotId())) {
                     throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_SNAPSHOT_GRADE_IDS");
                 }
+                required.remove(grade.snapshotId());
             }
             if (publishing && !required.isEmpty()) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "SNAPSHOT_GRADES_INCOMPLETE");
@@ -227,5 +235,18 @@ public class SubmissionReviewService {
                     item.hasNonNull("comment") ? item.get("comment").asText() : null));
         }
         return List.copyOf(result);
+    }
+
+    private static boolean isStudentSubmissionSnapshot(String snapshotId, String title) {
+        String normalizedTitle = title == null ? "" : title.trim();
+        if (normalizedTitle.equalsIgnoreCase("theory explanation")
+                || normalizedTitle.equalsIgnoreCase("written assignment")
+                || normalizedTitle.equalsIgnoreCase("student submission")) {
+            return true;
+        }
+        String normalizedId = snapshotId == null ? "" : snapshotId.trim().toLowerCase(java.util.Locale.ROOT);
+        return normalizedId.equals("theory") || normalizedId.startsWith("theory_") || normalizedId.startsWith("theory-")
+                || normalizedId.equals("written") || normalizedId.startsWith("written_") || normalizedId.startsWith("written-")
+                || normalizedId.equals("submission") || normalizedId.startsWith("submission_") || normalizedId.startsWith("submission-");
     }
 }

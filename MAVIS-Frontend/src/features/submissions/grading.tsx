@@ -71,6 +71,13 @@ function isStudentSubmissionGrade(grade: { snapshotId: string; title?: string | 
   ) || /^(theory|written|submission)([_-]|$)/i.test(grade.snapshotId);
 }
 
+function selectGradableSnapshots<T extends { snapshotId: string; title?: string | null | undefined }>(
+  items: readonly T[],
+): T[] {
+  const snapshots = items.filter((item) => !isStudentSubmissionGrade(item));
+  return snapshots.length > 0 ? snapshots : [...items];
+}
+
 export function GradingPanel({
   submissionId,
   studentSnapshots,
@@ -129,12 +136,12 @@ export function GradingPanel({
               )}
             </div>
             {query.data.snapshotGrades &&
-              query.data.snapshotGrades.filter((grade) => !isStudentSubmissionGrade(grade)).length > 0 && (
+              selectGradableSnapshots(query.data.snapshotGrades).length > 0 && (
                 <div className="space-y-1.5 rounded-lg border bg-muted/20 p-3 text-xs">
                   <p className="font-medium">
                     {t("Score Breakdown (> 5.0 / 10 required)", "Chi tiết điểm Snapshot (> 5.0 / 10 đạt)")}
                   </p>
-                  {query.data.snapshotGrades.filter((grade) => !isStudentSubmissionGrade(grade)).map((g, idx) => (
+                  {selectGradableSnapshots(query.data.snapshotGrades).map((g, idx) => (
                     <div
                       key={`${g.snapshotId}-${idx}`}
                       className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5"
@@ -242,7 +249,7 @@ export function buildInitialSnapshotGrades(
 ): EditableSnapshotGrade[] {
   if (studentSnapshots?.length) {
     const grades = new Map(review.snapshotGrades?.map((grade) => [grade.snapshotId, grade]));
-    return studentSnapshots.filter((snapshot) => !isStudentSubmissionGrade(snapshot)).map((snapshot) => {
+    return selectGradableSnapshots(studentSnapshots).map((snapshot) => {
       const grade = grades.get(snapshot.snapshotId);
       return {
         snapshotId: snapshot.snapshotId,
@@ -253,7 +260,7 @@ export function buildInitialSnapshotGrades(
     });
   }
   if (review.snapshotGrades?.length) {
-    return review.snapshotGrades.filter((grade) => !isStudentSubmissionGrade(grade)).map((grade) => ({
+    return selectGradableSnapshots(review.snapshotGrades).map((grade) => ({
       snapshotId: grade.snapshotId,
       title: grade.title || grade.snapshotId,
       score: String(grade.score),
