@@ -2,7 +2,11 @@ import {
   diagramDocument,
   ends,
   kindOf,
+  mergeOriginLayer,
+  mergeParallelEdges,
+  orientMessagingEdge,
   projectDiagram,
+  relationPriorityRank,
   type DiagramDocument,
 } from "../drawio/rules";
 import { resolveSystemName } from "./system-name";
@@ -106,40 +110,11 @@ export function planArchitectureViews(
       layoutJson: { nodes: selectedNodes, edges },
     };
   }
-  function mergeOriginLayer(a?: string, b?: string): string | undefined {
-    if (a === "STATIC_AND_RUNTIME" || b === "STATIC_AND_RUNTIME") return "STATIC_AND_RUNTIME";
-    const isRuntime = (v?: string) => v === "RUNTIME";
-    const isStatic = (v?: string) => v === "STATIC" || v === "CONFIG";
-    if ((isRuntime(a) && isStatic(b)) || (isStatic(a) && isRuntime(b))) {
-      return "STATIC_AND_RUNTIME";
-    }
-    return isRuntime(a) || isRuntime(b) ? "RUNTIME" : (a ?? b);
-  }
   // Container edges are architectural interactions; draw one merged link per connected pair.
-  const rankType = (type: string) => {
-    switch (type) {
-      case "SERVICE_HTTP_CALL":
-        return 0;
-      case "GATEWAY_ROUTE":
-        return 1;
-      case "DATABASE_ACCESS":
-      case "DATABASE_QUERY":
-        return 2;
-      case "MESSAGE_PUBLISH":
-      case "MESSAGE_SUBSCRIBE":
-        return 3;
-      case "SERVICE_DISCOVERY":
-      case "TRACING_EXPORT":
-      case "CONFIGURATION_DEPENDENCY":
-        return 4;
-      case "CONFIGURED_ENDPOINT":
-        return 5;
-      default:
-        return 6;
-    }
-  };
+  const rankType = relationPriorityRank;
   const aggregated = new Map<string, (typeof model.layoutJson.edges)[number]>();
-  for (const edge of model.layoutJson.edges.filter((edge) => !deployment(edge))) {
+  for (const rawEdge of model.layoutJson.edges.filter((edge) => !deployment(edge))) {
+    const edge = orientMessagingEdge(rawEdge, byId);
     const points = ends(edge),
       from = owner(points.from),
       to = owner(points.to);
@@ -370,13 +345,17 @@ export function planArchitectureViews(
     );
     if (!children.length) continue;
     const scoped = projectDiagram({ ...model, notation: "C4", level: "COMPONENT" }, container.id);
-    const edges = scoped.layoutJson.edges.filter((edge) => !deployment(edge));
+    const edges = mergeParallelEdges(
+      scoped.layoutJson.edges.filter((edge) => !deployment(edge)),
+      byId,
+    );
     const ids = new Set([container.id, ...children.map((node) => node.id)]);
     for (const edge of edges) {
       const { from, to } = ends(edge);
       ids.add(from);
       ids.add(to);
     }
+    const scopedNodes = scoped.layoutJson.nodes.filter((node) => ids.has(node.id));
     views.push({
       id: `components:${container.id}`,
       title: `${container.name} · Components`,
@@ -388,7 +367,7 @@ export function planArchitectureViews(
           `components:${container.id}`,
           "C4",
           "COMPONENT",
-          nodes.filter((node) => ids.has(node.id)),
+          scopedNodes,
           edges,
         ),
         scopeContainerId: container.id,
@@ -643,6 +622,7 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
     if (byId.has(from)) selectedIds.add(from);
     if (byId.has(to)) selectedIds.add(to);
   }
+  const mergedCandidateEdges = mergeParallelEdges(candidateEdges, byId);
 
   const containerGridIndex = new Map<string, number>();
   populatedContainers.forEach((c, idx) => containerGridIndex.set(c.id, idx));
@@ -660,7 +640,13 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
         position: { x, y },
       };
     });
-  const includedEdges = new Set(candidateEdges.map((edge) => edge.id));
+  const includedEdges = new Set(
+    mergedCandidateEdges.flatMap((edge) =>
+      Array.isArray(edge["underlyingEdgeIds"])
+        ? (edge["underlyingEdgeIds"] as string[])
+        : [edge.id],
+    ),
+  );
 
   return {
     ...model,
@@ -683,7 +669,7 @@ export function buildAllServicesComponentDocument(raw: unknown): DiagramDocument
     },
     layoutJson: {
       nodes: selectedNodes,
-      edges: candidateEdges,
+      edges: mergedCandidateEdges,
     },
   };
 }

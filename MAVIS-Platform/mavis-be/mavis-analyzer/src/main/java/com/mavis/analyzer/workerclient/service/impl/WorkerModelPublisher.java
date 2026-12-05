@@ -256,6 +256,11 @@ public class WorkerModelPublisher {
                 ModelElement tgt=byLowerName.get(rel.target().trim().toLowerCase(Locale.ROOT));
                 if(src==null || tgt==null || src.equals(tgt)) continue;
                 String relType=normalizeRelationType(rel.relationType(),"SERVICE_HTTP_CALL");
+                if("MESSAGE_SUBSCRIBE".equals(relType) && !isMessagingElement(src) && isMessagingElement(tgt)) {
+                    ModelElement tmp=src;src=tgt;tgt=tmp;
+                } else if("MESSAGE_PUBLISH".equals(relType) && isMessagingElement(src) && !isMessagingElement(tgt)) {
+                    ModelElement tmp=src;src=tgt;tgt=tmp;
+                }
                 if(!relKeys.add(relKey(src.getId(),tgt.getId(),relType))) continue;
                 ObjectNode props=json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL");
                 if(rel.protocol()!=null && !rel.protocol().isBlank()) props.put("protocol",rel.protocol().trim());
@@ -276,6 +281,10 @@ public class WorkerModelPublisher {
             "CONFIGURATION_DEPENDENCY","SERVICE_DISCOVERY","TRACING_EXPORT","GATEWAY_ROUTE",
             "CONFIGURED_ENDPOINT"
     );
+
+    private static boolean isMessagingElement(ModelElement el) {
+        return el != null && ("QUEUE_BROKER".equals(el.getElementType()) || "MESSAGE_CHANNEL".equals(el.getElementType()));
+    }
 
     private static String normalizeContainerType(String raw) {
         if(raw==null) return "SERVICE_CONTAINER";
