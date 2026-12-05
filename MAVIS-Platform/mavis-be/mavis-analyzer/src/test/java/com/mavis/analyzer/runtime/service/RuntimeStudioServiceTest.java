@@ -1035,4 +1035,56 @@ class RuntimeStudioServiceTest {
             org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
         }
     }
+
+    @Test
+    void compoundExamEnforcesBlindMaskingAndFinishSettleWindow() {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        try {
+            var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+            var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+            session.setTriggeredBy(studentUser);
+            session.setConfirmedServiceMappings(Map.of(
+                    "order-service", UUID.randomUUID().toString(),
+                    "payment", UUID.randomUUID().toString(),
+                    "cart", UUID.randomUUID().toString()));
+            ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria")
+                    .put("exerciseType", "CUSTOM")
+                    .put("blindMode", true)
+                    .put("predictionRequired", true)
+                    .put("predictionMode", "ROOT_CAUSE")
+                    .put("maxP95Ms", 500);
+            ObjectNode initState = ((ObjectNode) session.getScenarioConfig()).putObject("initialState").put("initialLoadRps", 15);
+            initState.putArray("stoppedServices").add("cart");
+            initState.putObject("cpuLimits").put("payment", 10);
+
+            ObjectNode frame = mapper.createObjectNode().put("observedAt", "2026-12-06T02:20:00Z");
+            var svcs = frame.putArray("services");
+            svcs.addObject().put("service", "order-service").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 100);
+            svcs.addObject().put("service", "payment").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 10);
+            svcs.addObject().put("service", "cart").put("replicas", 1).put("runningReplicas", 0).put("cpuQuotaPercent", 100);
+            service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame));
+
+            when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+            var blindView = service.state(id);
+            assertFalse(blindView.path("telemetry").path("services").get(1).has("cpuQuotaPercent"));
+            assertEquals(1, blindView.path("telemetry").path("services").get(2).path("runningReplicas").asInt());
+
+            var unlocked = service.submitPrediction(id, new RuntimeStudioService.PredictionRequest(
+                    java.util.List.of("cart", "payment"), "cart down + payment throttled"));
+            assertEquals(10, unlocked.path("telemetry").path("services").get(1).path("cpuQuotaPercent").asInt());
+            assertEquals(0, unlocked.path("telemetry").path("services").get(2).path("runningReplicas").asInt());
+
+            UUID scaleId = UUID.randomUUID();
+            service.submit(id, new RuntimeStudioService.ActionRequest(scaleId, "SCALE", "order-service", 2));
+            service.poll(id, session.getResourceProject());
+            service.acknowledge(id, new RuntimeStudioService.AckRequest(scaleId, id, session.getResourceProject(), "CONFIRMED",
+                    mapper.createObjectNode().put("confirmed", true).put("action", "SCALE").put("service", "order-service")
+                            .put("replicasBefore", 1).put("replicasAfter", 2)));
+            var settleEx = assertThrows(BusinessException.class, () -> service.finish(id));
+            assertEquals("OBSERVATION_WINDOW_ACTIVE", settleEx.getStableCode());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
+        }
+    }
 }

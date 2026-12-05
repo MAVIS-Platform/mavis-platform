@@ -2556,11 +2556,36 @@ export function LiveStudioWorkbench({
     }
     return latestMs;
   }, [liveExerciseType, data.actions]);
+  const lastCompoundRemediationCompletedMs = useMemo(() => {
+    if (liveExerciseType !== "CUSTOM") return null;
+    let latestMs: number | null = null;
+    for (const a of data.actions) {
+      if (a.status !== "CONFIRMED") continue;
+      const kind = a.action.toUpperCase();
+      if (
+        kind !== "START" &&
+        kind !== "RESUME" &&
+        kind !== "THROTTLE_CPU" &&
+        kind !== "SCALE" &&
+        kind !== "SET_LOAD"
+      ) {
+        continue;
+      }
+      const rawTs = a.completedAt ?? a.requestedAt;
+      if (!rawTs) continue;
+      const ms = Date.parse(rawTs);
+      if (Number.isFinite(ms) && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    }
+    return latestMs;
+  }, [liveExerciseType, data.actions]);
   const lastObserveAnchorMs =
     lastRequiredImpactCompletedMs ??
     lastScaleOrLoadCompletedMs ??
     lastRecoveryCompletedMs ??
-    lastCpuRemediationCompletedMs;
+    lastCpuRemediationCompletedMs ??
+    lastCompoundRemediationCompletedMs;
   const [observeNowMs, setObserveNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
     if (lastObserveAnchorMs !== null) {
@@ -2622,10 +2647,15 @@ export function LiveStudioWorkbench({
                           `Waiting for CPU recovery telemetry to stabilize (${remainingObserveSec}s remaining)…`,
                           `Đang chờ telemetry xác nhận gỡ nghẽn CPU (${remainingObserveSec}s)…`,
                         )
-                      : t(
-                          `Observing live error propagation (${remainingObserveSec}s remaining)…`,
-                          `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
-                        )
+                      : liveExerciseType === "CUSTOM"
+                        ? t(
+                            `Waiting for compound remediation telemetry to stabilize (${remainingObserveSec}s remaining)…`,
+                            `Đang chờ telemetry xác nhận xử lý tổng hợp (${remainingObserveSec}s)…`,
+                          )
+                        : t(
+                            `Observing live error propagation (${remainingObserveSec}s remaining)…`,
+                            `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
+                          )
                 : (data.snapshots?.length ?? 0) === 0
                   ? t(
                       "Capture at least one evidence snapshot before finishing.",
@@ -2797,12 +2827,13 @@ export function LiveStudioWorkbench({
     const isHiddenFaultMission =
       exType === "CIRCUIT_BREAKER" ||
       exType === "CONFIG_REGRESSION" ||
+      (exType === "CUSTOM" && (isBlindMode || isRootCauseDiagnosis)) ||
       /chẩn đoán sự cố|tắt sẵn|pre-existing outage|stopped service|bóp cpu ngầm|cpu bottleneck/i.test(
         rawMissionInstructions,
       );
     if (!isHiddenFaultMission) return rawMissionInstructions;
     return rawMissionInstructions.replace(/\s*\(\s*[a-z0-9_,-]+-service(?:\s*,\s*[a-z0-9_,-]+)*\s*\)/gi, "");
-  }, [authoring, data.exerciseCriteria, rawMissionInstructions]);
+  }, [authoring, data.exerciseCriteria, isBlindMode, isRootCauseDiagnosis, rawMissionInstructions]);
 
   return (
     <div
@@ -6292,7 +6323,8 @@ export function LiveStudioWorkbench({
                   const isChangeImpactExercise = selExerciseTypeUpper === "CHANGE_IMPACT";
                   const isOutageRecoveryExercise = selExerciseTypeUpper === "CIRCUIT_BREAKER";
                   const isCpuDegradationExercise = selExerciseTypeUpper === "CONFIG_REGRESSION";
-                  // Keep Change Impact, Outage Recovery, and CPU Degradation pinned at top after prediction/diagnosis lock so Phase 2 cues never jump offscreen.
+                  const isCompoundExamExercise = selExerciseTypeUpper === "CUSTOM";
+                  // Keep Change Impact, Outage Recovery, CPU Degradation, and Compound Exam pinned at top after lock so Phase 2 cues never jump offscreen.
                   const pinExercisePanelTop =
                     !isPreviewMode &&
                     studio.services.length > 0 &&
@@ -6300,7 +6332,8 @@ export function LiveStudioWorkbench({
                     (needsPrediction ||
                       isChangeImpactExercise ||
                       isOutageRecoveryExercise ||
-                      isCpuDegradationExercise);
+                      isCpuDegradationExercise ||
+                      isCompoundExamExercise);
                   const handleRunPrescribedChange = (
                     kind: "START" | "STOP" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD",
                     targetService: string,
@@ -8936,7 +8969,25 @@ export function LiveStudioWorkbench({
                             )}
                           </p>
                         )}
-                        {activeGoalId === "scale" && activeScaleTargets.length > 0 && (
+                        {activeGoalId === null &&
+                          plantedStoppedCount === 0 &&
+                          plantedCpuCount === 0 &&
+                          activeScaleTargets.length === 0 && (
+                            <p
+                              data-testid="studio-compound-empty-warning"
+                              className={`rounded border px-2 py-1.5 text-[11px] font-medium ${
+                                isLight
+                                  ? "border-amber-300 bg-amber-50 text-amber-900"
+                                  : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                              }`}
+                            >
+                              {t(
+                                "Configure at least 1 fault (0x Outage / CPU Cap) or 1 Scale-Out target (>= 2x) in Step 2 before playtesting.",
+                                "Cần cài ít nhất 1 sự cố (Tắt 0x / Bóp CPU) hoặc 1 mục tiêu Scale (>= 2x) ở Bước 2 trước khi chạy thử.",
+                              )}
+                            </p>
+                          )}
+                        {(activeGoalId === "scale" || activeGoalId === null) && activeScaleTargets.length > 0 && (
                           <p className={isLight ? "text-slate-700" : "text-slate-300"}>
                             {t("Scale Targets:", "Mục tiêu Scale:")}{" "}
                             <code className={`font-mono font-semibold ${isLight ? "text-sky-700" : "text-sky-300"}`}>
@@ -9152,7 +9203,11 @@ export function LiveStudioWorkbench({
                           (activeGoalId === "change-impact" && authorImpactActions.length === 0) ||
                           (activeGoalId === "scale" && activeScaleTargets.length === 0) ||
                           (activeGoalId === "recovery" && plantedStoppedCount === 0) ||
-                          (activeGoalId === "cpu" && plantedCpuCount === 0)
+                          (activeGoalId === "cpu" && plantedCpuCount === 0) ||
+                          (activeGoalId === null &&
+                            plantedStoppedCount === 0 &&
+                            plantedCpuCount === 0 &&
+                            activeScaleTargets.length === 0)
                         }
                         onClick={() => {
                           setP95ValidationError("");

@@ -7,6 +7,7 @@ export type SmartSnapshotExerciseType =
   | "SCALE_UNDER_LOAD"
   | "CIRCUIT_BREAKER"
   | "CONFIG_REGRESSION"
+  | "CUSTOM"
   | "GENERAL";
 
 export type SmartSnapshotStat = {
@@ -97,6 +98,7 @@ function normalizeExerciseType(raw?: string | null): SmartSnapshotExerciseType |
   if (upper === "SCALE_UNDER_LOAD") return "SCALE_UNDER_LOAD";
   if (upper === "CIRCUIT_BREAKER") return "CIRCUIT_BREAKER";
   if (upper === "CONFIG_REGRESSION") return "CONFIG_REGRESSION";
+  if (upper === "CUSTOM") return "CUSTOM";
   return null;
 }
 
@@ -775,6 +777,111 @@ export function buildSmartSnapshotPlan(
         {
           label: t("Error / Load", "Lỗi / Tải"),
           value: `${formatDelta(cpuBeforeErrPct, liveErrPct, "%")}${rpsSuffix ? ` · ${rpsSuffix}` : svcLive.cpu ? ` · ${svcLive.cpu}` : ""}`,
+          tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
+        },
+      ];
+    }
+  } else if (exerciseType === "CUSTOM") {
+    badge = t("COMPOUND EXAM", "ĐỀ THI TỔNG HỢP");
+    accentColor = "#6366f1";
+    const isBlindPhase = Boolean(options?.blindActive);
+    const liveRpsLabel = probe
+      ? `${fmtNum(probe.rps, 1) ?? "0"} req/s${probe.targetRps ? ` (${t("target", "mục tiêu")} ${probe.targetRps})` : ""}`
+      : data.minLoadRps
+        ? `${t("Target", "Mục tiêu")} ${data.minLoadRps} req/s`
+        : "—";
+    if (isBlindPhase) {
+      primaryService = null;
+      focusCandidates = [];
+      stats = [
+        {
+          label: t("Incident State", "Trạng thái sự cố"),
+          value: t("Compound Incident (Blind Mode)", "Đa sự cố tổng hợp (Chế độ mù)"),
+          tone: "bad",
+        },
+        {
+          label: t("Load (RPS)", "Lưu lượng (RPS)"),
+          value: liveRpsLabel,
+          tone: "neutral",
+        },
+        {
+          label: t("p95 Latency", "Độ trễ p95"),
+          value: `${fmtNum(liveP95Ms, 0) ?? "—"} ms`,
+          tone: (liveP95Ms ?? 0) > (criteria?.maxP95Ms ?? 500) ? "warn" : "good",
+        },
+        {
+          label: t("Error Rate", "Tỉ lệ lỗi"),
+          value: `${fmtNum(liveErrPct, 1) ?? "0"}%`,
+          tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
+        },
+      ];
+    } else {
+      const liveDownSvcs = (data.telemetry?.services ?? [])
+        .filter((s) => s.runningReplicas === 0)
+        .map((s) => s.service);
+      const startedSvcs = confirmed
+        .filter((a) => (a.action === "START" || a.action === "RESUME") && Boolean(a.service))
+        .map((a) => a.service);
+      const liveCappedSvcs = (data.telemetry?.services ?? [])
+        .filter((s) => typeof s.cpuQuotaPercent === "number" && s.cpuQuotaPercent > 0 && s.cpuQuotaPercent < 100)
+        .map((s) => s.service);
+      const cpuActSvcs = confirmed
+        .filter((a) => a.action === "THROTTLE_CPU" && Boolean(a.service))
+        .map((a) => a.service);
+      const scaledSvcs = Array.from(
+        new Set([
+          ...(criteria?.minReplicas ?? []).filter((m) => m.service && (m.count ?? 0) >= 2).map((m) => m.service!),
+          ...confirmed.filter((a) => a.action === "SCALE" && Boolean(a.service)).map((a) => a.service),
+          ...(data.telemetry?.services ?? []).filter((s) => s.runningReplicas > 1).map((s) => s.service),
+        ]),
+      );
+      const faultSvcs = Array.from(new Set([...liveDownSvcs, ...startedSvcs, ...liveCappedSvcs, ...cpuActSvcs]));
+      const allTargets = Array.from(new Set([...faultSvcs, ...scaledSvcs]));
+      primaryService = allTargets[0] ?? lastConfirmed?.service ?? options?.selectedService ?? null;
+      focusCandidates = [...allTargets, ...(primaryService ? findDirectNeighbors(primaryService, data, "upstream").slice(0, 1) : [])];
+
+      const faultParts: string[] = [];
+      for (const s of Array.from(new Set([...liveDownSvcs, ...startedSvcs]))) {
+        const obs = (data.telemetry?.services ?? []).find((x) => x.service === s);
+        const up = (obs?.runningReplicas ?? 0) > 0;
+        faultParts.push(`${s}: ${up ? `UP ×${obs?.runningReplicas ?? 1}` : "DOWN 0x"}`);
+      }
+      for (const s of Array.from(new Set([...liveCappedSvcs, ...cpuActSvcs]))) {
+        if (faultParts.some((p) => p.startsWith(`${s}:`))) continue;
+        const obs = (data.telemetry?.services ?? []).find((x) => x.service === s);
+        const q = typeof obs?.cpuQuotaPercent === "number" ? obs.cpuQuotaPercent : 100;
+        faultParts.push(`${s}: ${q}% CPU`);
+      }
+      const scaleParts = scaledSvcs.map((s) => {
+        const obs = (data.telemetry?.services ?? []).find((x) => x.service === s);
+        return `${s} ×${obs?.runningReplicas ?? 1}`;
+      });
+      const anyFaultActive = liveDownSvcs.length > 0 || liveCappedSvcs.length > 0;
+      const totalSvcs = data.services?.length ?? 0;
+      const runningSvcs = (data.telemetry?.services ?? []).filter((s) => s.runningReplicas > 0).length;
+
+      stats = [
+        {
+          label: t("Faults & CPU", "Sự cố & CPU"),
+          value:
+            faultParts.length > 0
+              ? faultParts.slice(0, 3).join(" · ")
+              : `${runningSvcs}/${totalSvcs} ${t("healthy", "khỏe")}`,
+          tone: anyFaultActive ? "warn" : "good",
+        },
+        {
+          label: scaleParts.length > 0 ? t("Scale / Load", "Scale / Tải") : t("Load (RPS)", "Lưu lượng (RPS)"),
+          value: scaleParts.length > 0 ? `${scaleParts.slice(0, 2).join(" · ")} · ${liveRpsLabel}` : liveRpsLabel,
+          tone: scaleParts.length > 0 ? "good" : "neutral",
+        },
+        {
+          label: t("p95 Latency", "Độ trễ p95"),
+          value: formatDelta(beforeP95Ms, liveP95Ms, " ms", 0),
+          tone: (liveP95Ms ?? 0) > (criteria?.maxP95Ms ?? 500) ? "warn" : "good",
+        },
+        {
+          label: t("Error Rate", "Tỉ lệ lỗi"),
+          value: formatDelta(beforeErrPct, liveErrPct, "%"),
           tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
         },
       ];

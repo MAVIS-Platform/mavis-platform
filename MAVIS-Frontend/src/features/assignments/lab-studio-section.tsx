@@ -304,7 +304,7 @@ export function LabStudioSection({
     if (kind === "CIRCUIT_BREAKER") return t("Outage Recovery", "Khôi phục sự cố");
     if (kind === "CONFIG_REGRESSION") return t("CPU Degradation", "Tắc nghẽn CPU");
     if (kind === "CASCADING_FAILURE") return t("Cascading Failure", "Lỗi lan truyền");
-    if (kind === "CUSTOM") return t("Custom Scenario", "Kịch bản tùy chỉnh");
+    if (kind === "CUSTOM") return t("Compound Exam", "Đề thi tổng hợp");
     return null;
   })();
 
@@ -370,7 +370,8 @@ export function LabStudioSection({
       targetAction.action !== "SCALE" &&
       sc?.exerciseType !== "SCALE_UNDER_LOAD" &&
       sc?.exerciseType !== "CIRCUIT_BREAKER" &&
-      sc?.exerciseType !== "CONFIG_REGRESSION"
+      sc?.exerciseType !== "CONFIG_REGRESSION" &&
+      sc?.exerciseType !== "CUSTOM"
     ) {
       if (targetAction.action === "THROTTLE_CPU") {
         items.push(`CPU ${targetAction.cpuPercent ?? 25}% ${targetAction.service}`);
@@ -857,16 +858,19 @@ export function LabStudioSection({
                       const isTarget = impactTargetSet.has(node.service);
                       const isImpacted = impactedUpstreamSet.has(node.service);
                       const minRep = minReplicaMap.get(node.service);
-                      const isScaleTarget = !startsDown && !isCpuTarget && !isTarget && Boolean(minRep && minRep > 1);
+                      const hasScaleReq = !startsDown && Boolean(minRep && minRep > 1);
+                      const isScaleTarget = !startsDown && !isCpuTarget && !isTarget && hasScaleReq;
                       const tagText = startsDown
                         ? "0x"
-                        : isCpuTarget
-                          ? `${cpuCapPct}%`
-                          : isTarget
-                            ? "Target"
-                            : isScaleTarget
-                              ? `>=${minRep}x`
-                              : null;
+                        : isCpuTarget && hasScaleReq
+                          ? `${cpuCapPct}%·≥${minRep}x`
+                          : isCpuTarget
+                            ? `${cpuCapPct}%`
+                            : isTarget
+                              ? "Target"
+                              : isScaleTarget
+                                ? `>=${minRep}x`
+                                : null;
                       const maxChars = tagText ? 11 : 16;
                       const label =
                         node.service.length > maxChars

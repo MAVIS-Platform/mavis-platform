@@ -4227,3 +4227,126 @@ test("CPU Degradation (CONFIG_REGRESSION) P0+P1 hardening: multi-target authorin
   assert.ok(afterRestoreSnap.stats[1].value.includes("RESTORED (100%)"));
   assert.ok(afterRestoreSnap.stats[2].value.includes("920 → 95 ms"), `Expected 920 → 95 ms, got ${afterRestoreSnap.stats[2].value}`);
 });
+
+test("Compound Exam (CUSTOM) P0+P1: empty guard, dedicated guide, settle countdown, anti-spoiler Smart Snapshot, Launchpad label", () => {
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const panelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  const labStudioSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/assignments/lab-studio-section.tsx"),
+    "utf8",
+  );
+  const standaloneSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+
+  // 1. Authoring 0-config guard + Scale targets summary in Step 3 + calibrated default p95=500ms
+  assert.ok(workbenchSrc.includes('data-testid="studio-compound-empty-warning"'));
+  assert.ok(
+    workbenchSrc.includes("activeGoalId === null &&") &&
+      workbenchSrc.includes("plantedStoppedCount === 0 &&") &&
+      workbenchSrc.includes("plantedCpuCount === 0 &&") &&
+      workbenchSrc.includes("activeScaleTargets.length === 0"),
+    "Compound Exam Playtest must be disabled when 0 faults and 0 scale targets are configured",
+  );
+  assert.ok(workbenchSrc.includes('(activeGoalId === "scale" || activeGoalId === null) && activeScaleTargets.length > 0'));
+  assert.ok(workbenchSrc.includes("lastCompoundRemediationCompletedMs"));
+  assert.ok(workbenchSrc.includes("isCompoundExamExercise"));
+  assert.ok(workbenchSrc.includes('(exType === "CUSTOM" && (isBlindMode || isRootCauseDiagnosis))'));
+
+  // 2. Student Exercise Panel dedicated Compound guide + Launchpad label & combined CPU+Scale SVG badge
+  assert.ok(panelSrc.includes('data-testid="studio-compound-exercise-guide"'));
+  assert.ok(labStudioSrc.includes('if (kind === "CUSTOM") return t("Compound Exam", "Đề thi tổng hợp");'));
+  assert.ok(labStudioSrc.includes("`${cpuCapPct}%·≥${minRep}x`"));
+  assert.ok(standaloneSrc.includes('maxP95Ms: "500"'));
+
+  // 3. Smart Snapshot recognizes CUSTOM natively (never misclassifies as CHANGE_IMPACT after diagnosis lock)
+  const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
+  const blindCompound = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-compound-blind",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "cart-service", "payment-service"],
+      actions: [],
+      exerciseCriteria: { exerciseType: "CUSTOM", blindMode: true, predictionRequired: true, predictionMode: "ROOT_CAUSE", maxP95Ms: 500 },
+      telemetry: {
+        observedAt: "2026-12-06T02:20:00Z",
+        services: [
+          { service: "cart-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+          { service: "payment-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 15, rps: 13.0, requests: 26, errors: 26, errorRatePercent: 100, p95Ms: 2250 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: true },
+  );
+  assert.equal(blindCompound.exerciseType, "CUSTOM");
+  assert.equal(blindCompound.badge, "COMPOUND EXAM");
+  assert.equal(blindCompound.primaryService, null);
+  assert.deepEqual(blindCompound.focusServices, []);
+  assert.ok(!blindCompound.suggestedNote.includes("cart-service") && !blindCompound.suggestedNote.includes("payment-service"));
+
+  const unlockedCompound = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-compound-after",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "cart-service", "payment-service"],
+      actions: [
+        {
+          actionId: "a1",
+          action: "START",
+          service: "cart-service",
+          status: "CONFIRMED",
+          result: { replicasBefore: 0, replicasAfter: 1, metricsBefore: { p95LatencyMs: 2250, errorRatePercent: 100 } },
+        },
+        {
+          actionId: "a2",
+          action: "THROTTLE_CPU",
+          service: "payment-service",
+          cpuPercent: 100,
+          status: "CONFIRMED",
+          result: { replicasBefore: 1, replicasAfter: 1 },
+        },
+        {
+          actionId: "a3",
+          action: "SCALE",
+          service: "order-service",
+          replicas: 2,
+          status: "CONFIRMED",
+          result: { replicasBefore: 1, replicasAfter: 2 },
+        },
+      ],
+      prediction: { predictedServices: ["cart-service", "payment-service"] },
+      exerciseCriteria: { exerciseType: "CUSTOM", maxP95Ms: 500 },
+      telemetry: {
+        observedAt: "2026-12-06T02:21:00Z",
+        services: [
+          { service: "order-service", replicas: 2, runningReplicas: 2, cpuQuotaPercent: 100, stats: [], logs: "" },
+          { service: "cart-service", replicas: 1, runningReplicas: 1, cpuQuotaPercent: 100, stats: [], logs: "" },
+          { service: "payment-service", replicas: 1, runningReplicas: 1, cpuQuotaPercent: 100, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 15, rps: 15, requests: 30, errors: 0, errorRatePercent: 0, p95Ms: 210 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: false },
+  );
+  assert.equal(unlockedCompound.exerciseType, "CUSTOM", "Locked diagnosis on CUSTOM must NEVER misclassify as CHANGE_IMPACT");
+  assert.equal(unlockedCompound.badge, "COMPOUND EXAM");
+  assert.ok(unlockedCompound.stats[0].value.includes("cart-service: UP ×1"));
+  assert.ok(unlockedCompound.stats[0].value.includes("payment-service: 100% CPU"));
+  assert.ok(unlockedCompound.stats[1].value.includes("order-service ×2"));
+  assert.ok(unlockedCompound.stats[2].value.includes("2250 → 210 ms"));
+  assert.ok(unlockedCompound.stats[3].value.includes("100 → 0%"));
+});

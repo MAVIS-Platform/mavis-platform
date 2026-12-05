@@ -676,15 +676,17 @@ public class RuntimeStudioService {
                             "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.");
                 }
             } else if (exerciseCriteria != null
-                    && Set.of("SCALE_UNDER_LOAD", "CIRCUIT_BREAKER", "CONFIG_REGRESSION").contains(
+                    && Set.of("SCALE_UNDER_LOAD", "CIRCUIT_BREAKER", "CONFIG_REGRESSION", "CUSTOM").contains(
                             exerciseCriteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT))
                     && !control.path("simulatedSandbox").asBoolean(false)
                     && telemetryHub != null) {
-                // Ensure post-scale/load, post-recovery, or post-CPU-restore live telemetry settles before sealing evaluation.
+                // Ensure post-scale/load, post-recovery, post-CPU-restore, or compound remediation telemetry settles before sealing evaluation.
                 String exKind = exerciseCriteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT);
                 boolean isOutage = "CIRCUIT_BREAKER".equals(exKind);
                 boolean isCpu = "CONFIG_REGRESSION".equals(exKind);
-                Set<String> settleActions = isOutage ? Set.of("START", "RESUME")
+                boolean isCustom = "CUSTOM".equals(exKind);
+                Set<String> settleActions = isCustom ? Set.of("START", "RESUME", "THROTTLE_CPU", "SCALE", "SET_LOAD")
+                        : isOutage ? Set.of("START", "RESUME")
                         : (isCpu ? Set.of("THROTTLE_CPU", "SET_LOAD") : Set.of("SCALE", "SET_LOAD"));
                 java.time.Instant latestSettleAt = null;
                 for (JsonNode act : control.withArray("actions")) {
@@ -704,11 +706,13 @@ public class RuntimeStudioService {
                 if (latestSettleAt != null
                         && java.time.Duration.between(latestSettleAt, java.time.Instant.now()).getSeconds() < 4) {
                     throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
-                            isOutage
-                                    ? "Wait a few seconds for live telemetry to confirm recovery before finishing Studio."
-                                    : (isCpu
-                                            ? "Wait a few seconds for live telemetry to confirm CPU recovery before finishing Studio."
-                                            : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio."));
+                            isCustom
+                                    ? "Wait a few seconds for live telemetry to confirm compound remediation before finishing Studio."
+                                    : isOutage
+                                            ? "Wait a few seconds for live telemetry to confirm recovery before finishing Studio."
+                                            : (isCpu
+                                                    ? "Wait a few seconds for live telemetry to confirm CPU recovery before finishing Studio."
+                                                    : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio."));
                 }
             }
             if (exerciseCriteria != null || control.hasNonNull("prediction")) {

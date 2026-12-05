@@ -80,12 +80,13 @@ export function StudioExercisePanel({
     isRootCauseMode || Boolean(criteria?.blindMode);
   const isScaleUnderLoad = exerciseType === "SCALE_UNDER_LOAD";
   const isCpuDegradation = exerciseType === "CONFIG_REGRESSION";
+  const isCompoundExam = exerciseType === "CUSTOM";
   const isOutageRecovery =
     exerciseType === "CIRCUIT_BREAKER" ||
-    (isCompoundIncident && !isCpuDegradation);
-  // Scale-Out, Outage Recovery, and CPU Degradation use manual Docker controls within Budget rather than 1-click shortcut buttons.
+    (!isCompoundExam && isCompoundIncident && !isCpuDegradation);
+  // Scale-Out, Outage Recovery, CPU Degradation, and Compound Exam use manual Docker controls within Budget rather than 1-click shortcut buttons.
   const prescribedList: PrescribedChange[] =
-    isOutageRecovery || isCpuDegradation || isScaleUnderLoad
+    isOutageRecovery || isCpuDegradation || isScaleUnderLoad || isCompoundExam
       ? []
       : criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
         ? criteria.targetChangeActions.filter((item) => Boolean(item?.action && item?.service))
@@ -287,10 +288,15 @@ export function StudioExercisePanel({
                         "1. Open Service Telemetry (p95 Latency) & Trace Waterfall (CPU quota & container stats stay masked until diagnosed), then select the CPU-throttled service(s) before fixing:",
                         "1. Mở Thông số dịch vụ (độ trễ p95) & Trace Waterfall (chỉ số CPU/quota đang ẩn), sau đó chọn đúng service bị bóp CPU trước khi sửa:",
                       )
-                    : t(
-                        "1. Open Logs & Trace Waterfall and RED charts (3D faults stay hidden until diagnosed), then select the root-cause service(s) before fixing:",
-                        "1. Mở Log, Trace Waterfall và biểu đồ lỗi (trạng thái lỗi trên 3D đang ẩn), sau đó chọn đúng service nguyên nhân gốc trước khi sửa:",
-                      )
+                    : isCompoundExam
+                      ? t(
+                          "1. Inspect Logs (5xx/connection errors), Service Telemetry (p95 Latency), and Trace Waterfall (3D faults & CPU/RAM stats stay masked), then select all root-cause service(s) before remediating:",
+                          "1. Kiểm tra Log (lỗi 5xx/kết nối), Thông số dịch vụ (độ trễ p95) và Trace Waterfall (trạng thái 0x và CPU/RAM đang ẩn), sau đó chọn đủ các service nguyên nhân gốc trước khi sửa:",
+                        )
+                      : t(
+                          "1. Open Logs & Trace Waterfall and RED charts (3D faults stay hidden until diagnosed), then select the root-cause service(s) before fixing:",
+                          "1. Mở Log, Trace Waterfall và biểu đồ lỗi (trạng thái lỗi trên 3D đang ẩn), sau đó chọn đúng service nguyên nhân gốc trước khi sửa:",
+                        )
                   : t(
                       "1. Predict which services will degrade before applying a fault/change:",
                       "1. Chọn các service dự kiến bị ảnh hưởng trước khi thao tác:",
@@ -407,7 +413,34 @@ export function StudioExercisePanel({
         ))}
 
       {/* Step 2: Show remediation cue only after diagnosis lock (avoids contradicting locked Docker buttons) */}
-      {data.executionStatus === "RUNNING" && isCpuDegradation && !(predictionRequired && !predictionLocked) ? (
+      {data.executionStatus === "RUNNING" && isCompoundExam && !(predictionRequired && !predictionLocked) ? (
+        <div
+          data-testid="studio-compound-exercise-guide"
+          className={`space-y-1 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
+            isLight
+              ? "border-indigo-200 bg-indigo-50/75 text-indigo-950"
+              : "border-indigo-500/35 bg-indigo-950/35 text-indigo-200"
+          }`}
+        >
+          <p className="font-semibold">
+            {t(
+              "Phase 2: Capture Snapshot #1 (Before), then resolve all planted faults & scale targets",
+              "Pha 2: Chụp Snapshot #1 (Before), sau đó xử lý đủ các sự cố và mục tiêu Scale của đề",
+            )}
+          </p>
+          <p className="opacity-90">
+            {typeof data.minLoadRps === "number" && data.minLoadRps >= 5
+              ? t(
+                  `3D faults & CPU/RAM stats are revealed (sustained load floor >= ${data.minLoadRps} RPS). Capture Snapshot #1 first, Start any 0x service, restore CPU to 100%, and Scale required targets within your Budget/Quota, wait for telemetry to settle, then capture Snapshot #2.`,
+                  `Trạng thái lỗi 3D và CPU/RAM đã mở khóa (mức tải tối thiểu >= ${data.minLoadRps} RPS). Chụp Snapshot #1 trước, Start các service 0x, gỡ giới hạn CPU về 100% và Scale các mục tiêu yêu cầu trong ngân sách/kho pod, chờ telemetry ổn định rồi chụp Snapshot #2.`,
+                )
+              : t(
+                  "3D faults & CPU/RAM stats are revealed. Capture Snapshot #1 first, Start any 0x service, restore CPU to 100%, and Scale required targets within your Budget/Quota, wait for telemetry to settle, then capture Snapshot #2.",
+                  "Trạng thái lỗi 3D và CPU/RAM đã mở khóa. Chụp Snapshot #1 trước, Start các service 0x, gỡ giới hạn CPU về 100% và Scale các mục tiêu yêu cầu trong ngân sách/kho pod, chờ telemetry ổn định rồi chụp Snapshot #2.",
+                )}
+          </p>
+        </div>
+      ) : data.executionStatus === "RUNNING" && isCpuDegradation && !(predictionRequired && !predictionLocked) ? (
         <div
           data-testid="studio-cpu-exercise-guide"
           className={`space-y-1 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${

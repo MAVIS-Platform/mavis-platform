@@ -756,7 +756,9 @@ public final class StudioExerciseEvaluator {
     private static Integer resolveRequiredLoadRps(JsonNode criteria, JsonNode initialState) {
         if (criteria == null || initialState == null || !initialState.isObject()) return null;
         String exType = criteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT);
-        if (!"SCALE_UNDER_LOAD".equals(exType) && !"CONFIG_REGRESSION".equals(exType)) return null;
+        if (!"SCALE_UNDER_LOAD".equals(exType)
+                && !"CONFIG_REGRESSION".equals(exType)
+                && !"CUSTOM".equals(exType)) return null;
         if (!initialState.has("initialLoadRps") || !initialState.get("initialLoadRps").isIntegralNumber()) return null;
         int rps = initialState.get("initialLoadRps").asInt();
         return (rps >= 5 && rps <= 50) ? rps : null;
@@ -811,9 +813,11 @@ public final class StudioExerciseEvaluator {
                             : "Lock your Change Impact prediction before running the change")
                     : (!hasChange
                             ? (rootCauseRule
-                                    ? (hasCpuTraps && !hasStoppedTraps
-                                            ? "Restore CPU quota to 100% on the throttled service(s)"
-                                            : "Run START on the diagnosed service(s) to recover the outage")
+                                    ? (hasCpuTraps && hasStoppedTraps
+                                            ? "Remediate the diagnosed outage (START) and CPU-throttled service(s) (100% CPU)"
+                                            : hasCpuTraps
+                                                    ? "Restore CPU quota to 100% on the throttled service(s)"
+                                                    : "Run START on the diagnosed service(s) to recover the outage")
                                     : "Apply the required change action(s) to measure real impact")
                             : (noUpstreamObserved
                                     ? "No upstream degradation observed in runtime telemetry — verify Probe API covers target(s) and allow propagation window"
@@ -943,11 +947,12 @@ public final class StudioExerciseEvaluator {
                     afterFrames.add(f);
                 }
             }
+            List<JsonNode> settledAfter = settledAfterFrames(afterFrames, lastEnd);
             p95Before = avgWindowP95("ALL", beforeFrames, Map.of());
             if (p95Before == null && firstScale.path("result").path("metricsBefore").path("p95LatencyMs").isNumber()) {
                 p95Before = firstScale.path("result").path("metricsBefore").path("p95LatencyMs").asDouble();
             }
-            p95After = avgWindowP95("ALL", afterFrames, Map.of());
+            p95After = avgWindowP95("ALL", settledAfter, Map.of());
             if (p95After == null && latestTelemetry != null && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
                 p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
             }
@@ -958,7 +963,7 @@ public final class StudioExerciseEvaluator {
             if (errBefore == null && firstScale.path("result").path("metricsBefore").path("errorRatePercent").isNumber()) {
                 errBefore = firstScale.path("result").path("metricsBefore").path("errorRatePercent").asDouble();
             }
-            errAfter = avgWindowErrorPct(afterFrames);
+            errAfter = avgWindowErrorPct(settledAfter);
             if (errAfter == null && latestTelemetry != null && latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
                 errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
             }
@@ -1072,11 +1077,12 @@ public final class StudioExerciseEvaluator {
                     afterFrames.add(f);
                 }
             }
+            List<JsonNode> settledAfter = settledAfterFrames(afterFrames, lastRecoveryEnd);
             errBefore = avgWindowErrorPct(beforeFrames);
             if (errBefore == null && firstRec.path("result").path("metricsBefore").path("errorRatePercent").isNumber()) {
                 errBefore = firstRec.path("result").path("metricsBefore").path("errorRatePercent").asDouble();
             }
-            errAfter = avgWindowErrorPct(afterFrames);
+            errAfter = avgWindowErrorPct(settledAfter);
             if (errAfter == null && latestTelemetry != null && latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
                 errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
             }
@@ -1087,7 +1093,7 @@ public final class StudioExerciseEvaluator {
             if (p95Before == null && firstRec.path("result").path("metricsBefore").path("p95LatencyMs").isNumber()) {
                 p95Before = firstRec.path("result").path("metricsBefore").path("p95LatencyMs").asDouble();
             }
-            p95After = avgWindowP95("ALL", afterFrames, Map.of());
+            p95After = avgWindowP95("ALL", settledAfter, Map.of());
             if (p95After == null && latestTelemetry != null && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
                 p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
             }
@@ -1241,11 +1247,12 @@ public final class StudioExerciseEvaluator {
                     afterFrames.add(f);
                 }
             }
+            List<JsonNode> settledAfter = settledAfterFrames(afterFrames, lastCpuEnd);
             p95Before = avgWindowP95("ALL", beforeFrames, Map.of());
             if (p95Before == null && firstCpu.path("result").path("metricsBefore").path("p95LatencyMs").isNumber()) {
                 p95Before = firstCpu.path("result").path("metricsBefore").path("p95LatencyMs").asDouble();
             }
-            p95After = avgWindowP95("ALL", afterFrames, Map.of());
+            p95After = avgWindowP95("ALL", settledAfter, Map.of());
             if (p95After == null && latestTelemetry != null && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
                 p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
             }
@@ -1256,7 +1263,7 @@ public final class StudioExerciseEvaluator {
             if (errBefore == null && firstCpu.path("result").path("metricsBefore").path("errorRatePercent").isNumber()) {
                 errBefore = firstCpu.path("result").path("metricsBefore").path("errorRatePercent").asDouble();
             }
-            errAfter = avgWindowErrorPct(afterFrames);
+            errAfter = avgWindowErrorPct(settledAfter);
             if (errAfter == null && latestTelemetry != null && latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
                 errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
             }
@@ -1537,6 +1544,29 @@ public final class StudioExerciseEvaluator {
         }
         if (beforeP95 == null || afterP95 == null || beforeP95 <= 0.0) return null;
         return ((afterP95 - beforeP95) / beforeP95) * 100.0;
+    }
+
+    // Skip transient post-action rolling-window frames so After metrics align with settled SLA telemetry.
+    private static List<JsonNode> settledAfterFrames(List<JsonNode> afterFrames, Instant lastActionEnd) {
+        if (afterFrames == null || afterFrames.size() <= 3) return afterFrames == null ? List.of() : afterFrames;
+        List<JsonNode> sorted = new ArrayList<>(afterFrames);
+        sorted.sort(Comparator.comparing(f -> {
+            Instant ts = parseInstant(f.path("observedAt").asText(""));
+            return ts == null ? Instant.EPOCH : ts;
+        }));
+        if (lastActionEnd != null) {
+            Instant settleCutoff = lastActionEnd.plusSeconds(8);
+            List<JsonNode> settled = sorted.stream()
+                    .filter(f -> {
+                        Instant ts = parseInstant(f.path("observedAt").asText(""));
+                        return ts != null && !ts.isBefore(settleCutoff);
+                    })
+                    .toList();
+            if (!settled.isEmpty()) {
+                return settled.size() > 3 ? settled.subList(settled.size() - 3, settled.size()) : settled;
+            }
+        }
+        return sorted.subList(sorted.size() - 3, sorted.size());
     }
 
     private static Double avgWindowP95(String target, List<JsonNode> frames, Map<String, String> canonicalServices) {

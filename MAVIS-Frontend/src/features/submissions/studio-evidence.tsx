@@ -329,6 +329,10 @@ function localizeRuleReason(reason: string, locale: string): string {
       "Chưa gỡ giới hạn CPU về 100% trên service bị nghẽn",
     )
     .replace(
+      /^Remediate the diagnosed outage \(START\) and CPU-throttled service\(s\) \(100% CPU\)$/i,
+      "Chưa xử lý đủ sự cố tắt service (START) và gỡ giới hạn CPU (100%) trên các service đã chẩn đoán",
+    )
+    .replace(
       /^Apply the (?:required )?change action(?:\(s\))? to measure real impact$/i,
       "Chưa thực thi thao tác mục tiêu để đo ảnh hưởng thực tế",
     )

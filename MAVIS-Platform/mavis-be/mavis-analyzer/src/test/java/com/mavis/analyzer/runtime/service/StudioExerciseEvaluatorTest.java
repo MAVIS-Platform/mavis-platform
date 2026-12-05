@@ -799,6 +799,116 @@ class StudioExerciseEvaluatorTest {
         assertEquals(35, summary.path("mttrSeconds").asInt());
     }
 
+    @Test
+    void cpuSummarySkipsTransientPostRecoveryRollingWindowFrames() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CONFIG_REGRESSION")
+                .put("maxErrorRatePercent", 0)
+                .put("maxP95Ms", 500)
+                .put("maxActions", 3);
+        ObjectNode initialState = mapper.createObjectNode().put("initialLoadRps", 15);
+        initialState.putObject("cpuLimits").put("payment", 10);
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putArray("actions").addObject()
+                .put("action", "THROTTLE_CPU").put("service", "payment").put("cpuPercent", 100).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-06T02:10:00Z").put("completedAt", "2026-12-06T02:10:02Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 1);
+
+        ObjectNode before = frame("2026-12-06T02:09:50Z", 1, 1, 100.0, 2276.0, 100.0, 2200.0);
+        ((ObjectNode) before.get("probe")).put("targetRps", 15).put("rps", 13.0);
+        ((ObjectNode) before.get("services").get(1)).put("cpuQuotaPercent", 10);
+
+        // First 6s after THROTTLE_CPU still drain 10%-CPU timeouts in LiveProbe's rolling window
+        ObjectNode transient1 = frame("2026-12-06T02:10:04Z", 1, 1, 100.0, 2270.0, 100.0, 2200.0);
+        ObjectNode transient2 = frame("2026-12-06T02:10:06Z", 1, 1, 80.0, 1900.0, 80.0, 1800.0);
+        // Settled frames >= 8s after lastActionEnd reflect true steady state matching SLA
+        ObjectNode settled1 = frame("2026-12-06T02:10:11Z", 1, 1, 0.0, 220.0, 0.0, 40.0);
+        ObjectNode settled2 = frame("2026-12-06T02:10:15Z", 1, 1, 0.0, 260.0, 0.0, 45.0);
+        ((ObjectNode) settled2.get("probe")).put("targetRps", 15).put("rps", 14.5);
+        ((ObjectNode) settled2.get("services").get(1)).put("cpuQuotaPercent", 100);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, settled2,
+                List.of(before, transient1, transient2, settled1, settled2), initialState);
+
+        assertTrue(eval.path("passed").asBoolean());
+        JsonNode summary = eval.path("cpuSummary");
+        assertEquals(2276.0, summary.path("p95BeforeMs").asDouble(), 0.1);
+        assertEquals(240.0, summary.path("p95AfterMs").asDouble(), 0.1);
+        assertEquals(100.0, summary.path("errorRateBeforePct").asDouble(), 0.1);
+        assertEquals(0.0, summary.path("errorRateAfterPct").asDouble(), 0.1);
+    }
+
+    @Test
+    void compoundExamEvaluatesOutageCpuScaleLoadAndAllThreeSummariesTogether() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CUSTOM")
+                .put("blindMode", true)
+                .put("predictionRequired", true)
+                .put("predictionMode", "ROOT_CAUSE")
+                .put("minImpactF1", 0.70)
+                .put("maxErrorRatePercent", 0)
+                .put("maxP95Ms", 500)
+                .put("maxActions", 5)
+                .put("maxExtraReplicas", 2);
+        criteria.putArray("minReplicas").addObject().put("service", "orders").put("count", 2);
+
+        ObjectNode initialState = mapper.createObjectNode().put("initialLoadRps", 15);
+        initialState.putArray("stoppedServices").add("cart");
+        initialState.putObject("cpuLimits").put("payment", 10);
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("prediction").putArray("predictedServices").add("cart").add("payment");
+        ArrayNode actions = control.putArray("actions");
+        actions.addObject()
+                .put("action", "START").put("service", "cart").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-06T02:20:20Z").put("completedAt", "2026-12-06T02:20:24Z")
+                .putObject("result").put("replicasBefore", 0).put("replicasAfter", 1);
+        actions.addObject()
+                .put("action", "THROTTLE_CPU").put("service", "payment").put("cpuPercent", 100).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-06T02:20:30Z").put("completedAt", "2026-12-06T02:20:32Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 1);
+        actions.addObject()
+                .put("action", "SCALE").put("service", "orders").put("replicas", 2).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-06T02:20:40Z").put("completedAt", "2026-12-06T02:20:44Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 2);
+
+        ObjectNode before = frame("2026-12-06T02:20:05Z", 1, 1, 100.0, 2200.0, 100.0, 2100.0);
+        ((ObjectNode) before.get("probe")).put("targetRps", 15).put("rps", 13.0);
+        ((ObjectNode) before.get("services").get(1)).put("cpuQuotaPercent", 10);
+        ((ArrayNode) before.get("services")).addObject().put("service", "cart").put("replicas", 1).put("runningReplicas", 0);
+
+        ObjectNode lowLoadLatest = frame("2026-12-06T02:20:55Z", 2, 1, 0.0, 190.0, 0.0, 35.0);
+        ((ObjectNode) lowLoadLatest.get("probe")).put("targetRps", 5).put("rps", 5.0);
+        ((ObjectNode) lowLoadLatest.get("services").get(1)).put("cpuQuotaPercent", 100);
+        ((ArrayNode) lowLoadLatest.get("services")).addObject().put("service", "cart").put("replicas", 1).put("runningReplicas", 1);
+
+        ObjectNode lowLoadEval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, lowLoadLatest, List.of(before, lowLoadLatest), initialState);
+        assertFalse(lowLoadEval.path("passed").asBoolean(), "Compound Exam with initialLoadRps=15 must fail if load drops to 5 RPS");
+        JsonNode loadRule = findRule(lowLoadEval, "LOAD_RPS");
+        assertNotNull(loadRule);
+        assertFalse(loadRule.path("passed").asBoolean());
+
+        ObjectNode settled = frame("2026-12-06T02:20:58Z", 2, 1, 0.0, 210.0, 0.0, 40.0);
+        ((ObjectNode) settled.get("probe")).put("targetRps", 15).put("rps", 15.0);
+        ((ObjectNode) settled.get("services").get(1)).put("cpuQuotaPercent", 100);
+        ((ArrayNode) settled.get("services")).addObject().put("service", "cart").put("replicas", 1).put("runningReplicas", 1);
+
+        ObjectNode fullEval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, settled, List.of(before, settled), initialState);
+        assertTrue(fullEval.path("passed").asBoolean());
+        assertEquals(7, fullEval.path("totalRules").asInt());
+        assertEquals(7, fullEval.path("passedRules").asInt());
+        assertEquals(1.0, fullEval.path("impact").path("f1Score").asDouble(), 0.01);
+        assertTrue(fullEval.path("outageSummary").isObject());
+        assertTrue(fullEval.path("cpuSummary").isObject());
+        assertTrue(fullEval.path("scaleSummary").isObject());
+        assertEquals(1, fullEval.path("scaleSummary").path("extraPodsUsed").asInt());
+        assertEquals(3, fullEval.path("cpuSummary").path("actionsUsed").asInt());
+    }
+
     private ObjectNode frame(String observedAt, int ordersRep, int paymentRep,
                              double probeErr, double probeP95, double edgeErr, double edgeP95) {
         ObjectNode f = mapper.createObjectNode().put("observedAt", observedAt);
