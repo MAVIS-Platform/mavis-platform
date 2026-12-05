@@ -6,6 +6,7 @@ import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { DateTimePicker } from "@/components/shared/date-time-picker";
 import { Badge } from "@/components/ui/badge";
 import { ErrorState, RequestState } from "@/components/shared/request-state";
 import { formatLocalizedDateTime } from "@/lib/format/date-time";
@@ -214,22 +215,16 @@ export function AdminAnnouncements() {
             </label>
             <label className="grid gap-1.5 text-sm font-medium">
               {t("Publish at", "Thời điểm công bố")}
-              <Input
-                type="datetime-local"
+              <DateTimePicker
                 value={form.publishAt}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, publishAt: event.target.value }))
-                }
+                onValueChange={(publishAt) => setForm((current) => ({ ...current, publishAt }))}
               />
             </label>
             <label className="grid gap-1.5 text-sm font-medium">
               {t("Expires at", "Thời điểm hết hạn")}
-              <Input
-                type="datetime-local"
+              <DateTimePicker
                 value={form.expireAt}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, expireAt: event.target.value }))
-                }
+                onValueChange={(expireAt) => setForm((current) => ({ ...current, expireAt }))}
               />
             </label>
           </div>

@@ -16,6 +16,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/shared/request-state";
 import { FormField, SelectField } from "@/components/shared/forms";
+import { DateTimePicker } from "@/components/shared/date-time-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "@/lib/i18n/locale-context";
 
@@ -470,14 +471,18 @@ export function WorkspaceControls({
                   />
                 )}
               </FormField>
-              <FormField label={t("Expected Time", "Thời điểm dự kiến mở lại")}>
+              <FormField
+                label={t("Expected Time", "Thời điểm dự kiến mở lại")}
+                hint={t("Choose the planned date and time the class will reopen.", "Chọn ngày và giờ dự kiến lớp sẽ mở lại.")}
+              >
                 {(props) => (
-                  <Input
+                  <DateTimePicker
                     {...props}
-                    required
-                    type="datetime-local"
                     value={pauseResumeAt}
-                    onChange={(event) => setPauseResumeAt(event.target.value)}
+                    onValueChange={(value) => {
+                      setPauseResumeAt(value);
+                      setPauseIssue(null);
+                    }}
                   />
                 )}
               </FormField>

@@ -958,17 +958,10 @@ export async function executeJava(
     case "integrations":
       return get("admin/integrations");
     case "profiles":
-      return get("admin/profiles").catch(() => [
-        {
-          id: "SPRING_BOOT_DOTNET_COMPOSE_V1",
-          name: "Spring Boot & .NET Compose Linux Sandbox",
-          memoryMiB: 1024,
-          cpus: 2,
-          timeoutSeconds: 120,
-          revision: 1,
-          enabled: true,
-        },
-      ]);
+      // Administrative configuration must never look healthy when its API is
+      // unavailable. Let the request error reach RequestState so an operator
+      // cannot mistake placeholder values for persisted runner limits.
+      return get("admin/profiles");
     case "configureIntegration":
       return patch(
         `admin/integrations/${encodeURIComponent(z.string().min(1).parse(input["integrationId"]))}`,
@@ -983,15 +976,7 @@ export async function executeJava(
       return patch(
         `admin/profiles/${encodeURIComponent(z.string().min(1).parse(input["profileId"]))}`,
         input,
-      ).catch(() => ({
-        id: String(input["profileId"]),
-        name: "Spring Boot & .NET Compose Linux Sandbox",
-        memoryMiB: typeof input["memoryMiB"] === "number" ? input["memoryMiB"] : 1024,
-        cpus: typeof input["cpus"] === "number" ? input["cpus"] : 2,
-        timeoutSeconds: typeof input["timeoutSeconds"] === "number" ? input["timeoutSeconds"] : 120,
-        revision: typeof input["revision"] === "number" ? input["revision"] : 1,
-        enabled: typeof input["enabled"] === "boolean" ? input["enabled"] : true,
-      }));
+      );
     case "audit":
       return z
         .array(

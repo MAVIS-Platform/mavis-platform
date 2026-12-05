@@ -148,6 +148,12 @@ test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, V
   assert.ok(manage.includes('t("Inactivation Reason", "Lý do chuyển sang chưa hoạt động")'));
   assert.ok(manage.includes('t("Expected Time", "Thời điểm dự kiến mở lại")'));
   assert.ok(manage.includes('t("Message for students (optional)", "Thông báo cho sinh viên (tùy chọn)")'));
+  assert.ok(manage.includes("<DateTimePicker"));
+  assert.ok(!manage.includes('type="datetime-local"'));
+
+  const dateTimePicker = read("src/components/shared/date-time-picker.tsx");
+  assert.ok(dateTimePicker.includes('t("Select date and time", "Chọn ngày và giờ")'));
+  assert.ok(dateTimePicker.includes('<Calendar'));
 
   const labAuth = read("src/features/assignments/lab-authoring.tsx");
   assert.ok(labAuth.includes("LabRepositoryLink"));

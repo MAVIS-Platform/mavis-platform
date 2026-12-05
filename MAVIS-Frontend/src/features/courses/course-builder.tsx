@@ -51,6 +51,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
+import { DateTimePicker } from "@/components/shared/date-time-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -633,10 +634,9 @@ function ItemFields({
       {needsAssignment && (
         <label className="block space-y-1 text-xs font-medium">
           <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
-          <Input
-            type="datetime-local"
+          <DateTimePicker
             value={draft.dueAt}
-            onChange={(event) => onChange({ dueAt: event.target.value })}
+            onValueChange={(dueAt) => onChange({ dueAt })}
           />
         </label>
       )}
@@ -1165,10 +1165,9 @@ function AddContentDialog({
             {contentKind === "PRACTICE" && (
               <label className="block space-y-1 text-sm font-medium">
                 <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
-                <Input
-                  type="datetime-local"
+                <DateTimePicker
                   value={draft.dueAt}
-                  onChange={(event) => onChange({ dueAt: event.target.value })}
+                  onValueChange={(dueAt) => onChange({ dueAt })}
                 />
               </label>
             )}
