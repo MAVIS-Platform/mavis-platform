@@ -1138,10 +1138,18 @@ export function LiveStudioWorkbench({
   const [probeApisExpanded, setProbeApisExpanded] = useState(false);
   const endpointDropdownRef = useRef<HTMLDivElement>(null);
   const [missionDraft, setMissionDraft] = useState(authoring?.instructions ?? "");
+  const missionTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const missionManuallyEditedRef = useRef(false);
   const lastSetupFingerprintRef = useRef<string | null>(null);
   const previousManualMissionRef = useRef<string | null>(null);
   const [missionSyncState, setMissionSyncState] = useState<"auto" | "manual" | "updated">("auto");
+  useEffect(() => {
+    if (builderStep !== "review") return;
+    const el = missionTextareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight + 2, 120), 340)}px`;
+  }, [missionDraft, builderStep]);
   const [baselineDraft, setBaselineDraft] = useState(authoring?.baselinePath ?? "/health");
   const [baselinePathsDraft, setBaselinePathsDraft] = useState<string[]>(() =>
     authoring?.baselinePaths?.length
@@ -8846,6 +8854,8 @@ export function LiveStudioWorkbench({
                           </div>
                         </div>
                         <Textarea
+                          ref={missionTextareaRef}
+                          data-testid="studio-mission-textarea"
                           disabled={authoring.frozen}
                           value={missionDraft}
                           onChange={(e) => {
@@ -8854,12 +8864,12 @@ export function LiveStudioWorkbench({
                             setMissionSyncState("manual");
                             setMissionDraft(e.target.value);
                           }}
-                          style={{ fontSize: 12.5, lineHeight: "1.45" }}
+                          style={{ fontSize: 12.5, lineHeight: "1.55" }}
                           placeholder={t(
                             "Auto-generated instructions for students based on Step 2.",
                             "Đề bài tự sinh theo cấu hình ở Bước 2 (bạn có thể chỉnh sửa tự do).",
                           )}
-                          className={`min-h-28 disabled:opacity-55 ${styleCfg.inputClass}`}
+                          className={`min-h-[120px] max-h-[340px] resize-y overflow-y-auto px-3 py-2.5 disabled:opacity-55 ${styleCfg.inputClass}`}
                         />
                       </div>
 
@@ -8949,37 +8959,15 @@ export function LiveStudioWorkbench({
                         </div>
                       )}
 
-                      {/* 3. Plain-language Exercise Summary */}
-                      <div className={`space-y-1 p-2.5 text-[11px] ${themeBox}`}>
-                        <p className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground">
-                          {t("3. What Students Will Experience", "3. Tóm tắt đề sinh viên nhận được")}
-                        </p>
-                        <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                          {t("Initial State:", "Trạng thái mở bài:")}{" "}
-                          <code
-                            className={`font-mono font-semibold ${
-                              authoring.initialStoppedServices.length > 0 || initialCpuEntries.length > 0
-                                ? isLight
-                                  ? "text-rose-700"
-                                  : "text-rose-300"
-                                : isLight
-                                  ? "text-emerald-700"
-                                  : "text-emerald-300"
-                            }`}
-                          >
-                            {authoring.initialStoppedServices.length === 0 && initialCpuEntries.length === 0
-                              ? t("All services healthy", "Tất cả chạy khỏe 100%")
-                              : [
-                                  authoring.initialStoppedServices.length > 0
-                                    ? `${t("Down 0x", "Tắt 0x")}: ${authoring.initialStoppedServices.join(", ")}`
-                                    : null,
-                                  initialCpuEntries.length > 0
-                                    ? `CPU: ${initialCpuEntries.map(([s, pct]) => `${s}=${pct}%`).join(", ")}`
-                                    : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                          </code>
+                      {/* Plain-language Exercise Summary */}
+                      <div
+                        data-testid="studio-review-summary"
+                        className={`space-y-2 p-3 text-[11.5px] ${themeBox}`}
+                      >
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                          {activeGoalId === "change-impact"
+                            ? t("2. What Students Will Experience", "2. Tóm tắt đề sinh viên nhận được")
+                            : t("3. What Students Will Experience", "3. Tóm tắt đề sinh viên nhận được")}
                         </p>
                         {activeGoalId === "recovery" && authoring.initialStoppedServices.length === 0 && (
                           <p
@@ -9044,14 +9032,6 @@ export function LiveStudioWorkbench({
                               )}
                             </p>
                           )}
-                        {(activeGoalId === "scale" || activeGoalId === null) && activeScaleTargets.length > 0 && (
-                          <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                            {t("Scale Targets:", "Mục tiêu Scale:")}{" "}
-                            <code className={`font-mono font-semibold ${isLight ? "text-sky-700" : "text-sky-300"}`}>
-                              {activeScaleTargets.map((item) => `${item.service} >= ${item.count}x`).join(" · ")}
-                            </code>
-                          </p>
-                        )}
                         {activeGoalId === "change-impact" && authorImpactActions.length === 0 && (
                           <p
                             data-testid="studio-impact-empty-warning"
@@ -9067,47 +9047,173 @@ export function LiveStudioWorkbench({
                             )}
                           </p>
                         )}
-                        {activeGoalId === "change-impact" && authorImpactActions.length > 0 && (
-                          <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                            {t("Target Actions:", "Thao tác mục tiêu:")}{" "}
-                            <code className={`font-mono font-semibold ${isLight ? "text-amber-700" : "text-amber-300"}`}>
-                              {authorImpactActions.map((a) => `${a.action} ${a.service}`).join(" · ")}
-                            </code>
-                          </p>
-                        )}
-                        {(autoBlindMode || (activeGoalId !== "change-impact" && maxActionsDraft != null) || maxExtraReplicasDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
-                          <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                            {t("Rules:", "Luật chơi:")}{" "}
-                            <span className="font-semibold text-foreground">
-                              {[
-                                autoBlindMode
-                                  ? t("Faults hidden on 3D until diagnosed", "Ẩn lỗi 3D đến khi chẩn đoán")
-                                  : null,
-                                activeGoalId !== "change-impact" && maxActionsDraft != null
-                                  ? t(`Max ${maxActionsDraft} changes`, `Tối đa ${maxActionsDraft} lệnh`)
-                                  : null,
-                                maxExtraReplicasDraft != null
-                                  ? t(`Quota +${maxExtraReplicasDraft} pod`, `Kho +${maxExtraReplicasDraft} pod`)
-                                  : null,
-                                (initialLoadRpsDraft ?? 1) > 1 ? `${initialLoadRpsDraft} RPS` : null,
-                              ]
-                                .filter(Boolean)
-                                .join(" · ")}
+
+                        <div className={`divide-y ${isLight ? "divide-slate-200/80" : "divide-slate-800/80"}`}>
+                          {/* Initial State */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 py-1.5 first:pt-0">
+                            <span className={`text-[11px] font-medium ${themeSubtleText}`}>
+                              {t("Initial State", "Trạng thái mở bài")}
                             </span>
-                          </p>
-                        )}
-                        {gradingSummary && (
-                          <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                            {t("Pass Criteria:", "Tiêu chí đạt:")}{" "}
-                            <span className="font-semibold text-foreground">{gradingSummary}</span>
-                          </p>
-                        )}
-                        <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                          {t("Probe API:", "API tải nền:")}{" "}
-                          <code className={`font-mono font-semibold ${isLight ? "text-sky-700" : "text-sky-300"}`}>
-                            GET {baselinePathsDraft.join(", ")}
-                          </code>
-                        </p>
+                            {authoring.initialStoppedServices.length === 0 && initialCpuEntries.length === 0 ? (
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                                  isLight
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                    : "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
+                                }`}
+                              >
+                                <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                                {t("All services healthy", "Tất cả chạy khỏe 100%")}
+                              </span>
+                            ) : (
+                              <div className="flex flex-wrap justify-end gap-1">
+                                {authoring.initialStoppedServices.map((svcName) => (
+                                  <span
+                                    key={`init-stop-${svcName}`}
+                                    className={`inline-flex items-center whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                                      isLight
+                                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                                        : "border-rose-500/35 bg-rose-500/15 text-rose-200"
+                                    }`}
+                                  >
+                                    0x · {svcName}
+                                  </span>
+                                ))}
+                                {initialCpuEntries.map(([svcName, pct]) => (
+                                  <span
+                                    key={`init-cpu-${svcName}`}
+                                    className={`inline-flex items-center whitespace-nowrap rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold ${
+                                      isLight
+                                        ? "border-amber-300 bg-amber-50 text-amber-800"
+                                        : "border-amber-500/35 bg-amber-500/15 text-amber-200"
+                                    }`}
+                                  >
+                                    CPU {pct}% · {svcName}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Target Actions (Change Impact) */}
+                          {activeGoalId === "change-impact" && authorImpactActions.length > 0 && (
+                            <div className="space-y-1.5 py-1.5">
+                              <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
+                                {t("Target Actions", "Thao tác mục tiêu")} ({authorImpactActions.length})
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {authorImpactActions.map((a) => (
+                                  <span
+                                    key={`summary-act-${a.service}`}
+                                    className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                                      isLight
+                                        ? "border-amber-300 bg-amber-50 text-amber-900"
+                                        : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                    }`}
+                                  >
+                                    <span className="text-[10px] uppercase opacity-75">{a.action}</span>
+                                    <span>{a.service}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Scale Targets */}
+                          {(activeGoalId === "scale" || activeGoalId === null) && activeScaleTargets.length > 0 && (
+                            <div className="space-y-1.5 py-1.5">
+                              <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
+                                {t("Scale Targets", "Mục tiêu Scale")}
+                              </span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {activeScaleTargets.map((item) => (
+                                  <span
+                                    key={`summary-scale-${item.service}`}
+                                    className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                                      isLight
+                                        ? "border-sky-200 bg-sky-50 text-sky-800"
+                                        : "border-sky-500/35 bg-sky-500/15 text-sky-200"
+                                    }`}
+                                  >
+                                    {item.service} ≥ {item.count}x
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Rules */}
+                          {(autoBlindMode ||
+                            (activeGoalId !== "change-impact" && maxActionsDraft != null) ||
+                            maxExtraReplicasDraft != null ||
+                            (initialLoadRpsDraft ?? 1) > 1) && (
+                            <div className="space-y-1.5 py-1.5">
+                              <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
+                                {t("Rules", "Luật chơi")}
+                              </span>
+                              <div className="flex flex-wrap gap-1">
+                                {[
+                                  autoBlindMode
+                                    ? t("Faults hidden until diagnosed", "Ẩn lỗi 3D đến khi chẩn đoán")
+                                    : null,
+                                  activeGoalId !== "change-impact" && maxActionsDraft != null
+                                    ? t(`Max ${maxActionsDraft} changes`, `Tối đa ${maxActionsDraft} lệnh`)
+                                    : null,
+                                  maxExtraReplicasDraft != null
+                                    ? t(`Quota +${maxExtraReplicasDraft} pod`, `Kho +${maxExtraReplicasDraft} pod`)
+                                    : null,
+                                  (initialLoadRpsDraft ?? 1) > 1 ? `${initialLoadRpsDraft} RPS` : null,
+                                ]
+                                  .filter((item): item is string => Boolean(item))
+                                  .map((rule) => (
+                                    <span
+                                      key={rule}
+                                      className={`inline-flex items-center whitespace-nowrap rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${
+                                        isLight
+                                          ? "border-slate-200 bg-slate-100 text-slate-700"
+                                          : "border-slate-700 bg-slate-900 text-slate-200"
+                                      }`}
+                                    >
+                                      {rule}
+                                    </span>
+                                  ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Pass Criteria */}
+                          {gradingSummary && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+                              <span className={`text-[11px] font-medium ${themeSubtleText}`}>
+                                {t("Pass Criteria", "Tiêu chí đạt")}
+                              </span>
+                              <span className="text-right text-[11.5px] font-semibold text-foreground">
+                                {gradingSummary}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Probe API */}
+                          <div className="space-y-1.5 pt-1.5">
+                            <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
+                              {t("Probe API:", "API tải nền:")}
+                            </span>
+                            <div className="flex flex-wrap gap-1">
+                              {baselinePathsDraft.map((route) => (
+                                <code
+                                  key={`summary-probe-${route}`}
+                                  className={`inline-flex items-center rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-semibold ${
+                                    isLight
+                                      ? "border-sky-200 bg-sky-50 text-sky-800"
+                                      : "border-sky-500/35 bg-sky-500/10 text-sky-300"
+                                  }`}
+                                >
+                                  GET {route}
+                                </code>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   )}

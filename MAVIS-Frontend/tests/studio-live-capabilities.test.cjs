@@ -4376,4 +4376,8 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
   assert.ok(workbenchSrc.includes('data-testid="studio-probe-apis-toggle"'));
   assert.match(workbenchSrc, /activeGoalId !== "change-impact" && \(\s*<div\s+data-testid="studio-difficulty-rules"/);
   assert.ok(workbenchSrc.includes("hop1-${svcName}") && workbenchSrc.includes("hop2-${svcName}"));
+
+  // 4. Step 3 Mission textarea auto-scales to content & Review Summary renders structured pill chips
+  assert.ok(workbenchSrc.includes('data-testid="studio-mission-textarea"') && workbenchSrc.includes("missionTextareaRef"));
+  assert.ok(workbenchSrc.includes('data-testid="studio-review-summary"') && workbenchSrc.includes("summary-act-${a.service}"));
 });
