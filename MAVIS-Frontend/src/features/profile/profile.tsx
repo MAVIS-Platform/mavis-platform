@@ -333,28 +333,33 @@ export function ProfileDetails({ user }: { user: User }) {
                 )}
               </p>
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-1.5 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-1.5 text-xs text-muted-foreground">
-              <span className="shrink-0 font-medium">{t("Account ID:")}</span>
-              <code className="min-w-0 flex-1 break-all font-mono text-[11px]" title={user.id}>
-                {user.id}
-              </code>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className={`h-7 gap-1 px-2 text-[11px] ${
-                  copied ? "text-emerald-600 dark:text-emerald-400" : ""
-                }`}
-                aria-label={t("Copy Account ID")}
-                onClick={() => void copyAccountId()}
-              >
-                {copied ? (
-                  <Check className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <Copy className="size-3.5" aria-hidden="true" />
-                )}
-                {copied ? t("Copied!", "Đã chép!") : t("Copy")}
-              </Button>
+            <div className="min-w-0 space-y-1.5 rounded-lg border border-border/60 bg-muted/25 px-2.5 py-2 text-xs text-muted-foreground">
+              <span className="block font-medium">{t("Account ID:")}</span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <code
+                  className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[11px]"
+                  title={user.id}
+                >
+                  {user.id}
+                </code>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className={`h-7 shrink-0 gap-1 px-2 text-[11px] ${
+                    copied ? "text-emerald-600 dark:text-emerald-400" : ""
+                  }`}
+                  aria-label={t("Copy Account ID")}
+                  onClick={() => void copyAccountId()}
+                >
+                  {copied ? (
+                    <Check className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <Copy className="size-3.5" aria-hidden="true" />
+                  )}
+                  {copied ? t("Copied!", "Đã chép!") : t("Copy")}
+                </Button>
+              </div>
             </div>
             {copyNotice && (
               <p role="status" className="text-xs text-muted-foreground">

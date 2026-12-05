@@ -1820,6 +1820,8 @@ test("profile renders real account data, compact statistics and a modal password
   assert.ok(html.includes("overflow-wrap:anywhere"));
   assert.ok(html.includes('data-testid="profile-responsive-layout"'));
   assert.ok(html.includes("lg:grid-cols-[minmax(0,1fr)_18rem]"));
+  assert.ok(html.includes("truncate whitespace-nowrap font-mono"));
+  assert.ok(html.includes("h-7 shrink-0 gap-1"));
   assert.ok(!html.includes("Classes Teaching"));
   assert.ok(!html.includes("lg:grid-cols-[340px_minmax(0,1fr)]"));
   assert.equal((html.match(/<form/g) || []).length, 1);

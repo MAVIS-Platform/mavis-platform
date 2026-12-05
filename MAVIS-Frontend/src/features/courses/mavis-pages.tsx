@@ -154,13 +154,6 @@ function CourseCard({
     <article className="group flex h-full flex-col rounded-2xl border bg-card p-5 shadow-[var(--shadow-low)]">
       <CourseCover courseId={workspace.id} className="rounded-xl" />
       <div className="mt-4 flex items-start justify-between gap-2">
-        <Badge
-          variant="outline"
-          title={workspace.code || undefined}
-          className="min-w-0 max-w-[58%] truncate border-primary/20 bg-primary/5 text-primary"
-        >
-          <span className="truncate">{workspace.code || "COURSE"}</span>
-        </Badge>
         <Badge variant="outline" className="shrink-0 whitespace-nowrap">
           {workspaceStatusLabel(workspace.status, t)}
         </Badge>
@@ -1052,17 +1045,9 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
                     <article
                       key={course.workspaceId}
                       className="group flex flex-col rounded-2xl border bg-card p-5 shadow-[var(--shadow-low)] transition-all hover:border-primary/40 hover:shadow-md"
-                    >
+                      >
                       <CourseCover courseId={course.workspaceId} className="rounded-xl" />
                       <div className="mt-4 flex flex-wrap gap-1.5">
-                        {course.code && (
-                          <Badge
-                            variant="outline"
-                            className="border-primary/25 bg-primary/5 font-mono text-primary"
-                          >
-                            {course.code}
-                          </Badge>
-                        )}
                         {course.categories.slice(0, 1).map((topic) => (
                           <Badge key={topic} variant="secondary">
                             {topicLabel(topic, t)}

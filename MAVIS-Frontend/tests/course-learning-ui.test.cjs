@@ -50,6 +50,12 @@ test("MAVIS catalog pages own the new shell while roadmap and Lab keep the exist
   assert.match(mavisPages, /const COURSES_PER_PAGE = 6/);
   assert.match(mavisPages, /<CourseCover courseId=\{workspace\.id\}/);
   assert.match(mavisPages, /<CourseCover courseId=\{course\.workspaceId\}/);
+  const studentCourseCard = mavisPages.slice(
+    mavisPages.indexOf("function CourseCard"),
+    mavisPages.indexOf("function PageTitle"),
+  );
+  assert.doesNotMatch(studentCourseCard, /workspace\.code/);
+  assert.doesNotMatch(mavisPages, /\{course\.code\}\s*<\/Badge>/);
   assert.match(home, /<PublicHomepage\s*\/>/);
 });
 
@@ -1899,9 +1905,10 @@ test("Bug #02: CourseBuilder resolves linked Lab assignment tiers and keeps modu
   assert.match(workspaceScreens, /CourseAuthoringFlow/);
 });
 
-test("Curriculum items drag from their container without taking over titles or actions", () => {
+test("Modules and curriculum items drag from their containers without taking over titles or actions", () => {
   const builder = read("src/features/courses/course-builder.tsx");
 
+  assert.match(builder, /id=\{moduleSortableId\(module\.id\)\}\s+activationArea="container"/);
   assert.match(builder, /activationArea="container"/);
   assert.match(builder, /touch-none cursor-grab active:cursor-grabbing/);
   assert.match(builder, /onPointerDown=\{\(event\) =>\s*event\.stopPropagation\(\)\s*\}/);

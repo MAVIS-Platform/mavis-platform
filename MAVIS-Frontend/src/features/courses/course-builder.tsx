@@ -2193,6 +2193,7 @@ export function CourseBuilder({
                           <SortableListItem
                             key={module.id}
                             id={moduleSortableId(module.id)}
+                            activationArea="container"
                             disabled={
                               !isDraft || !canCreateModules || busy || Boolean(normalizedQuery)
                             }
@@ -2207,7 +2208,13 @@ export function CourseBuilder({
                                 }`}
                               >
                                 <div className="flex items-center gap-2 px-4 py-3.5">
-                                  {dragHandle}
+                                  <span
+                                    className="touch-none cursor-grab rounded-md p-1 text-muted-foreground active:cursor-grabbing"
+                                    title={t("Drag to reorder", "Kéo để sắp xếp")}
+                                    aria-hidden="true"
+                                  >
+                                    <GripVertical className="size-4" />
+                                  </span>
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2216,6 +2223,8 @@ export function CourseBuilder({
                                         [module.id]: !prev[module.id],
                                       }))
                                     }
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onKeyDown={(event) => event.stopPropagation()}
                                     aria-expanded={!isCollapsed}
                                     title={
                                       prereqTitle
@@ -2241,7 +2250,11 @@ export function CourseBuilder({
                                   </button>
 
                                   {isDraft && (
-                                    <div className="flex shrink-0 items-center gap-0.5">
+                                    <div
+                                      className="flex shrink-0 touch-auto items-center gap-0.5"
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      onKeyDown={(event) => event.stopPropagation()}
+                                    >
                                       <button
                                         type="button"
                                         onClick={() => openEditModule(module)}
@@ -2281,7 +2294,10 @@ export function CourseBuilder({
                                 </div>
 
                                 {!isCollapsed && (
-                                  <>
+                                  <div
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    onKeyDown={(event) => event.stopPropagation()}
+                                  >
                                     {visibleItems.length > 0 ? (
                                       <SortableContext
                                         items={visibleItems.map((item) =>
@@ -2527,7 +2543,7 @@ export function CourseBuilder({
                                         </button>
                                       </div>
                                     )}
-                                  </>
+                                  </div>
                                 )}
                               </div>
                             )}
