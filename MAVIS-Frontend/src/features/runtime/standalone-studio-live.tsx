@@ -344,7 +344,6 @@ function StandaloneStudioContent() {
       }
     }
   };
-  const [canvasOpened, setCanvasOpened] = useState(false);
   const [visualSaved, setVisualSaved] = useState(false);
   const [visualError, setVisualError] = useState("");
 
@@ -629,32 +628,33 @@ function StandaloneStudioContent() {
   );
 
   const autoLinkedLabRef = useRef<string | null>(null);
-  // Auto-link newly created Labs to the already-ready Course Docker runtime so lecturers never need manual Sync Docker per Lab.
+  // Auto-prepare Studio topology & link Lab on entry so Author Mode opens directly into the 3D Builder without a redundant Prepare screen.
   useEffect(() => {
     if (
       !isAuthorMode ||
       !workspaceId ||
       !assignmentId ||
       !projectId ||
-      !isRuntimeReady ||
       setup.isPending ||
       assignments.isPending ||
       exercise.isPending ||
+      runtimeConfig.isPending ||
+      readiness.isPending ||
       autoStudio.isPending ||
       autoLinkedLabRef.current === assignmentId
     ) {
       return;
     }
-    const isFrozenActiveLab = setup.data?.status === "ACTIVE" && published;
-    if (isFrozenActiveLab || exercise.data?.runtimeProjectId) {
+    if (setup.data?.status === "ARCHIVED") {
       return;
     }
-    const missingLink = !assignment?.referenceSource?.projectId || !exercise.data;
-    if (!missingLink) return;
+    const isFrozenActiveLab = setup.data?.status === "ACTIVE" && published;
+    const needsTopology = !previewTopology;
+    const missingLink = !isFrozenActiveLab && !exercise.data?.runtimeProjectId && (!assignment?.referenceSource?.projectId || !exercise.data);
+    if (!needsTopology && !missingLink) return;
     autoLinkedLabRef.current = assignmentId;
     autoStudio.mutate(undefined, {
       onSuccess: () => {
-        setCanvasOpened(true);
         void exercise.refetch();
         void runtimeConfig.refetch();
         void readiness.refetch();
@@ -666,13 +666,15 @@ function StandaloneStudioContent() {
     workspaceId,
     assignmentId,
     projectId,
-    isRuntimeReady,
     setup.isPending,
     setup.data?.status,
     published,
     assignments.isPending,
     exercise.isPending,
     exercise.data,
+    runtimeConfig.isPending,
+    readiness.isPending,
+    previewTopology,
     assignment?.referenceSource?.projectId,
     autoStudio,
     exercise,
@@ -793,7 +795,6 @@ function StandaloneStudioContent() {
   const runPrepareRuntime = () => {
     autoStudio.mutate(undefined, {
       onSuccess: () => {
-        setCanvasOpened(true);
         void exercise.refetch();
         void runtimeConfig.refetch();
         void readiness.refetch();
@@ -2332,10 +2333,23 @@ function StandaloneStudioContent() {
   const labTitle =
     (isAuthorMode ? assignment?.title : studentContext.data?.assignment?.title) ?? "";
   const studentExercise = !isAuthorMode ? studentContext.data?.studioExercise : null;
+  const isAuthorPreparing = Boolean(
+    isAuthorMode &&
+      projectId &&
+      !previewTopology &&
+      !isRuntimeReady &&
+      sessionList.length === 0 &&
+      (autoStudio.isPending || (!autoStudio.error && autoLinkedLabRef.current !== assignmentId && setup.data?.status !== "ARCHIVED")),
+  );
   const showAuthorCanvas =
-    isRuntimeReady || Boolean(previewTopology) || canvasOpened || sessionList.length > 0;
+    isRuntimeReady || Boolean(previewTopology) || sessionList.length > 0;
   const isInitialLoading =
-    workspaces.isPending || (isAuthorMode ? assignments.isPending || (!projectId && setup.isPending) : studentContext.isPending);
+    workspaces.isPending ||
+    (isAuthorMode
+      ? assignments.isPending ||
+        (!projectId && setup.isPending) ||
+        (Boolean(projectId) && !previewTopology && (runtimeConfig.isPending || readiness.isPending))
+      : studentContext.isPending);
   const initialLoadError =
     workspaces.error ??
     (isAuthorMode ? assignments.error : studentContext.error) ??
@@ -2813,42 +2827,36 @@ function StandaloneStudioContent() {
             </Button>
           </div>
         ) : isAuthorMode && !showAuthorCanvas ? (
-          <div className="m-auto flex max-w-lg flex-col items-center rounded-2xl border border-border bg-card px-8 py-10 text-center shadow-sm">
-            <h1 className="text-base font-semibold text-foreground">
-              {t("Prepare Visual Studio 3D", "Chuẩn bị Studio 3D")}
-            </h1>
-            {availableApplications.length > 0 && (
-              <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                {availableApplications.map((svc) => (
-                  <span
-                    key={svc}
-                    className="rounded-md border border-border bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
-                  >
-                    {svc}
-                  </span>
-                ))}
-              </div>
-            )}
-            {readinessBlockers.length > 0 && (
-              <div className="mt-4 w-full rounded-xl border border-amber-400/50 bg-amber-50 px-4 py-3 text-left text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-300">
-                <p className="mb-1 font-medium">
-                  {t("Docker preflight check", "Kiểm tra Docker")}
-                </p>
-                <ul className="list-disc space-y-0.5 pl-4">
+          isAuthorPreparing ? (
+            <div className="m-auto p-6">
+              <LoadingState
+                label={t("Preparing Visual Studio 3D…", "Đang chuẩn bị Studio 3D…")}
+              />
+            </div>
+          ) : (
+            <div className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
+              <h1 className="text-base font-semibold text-foreground">
+                {t("Unable to load 3D Studio topology", "Không thể tải sơ đồ Studio 3D")}
+              </h1>
+              {readinessBlockers.length > 0 && (
+                <ul className="list-disc space-y-1 rounded-lg border border-amber-400/40 bg-amber-50/80 px-4 py-2.5 text-left text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-300">
                   {readinessBlockers.slice(0, 4).map((issue) => (
                     <li key={issue}>{issue}</li>
                   ))}
                 </ul>
+              )}
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <Button type="button" size="sm" disabled={autoStudio.isPending} onClick={runPrepareRuntime}>
+                  {t("Retry", "Thử lại")}
+                </Button>
+                <Button asChild size="sm" variant="outline">
+                  <Link href={returnHref}>
+                    {t("Back to Lab Setup", "Về thiết lập Lab")}
+                  </Link>
+                </Button>
               </div>
-            )}
-            <div className="mt-6">
-              <Button type="button" disabled={autoStudio.isPending} onClick={runPrepareRuntime}>
-                {autoStudio.isPending
-                  ? t("Preparing Visual Studio…", "Đang chuẩn bị Studio 3D…")
-                  : t("Open Visual Studio Builder", "Mở Studio 3D soạn bài")}
-              </Button>
             </div>
-          </div>
+          )
         ) : (
           <LiveStudioWorkbench
             standalone

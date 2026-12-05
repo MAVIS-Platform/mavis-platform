@@ -4350,3 +4350,25 @@ test("Compound Exam (CUSTOM) P0+P1: empty guard, dedicated guide, settle countdo
   assert.ok(unlockedCompound.stats[2].value.includes("2250 → 210 ms"));
   assert.ok(unlockedCompound.stats[3].value.includes("100 → 0%"));
 });
+
+test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D gate and hides dead read-only Docker chrome when Docker is OFF", () => {
+  const standaloneSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+
+  // 1. Standalone Studio never shows the redundant "Prepare Visual Studio 3D" interstitial gate
+  assert.ok(!standaloneSrc.includes("Prepare Visual Studio 3D"));
+  assert.ok(standaloneSrc.includes("runtimeConfig.isPending || readiness.isPending"));
+  assert.ok(standaloneSrc.includes("isAuthorPreparing"));
+
+  // 2. Dead read-only live-Docker widgets stay hidden in Author Design Mode (!showLiveSessionControls)
+  assert.match(workbenchSrc, /\{showLiveSessionControls && \(\s*<div data-tour="studio-telemetry-hud"/);
+  assert.ok(workbenchSrc.includes("{authoring && !isPreviewMode && ("));
+  assert.ok(workbenchSrc.includes("{showLiveSessionControls && !bottomCollapsed && ("));
+  assert.ok(workbenchSrc.includes("{showLiveSessionControls && !missionHidden && ("));
+});

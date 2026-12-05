@@ -2999,7 +2999,8 @@ export function LiveStudioWorkbench({
             })}
           </div>
 
-          {/* Compact Live Metrics Summary & Session Switcher Popover */}
+          {/* Compact Live Metrics Summary & Session Switcher Popover (only when live Docker controls apply) */}
+          {showLiveSessionControls && (
           <div data-tour="studio-telemetry-hud" className="relative shrink-0">
             <button
               type="button"
@@ -3156,6 +3157,7 @@ export function LiveStudioWorkbench({
               </div>
             )}
           </div>
+          )}
 
           {recordingSteps > 0 && (
             <Button
@@ -3376,7 +3378,7 @@ export function LiveStudioWorkbench({
                     </span>
                     <span className="font-mono text-xs text-primary">{showLeft ? "ON" : "OFF"}</span>
                   </button>
-                  {missionHidden && (
+                  {!authoring && missionHidden && (
                     <button
                       type="button"
                       onClick={() => {
@@ -3698,6 +3700,7 @@ export function LiveStudioWorkbench({
               aria-label={t("Studio tools", "Công cụ Studio")}
               className={`pointer-events-auto absolute top-4 left-4 z-20 flex flex-col items-center gap-1.5 p-1.5 ${styleCfg.railClass}`}
             >
+              {showLiveSessionControls && (
               <button
                 type="button"
                 data-tour="studio-tool-mission"
@@ -3718,6 +3721,7 @@ export function LiveStudioWorkbench({
               >
                 <Target className="size-4" aria-hidden="true" />
               </button>
+              )}
 
               <button
                 type="button"
@@ -3752,7 +3756,7 @@ export function LiveStudioWorkbench({
                 <Layers className="size-4" aria-hidden="true" />
               </button>
 
-              {authoring && (
+              {authoring && !isPreviewMode && (
                 <button
                   type="button"
                   data-tour="studio-tool-diagnostics"
@@ -3780,73 +3784,75 @@ export function LiveStudioWorkbench({
                 </button>
               )}
 
-              <span className={`my-0.5 h-px w-6 ${styleCfg.dividerClass}`} aria-hidden="true" />
-
               {showLiveSessionControls && (
-                <button
-                  type="button"
-                  title={t("Snapshots & History", "Lịch sử Snapshot")}
-                  aria-label={t("Snapshots & History", "Lịch sử Snapshot")}
-                  aria-pressed={!bottomCollapsed && tab === "snapshots"}
-                  onClick={() => {
-                    if (!bottomCollapsed && tab === "snapshots") {
-                      setBottomCollapsed(true);
-                    } else {
-                      setTab("snapshots");
-                      setBottomCollapsed(false);
-                    }
-                  }}
-                  className={`relative grid size-9 place-items-center transition ${
-                    !bottomCollapsed && tab === "snapshots"
-                      ? styleCfg.railActiveClass
-                      : styleCfg.railIdleClass
-                  }`}
-                >
-                  <History className="size-4" aria-hidden="true" />
-                  {snapshotCount + liveReplays.length > 0 && (
-                    <span
-                      style={{ fontSize: 9, lineHeight: 1 }}
-                      className={`pointer-events-none absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
-                    >
-                      {snapshotCount + liveReplays.length}
-                    </span>
-                  )}
-                </button>
-              )}
+                <>
+                  <span className={`my-0.5 h-px w-6 ${styleCfg.dividerClass}`} aria-hidden="true" />
 
-              <button
-                type="button"
-                title={t("Logs & Traces", "Log & Trace")}
-                aria-label={t("Logs & Traces", "Log & Trace")}
-                aria-pressed={!bottomCollapsed && tab === "logs"}
-                onClick={() => {
-                  if (!bottomCollapsed && tab === "logs") {
-                    setBottomCollapsed(true);
-                  } else {
-                    setTab("logs");
-                    setBottomCollapsed(false);
-                  }
-                }}
-                className={`relative grid size-9 place-items-center transition ${
-                  !bottomCollapsed && tab === "logs"
-                    ? styleCfg.railActiveClass
-                    : styleCfg.railIdleClass
-                }`}
-              >
-                <Terminal className="size-4" aria-hidden="true" />
-                {logsAndTracesCount > 0 && (
-                  <span
-                    style={{ fontSize: 9, lineHeight: 1 }}
-                    className={`pointer-events-none absolute -top-1 -right-1 rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
+                  <button
+                    type="button"
+                    title={t("Snapshots & History", "Lịch sử Snapshot")}
+                    aria-label={t("Snapshots & History", "Lịch sử Snapshot")}
+                    aria-pressed={!bottomCollapsed && tab === "snapshots"}
+                    onClick={() => {
+                      if (!bottomCollapsed && tab === "snapshots") {
+                        setBottomCollapsed(true);
+                      } else {
+                        setTab("snapshots");
+                        setBottomCollapsed(false);
+                      }
+                    }}
+                    className={`relative grid size-9 place-items-center transition ${
+                      !bottomCollapsed && tab === "snapshots"
+                        ? styleCfg.railActiveClass
+                        : styleCfg.railIdleClass
+                    }`}
                   >
-                    {logsAndTracesCount > 99 ? "99+" : logsAndTracesCount}
-                  </span>
-                )}
-              </button>
+                    <History className="size-4" aria-hidden="true" />
+                    {snapshotCount + liveReplays.length > 0 && (
+                      <span
+                        style={{ fontSize: 9, lineHeight: 1 }}
+                        className={`pointer-events-none absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
+                      >
+                        {snapshotCount + liveReplays.length}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    title={t("Logs & Traces", "Log & Trace")}
+                    aria-label={t("Logs & Traces", "Log & Trace")}
+                    aria-pressed={!bottomCollapsed && tab === "logs"}
+                    onClick={() => {
+                      if (!bottomCollapsed && tab === "logs") {
+                        setBottomCollapsed(true);
+                      } else {
+                        setTab("logs");
+                        setBottomCollapsed(false);
+                      }
+                    }}
+                    className={`relative grid size-9 place-items-center transition ${
+                      !bottomCollapsed && tab === "logs"
+                        ? styleCfg.railActiveClass
+                        : styleCfg.railIdleClass
+                    }`}
+                  >
+                    <Terminal className="size-4" aria-hidden="true" />
+                    {logsAndTracesCount > 0 && (
+                      <span
+                        style={{ fontSize: 9, lineHeight: 1 }}
+                        className={`pointer-events-none absolute -top-1 -right-1 rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
+                      >
+                        {logsAndTracesCount > 99 ? "99+" : logsAndTracesCount}
+                      </span>
+                    )}
+                  </button>
+                </>
+              )}
             </nav>
 
             {/* MODERN MAVIS MISSION CARD (Docked cleanly beside Left Rail — Freely Draggable & Resizable) */}
-            {!missionHidden && (
+            {showLiveSessionControls && !missionHidden && (
               <div
                 ref={missionCardRef}
                 data-tour="studio-mission"
@@ -4291,8 +4297,8 @@ export function LiveStudioWorkbench({
             )}
           </div>
 
-          {/* SLIDE-UP BOTTOM TELEMETRY, LOGS & SNAPSHOTS DRAWER (Hidden by default so canvas gets 90% of viewport) */}
-          {!bottomCollapsed && (
+          {/* SLIDE-UP BOTTOM TELEMETRY, LOGS & SNAPSHOTS DRAWER (Only when live Docker controls apply) */}
+          {showLiveSessionControls && !bottomCollapsed && (
           <>
           <div
             role="separator"

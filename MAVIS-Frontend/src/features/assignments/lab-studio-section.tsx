@@ -553,19 +553,6 @@ export function LabStudioSection({
               )}
             </p>
 
-            {availableApplications.length > 0 && (
-              <div className="mt-4 flex max-w-xl flex-wrap items-center justify-center gap-1.5">
-                {availableApplications.map((svc) => (
-                  <span
-                    key={svc}
-                    className="rounded-md border bg-background px-2 py-0.5 font-mono text-xs text-foreground/85"
-                  >
-                    {svc}
-                  </span>
-                ))}
-              </div>
-            )}
-
             {readinessBlockers.length > 0 && (
               <div className="mt-4 max-w-lg rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-left text-xs text-amber-700 dark:text-amber-300">
                 <p className="mb-1 font-medium">
