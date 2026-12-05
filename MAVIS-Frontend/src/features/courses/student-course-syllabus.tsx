@@ -116,8 +116,8 @@ function formatSyllabusItemDescription(
   if (!description) return description;
   if (/Vượt qua\s+Quiz\s*Gate\s*\(\s*>=\s*70%\s*\)/i.test(description)) {
     return t(
-      "Complete the quiz (>= 70%) to unlock the next hands-on lab.",
-      "Hoàn thành bài trắc nghiệm (đạt tối thiểu 70%) để mở khóa bài thực hành tiếp theo.",
+      "Complete the quiz (> 70%) to unlock the next hands-on lab.",
+      "Đạt trên 70% bài trắc nghiệm để mở khóa bài thực hành tiếp theo.",
     );
   }
   return description.replace(/Quiz\s*Gate/gi, t("Quiz", "bài kiểm tra"));
@@ -488,11 +488,21 @@ export function StudentCourseSyllabus({
     );
     if (
       backendQuiz &&
-      backendQuiz.assignmentId === activeModuleBackendQuizItem?.assignmentId &&
-      activeModuleBackendQuiz.data != null &&
-      !isBackendQuizPassed(backendQuiz.assignmentId)
+      client.mode === "backend" &&
+      session.data?.user?.role === "student" &&
+      !activeModuleBackendQuizLocked
     ) {
-      return backendQuiz;
+      if (backendQuiz.assignmentId === activeModuleBackendQuizItem?.assignmentId) {
+        if (
+          activeModuleBackendQuiz.isLoading ||
+          (activeModuleBackendQuiz.data != null &&
+            !isBackendQuizPassed(backendQuiz.assignmentId))
+        ) {
+          return backendQuiz;
+        }
+      } else if (!isBackendQuizPassed(backendQuiz.assignmentId)) {
+        return backendQuiz;
+      }
     }
     return undefined;
   };
@@ -538,6 +548,20 @@ export function StudentCourseSyllabus({
       }),
     );
   }, [safeCourseReturnTo, roadmapBackScope]);
+
+  const clearSelectedItem = (nextModuleId?: string | null) => {
+    setSelectedItemId("");
+    setPracticePanel("none");
+    setTocOpen(false);
+    router.replace(
+      buildUrlWithParams("/roadmap", searchParams, {
+        workspace: workspaceId,
+        module: nextModuleId !== undefined ? nextModuleId : (searchParams.get("module") ?? null),
+        item: null,
+      }),
+      { scroll: false },
+    );
+  };
 
   const selectCurriculumItem = (item: OutlineItemData) => {
     if (isItemLocked(item)) {
@@ -646,8 +670,7 @@ export function StudentCourseSyllabus({
                       disabled={mod.items.length === 0}
                       onClick={() => {
                         setSelectedModuleId(mod.id);
-                        setSelectedItemId("");
-                        setPracticePanel("none");
+                        clearSelectedItem(mod.id);
                         setActiveTab("player");
                       }}
                       className={`w-full rounded-lg px-3 py-2 text-left text-sm transition-colors ${
@@ -857,7 +880,9 @@ export function StudentCourseSyllabus({
                         linkedLab?.state === "PASSED" ||
                         isStandaloneQuizPassed ||
                         (item.type === "QUIZ" && isBackendQuizPassed(item.assignmentId));
-                      const isTheoryDone = item.type === "THEORY" && isTheoryCompleted(item.id);
+                      const isTheoryDone =
+                        (item.type === "THEORY" || isStandaloneDiagramItem(item)) &&
+                        isTheoryCompleted(item.id);
                       const lockedLabRecord = lockedLabForItem(item);
                       const inlineQuizGate = inlineQuizGateItemFor(item);
                       const isLocked = isItemLocked(item);
@@ -899,9 +924,10 @@ export function StudentCourseSyllabus({
                                         const reqPct = parseInlineQuizPassPercent(
                                           inlineQuizGate.content,
                                         );
+                                        const thresholdText = reqPct >= 100 ? "100%" : `> ${reqPct}%`;
                                         return t(
-                                          `Pass the Quiz (>= ${reqPct}%) to unlock Studio Live`,
-                                          `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa MAVIS Studio`,
+                                          `Pass the Quiz (${thresholdText}) to unlock Studio Live`,
+                                          `Đạt bài Quiz (${thresholdText}) để mở khóa MAVIS Studio`,
                                         );
                                       })()
                                     : t(
@@ -975,9 +1001,10 @@ export function StudentCourseSyllabus({
                                       const reqPct = parseInlineQuizPassPercent(
                                         submitQuizGate.content,
                                       );
+                                      const thresholdText = reqPct >= 100 ? "100%" : `> ${reqPct}%`;
                                       return t(
-                                        `Pass the Quiz (>= ${reqPct}%) to unlock submission`,
-                                        `Hoàn thành bài Quiz (>= ${reqPct}%) để mở khóa nộp bài`,
+                                        `Pass the Quiz (${thresholdText}) to unlock submission`,
+                                        `Đạt bài Quiz (${thresholdText}) để mở khóa nộp bài`,
                                       );
                                     })()
                                   : t(
@@ -1026,10 +1053,7 @@ export function StudentCourseSyllabus({
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={() => {
-                      setSelectedItemId("");
-                      setPracticePanel("none");
-                    }}
+                    onClick={() => clearSelectedItem()}
                   >
                     <ArrowLeft className="mr-1.5 size-4" aria-hidden="true" />
                     {t("Back to course", "Quay lại khóa học")}
@@ -1052,7 +1076,9 @@ export function StudentCourseSyllabus({
                         {activeModule?.items.map((item) => {
                           const selected = item.id === activeItem.id;
                           const locked = isItemLocked(item);
-                          const theoryDone = item.type === "THEORY" && isTheoryCompleted(item.id);
+                          const theoryDone =
+                            (item.type === "THEORY" || isStandaloneDiagramItem(item)) &&
+                            isTheoryCompleted(item.id);
                           return (
                             <button
                               key={item.id}

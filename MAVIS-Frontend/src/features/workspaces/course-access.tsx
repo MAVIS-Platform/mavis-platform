@@ -734,6 +734,11 @@ export type StudentLabContext = {
     frozenQuizCorrectCount?: number | null;
     frozenQuizTotalQuestions?: number | null;
     frozenQuizPassPercent?: number | null;
+    courseQuizEvidence?: {
+      correctCount?: number | null;
+      questionCount?: number | null;
+      passPercent?: number | null;
+    } | null;
     submissionNotes?: string | null;
     studentSnapshots?: Array<{ writtenExplanation?: string | null }> | null;
   } | null;
