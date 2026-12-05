@@ -147,6 +147,7 @@ export function modelSummary(raw: unknown) {
       projectId: z.string().uuid(),
       projectName: nullableText.optional(),
       repositoryUrl: nullableText.optional(),
+      systemName: nullableText.optional(),
       sourceSnapshotId: z.string().uuid(),
       revision: z.number().int().positive(),
       origin: nullableText,
@@ -170,6 +171,8 @@ export function modelSummary(raw: unknown) {
     revision: m.revision,
     origin: m.origin ?? null,
     label: sourceLabel ? `${sourceLabel} · ${revisionLabel}` : revisionLabel,
+    ...(m.systemName ? { systemName: m.systemName } : {}),
+    ...(m.repositoryUrl ? { repositoryUrl: m.repositoryUrl } : {}),
     latest: m.isLatestValid ?? false,
     createdAt: m.createdAt ?? null,
   });

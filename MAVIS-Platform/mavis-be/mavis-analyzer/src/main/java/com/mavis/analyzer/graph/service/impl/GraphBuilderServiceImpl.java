@@ -616,6 +616,7 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
                         } else if ("DATABASE".equals(targetContainer.getElementType())) {
                             type = "DATABASE_ACCESS";
                         } else if (Set.of("QUEUE_BROKER", "MESSAGE_CHANNEL").contains(targetContainer.getElementType())) {
+                            if (hasContainerMessagingLink(relationshipsToSave, sourceContainer, targetContainer)) continue;
                             type = "MESSAGE_PUBLISH";
                         } else if ("SERVICE_CONTAINER".equals(targetContainer.getElementType())
                                 && sourceContainer.getName() != null
@@ -1421,6 +1422,22 @@ public class GraphBuilderServiceImpl implements GraphBuilderService {
 
     private boolean containsRelationship(List<ModelRelationship> list, ModelElement src, ModelElement tgt, String type) {
         return findRelationship(list, src, tgt, type) != null;
+    }
+
+    private boolean hasContainerMessagingLink(List<ModelRelationship> list, ModelElement containerA, ModelElement containerB) {
+        for (ModelRelationship r : list) {
+            if (!"MESSAGE_PUBLISH".equals(r.getRelationType()) && !"MESSAGE_SUBSCRIBE".equals(r.getRelationType())) {
+                continue;
+            }
+            ModelElement srcOwner = resolveOwningServiceContainer(r.getSourceElement());
+            ModelElement tgtOwner = resolveOwningServiceContainer(r.getTargetElement());
+            if (srcOwner == null || tgtOwner == null) continue;
+            if ((srcOwner.equals(containerA) && tgtOwner.equals(containerB))
+                    || (srcOwner.equals(containerB) && tgtOwner.equals(containerA))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ModelRelationship findRelationship(List<ModelRelationship> list, ModelElement src, ModelElement tgt, String type) {

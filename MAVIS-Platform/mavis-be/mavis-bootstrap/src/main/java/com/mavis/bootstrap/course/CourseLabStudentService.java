@@ -214,6 +214,7 @@ public class CourseLabStudentService {
     public record ReferenceArchitectureView(
             UUID projectId,
             String projectName,
+            String systemName,
             UUID snapshotId,
             UUID modelVersionId,
             Integer revision,
@@ -729,7 +730,9 @@ public class CourseLabStudentService {
                 })
                 .toList();
 
-        List<ReferenceElementView> elementViews = elements.findByModelVersionId(modelId).stream()
+        List<ModelElement> modelElements = elements.findByModelVersionId(modelId);
+        String resolvedSystemName = com.mavis.common.utils.SystemNameResolver.resolve(refModel, modelElements);
+        List<ReferenceElementView> elementViews = modelElements.stream()
                 .map(e -> new ReferenceElementView(
                         e.getId(),
                         e.getElementType(),
@@ -762,7 +765,7 @@ public class CourseLabStudentService {
             ctxNodes.addObject()
                     .put("id", "system:" + refModel.getProject().getId())
                     .put("kind", "SYSTEM")
-                    .put("name", refModel.getProject().getName() != null ? refModel.getProject().getName() : "Reference System")
+                    .put("name", resolvedSystemName != null && !resolvedSystemName.isBlank() ? resolvedSystemName : "Reference System")
                     .put("x", 280)
                     .put("y", 0);
             String ctxDsl = MermaidDslGenerator.generateFromLayoutJson("C4", "CONTEXT", contextLayout).getDsl();
@@ -794,6 +797,7 @@ public class CourseLabStudentService {
         return new ReferenceArchitectureView(
                 refModel.getProject().getId(),
                 refModel.getProject().getName(),
+                resolvedSystemName,
                 refModel.getSourceSnapshot().getId(),
                 modelId,
                 refModel.getRevision(),

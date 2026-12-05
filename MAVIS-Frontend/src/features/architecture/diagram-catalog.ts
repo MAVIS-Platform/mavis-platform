@@ -5,7 +5,16 @@ import {
 } from "./classifier-semantics";
 import { contextProjection, logicalProjection, processProjection } from "./diagram-projections";
 import { buildAllServicesComponentDocument, planArchitectureViews } from "@/lib/architecture/view-planner";
-import type { DiagramDocument } from "@/lib/drawio/rules";
+import {
+  isMessagingBrokerKind,
+  kindOf,
+  mergeOriginLayer,
+  mergeParallelEdges,
+  orientMessagingEdge,
+  relationPriorityRank,
+  transportCategory,
+  type DiagramDocument,
+} from "@/lib/drawio/rules";
 export type DiagramFamily = "C4" | "4+1" | "UML";
 export type DiagramKind =
   | "CONTEXT"
@@ -150,16 +159,23 @@ export function modelDocument(model: ArchitecturalModel): DiagramDocument {
       properties: node.properties,
     };
   });
-  const edges: DiagramDocument["layoutJson"]["edges"] = model.edges.map((edge) => ({
-    id: edge.id,
-    from: edge.from,
-    to: edge.to,
-    type: edge.protocol,
-    relationType: edge.protocol,
-    originLayer: edge.originLayer,
-    resolutionStatus: edge.resolutionStatus,
-    properties: edge.properties,
-  }));
+  const rawNodeById = new Map(nodes.map((node) => [node.id, node]));
+  const rawEdges: DiagramDocument["layoutJson"]["edges"] = model.edges.map((edge) =>
+    orientMessagingEdge(
+      {
+        id: edge.id,
+        from: edge.from,
+        to: edge.to,
+        type: edge.protocol,
+        relationType: edge.protocol,
+        originLayer: edge.originLayer,
+        resolutionStatus: edge.resolutionStatus,
+        properties: edge.properties,
+      },
+      rawNodeById,
+    ),
+  );
+  const edges = rawEdges;
 
   for (const elem of model.elements) {
     if (!isDeclarativeClientElement(elem)) continue;
@@ -218,6 +234,8 @@ export function modelDocument(model: ArchitecturalModel): DiagramDocument {
     modelVersionId: model.id,
     notation: "C4",
     level: "COMPONENT",
+    ...(model.systemName ? { systemName: model.systemName } : {}),
+    ...(model.repositoryUrl ? { repositoryUrl: model.repositoryUrl } : {}),
     layoutJson: {
       nodes,
       edges,
@@ -390,16 +408,20 @@ export function enrichSingleServiceComponentDocument(
   const nodeIds = new Set(nodes.map((n) => n.id));
   const rawById = new Map(raw.layoutJson.nodes.map((n) => [n.id, n]));
   const childIds = new Set(children.map((c) => c.id));
-  const seenPairs = new Set<string>();
+  const seenByTransport = new Map<string, DiagramDocument["layoutJson"]["edges"][number]>();
   for (const e of edges) {
     const type = e.relationType ?? e.type ?? "";
     const neighbor = childIds.has(e.from ?? "") ? e.to : childIds.has(e.to ?? "") ? e.from : null;
     if (neighbor && !childIds.has(neighbor)) {
-      seenPairs.add(`${e.from === neighbor ? "in" : "out"}:${neighbor}:${type}`);
+      seenByTransport.set(
+        `${e.from === neighbor ? "in" : "out"}:${neighbor}:${transportCategory(type)}`,
+        e,
+      );
     }
   }
 
-  for (const edge of raw.layoutJson.edges) {
+  for (const rawEdge of raw.layoutJson.edges) {
+    const edge = orientMessagingEdge(rawEdge, rawById);
     const type = edge.relationType ?? edge.type ?? "";
     if (!C3_INTERACTION_TYPES.has(type)) continue;
     if (edge.originLayer === "DEPLOYMENT" || type === "DECLARED_COMPOSE" || type === "DECLARED_LINK") continue;
@@ -409,11 +431,36 @@ export function enrichSingleServiceComponentDocument(
     if (!neighborId || neighborId === containerId) continue;
     const neighborNode = rawById.get(neighborId);
     if (!neighborNode) continue;
+    // External components/classifiers never sit outside the focused service boundary.
+    if (["COMPONENT", "CLASS_INTERFACE"].includes(kindOf(neighborNode))) continue;
 
-    const direction = edge.to === containerId ? "in" : "out";
-    const pairKey = `${direction}:${neighborId}:${type}`;
-    if (seenPairs.has(pairKey)) continue;
-    seenPairs.add(pairKey);
+    let direction = edge.to === containerId ? "in" : "out";
+    if (type === "MESSAGE_SUBSCRIBE" && isMessagingBrokerKind(kindOf(neighborNode))) {
+      direction = "in";
+    } else if (type === "MESSAGE_PUBLISH" && isMessagingBrokerKind(kindOf(neighborNode))) {
+      direction = "out";
+    }
+    const catKey = `${direction}:${neighborId}:${transportCategory(type)}`;
+    const existing = seenByTransport.get(catKey);
+    const incomingIds = Array.isArray(edge["underlyingEdgeIds"])
+      ? (edge["underlyingEdgeIds"] as string[])
+      : [edge.id];
+    if (existing) {
+      const priorIds = Array.isArray(existing["underlyingEdgeIds"])
+        ? (existing["underlyingEdgeIds"] as string[])
+        : [existing.id];
+      const mergedIds = Array.from(new Set([...priorIds, ...incomingIds]));
+      const mergedOrigin = mergeOriginLayer(existing.originLayer, edge.originLayer);
+      const existingType = String(existing.relationType ?? existing.type ?? "UNKNOWN");
+      if (relationPriorityRank(type) < relationPriorityRank(existingType)) {
+        existing.type = type;
+        existing.relationType = type;
+        if (edge["properties"]) existing["properties"] = edge["properties"];
+      }
+      if (mergedOrigin) existing.originLayer = mergedOrigin;
+      existing["underlyingEdgeIds"] = mergedIds;
+      continue;
+    }
 
     if (!nodeIds.has(neighborId)) {
       const { parentId: _dropParent, ...externalContainer } = neighborNode;
@@ -423,23 +470,28 @@ export function enrichSingleServiceComponentDocument(
 
     const from = direction === "in" ? neighborId : entryComponent.id;
     const to = direction === "in" ? entryComponent.id : neighborId;
-    edges.push({
+    const added: DiagramDocument["layoutJson"]["edges"][number] = {
       ...edge,
       id: `c3nb:${edge.id}`,
       from,
       to,
       source: from,
       target: to,
-      underlyingEdgeIds: Array.isArray(edge["underlyingEdgeIds"]) ? edge["underlyingEdgeIds"] : [edge.id],
-    });
+      underlyingEdgeIds: incomingIds,
+    };
+    edges.push(added);
+    seenByTransport.set(catKey, added);
   }
+
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const mergedEdges = mergeParallelEdges(edges, nodeMap);
 
   return {
     ...containerDoc,
     layoutJson: {
       ...containerDoc.layoutJson,
       nodes,
-      edges,
+      edges: mergedEdges,
     },
   };
 }

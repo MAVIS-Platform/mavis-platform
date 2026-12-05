@@ -46,6 +46,118 @@ export const ends = (edge: DiagramDocument["layoutJson"]["edges"][number]) => ({
   from: edge.from ?? edge.source ?? "",
   to: edge.to ?? edge.target ?? "",
 });
+export const isMessagingBrokerKind = (kind: string) =>
+  kind === "QUEUE_BROKER" || kind === "MESSAGE_CHANNEL";
+
+export function orientMessagingEdge<
+  E extends DiagramDocument["layoutJson"]["edges"][number],
+>(edge: E, byId: Map<string, DiagramNode>): E {
+  const type = edge.relationType ?? edge.type ?? "";
+  const { from, to } = ends(edge);
+  const fromNode = byId.get(from);
+  const toNode = byId.get(to);
+  if (!fromNode || !toNode) return edge;
+  const fromBroker = isMessagingBrokerKind(kindOf(fromNode));
+  const toBroker = isMessagingBrokerKind(kindOf(toNode));
+  if (type === "MESSAGE_SUBSCRIBE" && !fromBroker && toBroker) {
+    return { ...edge, from: to, to: from, source: to, target: from };
+  }
+  if (type === "MESSAGE_PUBLISH" && fromBroker && !toBroker) {
+    return { ...edge, from: to, to: from, source: to, target: from };
+  }
+  return edge;
+}
+
+export type TransportCategory = "ASYNC" | "DATABASE" | "SYNC";
+
+export function transportCategory(type: string): TransportCategory {
+  if (type === "MESSAGE_PUBLISH" || type === "MESSAGE_SUBSCRIBE") return "ASYNC";
+  if (type === "DATABASE_ACCESS" || type === "DATABASE_QUERY") return "DATABASE";
+  return "SYNC";
+}
+
+export function relationPriorityRank(type: string): number {
+  switch (type) {
+    case "SERVICE_HTTP_CALL":
+      return 0;
+    case "RUNTIME_OBSERVED":
+      return 1;
+    case "GATEWAY_ROUTE":
+      return 2;
+    case "DATABASE_ACCESS":
+    case "DATABASE_QUERY":
+      return 3;
+    case "MESSAGE_PUBLISH":
+    case "MESSAGE_SUBSCRIBE":
+      return 4;
+    case "CONFIGURED_ENDPOINT":
+      return 5;
+    case "SERVICE_DISCOVERY":
+    case "TRACING_EXPORT":
+    case "CONFIGURATION_DEPENDENCY":
+      return 6;
+    case "DECLARED_LINK":
+    case "USES_API":
+    case "CODE_DEPENDENCY":
+    case "DECLARED_COMPOSE":
+      return 7;
+    default:
+      return 8;
+  }
+}
+
+export function mergeOriginLayer(a?: string, b?: string): string | undefined {
+  if (a === "STATIC_AND_RUNTIME" || b === "STATIC_AND_RUNTIME") return "STATIC_AND_RUNTIME";
+  const isRuntime = (v?: string) => v === "RUNTIME";
+  const isStatic = (v?: string) => v === "STATIC" || v === "CONFIG";
+  if ((isRuntime(a) && isStatic(b)) || (isStatic(a) && isRuntime(b))) {
+    return "STATIC_AND_RUNTIME";
+  }
+  return isRuntime(a) || isRuntime(b) ? "RUNTIME" : (a ?? b);
+}
+
+export function mergeParallelEdges<
+  E extends DiagramDocument["layoutJson"]["edges"][number],
+>(edges: E[], byId?: Map<string, DiagramNode>): E[] {
+  const merged = new Map<string, E>();
+  for (const rawEdge of edges) {
+    const edge = byId ? orientMessagingEdge(rawEdge, byId) : rawEdge;
+    const { from, to } = ends(edge);
+    if (!from || !to) continue;
+    const type = edge.relationType ?? edge.type ?? "UNKNOWN";
+    const key = `${from}::${to}::${transportCategory(type)}`;
+    const ids = Array.isArray(edge["underlyingEdgeIds"])
+      ? (edge["underlyingEdgeIds"] as string[])
+      : [edge.id];
+    const prior = merged.get(key);
+    if (!prior) {
+      merged.set(key, {
+        ...edge,
+        underlyingEdgeIds: Array.from(new Set(ids)),
+      });
+      continue;
+    }
+    const priorIds = Array.isArray(prior["underlyingEdgeIds"])
+      ? (prior["underlyingEdgeIds"] as string[])
+      : [prior.id];
+    const combinedIds = Array.from(new Set([...priorIds, ...ids]));
+    const mergedOrigin = mergeOriginLayer(prior.originLayer, edge.originLayer);
+    const priorType = String(prior.relationType ?? prior.type ?? "UNKNOWN");
+    if (relationPriorityRank(type) < relationPriorityRank(priorType)) {
+      merged.set(key, {
+        ...edge,
+        id: prior.id,
+        ...(mergedOrigin ? { originLayer: mergedOrigin } : {}),
+        underlyingEdgeIds: combinedIds,
+      });
+    } else {
+      (prior as Record<string, unknown>)["underlyingEdgeIds"] = combinedIds;
+      if (mergedOrigin) prior.originLayer = mergedOrigin;
+    }
+  }
+  return [...merged.values()];
+}
+
 export function projectDiagram(raw: unknown, containerId?: string): DiagramDocument {
   const doc = diagramDocument.parse(raw);
   const nodes = doc.layoutJson.nodes;
@@ -68,31 +180,71 @@ export function projectDiagram(raw: unknown, containerId?: string): DiagramDocum
   )
     throw new Error("Invalid component container scope");
   const byId = new Map(nodes.map((node) => [node.id, node]));
+  const ownerContainer = (id: string): string => {
+    const seen = new Set<string>();
+    let cur = id;
+    while (byId.get(cur)?.parentId && !seen.has(cur)) {
+      seen.add(cur);
+      cur = byId.get(cur)!.parentId!;
+    }
+    return cur;
+  };
   const focus = new Set(
     nodes
       .filter((node) => node.parentId === containerId && kindOf(node) !== "CLASS_INTERFACE")
       .map((node) => node.id),
   );
+  // Strict C4 Level 3 isolation: external COMPONENT / CLASS_INTERFACE endpoints roll up
+  // to their owning parent CONTAINER instead of rendering external component boxes.
+  const rollUpEndpoint = (id: string): string | null => {
+    const node = byId.get(id);
+    if (!node) return null;
+    const kind = kindOf(node);
+    if (kind === "CLASS_INTERFACE") {
+      const owning = ownerContainer(id);
+      return owning && owning !== id && owning !== containerId ? owning : null;
+    }
+    if (kind === "COMPONENT" && node.parentId !== containerId) {
+      const owning = ownerContainer(id);
+      return owning && owning !== id ? owning : id;
+    }
+    return id;
+  };
   const visible = new Set([...focus, containerId]);
-  for (const edge of edges) {
-    const { from, to } = ends(edge);
-    const fromNode = byId.get(from),
-      toNode = byId.get(to);
-    if (
-      (fromNode && kindOf(fromNode) === "CLASS_INTERFACE") ||
-      (toNode && kindOf(toNode) === "CLASS_INTERFACE")
-    ) {
-      continue;
-    }
-    if (focus.has(from) || focus.has(to)) {
-      visible.add(from);
-      visible.add(to);
-    }
+  const shownEdges: typeof edges = [];
+  for (const rawEdge of edges) {
+    const oriented = orientMessagingEdge(rawEdge, byId);
+    const { from: rawFrom, to: rawTo } = ends(oriented);
+    const effFrom = rollUpEndpoint(rawFrom);
+    const effTo = rollUpEndpoint(rawTo);
+    if (!effFrom || !effTo || effFrom === effTo) continue;
+    if (!focus.has(effFrom) && !focus.has(effTo)) continue;
+    visible.add(effFrom);
+    visible.add(effTo);
+    shownEdges.push(
+      effFrom !== rawFrom || effTo !== rawTo
+        ? {
+            ...oriented,
+            from: effFrom,
+            to: effTo,
+            source: effFrom,
+            target: effTo,
+            underlyingEdgeIds: Array.isArray(oriented["underlyingEdgeIds"])
+              ? oriented["underlyingEdgeIds"]
+              : [oriented.id],
+          }
+        : oriented,
+    );
   }
-  const shownEdges = edges.filter((edge) => {
-    const { from, to } = ends(edge);
-    return visible.has(from) && visible.has(to) && (focus.has(from) || focus.has(to));
-  });
+  const projectedNodes = nodes
+    .filter((node) => visible.has(node.id))
+    .map((node) => {
+      if (node.id !== containerId && node.parentId !== containerId && node.parentId) {
+        const { parentId: _dropParent, ...externalRoot } = node;
+        return externalRoot;
+      }
+      return node;
+    });
   return {
     ...doc,
     scopeContainerId: containerId,
@@ -100,7 +252,7 @@ export function projectDiagram(raw: unknown, containerId?: string): DiagramDocum
     omittedEdges: edges.length - shownEdges.length,
     layoutJson: {
       ...doc.layoutJson,
-      nodes: nodes.filter((node) => visible.has(node.id)),
+      nodes: projectedNodes,
       edges: shownEdges,
     },
   };

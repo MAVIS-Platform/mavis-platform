@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/mainflow-api";
+import { resolveSystemName } from "@/lib/architecture/system-name";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -1423,7 +1424,12 @@ export function LabTheorySection({
                         }
                       }}
                       hideKindSelector
-                      systemName={assignment.title}
+                      systemName={resolveSystemName({
+                        elements: modelQuery.data?.elements,
+                        modelSystemName: modelQuery.data?.systemName ?? refArch?.systemName,
+                        repositoryUrl: modelQuery.data?.repositoryUrl ?? reference?.repositoryUrl,
+                        explicitSystemName: reference?.projectName ?? assignment.title,
+                      })}
                       selectedId={selectedGraphId}
                       onSelect={setSelectedGraphId}
                     />

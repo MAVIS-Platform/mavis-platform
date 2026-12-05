@@ -27,6 +27,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { resolveSystemName } from "@/lib/architecture/system-name";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { ArchitecturePresentation } from "@/features/architecture/architecture-presentation";
 import { DiagramPreview } from "@/features/architecture/diagram-preview";
@@ -1349,7 +1350,13 @@ export function LabSourceSection({
                     }
                   }}
                   hideKindSelector
-                  systemName={assignment.title}
+                  systemName={resolveSystemName({
+                    elements: modelQuery.data?.elements,
+                    modelSystemName:
+                      modelQuery.data?.systemName ?? studentCtx.data?.referenceArchitecture?.systemName,
+                    repositoryUrl: modelQuery.data?.repositoryUrl ?? reference?.repositoryUrl,
+                    explicitSystemName: reference?.projectName ?? assignment.title,
+                  })}
                   selectedId={selectedGraphId}
                   onSelect={setSelectedGraphId}
                 />

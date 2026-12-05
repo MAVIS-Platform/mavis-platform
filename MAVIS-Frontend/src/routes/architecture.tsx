@@ -17,6 +17,7 @@ import { RequestState } from "@/components/shared/request-state";
 import { ProjectSelector } from "@/features/projects/components";
 import { ModelVersionSelector } from "@/features/architecture/components";
 import { useModel } from "@/features/architecture/use-model";
+import { resolveSystemName } from "@/lib/architecture/system-name";
 import { useApi, useApiQuery, useSession } from "@/hooks/use-api";
 import { adminJobsReturnHref } from "@/lib/navigation/admin-job-review";
 import { LIST_RETURN_SCOPES, readListReturnUrl, resolveBackHref } from "@/lib/list-return-state";
@@ -237,7 +238,12 @@ export function ArchitectureWorkspace({
                     model={state.model}
                     mode={resolvedMode}
                     selectedId={id}
-                    systemName={project.data?.name}
+                    systemName={resolveSystemName({
+                      elements: state.model.elements,
+                      modelSystemName: state.model.systemName,
+                      repositoryUrl: state.model.repositoryUrl ?? project.data?.repository,
+                      explicitSystemName: project.data?.name,
+                    })}
                     guidedStatic={guidedStatic}
                     onSelect={(elementId) => {
                       if (state.model)

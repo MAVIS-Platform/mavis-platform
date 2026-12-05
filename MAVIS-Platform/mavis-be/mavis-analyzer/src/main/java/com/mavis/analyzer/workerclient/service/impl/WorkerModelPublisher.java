@@ -100,7 +100,9 @@ public class WorkerModelPublisher {
             mergeAiEnrichment(version,job.getSourceSnapshot(),aiEnrichment);
             manifest.put("aiArchitectureEnriched",true);
         }
-        diagrams.generateDefaultDiagramsForModel(version,elements.findByModelVersionId(version.getId()),relationships.findByModelVersionId(version.getId()));
+        List<ModelElement> persistedElements=elements.findByModelVersionId(version.getId());
+        recordSystemSourceMetadata(persistedElements,source);
+        diagrams.generateDefaultDiagramsForModel(version,persistedElements,relationships.findByModelVersionId(version.getId()));
         // Missing C# in mixed input may retain a partial draft, never replace the latest complete model.
         if(complete||notApplicable) {versions.invalidatePreviousVersions(project.getId(),version.getId());version.setIsLatestValid(true);versions.save(version);}
         manifest.put("modelVersionId",version.getId().toString()).put("promotedLatest",complete||notApplicable);
@@ -118,6 +120,31 @@ public class WorkerModelPublisher {
     @Transactional public void acknowledgeCancellation(UUID jobId,UUID attempt){var job=jobs.findLockedById(jobId).orElseThrow();if("CANCELLING".equals(job.getStatus())&&job.getResultManifest()!=null&&attempt.toString().equals(job.getResultManifest().path("attemptId").asText())){job.setStatus("CANCELLED");job.setCompletedAt(OffsetDateTime.now());jobs.save(job);finishAttempt(attempt,"CANCELLED",null);}}
     private void finishAttempt(UUID id,String status,String code){attempts.findById(id).ifPresent(a->{a.setStatus(status);a.setCompletedAt(OffsetDateTime.now());a.setDiagnosticCode(code);attempts.save(a);});}
     private boolean active(Job job,UUID attempt) {return "RUNNING".equals(job.getStatus()) && job.getResultManifest()!=null && attempt.toString().equals(job.getResultManifest().path("attemptId").asText());}
+
+    private void recordSystemSourceMetadata(List<ModelElement> persistedElements,String source) {
+        if(source==null || source.isBlank() || persistedElements==null || persistedElements.isEmpty()) return;
+        var dirMeta=com.mavis.common.utils.SystemNameResolver.inspectDirectory(java.nio.file.Path.of(source));
+        if((dirMeta.folderName()==null || dirMeta.folderName().isBlank())
+                && (dirMeta.manifestName()==null || dirMeta.manifestName().isBlank())) return;
+        ModelElement anchor=persistedElements.stream()
+                .filter(e->"SERVICE_CONTAINER".equals(e.getElementType()))
+                .findFirst()
+                .orElse(persistedElements.get(0));
+        ObjectNode props=anchor.getProperties() instanceof ObjectNode o?o.deepCopy():json.createObjectNode();
+        boolean changed=false;
+        if(dirMeta.folderName()!=null && !dirMeta.folderName().isBlank() && props.path("snapshotRootName").asText("").isBlank()) {
+            props.put("snapshotRootName",dirMeta.folderName());
+            changed=true;
+        }
+        if(dirMeta.manifestName()!=null && !dirMeta.manifestName().isBlank() && props.path("manifestSystemName").asText("").isBlank()) {
+            props.put("manifestSystemName",dirMeta.manifestName());
+            changed=true;
+        }
+        if(changed) {
+            anchor.setProperties(props);
+            elements.save(anchor);
+        }
+    }
 
     private void mergeAiEnrichment(ModelVersion version,SourceSnapshot snapshot,AiC4ArchitectureEnrichmentDTO ai) {
         List<ModelElement> currentElements=new ArrayList<>(elements.findByModelVersionId(version.getId()));
@@ -229,6 +256,11 @@ public class WorkerModelPublisher {
                 ModelElement tgt=byLowerName.get(rel.target().trim().toLowerCase(Locale.ROOT));
                 if(src==null || tgt==null || src.equals(tgt)) continue;
                 String relType=normalizeRelationType(rel.relationType(),"SERVICE_HTTP_CALL");
+                if("MESSAGE_SUBSCRIBE".equals(relType) && !isMessagingElement(src) && isMessagingElement(tgt)) {
+                    ModelElement tmp=src;src=tgt;tgt=tmp;
+                } else if("MESSAGE_PUBLISH".equals(relType) && isMessagingElement(src) && !isMessagingElement(tgt)) {
+                    ModelElement tmp=src;src=tgt;tgt=tmp;
+                }
                 if(!relKeys.add(relKey(src.getId(),tgt.getId(),relType))) continue;
                 ObjectNode props=json.createObjectNode().put("resolutionStatus","RESOLVED").put("evidenceBasis","AI_C4_SKILL");
                 if(rel.protocol()!=null && !rel.protocol().isBlank()) props.put("protocol",rel.protocol().trim());
@@ -249,6 +281,10 @@ public class WorkerModelPublisher {
             "CONFIGURATION_DEPENDENCY","SERVICE_DISCOVERY","TRACING_EXPORT","GATEWAY_ROUTE",
             "CONFIGURED_ENDPOINT"
     );
+
+    private static boolean isMessagingElement(ModelElement el) {
+        return el != null && ("QUEUE_BROKER".equals(el.getElementType()) || "MESSAGE_CHANNEL".equals(el.getElementType()));
+    }
 
     private static String normalizeContainerType(String raw) {
         if(raw==null) return "SERVICE_CONTAINER";

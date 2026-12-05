@@ -668,6 +668,7 @@ export type StudentLabReferenceEvaluation = {
 export type StudentLabReferenceArchitecture = {
   projectId: string;
   projectName?: string | null;
+  systemName?: string | null;
   snapshotId: string;
   modelVersionId: string;
   revision: number | null;

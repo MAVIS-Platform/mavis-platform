@@ -433,4 +433,49 @@ class DiagramProjectionServiceImplTest {
                         && ("person:end-user:" + sampleModelVersion.getProject().getId()).equals(e.path("from").asText())
                         && ("system:" + sampleModelVersion.getProject().getId()).equals(e.path("to").asText()));
     }
+
+    @Test
+    @DisplayName("SystemNameResolver prefers contextReview -> repo/ZIP/manifest over classroom project name")
+    void systemNameResolverUsesPriorityChain(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
+        var workspace = com.mavis.common.entity.Workspace.builder().id(UUID.randomUUID()).courseMode(true).build();
+        sampleModelVersion.getProject().setName("Lớp Thầy Hoàng");
+        sampleModelVersion.getProject().setWorkspace(workspace);
+        sampleModelVersion.getProject().setRepositoryUrl("https://github.com/acme-org/hypermesh-core.git");
+
+        ModelElement svc = ModelElement.builder()
+                .id(UUID.randomUUID())
+                .name("order-service")
+                .elementType("SERVICE_CONTAINER")
+                .languageStack("JAVA")
+                .modelVersion(sampleModelVersion)
+                .build();
+
+        assertThat(com.mavis.common.utils.SystemNameResolver.resolve(sampleModelVersion, List.of(svc)))
+                .isEqualTo("hypermesh-core");
+
+        // Manifest resolution when repo URL is blank and project name is classroom name
+        sampleModelVersion.getProject().setRepositoryUrl(null);
+        java.nio.file.Path zipExtract = java.nio.file.Files.createDirectory(tempDir.resolve("zip-extract"));
+        java.nio.file.Path rootFolder = java.nio.file.Files.createDirectory(zipExtract.resolve("shop-platform-45b2a79e1234"));
+        java.nio.file.Files.writeString(rootFolder.resolve("docker-compose.yml"), "name: compose-ecommerce\nservices:\n  api: {}\n");
+        var meta = com.mavis.common.utils.SystemNameResolver.inspectDirectory(zipExtract);
+        assertThat(meta.folderName()).isEqualTo("shop-platform");
+        assertThat(meta.manifestName()).isEqualTo("compose-ecommerce");
+        assertThat(com.mavis.common.utils.SystemNameResolver.resolve(sampleModelVersion, List.of(svc), zipExtract))
+                .isEqualTo("shop-platform");
+
+        // Manifest-only fallback when no single top-level directory exists
+        java.nio.file.Path flatDir = java.nio.file.Files.createDirectory(tempDir.resolve("flat"));
+        java.nio.file.Files.writeString(flatDir.resolve("pom.xml"), "<project><modelVersion>4.0.0</modelVersion><name>orders-parent</name><artifactId>orders-id</artifactId></project>");
+        assertThat(com.mavis.common.utils.SystemNameResolver.resolve(sampleModelVersion, List.of(svc), flatDir))
+                .isEqualTo("orders-parent");
+
+        // Confirmed contextReview overrides repo/manifest
+        ObjectNode reviewedProps = objectMapper.createObjectNode();
+        reviewedProps.putObject("contextReview").put("systemName", "Confirmed System");
+        svc.setProperties(reviewedProps);
+        sampleModelVersion.getProject().setRepositoryUrl("https://github.com/acme-org/ignored.git");
+        assertThat(com.mavis.common.utils.SystemNameResolver.resolve(sampleModelVersion, List.of(svc), zipExtract))
+                .isEqualTo("Confirmed System");
+    }
 }
