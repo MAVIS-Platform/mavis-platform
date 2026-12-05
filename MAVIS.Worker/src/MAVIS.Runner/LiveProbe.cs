@@ -161,14 +161,16 @@ public sealed class LiveProbeRunner
     {
         using var ticker = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
         var clock = Stopwatch.StartNew();
-        var tokens = 1.0;
+        // Fire all configured probe routes together on startup (up to 4) so all live edges warm up in one wave.
+        var tokens = (double)Math.Min(steps.Length, 4);
         var index = 0;
         while (await ticker.WaitForNextTickAsync(ct))
         {
             var elapsed = clock.Elapsed.TotalSeconds;
             clock.Restart();
             var targetRps = Math.Clamp(getTargetRps(), 1, 50);
-            tokens = Math.Min(Math.Max(2.0, targetRps * 0.25), tokens + elapsed * targetRps);
+            var maxBurst = Math.Max(2.0, targetRps * 0.25);
+            tokens = tokens > maxBurst ? tokens : Math.Min(maxBurst, tokens + elapsed * targetRps);
             while (tokens >= 1.0)
             {
                 tokens -= 1.0;

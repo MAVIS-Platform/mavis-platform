@@ -1800,6 +1800,22 @@ export function StudioObservability({
     const observedPairs = new Set(
       deduped.map((edge) => `${edge.fromService}->${edge.toService}`),
     );
+    // Include live OTel serviceGraph edges (scraped every 1s) that have not yet appeared in trace file copy.
+    const sgOnlyEdges = !traceId
+      ? (telemetry?.serviceGraph ?? []).filter(
+          (sg) =>
+            sg.rps > 0 &&
+            sg.client &&
+            sg.server &&
+            sg.client !== sg.server &&
+            worldPoints.has(sg.client) &&
+            worldPoints.has(sg.server) &&
+            !observedPairs.has(`${sg.client}->${sg.server}`),
+        )
+      : [];
+    for (const sg of sgOnlyEdges) {
+      observedPairs.add(`${sg.client}->${sg.server}`);
+    }
 
     // 1-to-1 edge rendering: suppress duplicate static dashed line when live observed traffic exists for the same pair
     for (const edge of staticEdges) {
@@ -1900,6 +1916,39 @@ export function StudioObservability({
         isAsync: isAsyncProtocol(protocol) || isAsyncProtocol(span?.operationName),
         rps: edgeRps,
         label: edgeSevered ? faultLabel : latencyLabel,
+        isSevered: edgeSevered,
+        isDegraded: edgeDegraded,
+        speedSec: rpsSpeedSec,
+      });
+    });
+
+    sgOnlyEdges.forEach((sg, idx) => {
+      const pairKey = `${sg.client}->${sg.server}`;
+      const protocol = staticProtocolByPair.get(pairKey) ?? null;
+      const edgeSevered = sg.errorRatePercent >= 5;
+      const edgeDegraded = !edgeSevered && (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250);
+      const edgeColor = edgeSevered
+        ? "#e11d48"
+        : edgeDegraded
+          ? "#d97706"
+          : isLight
+            ? "#059669"
+            : "#10b981";
+      const label = edgeSevered
+        ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
+        : `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`;
+      const { speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(sg.rps);
+      builtEdges.push({
+        id: `sg:${pairKey}:${idx}`,
+        from: sg.client,
+        to: sg.server,
+        kind: "observed",
+        color: edgeColor,
+        dashed: false,
+        protocol,
+        isAsync: isAsyncProtocol(protocol),
+        rps: sg.rps,
+        label,
         isSevered: edgeSevered,
         isDegraded: edgeDegraded,
         speedSec: rpsSpeedSec,

@@ -972,7 +972,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             services.Add(new { service = state.Service, replicas = state.Total, runningReplicas = state.Running, cpuQuotaPercent, stats, logs = text[..Math.Min(text.Length, 4000)] });
         }
         var publishCount = ++_telemetryPublishCount;
-        var shouldCopyTrace = _forceTraceRefresh || _lastLiveTrace is null || (publishCount % 3 == 1);
+        // Refresh traces every frame during initial warmup (first 4 frames) so all edges converge together, then every 2nd frame.
+        var shouldCopyTrace = _forceTraceRefresh || _lastLiveTrace is null || publishCount <= 4 || (publishCount % 2 == 1);
         _forceTraceRefresh = false;
         var trace = shouldCopyTrace ? await ReadTraceEvidenceAsync(ct, live: true) : _lastLiveTrace;
         // Correlator output is causal (topological) order; the live view needs the most recent spans by start time.

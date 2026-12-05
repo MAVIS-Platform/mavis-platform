@@ -91,7 +91,8 @@ public static class ComposeOverrideBuilder
                     ["OTEL_SERVICE_NAME"] = service, ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://mavis-collector:4318",
                     ["OTEL_EXPORTER_OTLP_PROTOCOL"] = "http/protobuf", ["OTEL_TRACES_EXPORTER"] = "otlp",
                     ["OTEL_METRICS_EXPORTER"] = "none", ["OTEL_LOGS_EXPORTER"] = "none", ["OTEL_PROPAGATORS"] = "tracecontext,baggage",
-                    ["OTEL_TRACES_SAMPLER"] = "always_on"
+                    ["OTEL_TRACES_SAMPLER"] = "always_on",
+                    ["OTEL_BSP_SCHEDULE_DELAY"] = "500"
                 };
                 if (app.Runtime == "java")
                 {
