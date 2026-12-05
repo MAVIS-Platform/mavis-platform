@@ -2767,7 +2767,7 @@ test("Wave-2 audit fixes: timeout waterfall fallback, root-cause diagnostics tre
   assert.ok(workbench.includes("Root Cause & Impact Tree"));
   assert.ok(workbench.includes("displayStatusLabel"));
   assert.ok(workbench.includes("snapshotCount + liveReplays.length"));
-  assert.ok(workbench.includes("faultedServices={faultedServices}"));
+  assert.ok(workbench.includes("faultedServices={isBlindDiagnosisActive ? [] : faultedServices}"));
   assert.ok(parity.includes("Boolean(authoring) &&"));
   assert.ok(terminal.includes('entry.level !== "WARN"'));
   assert.ok(terminal.includes("Cảnh báo"));
@@ -3362,7 +3362,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('{isAllowed("THROTTLE_CPU") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("SET_LOAD") && ('));
   assert.ok(workbenchSrc.includes('const rep = isBlindDiagnosisActive ? 1 : runningFor(data, svc);'));
-  assert.ok(standaloneSrc.includes('allowedActions: ["START", "STOP"],'));
+  assert.ok(standaloneSrc.includes('allowedActions: ["START"],'));
 
   // Fault/failure routes like /failed-order must be excluded so healthy endpoints (/orders) are auto-picked
   const opts = extractRepoEndpointOptions({
@@ -3411,7 +3411,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('aria-multiselectable="true"'));
   assert.ok(!workbenchSrc.includes('t("Boot load (RPS)"'), "Duplicate Boot load row in Scale-Out Step 2 must be removed");
   assert.ok(!workbenchSrc.includes('t("Require student prediction first"'), "Duplicate prediction checkbox in Change Impact Step 2 must be removed");
-  assert.ok(standaloneSrc.includes('const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER";'));
+  assert.ok(standaloneSrc.includes("const smartDownPaths = Array.from("));
   assert.ok(workbenchSrc.includes('data-testid="hard-scale-setup"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-actions-busy-hint"'));
   assert.ok(standaloneSrc.includes('const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";'));
@@ -3742,8 +3742,8 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   // 2. Pin Change Impact exercise panel at top even after prediction lock + unify prescribed action handler
   assert.ok(
     workbenchSrc.includes("const pinExercisePanelTop =") &&
-      workbenchSrc.includes("(needsPrediction || isChangeImpactExercise)"),
-    "Change Impact panel must stay pinned at top after prediction lock so Apply buttons do not jump offscreen",
+      workbenchSrc.includes("(needsPrediction || isChangeImpactExercise || isOutageRecoveryExercise)"),
+    "Change Impact and Outage Recovery panels must stay pinned at top after prediction/diagnosis lock",
   );
   assert.ok(
     workbenchSrc.includes("const handleRunPrescribedChange =") &&
@@ -3880,7 +3880,7 @@ test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, mu
   assert.ok(!obsSrc.includes("Math.round(100 / row.replicasNow)"));
 
   // 4. Launchpad separates Scale targets (sky-blue >=2x) from amber Impact targets
-  assert.ok(labStudioSrc.includes('if (exType === "SCALE_UNDER_LOAD") return []'));
+  assert.ok(labStudioSrc.includes('if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER") return []'));
   assert.ok(labStudioSrc.includes("fill-sky-500/12 stroke-sky-500/75"));
 
   // 5. SpeedGrader surfaces Scale-Out runtime verification summary & LOAD_RPS i18n
@@ -3966,4 +3966,117 @@ test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, mu
   assert.ok(p95Stat && p95Stat.value.includes("650 → 140 ms"), `Expected 650 → 140 ms, got ${p95Stat?.value}`);
   const resStat = multiScaleSnap.stats.find((s) => s.label === "Error / Resources");
   assert.ok(resStat && resStat.value.includes("60.0% (2p)") && resStat.value.includes("230 MiB"), `Got ${resStat?.value}`);
+});
+
+test("Outage Recovery P0+P1 hardening: Blind Mode masking, multi-target authoring, 0-target guard, SpeedGrader label & outageSummary, and multi-target Smart Snapshot", () => {
+  const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const standaloneSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  const panelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  const evidenceSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/submissions/studio-evidence.tsx"),
+    "utf8",
+  );
+  const launchpadSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/assignments/lab-studio-section.tsx"),
+    "utf8",
+  );
+
+  // 1. Multi-target Outage Recovery authoring never overwrites earlier stopped services, guards 0-target Playtest, and restricts actions to START
+  assert.ok(!standaloneSrc.includes("const isSingleRecovery ="));
+  assert.ok(workbenchSrc.includes('data-testid="studio-recovery-empty-warning"'));
+  assert.ok(workbenchSrc.includes('(activeGoalId === "recovery" && plantedStoppedCount === 0)'));
+  assert.match(workbenchSrc, /activeGoalId === "recovery"\s+\?\s+\["START"\]/);
+  assert.ok(workbenchSrc.includes("faultedServices={isBlindDiagnosisActive ? [] : faultedServices}"));
+  assert.ok(workbenchSrc.includes("lastRecoveryCompletedMs"));
+  assert.ok(workbenchSrc.includes("isOutageRecoveryExercise"));
+
+  // 2. StudioExercisePanel shows Blind Mode badge and Phase 2 recovery guide
+  assert.ok(panelSrc.includes('data-testid="studio-blind-mode-badge"'));
+  assert.ok(panelSrc.includes('data-testid="studio-outage-exercise-guide"'));
+
+  // 3. Launchpad removes duplicate START chip on CIRCUIT_BREAKER
+  assert.ok(launchpadSrc.includes('exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER"'));
+
+  // 4. SpeedGrader checks explicit CIRCUIT_BREAKER before impact/predictionLocked fallback and renders outageSummary card
+  const cbIdx = evidenceSrc.indexOf('explicitType === "CIRCUIT_BREAKER"');
+  const impactFallbackIdx = evidenceSrc.indexOf("latestEval?.impact || latestEval?.predictionLocked");
+  assert.ok(cbIdx > 0 && impactFallbackIdx > cbIdx, "CIRCUIT_BREAKER label check must precede generic impact/predictionLocked fallback");
+  assert.ok(evidenceSrc.includes('data-testid="studio-outage-runtime-summary"'));
+
+  // 5. Smart Snapshot does not spoil or fabricate UP/CLOSED in Blind Mode, and supports multi-target recovery after unlock
+  const blindSnap = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-blind-outage",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "payment-service", "inventory-service"],
+      actions: [],
+      exerciseCriteria: { exerciseType: "CIRCUIT_BREAKER", blindMode: true, predictionRequired: true, predictionMode: "ROOT_CAUSE" },
+      telemetry: {
+        observedAt: "2026-12-05T10:00:00Z",
+        services: [
+          { service: "api-gateway", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+          { service: "payment-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 5, rps: 5, requests: 10, errors: 10, errorRatePercent: 100, p95Ms: 850 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: true, selectedService: "api-gateway" },
+  );
+  assert.equal(blindSnap.focusServices.length, 0);
+  assert.ok(blindSnap.stats[0].value.includes("Blind Mode"));
+  assert.ok(!blindSnap.stats[0].value.includes("api-gateway"));
+
+  const multiRecSnap = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-multi-outage",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "payment-service", "inventory-service"],
+      actions: [
+        {
+          actionId: "a1",
+          action: "START",
+          service: "payment-service",
+          status: "CONFIRMED",
+          result: { replicasBefore: 0, replicasAfter: 1, metricsBefore: { errorRatePercent: 100 }, metricsAfter: { errorRatePercent: 50 } },
+        },
+        {
+          actionId: "a2",
+          action: "START",
+          service: "inventory-service",
+          status: "CONFIRMED",
+          result: { replicasBefore: 0, replicasAfter: 1, metricsBefore: { errorRatePercent: 50 }, metricsAfter: { errorRatePercent: 0 } },
+        },
+      ],
+      exerciseCriteria: { exerciseType: "CIRCUIT_BREAKER" },
+      telemetry: {
+        observedAt: "2026-12-05T10:02:00Z",
+        services: [
+          { service: "payment-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+          { service: "inventory-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 5, rps: 5, requests: 10, errors: 0, errorRatePercent: 0, p95Ms: 42 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: false },
+  );
+  assert.ok(multiRecSnap.focusServices.includes("payment-service") && multiRecSnap.focusServices.includes("inventory-service"));
+  assert.ok(multiRecSnap.stats[0].value.includes("payment-service: UP (×1)") && multiRecSnap.stats[0].value.includes("inventory-service: UP (×1)"));
+  assert.ok(multiRecSnap.stats[1].value.includes("RECOVERED"));
+  assert.ok(multiRecSnap.stats[2].value.includes("100 → 0%"), `Expected 100 → 0%, got ${multiRecSnap.stats[2].value}`);
 });

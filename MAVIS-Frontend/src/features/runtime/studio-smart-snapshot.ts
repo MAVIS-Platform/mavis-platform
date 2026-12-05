@@ -206,6 +206,7 @@ export function buildSmartSnapshotPlan(
     authoringExerciseType?: string | null;
     authoringTargetService?: string | null;
     includeAutoCheck?: boolean;
+    blindActive?: boolean;
   },
 ): SmartSnapshotPlan {
   const isVi = (options?.locale ?? "vi") === "vi";
@@ -277,11 +278,8 @@ export function buildSmartSnapshotPlan(
     criteria?.minReplicas?.find((m) => m.service)?.service ??
     actionOf("SCALE")?.service ??
     data.telemetry?.services?.find((s) => s.runningReplicas > 1)?.service;
-  const initiallyStopped = data.topology?.blocks?.find((b) => b.initiallyStopped)?.service;
-  const liveDownService = data.telemetry?.services?.find((s) => s.runningReplicas === 0)?.service;
   const throttledService = actionOf("THROTTLE_CPU", "SET_ENV", "SWAP_VERSION")?.service;
   const faultService = actionOf("PAUSE", "STOP")?.service;
-  const recoveredService = actionOf("START", "RESUME")?.service;
 
   let primaryService: string | null = null;
   let focusCandidates: Array<string | null | undefined> = [];
@@ -521,62 +519,136 @@ export function buildSmartSnapshotPlan(
   } else if (exerciseType === "CIRCUIT_BREAKER") {
     badge = t("OUTAGE RECOVERY", "KHÔI PHỤC SỰ CỐ");
     accentColor = "#f43f5e";
-    const allowAutoFaultFocus = options?.includeAutoCheck !== false || confirmed.length > 0;
-    primaryService =
-      (allowAutoFaultFocus ? initiallyStopped : null) ??
-      criteria?.targetChangeAction?.service ??
-      recoveredService ??
-      (allowAutoFaultFocus ? liveDownService : null) ??
-      faultService ??
-      options?.authoringTargetService ??
-      options?.selectedService ??
-      null;
+    const isBlindPhase = Boolean(options?.blindActive);
+    if (isBlindPhase) {
+      primaryService = null;
+      focusCandidates = [];
+      stats = [
+        {
+          label: t("Incident State", "Trạng thái sự cố"),
+          value: t("Active Outage (Blind Mode)", "Đang có sự cố (Chế độ mù)"),
+          tone: "bad",
+        },
+        {
+          label: t("Recovery Status", "Trạng thái phục hồi"),
+          value: t("Diagnosing (Lock first)", "Đang chẩn đoán (Chưa khóa)"),
+          tone: "warn",
+        },
+        {
+          label: t("Error Rate", "Tỉ lệ lỗi"),
+          value: `${fmtNum(liveErrPct, 1) ?? "0"}%`,
+          tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
+        },
+        {
+          label: t("p95 Latency", "Độ trễ p95"),
+          value: `${fmtNum(liveP95Ms, 0) ?? "—"} ms`,
+          tone: (liveP95Ms ?? 0) >= 500 ? "warn" : "neutral",
+        },
+      ];
+    } else {
+      const allowAutoFaultFocus =
+        options?.includeAutoCheck !== false ||
+        confirmed.length > 0 ||
+        Boolean(data.prediction?.predictedServices?.length);
+      const stoppedBlocks = allowAutoFaultFocus
+        ? (data.topology?.blocks ?? []).filter((b) => b.initiallyStopped).map((b) => b.service)
+        : [];
+      const liveDownServices = allowAutoFaultFocus
+        ? (data.telemetry?.services ?? []).filter((s) => s.runningReplicas === 0).map((s) => s.service)
+        : [];
+      const startedServices = confirmed
+        .filter((a) => (a.action === "START" || a.action === "RESUME") && Boolean(a.service))
+        .map((a) => a.service);
+      const outageTargets = Array.from(
+        new Set([
+          ...stoppedBlocks,
+          ...liveDownServices,
+          ...startedServices,
+          ...(criteria?.targetChangeAction?.service ? [criteria.targetChangeAction.service] : []),
+        ]),
+      );
+      primaryService =
+        outageTargets[0] ??
+        faultService ??
+        options?.authoringTargetService ??
+        options?.selectedService ??
+        null;
 
-    const reqEdge = criteria?.requiredTraceEdge;
-    const upstream = primaryService ? findDirectNeighbors(primaryService, data, "upstream") : [];
-    focusCandidates = [primaryService, reqEdge?.from, reqEdge?.to, ...upstream.slice(0, 2)];
+      const effectiveTargets = outageTargets.length > 0 ? outageTargets : primaryService ? [primaryService] : [];
+      const reqEdge = criteria?.requiredTraceEdge;
+      const upstream = Array.from(
+        new Set(effectiveTargets.flatMap((tgt) => findDirectNeighbors(tgt, data, "upstream"))),
+      );
+      focusCandidates = [...effectiveTargets, reqEdge?.from, reqEdge?.to, ...upstream.slice(0, 2)];
 
-    const svcLive = readServiceCpuMem(data, primaryService);
-    const circuitOpen = (data.telemetry?.spans ?? []).some((sp) => sp.circuitOpen);
-    const isUp = (svcLive.runningReplicas ?? 0) > 0;
+      const firstRecoveryAction = confirmed.find((a) => a.action === "START" || a.action === "RESUME");
+      const recoveryBeforeErrPct =
+        typeof firstRecoveryAction?.result?.metricsBefore?.["errorRatePercent"] === "number"
+          ? (firstRecoveryAction.result.metricsBefore["errorRatePercent"] as number)
+          : beforeErrPct;
 
-    const edgeFrom = reqEdge?.from ?? upstream[0];
-    const edgeTo = reqEdge?.to ?? primaryService;
-    const edgeSg =
-      edgeFrom && edgeTo
-        ? (data.telemetry?.serviceGraph ?? []).find((sg) => sg.client === edgeFrom && sg.server === edgeTo)
-        : undefined;
-    const edgeLabel =
-      edgeFrom && edgeTo
-        ? `${edgeFrom} → ${edgeTo} (${edgeSg ? (edgeSg.errorRatePercent >= 5 ? `${Math.round(edgeSg.errorRatePercent)}% err` : "OK") : isUp ? "LIVE" : "DOWN"})`
-        : "—";
+      const targetStatuses = effectiveTargets.map((svcName) => {
+        const info = readServiceCpuMem(data, svcName);
+        const up = (info.runningReplicas ?? 0) > 0;
+        return {
+          svc: svcName,
+          up,
+          label: up ? `${svcName}: UP (×${info.runningReplicas})` : `${svcName}: DOWN (×0)`,
+        };
+      });
+      const downCount = targetStatuses.filter((s) => !s.up).length;
+      const allUp = targetStatuses.length > 0 && downCount === 0;
+      const circuitOpen = (data.telemetry?.spans ?? []).some((sp) => sp.circuitOpen);
 
-    stats = [
-      {
-        label: t("Target Service", "Dịch vụ sự cố"),
-        value: `${primaryService ?? "service"} · ${isUp ? `UP (×${svcLive.runningReplicas})` : "DOWN (×0)"}`,
-        tone: isUp ? "good" : "bad",
-      },
-      {
-        label: "Circuit Breaker",
-        value: circuitOpen
-          ? t("OPEN (Tripped)", "OPEN (Đang ngắt mạch)")
-          : isUp
-            ? t("CLOSED (Healthy)", "CLOSED (Ổn định)")
-            : t("DEGRADED", "GIÁN ĐOẠN"),
-        tone: circuitOpen || !isUp ? "bad" : "good",
-      },
-      {
-        label: t("Error Rate", "Tỉ lệ lỗi"),
-        value: formatDelta(beforeErrPct, liveErrPct, "%"),
-        tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
-      },
-      {
-        label: t("Trace Path / p95", "Đường gọi / p95"),
-        value: `${edgeLabel} · ${fmtNum(liveP95Ms, 0) ?? "—"} ms`,
-        tone: edgeSg && edgeSg.errorRatePercent >= 5 ? "bad" : "neutral",
-      },
-    ];
+      const targetSummaryText =
+        targetStatuses.length === 0
+          ? `${primaryService ?? "service"} · ${t("Checking", "Đang kiểm tra")}`
+          : targetStatuses.length === 1
+            ? `${targetStatuses[0]!.svc} · ${targetStatuses[0]!.up ? `UP (×${readServiceCpuMem(data, targetStatuses[0]!.svc).runningReplicas})` : "DOWN (×0)"}`
+            : targetStatuses.map((s) => s.label).join(" · ");
+
+      const recoveryStatusText = circuitOpen
+        ? t("Circuit OPEN (Tripped)", "Circuit OPEN (Đang ngắt mạch)")
+        : allUp && (liveErrPct ?? 0) < 5
+          ? t("RECOVERED (Healthy)", "ĐÃ PHỤC HỒI (Ổn định)")
+          : downCount > 0
+            ? t(`DEGRADED (${downCount} down)`, `GIÁN ĐOẠN (${downCount} dịch vụ tắt)`)
+            : t("RECOVERING", "ĐANG PHỤC HỒI");
+
+      const edgeFrom = reqEdge?.from ?? upstream[0];
+      const edgeTo = reqEdge?.to ?? primaryService;
+      const edgeSg =
+        edgeFrom && edgeTo
+          ? (data.telemetry?.serviceGraph ?? []).find((sg) => sg.client === edgeFrom && sg.server === edgeTo)
+          : undefined;
+      const edgeLabel =
+        edgeFrom && edgeTo
+          ? `${edgeFrom} → ${edgeTo} (${edgeSg ? (edgeSg.errorRatePercent >= 5 ? `${Math.round(edgeSg.errorRatePercent)}% err` : "OK") : allUp ? "LIVE" : "DOWN"})`
+          : "—";
+
+      stats = [
+        {
+          label: targetStatuses.length > 1 ? t("Affected Services", "Dịch vụ sự cố") : t("Target Service", "Dịch vụ sự cố"),
+          value: targetSummaryText,
+          tone: allUp ? "good" : "bad",
+        },
+        {
+          label: t("Recovery Status", "Trạng thái phục hồi"),
+          value: recoveryStatusText,
+          tone: allUp && !circuitOpen && (liveErrPct ?? 0) < 5 ? "good" : "bad",
+        },
+        {
+          label: t("Error Rate", "Tỉ lệ lỗi"),
+          value: formatDelta(recoveryBeforeErrPct, liveErrPct, "%"),
+          tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
+        },
+        {
+          label: t("Trace Path / p95", "Đường gọi / p95"),
+          value: `${edgeLabel} · ${fmtNum(liveP95Ms, 0) ?? "—"} ms`,
+          tone: edgeSg && edgeSg.errorRatePercent >= 5 ? "bad" : "neutral",
+        },
+      ];
+    }
   } else if (exerciseType === "CONFIG_REGRESSION") {
     badge = t("CPU DEGRADATION", "TẮC NGHẼN CPU");
     accentColor = "#8b5cf6";

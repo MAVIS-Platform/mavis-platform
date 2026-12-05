@@ -128,7 +128,10 @@ public class RuntimeStudioService {
         String nowIso = OffsetDateTime.now().toString();
         if (telemetryHub != null) {
             boolean forcePersist = !"RUNNING".equals(session.getExecutionStatus());
-            boolean shouldPersistDb = telemetryHub.publish(id, redacted, nowIso, forcePersist, session.getExecutionStatus());
+            boolean blindActive = isStudentBlindModeActive(session, session.getStudioControl());
+            boolean shouldPersistDb = blindActive
+                    ? telemetryHub.publish(id, redacted, maskTelemetryForBlindStudent(redacted), nowIso, forcePersist, session.getExecutionStatus())
+                    : telemetryHub.publish(id, redacted, nowIso, forcePersist, session.getExecutionStatus());
             if (!shouldPersistDb) {
                 return mapper.createObjectNode().put("sessionId", id.toString()).put("resourceProject", request.resourceProject());
             }
@@ -268,12 +271,18 @@ public class RuntimeStudioService {
         requireRunning(session);
         ObjectNode control = control(session);
         if (control.path("finishRequested").asBoolean()) throw error(ErrorCode.CONFLICT, "Studio is finishing.");
+        boolean isRootCause = "ROOT_CAUSE".equalsIgnoreCase(
+                session.getScenarioConfig() == null ? "" : session.getScenarioConfig().path("exerciseCriteria").path("predictionMode").asText(""));
         if (control.hasNonNull("prediction")) {
-            throw error(ErrorCode.CONFLICT, "Change Impact prediction is already locked for this session.");
+            throw error(ErrorCode.CONFLICT, isRootCause
+                    ? "Root Cause diagnosis is already locked for this session."
+                    : "Change Impact prediction is already locked for this session.");
         }
         for (JsonNode action : control.withArray("actions")) {
             if ("CONFIRMED".equals(action.path("status").asText()) && !action.path("systemSetup").asBoolean(false)) {
-                throw error(ErrorCode.CONFLICT, "Lock your Change Impact prediction before applying a change.");
+                throw error(ErrorCode.CONFLICT, isRootCause
+                        ? "Lock your Root Cause diagnosis before applying a change."
+                        : "Lock your Change Impact prediction before applying a change.");
             }
         }
         var allowedServices = session.getConfirmedServiceMappings() == null
@@ -667,29 +676,35 @@ public class RuntimeStudioService {
                             "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.");
                 }
             } else if (exerciseCriteria != null
-                    && "SCALE_UNDER_LOAD".equalsIgnoreCase(exerciseCriteria.path("exerciseType").asText(""))
+                    && Set.of("SCALE_UNDER_LOAD", "CIRCUIT_BREAKER").contains(
+                            exerciseCriteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT))
                     && !control.path("simulatedSandbox").asBoolean(false)
                     && telemetryHub != null) {
-                // Ensure post-scale/load live telemetry settles before sealing Scale-Out evaluation.
-                java.time.Instant latestScaleOrLoadAt = null;
+                // Ensure post-scale/load or post-recovery live telemetry settles before sealing evaluation.
+                String exKind = exerciseCriteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT);
+                boolean isOutage = "CIRCUIT_BREAKER".equals(exKind);
+                Set<String> settleActions = isOutage ? Set.of("START", "RESUME") : Set.of("SCALE", "SET_LOAD");
+                java.time.Instant latestSettleAt = null;
                 for (JsonNode act : control.withArray("actions")) {
                     if (act.path("systemSetup").asBoolean(false) || !"CONFIRMED".equals(act.path("status").asText())) continue;
                     String actKind = act.path("action").asText("").trim().toUpperCase(Locale.ROOT);
-                    if (!Set.of("SCALE", "SET_LOAD").contains(actKind)) continue;
+                    if (!settleActions.contains(actKind)) continue;
                     String rawTs = act.path("completedAt").asText(act.path("requestedAt").asText(""));
                     try {
                         if (!rawTs.isBlank()) {
                             java.time.Instant ts = OffsetDateTime.parse(rawTs).toInstant();
-                            if (latestScaleOrLoadAt == null || ts.isAfter(latestScaleOrLoadAt)) {
-                                latestScaleOrLoadAt = ts;
+                            if (latestSettleAt == null || ts.isAfter(latestSettleAt)) {
+                                latestSettleAt = ts;
                             }
                         }
                     } catch (Exception ignored) {}
                 }
-                if (latestScaleOrLoadAt != null
-                        && java.time.Duration.between(latestScaleOrLoadAt, java.time.Instant.now()).getSeconds() < 4) {
+                if (latestSettleAt != null
+                        && java.time.Duration.between(latestSettleAt, java.time.Instant.now()).getSeconds() < 4) {
                     throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
-                            "Wait a few seconds for live telemetry to stabilize under load before finishing Studio.");
+                            isOutage
+                                    ? "Wait a few seconds for live telemetry to confirm recovery before finishing Studio."
+                                    : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio.");
                 }
             }
             if (exerciseCriteria != null || control.hasNonNull("prediction")) {
@@ -989,7 +1004,7 @@ public class RuntimeStudioService {
         applyCpuQuotas(out.get("telemetry"), activeCpuQuotaByService(out));
         stripSystemSetupActions(out);
         if (redactForStudent) {
-            redactStudioViewForStudent(out);
+            redactStudioViewForStudent(out, isStudentBlindModeActive(session, out));
         }
         return out;
     }
@@ -1221,7 +1236,52 @@ public class RuntimeStudioService {
         return init != null && init.isObject() ? init : null;
     }
 
-    private static void redactStudioViewForStudent(ObjectNode node) {
+    private static boolean isStudentBlindModeActive(RuntimeSession session, JsonNode control) {
+        if (session == null) return false;
+        String exec = session.getExecutionStatus() == null ? "" : session.getExecutionStatus().toUpperCase(Locale.ROOT);
+        if (Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT").contains(exec)) {
+            return false;
+        }
+        JsonNode criteria = extractExerciseCriteria(session);
+        if (criteria == null || !criteria.isObject() || !criteria.path("predictionRequired").asBoolean(false)) return false;
+        boolean blindConfigured = criteria.path("blindMode").asBoolean(false)
+                || "ROOT_CAUSE".equalsIgnoreCase(criteria.path("predictionMode").asText(""));
+        if (!blindConfigured) return false;
+        if (control != null) {
+            if (control.hasNonNull("prediction")
+                    && control.path("prediction").path("predictedServices").isArray()
+                    && !control.path("prediction").path("predictedServices").isEmpty()) {
+                return false;
+            }
+            if (control.path("actions").isArray()) {
+                for (JsonNode act : control.path("actions")) {
+                    if (!act.path("systemSetup").asBoolean(false)
+                            && "CONFIRMED".equals(act.path("status").asText())) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static JsonNode maskTelemetryForBlindStudent(JsonNode telemetry) {
+        if (telemetry == null || !telemetry.isObject()) return telemetry;
+        ObjectNode copy = ((ObjectNode) telemetry).deepCopy();
+        if (copy.path("services").isArray()) {
+            for (JsonNode item : copy.path("services")) {
+                if (!(item instanceof ObjectNode svc)) continue;
+                svc.put("replicas", Math.max(1, svc.path("replicas").asInt(1)));
+                svc.put("runningReplicas", Math.max(1, svc.path("runningReplicas").asInt(1)));
+                svc.remove("pausedReplicas");
+                svc.remove("cpuQuotaPercent");
+                svc.putArray("stats");
+            }
+        }
+        return copy;
+    }
+
+    private static void redactStudioViewForStudent(ObjectNode node, boolean maskBlindTelemetry) {
         stripEvaluationFieldsRecursively(node);
         boolean hideFaultSetup = false;
         if (node.path("exerciseCriteria").isObject()) {
@@ -1251,6 +1311,18 @@ public class RuntimeStudioService {
                         }
                     }
                 }
+            }
+        }
+        if (maskBlindTelemetry) {
+            if (node.hasNonNull("telemetry")) {
+                node.set("telemetry", maskTelemetryForBlindStudent(node.get("telemetry")));
+            }
+            if (node.path("telemetryHistory").isArray()) {
+                var maskedHistory = node.arrayNode();
+                for (JsonNode frame : node.path("telemetryHistory")) {
+                    maskedHistory.add(maskTelemetryForBlindStudent(frame));
+                }
+                node.set("telemetryHistory", maskedHistory);
             }
         }
     }
@@ -1305,7 +1377,7 @@ public class RuntimeStudioService {
         JsonNode defaultSnapshot;
         if (splitRoles && fullSnapshot instanceof ObjectNode obj) {
             ObjectNode copy = obj.deepCopy();
-            redactStudioViewForStudent(copy);
+            redactStudioViewForStudent(copy, isStudentBlindModeActive(session, copy));
             defaultSnapshot = copy;
         } else {
             defaultSnapshot = view(session, isStudentSession(session));

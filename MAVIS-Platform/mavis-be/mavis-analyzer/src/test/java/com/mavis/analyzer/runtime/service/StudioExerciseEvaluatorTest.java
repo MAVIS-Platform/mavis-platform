@@ -671,6 +671,64 @@ class StudioExerciseEvaluatorTest {
         assertEquals(3, summary.path("maxExtraReplicas").asInt());
     }
 
+    @Test
+    void outageRecoveryRequiresEveryStoppedServiceRecoveredAndBuildsOutageSummary() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CIRCUIT_BREAKER")
+                .put("blindMode", true)
+                .put("predictionRequired", true)
+                .put("predictionMode", "ROOT_CAUSE")
+                .put("minImpactF1", 0.70)
+                .put("maxErrorRatePercent", 0)
+                .put("maxActions", 3);
+        ObjectNode initialState = mapper.createObjectNode();
+        initialState.putArray("stoppedServices").add("payment").add("notification");
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("prediction").putArray("predictedServices").add("payment").add("notification");
+        ArrayNode actions = control.putArray("actions");
+        actions.addObject()
+                .put("action", "START").put("service", "payment").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T10:00:20Z").put("completedAt", "2026-12-05T10:00:25Z")
+                .putObject("result").put("replicasBefore", 0).put("replicasAfter", 1);
+
+        ObjectNode beforeOutage = frame("2026-12-05T10:00:05Z", 1, 0, 100.0, 920.0, 100.0, 800.0);
+        ((ArrayNode) beforeOutage.get("services")).addObject().put("service", "notification").put("replicas", 1).put("runningReplicas", 0);
+
+        // Only payment recovered while notification is still 0x (even though global error dropped to 0%) -> MUST FAIL
+        ObjectNode partialLatest = frame("2026-12-05T10:00:30Z", 1, 1, 0.0, 65.0, 0.0, 22.0);
+        ((ArrayNode) partialLatest.get("services")).addObject().put("service", "notification").put("replicas", 1).put("runningReplicas", 0);
+
+        ObjectNode partialEval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, partialLatest, List.of(beforeOutage, partialLatest), initialState);
+        assertFalse(partialEval.path("passed").asBoolean(), "Leaving second stopped service at 0x must fail Outage Recovery");
+        assertTrue(partialEval.path("outageSummary").isObject());
+        assertEquals(2, partialEval.path("outageSummary").path("targets").size());
+        assertTrue(partialEval.path("outageSummary").path("targets").get(0).path("recovered").asBoolean());
+        assertFalse(partialEval.path("outageSummary").path("targets").get(1).path("recovered").asBoolean());
+        assertFalse(partialEval.path("outageSummary").has("mttrSeconds"));
+
+        // Recover second stopped service -> PASS + full outageSummary with MTTR
+        actions.addObject()
+                .put("action", "START").put("service", "notification").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T10:00:35Z").put("completedAt", "2026-12-05T10:00:45Z")
+                .putObject("result").put("replicasBefore", 0).put("replicasAfter", 1);
+        ObjectNode fullLatest = frame("2026-12-05T10:00:50Z", 1, 1, 0.0, 58.0, 0.0, 18.0);
+        ((ArrayNode) fullLatest.get("services")).addObject().put("service", "notification").put("replicas", 1).put("runningReplicas", 1);
+
+        ObjectNode fullEval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, fullLatest, List.of(beforeOutage, partialLatest, fullLatest), initialState);
+        assertTrue(fullEval.path("passed").asBoolean());
+        JsonNode summary = fullEval.path("outageSummary");
+        assertEquals(100.0, summary.path("errorRateBeforePct").asDouble(), 0.1);
+        assertEquals(0.0, summary.path("errorRateAfterPct").asDouble(), 0.1);
+        assertEquals(920.0, summary.path("p95BeforeMs").asDouble(), 0.1);
+        assertEquals(58.0, summary.path("p95AfterMs").asDouble(), 0.1);
+        assertEquals(2, summary.path("actionsUsed").asInt());
+        assertEquals(3, summary.path("maxActions").asInt());
+        assertEquals(40, summary.path("mttrSeconds").asInt());
+    }
+
     private ObjectNode frame(String observedAt, int ordersRep, int paymentRep,
                              double probeErr, double probeP95, double edgeErr, double edgeP95) {
         ObjectNode f = mapper.createObjectNode().put("observedAt", observedAt);

@@ -907,4 +907,77 @@ class RuntimeStudioServiceTest {
                 new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SET_LOAD", "orders", null, null, 50));
         assertEquals(0, okLoad.path("actionsUsed").asInt());
     }
+
+    @Test
+    void outageRecoveryBlindModeMasksZeroReplicasAndStatsUntilDiagnosisLockedAndEnforcesSettleWindow() throws Exception {
+        StudioTelemetryHub hub = spy(new StudioTelemetryHub(mapper));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        try {
+            var studentUser = com.mavis.common.entity.User.builder()
+                    .id(UUID.randomUUID())
+                    .role(com.mavis.common.entity.Role.builder().code("STUDENT").build())
+                    .build();
+            var lecturerUser = com.mavis.common.entity.User.builder()
+                    .id(UUID.randomUUID())
+                    .role(com.mavis.common.entity.Role.builder().code("LECTURER").build())
+                    .build();
+            session.setTriggeredBy(studentUser);
+            session.setConfirmedServiceMappings(Map.of(
+                    "orders", UUID.randomUUID().toString(),
+                    "payment", UUID.randomUUID().toString()));
+            ((ObjectNode) session.getScenarioConfig()).putObject("initialState")
+                    .putArray("stoppedServices").add("payment");
+            ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria")
+                    .put("exerciseType", "CIRCUIT_BREAKER")
+                    .put("blindMode", true)
+                    .put("predictionRequired", true)
+                    .put("predictionMode", "ROOT_CAUSE")
+                    .put("maxErrorRatePercent", 0);
+
+            ObjectNode telem = mapper.createObjectNode().put("observedAt", "2026-12-05T10:00:00Z");
+            var svcs = telem.putArray("services");
+            var ordersSvc = svcs.addObject().put("service", "orders").put("replicas", 1).put("runningReplicas", 1)
+                    .put("logs", "Connection refused calling payment:8082");
+            ordersSvc.putArray("stats").addObject().put("container", "orders-1").put("cpu", "8.4%").put("memory", "140MiB / 512MiB");
+            var paymentSvc = svcs.addObject().put("service", "payment").put("replicas", 1).put("runningReplicas", 0)
+                    .put("logs", "Shutdown completed");
+            paymentSvc.putArray("stats");
+            service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), telem));
+
+            // Before locking diagnosis: student sees masked uniform replicas>=1 & empty stats (no 0x/RAM spoiler), logs intact
+            when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+            var blindView = service.state(id);
+            var blindServices = blindView.path("telemetry").path("services");
+            assertEquals(1, blindServices.get(0).path("runningReplicas").asInt());
+            assertEquals(0, blindServices.get(0).path("stats").size());
+            assertEquals(1, blindServices.get(1).path("runningReplicas").asInt());
+            assertEquals(0, blindServices.get(1).path("stats").size());
+            assertTrue(blindServices.get(0).path("logs").asText().contains("Connection refused"));
+
+            // Lecturer still sees real unmasked 0x and stats
+            when(access.requireCurrentActiveUser()).thenReturn(lecturerUser);
+            var lecturerView = service.state(id);
+            assertEquals(0, lecturerView.path("telemetry").path("services").get(1).path("runningReplicas").asInt());
+            assertEquals(1, lecturerView.path("telemetry").path("services").get(0).path("stats").size());
+
+            // Student locks root-cause diagnosis -> real 0x state & stats immediately unlock
+            when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+            var unlockedView = service.submitPrediction(id, new RuntimeStudioService.PredictionRequest(
+                    java.util.List.of("payment"), "order-service logs Connection refused to payment"));
+            assertEquals(0, unlockedView.path("telemetry").path("services").get(1).path("runningReplicas").asInt());
+            assertEquals(1, unlockedView.path("telemetry").path("services").get(0).path("stats").size());
+
+            // START payment and try finishing immediately (<4s) -> OBSERVATION_WINDOW_ACTIVE
+            UUID startId = UUID.randomUUID();
+            service.submit(id, new RuntimeStudioService.ActionRequest(startId, "START", "payment", null));
+            service.poll(id, session.getResourceProject());
+            service.acknowledge(id, new RuntimeStudioService.AckRequest(startId, id, session.getResourceProject(), "CONFIRMED",
+                    mapper.createObjectNode().put("confirmed", true).put("action", "START").put("service", "payment")
+                            .put("replicasBefore", 0).put("replicasAfter", 1)));
+            var settleEx = assertThrows(BusinessException.class, () -> service.finish(id));
+            assertEquals("OBSERVATION_WINDOW_ACTIVE", settleEx.getStableCode());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
+        }
+    }
 }

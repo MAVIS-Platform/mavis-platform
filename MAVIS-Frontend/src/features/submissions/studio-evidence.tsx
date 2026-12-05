@@ -90,9 +90,34 @@ const scaleSummarySchema = z
   })
   .passthrough();
 
+const outageSummarySchema = z
+  .object({
+    errorRateBeforePct: z.number().nullish(),
+    errorRateAfterPct: z.number().nullish(),
+    p95BeforeMs: z.number().nullish(),
+    p95AfterMs: z.number().nullish(),
+    targets: z
+      .array(
+        z
+          .object({
+            service: z.string(),
+            requiredReplicas: z.number(),
+            observedReplicas: z.number().nullish(),
+            recovered: z.boolean(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    actionsUsed: z.number().optional(),
+    maxActions: z.number().nullish(),
+    mttrSeconds: z.number().nullish(),
+  })
+  .passthrough();
+
 const exerciseEvaluationSchema = z
   .object({
     exerciseType: z.string().optional(),
+    predictionMode: z.string().optional(),
     predictionLocked: z.boolean().optional(),
     predictedServices: z.array(z.string()).optional(),
     observedAffectedServices: z.array(z.string()).optional(),
@@ -101,6 +126,7 @@ const exerciseEvaluationSchema = z
     impactDetails: z.array(impactDetailSchema).optional(),
     impact: evaluationImpactSchema.nullish(),
     scaleSummary: scaleSummarySchema.nullish(),
+    outageSummary: outageSummarySchema.nullish(),
     rules: z.array(evaluationRuleSchema).optional(),
     passedRules: z.number().optional(),
     totalRules: z.number().optional(),
@@ -232,6 +258,7 @@ function localizeRuleLabel(label: string, locale: string): string {
     .replace(/^Global error rate\b/i, "Tỉ lệ lỗi toàn hệ thống")
     .replace(/^Global p95 latency\b/i, "Độ trễ p95 toàn hệ thống")
     .replace(/^Replicas\(([^)]+)\)/i, "Số bản sao ($1)")
+    .replace(/^Recovered\(([^)]+)\)/i, "Phục hồi service ($1)")
     .replace(/^REPLICAS\(([^)]+)\)/i, "Số bản sao ($1)")
     .replace(/^ERROR_RATE\(([^)]+)\)/i, (_, tgt: string) => `Tỉ lệ lỗi (${localizeRuleTarget(tgt, locale)})`)
     .replace(/^EDGE_ERROR_RATE\(([^)]+)\)/i, "Tỉ lệ lỗi nhánh ($1)")
@@ -254,6 +281,14 @@ function localizeRuleReason(reason: string, locale: string): string {
     .replace(
       /^Lock your Change Impact prediction before running the change$/i,
       "Chưa khóa dự đoán ảnh hưởng trước khi chạy thao tác",
+    )
+    .replace(
+      /^Lock your Root Cause diagnosis before recovering the outage$/i,
+      "Chưa khóa chẩn đoán nguyên nhân gốc trước khi phục hồi sự cố",
+    )
+    .replace(
+      /^Run START on the diagnosed service\(s\) to recover the outage$/i,
+      "Chưa bấm START trên service đã chẩn đoán để phục hồi sự cố",
     )
     .replace(
       /^Apply the (?:required )?change action(?:\(s\))? to measure real impact$/i,
@@ -288,7 +323,7 @@ function detectSupportedExerciseLabel(
   if (explicitType === "CUSTOM") {
     return t("Compound Exam", "Đề thi tổng hợp");
   }
-  if (explicitType === "CHANGE_IMPACT" || latestEval?.impact || latestEval?.predictionLocked) {
+  if (explicitType === "CHANGE_IMPACT") {
     return t("Change Impact Analysis", "Phân tích ảnh hưởng (Change Impact)");
   }
   if (explicitType === "SCALE_UNDER_LOAD") {
@@ -299,6 +334,17 @@ function detectSupportedExerciseLabel(
   }
   if (explicitType === "CONFIG_REGRESSION") {
     return t("CPU Bottleneck & Latency", "Tắc nghẽn CPU & Độ trễ");
+  }
+  if (latestEval?.outageSummary) {
+    return t("Outage Recovery", "Khôi phục sự cố (Outage Recovery)");
+  }
+  if (latestEval?.scaleSummary) {
+    return t("Load & Horizontal Scaling", "Chịu tải & Scale ngang");
+  }
+  if (latestEval?.impact || latestEval?.predictionLocked) {
+    return latestEval?.predictionMode?.toUpperCase() === "ROOT_CAUSE"
+      ? t("Outage Recovery", "Khôi phục sự cố (Outage Recovery)")
+      : t("Change Impact Analysis", "Phân tích ảnh hưởng (Change Impact)");
   }
   const labels = (latestEval?.rules ?? []).map((r) => r.label.toLowerCase()).join(" ");
   if (labels.includes("replicas") || actions.some((a) => a.action.toUpperCase() === "SCALE")) {
@@ -529,10 +575,15 @@ export function StudioSubmissionEvidence({
         <div className="space-y-1.5 rounded-lg border bg-background p-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
             <span>
-              {t(
-                "Prediction / diagnosis vs. observed runtime",
-                "Dự đoán / chẩn đoán so với thực tế chạy Docker",
-              )}
+              {latestEval.predictionMode?.toUpperCase() === "ROOT_CAUSE"
+                ? t(
+                    "Root cause diagnosis vs. planted faults",
+                    "Chẩn đoán nguyên nhân gốc so với sự cố đã cài",
+                  )
+                : t(
+                    "Prediction / diagnosis vs. observed runtime",
+                    "Dự đoán / chẩn đoán so với thực tế chạy Docker",
+                  )}
             </span>
             <span className="font-mono font-semibold text-foreground">
               P {Math.round(latestEval.impact.precision * 100)}% · R{" "}
@@ -743,6 +794,95 @@ export function StudioSubmissionEvidence({
                   {typeof tgt.observedReplicas === "number"
                     ? ` (${t("actual", "thực tế")} ${tgt.observedReplicas}x)`
                     : ""}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {latestEval?.outageSummary && (
+        <div
+          data-testid="studio-outage-runtime-summary"
+          className="space-y-2 rounded-lg border bg-background p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-muted-foreground">
+              {t("Outage Recovery runtime verification", "Đối chiếu khôi phục sự cố thực tế")}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+              {typeof latestEval.outageSummary.actionsUsed === "number" && (
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5 text-foreground">
+                  {t("Changes", "Can thiệp")}: {latestEval.outageSummary.actionsUsed}
+                  {typeof latestEval.outageSummary.maxActions === "number"
+                    ? `/${latestEval.outageSummary.maxActions}`
+                    : ""}
+                </span>
+              )}
+              {typeof latestEval.outageSummary.mttrSeconds === "number" && (
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5 text-foreground">
+                  MTTR: {latestEval.outageSummary.mttrSeconds}s
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-1.5 sm:grid-cols-3 text-[11px]">
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("Error Before → After Recovery", "Lỗi Trước → Sau phục hồi")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.outageSummary.errorRateBeforePct === "number" &&
+                typeof latestEval.outageSummary.errorRateAfterPct === "number"
+                  ? `${latestEval.outageSummary.errorRateBeforePct}% → ${latestEval.outageSummary.errorRateAfterPct}%`
+                  : typeof latestEval.outageSummary.errorRateAfterPct === "number"
+                    ? `${latestEval.outageSummary.errorRateAfterPct}%`
+                    : "—"}
+              </span>
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("p95 Before → After Recovery", "p95 Trước → Sau phục hồi")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.outageSummary.p95BeforeMs === "number" &&
+                typeof latestEval.outageSummary.p95AfterMs === "number"
+                  ? `${Math.round(latestEval.outageSummary.p95BeforeMs)} → ${Math.round(latestEval.outageSummary.p95AfterMs)} ms`
+                  : typeof latestEval.outageSummary.p95AfterMs === "number"
+                    ? `${Math.round(latestEval.outageSummary.p95AfterMs)} ms`
+                    : "—"}
+              </span>
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("Services Recovered", "Service đã phục hồi")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {latestEval.outageSummary.targets.filter((tgt) => tgt.recovered).length}/
+                {latestEval.outageSummary.targets.length}
+              </span>
+            </div>
+          </div>
+
+          {latestEval.outageSummary.targets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-medium text-muted-foreground">
+                {t("Planted outage services:", "Service tắt sẵn:")}
+              </span>
+              {latestEval.outageSummary.targets.map((tgt) => (
+                <span
+                  key={`outage-tgt-${tgt.service}`}
+                  className={`rounded-md border px-2 py-0.5 font-mono font-medium ${
+                    tgt.recovered
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                      : "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+                  }`}
+                >
+                  {tgt.recovered ? "✓" : "✕"} {tgt.service}{" "}
+                  {tgt.recovered
+                    ? `UP (${tgt.observedReplicas ?? 1}x)`
+                    : `DOWN (${tgt.observedReplicas ?? 0}x)`}
                 </span>
               ))}
             </div>

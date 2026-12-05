@@ -1014,6 +1014,27 @@ export const contracts = {
               maxExtraReplicas: z.number().nullish(),
             })
             .nullish(),
+          outageSummary: z
+            .object({
+              errorRateBeforePct: z.number().nullish(),
+              errorRateAfterPct: z.number().nullish(),
+              p95BeforeMs: z.number().nullish(),
+              p95AfterMs: z.number().nullish(),
+              targets: z
+                .array(
+                  z.object({
+                    service: z.string(),
+                    requiredReplicas: z.number(),
+                    observedReplicas: z.number().nullish(),
+                    recovered: z.boolean(),
+                  }),
+                )
+                .default([]),
+              actionsUsed: z.number().optional(),
+              maxActions: z.number().nullish(),
+              mttrSeconds: z.number().nullish(),
+            })
+            .nullish(),
           rules: z.array(
             z.object({
               id: z.string(),

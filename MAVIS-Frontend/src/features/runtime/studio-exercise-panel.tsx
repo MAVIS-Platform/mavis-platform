@@ -195,6 +195,18 @@ export function StudioExercisePanel({
               : t("Change Impact Prediction", "Dự đoán phạm vi ảnh hưởng")
             : t("Lab Exercise Action", "Thao tác bài thực hành")}
         </span>
+        {isRootCauseMode && !predictionLocked && data.executionStatus === "RUNNING" && (
+          <span
+            data-testid="studio-blind-mode-badge"
+            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+              isLight
+                ? "border-rose-300 bg-rose-50 text-rose-800"
+                : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+            }`}
+          >
+            {t("Blind Mode", "Chế độ mù")}
+          </span>
+        )}
       </div>
 
       {/* Step 1: Student Change Impact Prediction (auto-check grading is reserved exclusively for Lecturer grading) */}
@@ -392,21 +404,30 @@ export function StudioExercisePanel({
       {/* Step 2: Show remediation cue only after diagnosis lock (avoids contradicting locked Docker buttons) */}
       {data.executionStatus === "RUNNING" && isOutageRecovery && !(predictionRequired && !predictionLocked) ? (
         <div
-          className={`rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
+          data-testid="studio-outage-exercise-guide"
+          className={`space-y-1 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
             isLight
               ? "border-rose-200 bg-rose-50/70 text-rose-900"
               : "border-rose-500/35 bg-rose-950/35 text-rose-200"
           }`}
         >
-          {isCompoundIncident
-            ? t(
-                "Use the 3D topology, Logs & Traces, and CPU/RAM stats to identify the failing or throttled service(s), then repair them with the Docker controls above.",
-                "Quan sát sơ đồ 3D, Log & Trace và chỉ số CPU/RAM để tìm các service đang dừng hoặc bị nghẽn, rồi xử lý bằng bảng điều khiển Docker ở trên.",
-              )
-            : t(
-                "Diagnose the crashed (0x) service on the 3D topology or Logs & Traces, select it, and click Start above to recover.",
-                "Quan sát khối đỏ (0x) trên sơ đồ 3D hoặc Log & Trace để xác định service đang gặp sự cố, chọn khối đó rồi bấm Khởi động ở trên để phục hồi.",
-              )}
+          <p className="font-semibold">
+            {t(
+              "Phase 2: Capture Snapshot #1 (Before), then recover every crashed (0x) service",
+              "Pha 2: Chụp Snapshot #1 (Before), sau đó khởi động lại toàn bộ service tắt (0x)",
+            )}
+          </p>
+          <p className="opacity-90">
+            {isCompoundIncident && exerciseType !== "CIRCUIT_BREAKER"
+              ? t(
+                  "3D faults & CPU/RAM stats are now revealed. Capture Snapshot #1, repair every stopped (0x) or throttled service with the Docker controls below, wait for telemetry to settle, then capture Snapshot #2.",
+                  "Trạng thái lỗi 3D và CPU/RAM đã mở khóa. Hãy chụp Snapshot #1, sửa toàn bộ service tắt (0x) hoặc nghẽn CPU bằng bảng Docker bên dưới, chờ telemetry ổn định rồi chụp Snapshot #2.",
+                )
+              : t(
+                  "Red 0x blocks are now revealed on the 3D topology. Capture Snapshot #1 first, select each 0x service and click Start below within your Change Budget, wait for telemetry to stabilize, then capture Snapshot #2.",
+                  "Các khối đỏ (0x) đã hé lộ trên sơ đồ 3D. Hãy chụp Snapshot #1 trước, chọn từng service 0x và bấm Khởi động (Start) trong ngân sách lệnh, chờ telemetry ổn định rồi chụp Snapshot #2.",
+                )}
+          </p>
         </div>
       ) : isScaleUnderLoad && data.executionStatus === "RUNNING" ? (
         <div

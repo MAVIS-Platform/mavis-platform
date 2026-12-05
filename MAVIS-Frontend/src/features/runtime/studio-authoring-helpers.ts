@@ -1013,24 +1013,24 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       const countPhraseVi = outCount > 1 ? `đủ ${outCount} service đang dừng` : "đúng service gốc đang ngừng hoạt động";
       const startPhraseVi = outCount > 1 ? `đủ ${outCount} service gặp sự cố` : "service gặp sự cố";
       const step1 = isRootCause
-        ? `1. Mở Log & OpenTelemetry Trace cùng biểu đồ lỗi (trạng thái 0x trên 3D đang ẩn) để truy vết ${countPhraseVi}, sau đó chọn và bấm Khóa chẩn đoán.`
-        : `1. Quan sát các khối 3D, tỉ lệ lỗi và Log & Trace để tự chẩn đoán ${outCount > 1 ? `${outCount} service` : "service"} đang dừng (0x) cùng các nhánh upstream bị ảnh hưởng.`;
+        ? `1. Mở Log & OpenTelemetry Trace cùng biểu đồ lỗi (trạng thái 0x trên 3D & CPU/RAM đang ẩn) để truy vết ${countPhraseVi}, chọn đúng nguyên nhân gốc và bấm Khóa chẩn đoán.`
+        : `1. Quan sát các khối 3D, tỉ lệ lỗi và Log & Trace để xác định ${outCount > 1 ? `${outCount} service` : "service"} đang dừng (0x) cùng các nhánh upstream bị ảnh hưởng.`;
       return [
         `Mục tiêu: Chẩn đoán sự cố (${outCount} service dừng 0x)${apiClause} và khôi phục hệ thống về trạng thái ổn định (tỉ lệ lỗi <= ${errLimit}%).`,
         step1,
-        `2. Khởi động lại (START) ${startPhraseVi}${budgetVi} và kiểm tra traffic phục hồi về mức lỗi <= ${errLimit}%.`,
-        `3. Chụp snapshot Trước/Sau khi khôi phục hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
+        `2. Chụp Snapshot #1 (Before) ghi lại trạng thái 0x và lỗi ban đầu, sau đó bấm Khởi động (START) cho ${startPhraseVi}${budgetVi} để phục hồi hệ thống về mức lỗi <= ${errLimit}%.`,
+        `3. Chờ telemetry ổn định, chụp Snapshot #2 (After) làm bằng chứng phục hồi rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
     const countPhraseEn = outCount > 1 ? `all ${outCount} stopped services` : "the failed service";
     const step1En = isRootCause
-      ? `1. Inspect Logs, OpenTelemetry Trace Waterfall, and error charts (3D 0x states are masked) to pinpoint ${countPhraseEn}, then select and click Lock Diagnosis.`
+      ? `1. Inspect Logs, OpenTelemetry Trace Waterfall, and error charts (3D 0x states & CPU/RAM are masked) to pinpoint ${countPhraseEn}, then select and click Lock Diagnosis.`
       : `1. Inspect 3D block health, error charts, and Logs & Traces to diagnose ${countPhraseEn} (0x) and impacted callers.`;
     return [
       `Goal: Diagnose the pre-existing outage (${outCount} stopped 0x service${outCount > 1 ? "s" : ""})${apiClause} and restore healthy traffic (error rate <= ${errLimit}%).`,
       step1En,
-      `2. START ${countPhraseEn}${budgetEn} and verify live traces recover to <= ${errLimit}% error rate.`,
-      `3. Capture Before/After recovery snapshots or record a video, then click Finish Studio to submit for lecturer grading.`,
+      `2. Capture Snapshot #1 (Before) showing the 0x outage & errors, then START ${countPhraseEn}${budgetEn} and verify live traffic recovers to <= ${errLimit}% error rate.`,
+      `3. Wait for telemetry to stabilize, capture Snapshot #2 (After) as recovery evidence, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }
 
@@ -1210,29 +1210,36 @@ export function deriveExerciseFromLiveActions(
     };
   }
 
-  const recoverTarget = latestRecover?.service ?? currentStoppedServices[0];
-  if (recoverTarget) {
+  const recoverTargets = Array.from(
+    new Set([
+      ...currentStoppedServices,
+      ...(latestRecover?.service ? [latestRecover.service] : []),
+    ]),
+  );
+  if (recoverTargets.length > 0) {
     return {
       exerciseType: "CIRCUIT_BREAKER",
-      predictionRequired: false,
-      minImpactF1: null,
-      targetChangeAction: { action: "START", service: recoverTarget },
-      stoppedServices: [recoverTarget],
+      predictionRequired: true,
+      minImpactF1: 0.7,
+      targetChangeAction: null,
+      stoppedServices: recoverTargets,
       minReplicas: [],
       scalableServices: [],
-      allowedActions: ["START", "STOP", "PAUSE", "RESUME", "CONNECT", "DISCONNECT"],
+      allowedActions: ["START"],
       maxErrorRatePercent: "0",
       instructions: buildStudentExerciseInstructions({
         exerciseType: "CIRCUIT_BREAKER",
-        targetAction: { action: "START", service: recoverTarget },
-        stoppedServices: [recoverTarget],
+        stoppedServices: recoverTargets,
+        predictionRequired: true,
+        predictionMode: "ROOT_CAUSE",
+        blindMode: true,
         maxErrorRatePercent: 0,
         locale,
       }),
       summary:
         locale === "vi"
-          ? `Khôi phục sự cố: tắt sẵn ${recoverTarget} -> khôi phục 0% lỗi`
-          : `Outage Recovery: starts ${recoverTarget} Down -> 0% err`,
+          ? `Khôi phục sự cố: tắt sẵn ${recoverTargets.join(", ")} -> khôi phục 0% lỗi`
+          : `Outage Recovery: starts ${recoverTargets.join(", ")} Down -> 0% err`,
     };
   }
 

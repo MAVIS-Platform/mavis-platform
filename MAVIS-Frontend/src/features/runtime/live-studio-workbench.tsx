@@ -1516,11 +1516,28 @@ export function LiveStudioWorkbench({
   }
 
   const runtimeFlows = useMemo(() => summarizeRuntimeFlows(data), [data]);
+  const blindSnapshotActive = Boolean(
+    !authoring &&
+      !isPreviewMode &&
+      data.executionStatus === "RUNNING" &&
+      !(data.prediction?.predictedServices?.length) &&
+      !data.actions.some((a) => a.status === "CONFIRMED") &&
+      ((data.exerciseCriteria as { predictionRequired?: boolean } | null | undefined)?.predictionRequired ||
+        missionCard?.predictionRequired) &&
+      ((data.exerciseCriteria as { blindMode?: boolean } | null | undefined)?.blindMode ||
+        missionCard?.blindMode ||
+        String(
+          (data.exerciseCriteria as { predictionMode?: string } | null | undefined)?.predictionMode ??
+            missionCard?.predictionMode ??
+            "",
+        ).toUpperCase() === "ROOT_CAUSE"),
+  );
   const smartSnapshotPlan = useMemo(
     () =>
       buildSmartSnapshotPlan(data, {
         locale: locale === "en" ? "en" : "vi",
         includeAutoCheck: Boolean(authoring),
+        blindActive: blindSnapshotActive,
         selectedService: canvasSelected || null,
         authoringExerciseType: authoring?.exerciseType ?? null,
         authoringTargetService: authoring?.targetChangeAction?.service ?? null,
@@ -1529,6 +1546,7 @@ export function LiveStudioWorkbench({
       data,
       locale,
       authoring,
+      blindSnapshotActive,
       canvasSelected,
       authoring?.exerciseType,
       authoring?.targetChangeAction?.service,
@@ -2015,9 +2033,8 @@ export function LiveStudioWorkbench({
       // Multi-target Scale-Out only focuses the picked service; >= 2x / >= 3x buttons toggle targets explicitly without overwriting existing scale targets.
       return;
     } else if (activeGoalId === "recovery") {
-      if (!authoring.initialStoppedServices.includes(nextSvc)) {
-        authoring.onApplyBlockChip?.("author-starts-down", nextSvc);
-      }
+      // Multi-target Outage Recovery only focuses the picked service; Down 0x button toggles targets explicitly without overwriting existing stopped services.
+      return;
     } else if (activeGoalId === "cpu") {
       if (authoringCpuTarget !== nextSvc) {
         authoring.onApplyBlockChip?.("author-cpu-target", nextSvc);
@@ -2508,7 +2525,24 @@ export function LiveStudioWorkbench({
     }
     return latestMs;
   }, [liveExerciseType, data.actions]);
-  const lastObserveAnchorMs = lastRequiredImpactCompletedMs ?? lastScaleOrLoadCompletedMs;
+  const lastRecoveryCompletedMs = useMemo(() => {
+    if (liveExerciseType !== "CIRCUIT_BREAKER") return null;
+    let latestMs: number | null = null;
+    for (const a of data.actions) {
+      if (a.status !== "CONFIRMED") continue;
+      const kind = a.action.toUpperCase();
+      if (kind !== "START" && kind !== "RESUME") continue;
+      const rawTs = a.completedAt ?? a.requestedAt;
+      if (!rawTs) continue;
+      const ms = Date.parse(rawTs);
+      if (Number.isFinite(ms) && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    }
+    return latestMs;
+  }, [liveExerciseType, data.actions]);
+  const lastObserveAnchorMs =
+    lastRequiredImpactCompletedMs ?? lastScaleOrLoadCompletedMs ?? lastRecoveryCompletedMs;
   const [observeNowMs, setObserveNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
     if (lastObserveAnchorMs !== null) {
@@ -2560,10 +2594,15 @@ export function LiveStudioWorkbench({
                       `Waiting for post-scale telemetry to stabilize (${remainingObserveSec}s remaining)…`,
                       `Đang chờ telemetry ổn định sau khi Scale/đổi tải (${remainingObserveSec}s)…`,
                     )
-                  : t(
-                      `Observing live error propagation (${remainingObserveSec}s remaining)…`,
-                      `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
-                    )
+                  : liveExerciseType === "CIRCUIT_BREAKER"
+                    ? t(
+                        `Waiting for recovery telemetry to stabilize (${remainingObserveSec}s remaining)…`,
+                        `Đang chờ telemetry xác nhận phục hồi (${remainingObserveSec}s)…`,
+                      )
+                    : t(
+                        `Observing live error propagation (${remainingObserveSec}s remaining)…`,
+                        `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
+                      )
                 : (data.snapshots?.length ?? 0) === 0
                   ? t(
                       "Capture at least one evidence snapshot before finishing.",
@@ -2702,6 +2741,7 @@ export function LiveStudioWorkbench({
                 replicas: Math.max(1, svc.replicas ?? 1),
                 runningReplicas: Math.max(1, svc.runningReplicas ?? 1),
                 cpuQuotaPercent: 100,
+                stats: [],
               })),
             },
           }
@@ -4827,7 +4867,9 @@ export function LiveStudioWorkbench({
               const telemetry = observedData.telemetry?.services.find(
                 (item) => item.service === service,
               );
-              const agg = summarizeServiceStats(telemetry?.stats);
+              const agg = isBlindDiagnosisActive
+                ? { cpu: "—", memory: "—", containers: 1 }
+                : summarizeServiceStats(telemetry?.stats);
               const rawRunning = runningFor(observedData, service);
               const running = isBlindDiagnosisActive ? Math.max(1, rawRunning ?? 1) : rawRunning;
               const desired = isBlindDiagnosisActive
@@ -5298,7 +5340,7 @@ export function LiveStudioWorkbench({
               diagnosticLines={failedDiagnostics}
               selectedTraceId={inspectedTraceId}
               onSelectTrace={setInspectedTraceId}
-              faultedServices={faultedServices}
+              faultedServices={isBlindDiagnosisActive ? [] : faultedServices}
               staticEdges={staticEdgesForBlast}
               isLight={isLight}
               studioStyle={studioStyle}
@@ -6145,7 +6187,9 @@ export function LiveStudioWorkbench({
                     ? Math.max(1, rawSelRunning ?? 1)
                     : rawSelRunning;
                   const selObs = selSvc ? data.telemetry?.services.find((s) => s.service === selSvc) : undefined;
-                  const selStats = summarizeServiceStats(selObs?.stats);
+                  const selStats = isBlindDiagnosisActive
+                    ? { cpu: "—", memory: "—", containers: 1 }
+                    : summarizeServiceStats(selObs?.stats);
                   const [ramUsed, ramLimit] = selStats.memory.split("/").map((part) => part.trim());
                   const ramUsedMiB = parseMemoryMiB(ramUsed);
                   const ramLimitMiB = parseMemoryMiB(ramLimit);
@@ -6214,18 +6258,19 @@ export function LiveStudioWorkbench({
                           ? selThrottleAct.cpuPercent
                           : 100;
                   const selActiveQuotaPct = selLiveQuotaPct < 100 ? selLiveQuotaPct : null;
-                  const isChangeImpactExercise =
-                    String(
-                      (data.exerciseCriteria as { exerciseType?: string } | null | undefined)?.exerciseType ??
-                        data.exerciseEvaluation?.exerciseType ??
-                        "",
-                    ).toUpperCase() === "CHANGE_IMPACT";
-                  // Keep Change Impact pinned at top after prediction lock so Apply STOP/PAUSE buttons never jump offscreen.
+                  const selExerciseTypeUpper = String(
+                    (data.exerciseCriteria as { exerciseType?: string } | null | undefined)?.exerciseType ??
+                      data.exerciseEvaluation?.exerciseType ??
+                      "",
+                  ).toUpperCase();
+                  const isChangeImpactExercise = selExerciseTypeUpper === "CHANGE_IMPACT";
+                  const isOutageRecoveryExercise = selExerciseTypeUpper === "CIRCUIT_BREAKER";
+                  // Keep Change Impact and Outage Recovery pinned at top after prediction/diagnosis lock so Phase 2 cues never jump offscreen.
                   const pinExercisePanelTop =
                     !isPreviewMode &&
                     studio.services.length > 0 &&
                     data.executionStatus === "RUNNING" &&
-                    (needsPrediction || isChangeImpactExercise);
+                    (needsPrediction || isChangeImpactExercise || isOutageRecoveryExercise);
                   const handleRunPrescribedChange = (
                     kind: "START" | "STOP" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD",
                     targetService: string,
@@ -8754,6 +8799,21 @@ export function LiveStudioWorkbench({
                                   .join(" · ")}
                           </code>
                         </p>
+                        {activeGoalId === "recovery" && authoring.initialStoppedServices.length === 0 && (
+                          <p
+                            data-testid="studio-recovery-empty-warning"
+                            className={`rounded border px-2 py-1.5 text-[11px] font-medium ${
+                              isLight
+                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                            }`}
+                          >
+                            {t(
+                              "Select at least 1 service to start Down (0x) in Step 2 before playtesting.",
+                              "Cần chọn ít nhất 1 service tắt sẵn (0x) ở Bước 2 trước khi chạy thử.",
+                            )}
+                          </p>
+                        )}
                         {activeGoalId === "scale" && activeScaleTargets.length === 0 && (
                           <p
                             data-testid="studio-scale-empty-warning"
@@ -8907,7 +8967,7 @@ export function LiveStudioWorkbench({
                   activeGoalId === "change-impact"
                     ? ["START", "STOP", "PAUSE", "RESUME"]
                     : activeGoalId === "recovery"
-                      ? ["START", "STOP"]
+                      ? ["START"]
                       : activeGoalId === "scale"
                         ? ["SCALE", "SET_LOAD"]
                         : activeGoalId === "cpu"
@@ -8983,7 +9043,8 @@ export function LiveStudioWorkbench({
                           authoring.saving ||
                           authoring.playtesting ||
                           (activeGoalId === "change-impact" && authorImpactActions.length === 0) ||
-                          (activeGoalId === "scale" && activeScaleTargets.length === 0)
+                          (activeGoalId === "scale" && activeScaleTargets.length === 0) ||
+                          (activeGoalId === "recovery" && plantedStoppedCount === 0)
                         }
                         onClick={() => {
                           setP95ValidationError("");

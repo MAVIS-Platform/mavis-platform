@@ -204,6 +204,10 @@ public final class StudioExerciseEvaluator {
                 || (criteria != null && criteria.path("minReplicas").isArray() && !criteria.path("minReplicas").isEmpty())) {
             attachScaleSummary(out, criteria, initialState, control, frames, latestTelemetry, confirmedActions);
         }
+        if ("CIRCUIT_BREAKER".equals(exerciseType)
+                || (initialState != null && initialState.path("stoppedServices").isArray() && !initialState.path("stoppedServices").isEmpty())) {
+            attachOutageSummary(out, criteria, initialState, control, frames, latestTelemetry, confirmedActions);
+        }
 
         int totalRules = specs.size();
         boolean predictionReady = !predictionRequired || (predictionLocked && (hasChange || (isRootCauseMode && !rootCauseExpected.isEmpty())));
@@ -696,6 +700,20 @@ public final class StudioExerciseEvaluator {
         if (requiredLoadRps != null && !hasExplicitLoadRule) {
             specs.add(new RuleSpec("Active load >= " + requiredLoadRps + " RPS", "LOAD_RPS", "ALL", "GTE", requiredLoadRps));
         }
+        if (initialState != null && initialState.path("stoppedServices").isArray() && !initialState.path("stoppedServices").isEmpty()) {
+            Set<String> existingReplicaTargets = new HashSet<>();
+            for (RuleSpec existing : specs) {
+                if ("REPLICAS".equals(existing.metric) && existing.target != null) {
+                    existingReplicaTargets.add(existing.target.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+            for (JsonNode s : initialState.path("stoppedServices")) {
+                String svc = s.asText("").trim();
+                if (!svc.isBlank() && existingReplicaTargets.add(svc.toLowerCase(Locale.ROOT))) {
+                    specs.add(new RuleSpec("Recovered(" + svc + ") >= 1", "REPLICAS", svc, "GTE", 1.0));
+                }
+            }
+        }
         if (requiredImpactTargets != null && !requiredImpactTargets.isEmpty()) {
             specs.add(new RuleSpec(
                     "Required target actions executed (" + requiredImpactTargets.size() + ")",
@@ -761,10 +779,15 @@ public final class StudioExerciseEvaluator {
         };
 
         if ("IMPACT_F1".equals(spec.metric) && observed == null) {
+            boolean rootCauseRule = spec.label != null && spec.label.toLowerCase(Locale.ROOT).contains("root cause");
             String msg = !predictionLocked
-                    ? "Lock your Change Impact prediction before running the change"
+                    ? (rootCauseRule
+                            ? "Lock your Root Cause diagnosis before recovering the outage"
+                            : "Lock your Change Impact prediction before running the change")
                     : (!hasChange
-                            ? "Apply the required change action(s) to measure real impact"
+                            ? (rootCauseRule
+                                    ? "Run START on the diagnosed service(s) to recover the outage"
+                                    : "Apply the required change action(s) to measure real impact")
                             : (noUpstreamObserved
                                     ? "No upstream degradation observed in runtime telemetry — verify Probe API covers target(s) and allow propagation window"
                                     : "Waiting for impact telemetry"));
@@ -789,7 +812,14 @@ public final class StudioExerciseEvaluator {
         for (int i = confirmedActions.size() - 1; i >= 0; i--) {
             JsonNode a = confirmedActions.get(i);
             if (service.equals(a.path("service").asText())) {
-                return a.path("result").path("replicasAfter").asDouble();
+                JsonNode repAfter = a.path("result").path("replicasAfter");
+                if (repAfter.isNumber()) {
+                    return repAfter.asDouble();
+                }
+                String kind = a.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+                if ("START".equals(kind) || "RESUME".equals(kind)) return 1.0;
+                if ("STOP".equals(kind) || "PAUSE".equals(kind)) return 0.0;
+                if ("SCALE".equals(kind) && a.path("replicas").isNumber()) return a.path("replicas").asDouble();
             }
         }
         return null;
@@ -968,6 +998,139 @@ public final class StudioExerciseEvaluator {
         summary.put("extraPodsUsed", extraPodsUsed);
         if (criteria != null && criteria.path("maxExtraReplicas").isIntegralNumber() && criteria.path("maxExtraReplicas").asInt() >= 0) {
             summary.put("maxExtraReplicas", criteria.path("maxExtraReplicas").asInt());
+        }
+    }
+
+    private static void attachOutageSummary(
+            ObjectNode out,
+            JsonNode criteria,
+            JsonNode initialState,
+            JsonNode control,
+            List<JsonNode> frames,
+            JsonNode latestTelemetry,
+            List<JsonNode> confirmedActions) {
+        ObjectNode summary = out.putObject("outageSummary");
+        List<JsonNode> recoveryActions = confirmedActions.stream()
+                .filter(a -> {
+                    String kind = a.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+                    return "START".equals(kind) || "RESUME".equals(kind);
+                })
+                .toList();
+
+        Double errBefore = null;
+        Double errAfter = null;
+        Double p95Before = null;
+        Double p95After = null;
+        Instant firstFrameTs = null;
+        for (JsonNode f : frames) {
+            Instant ts = parseInstant(f.path("observedAt").asText(""));
+            if (ts != null && (firstFrameTs == null || ts.isBefore(firstFrameTs))) {
+                firstFrameTs = ts;
+            }
+        }
+        Instant lastRecoveryEnd = null;
+        if (!recoveryActions.isEmpty()) {
+            JsonNode firstRec = recoveryActions.get(0);
+            JsonNode lastRec = recoveryActions.get(recoveryActions.size() - 1);
+            Instant firstStart = parseInstant(firstRec.path("requestedAt").asText(""));
+            lastRecoveryEnd = parseInstant(lastRec.path("completedAt").asText(lastRec.path("requestedAt").asText("")));
+            List<JsonNode> beforeFrames = new ArrayList<>();
+            List<JsonNode> afterFrames = new ArrayList<>();
+            for (JsonNode f : frames) {
+                Instant ts = parseInstant(f.path("observedAt").asText(""));
+                if (ts == null) continue;
+                if (firstStart != null && !ts.isAfter(firstStart)) {
+                    beforeFrames.add(f);
+                } else if (lastRecoveryEnd != null && !ts.isBefore(lastRecoveryEnd)) {
+                    afterFrames.add(f);
+                }
+            }
+            errBefore = avgWindowErrorPct(beforeFrames);
+            if (errBefore == null && firstRec.path("result").path("metricsBefore").path("errorRatePercent").isNumber()) {
+                errBefore = firstRec.path("result").path("metricsBefore").path("errorRatePercent").asDouble();
+            }
+            errAfter = avgWindowErrorPct(afterFrames);
+            if (errAfter == null && latestTelemetry != null && latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
+                errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
+            }
+            if (errAfter == null && lastRec.path("result").path("metricsAfter").path("errorRatePercent").isNumber()) {
+                errAfter = lastRec.path("result").path("metricsAfter").path("errorRatePercent").asDouble();
+            }
+            p95Before = avgWindowP95("ALL", beforeFrames, Map.of());
+            if (p95Before == null && firstRec.path("result").path("metricsBefore").path("p95LatencyMs").isNumber()) {
+                p95Before = firstRec.path("result").path("metricsBefore").path("p95LatencyMs").asDouble();
+            }
+            p95After = avgWindowP95("ALL", afterFrames, Map.of());
+            if (p95After == null && latestTelemetry != null && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
+                p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
+            }
+            if (p95After == null && lastRec.path("result").path("metricsAfter").path("p95LatencyMs").isNumber()) {
+                p95After = lastRec.path("result").path("metricsAfter").path("p95LatencyMs").asDouble();
+            }
+        } else if (latestTelemetry != null && latestTelemetry.path("probe").isObject()) {
+            if (latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
+                errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
+            }
+            if (latestTelemetry.path("probe").path("p95Ms").isNumber()) {
+                p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
+            }
+        }
+        if (errBefore != null && Double.isFinite(errBefore)) summary.put("errorRateBeforePct", round2(errBefore));
+        if (errAfter != null && Double.isFinite(errAfter)) summary.put("errorRateAfterPct", round2(errAfter));
+        if (p95Before != null && Double.isFinite(p95Before)) summary.put("p95BeforeMs", round2(p95Before));
+        if (p95After != null && Double.isFinite(p95After)) summary.put("p95AfterMs", round2(p95After));
+
+        Set<String> targetServices = new LinkedHashSet<>();
+        if (initialState != null && initialState.path("stoppedServices").isArray()) {
+            for (JsonNode s : initialState.path("stoppedServices")) {
+                String svc = s.asText("").trim();
+                if (!svc.isBlank()) targetServices.add(svc);
+            }
+        }
+        if (targetServices.isEmpty()) {
+            for (JsonNode act : recoveryActions) {
+                String svc = act.path("service").asText("").trim();
+                if (!svc.isBlank()) targetServices.add(svc);
+            }
+        }
+        ArrayNode targetsArr = summary.putArray("targets");
+        boolean allRecovered = !targetServices.isEmpty();
+        for (String svc : targetServices) {
+            Double obs = resolveReplicas(svc, latestTelemetry, confirmedActions);
+            boolean rec = obs != null && obs >= 1.0;
+            if (!rec) allRecovered = false;
+            ObjectNode tNode = targetsArr.addObject()
+                    .put("service", svc)
+                    .put("requiredReplicas", 1)
+                    .put("recovered", rec);
+            if (obs != null) {
+                tNode.put("observedReplicas", (int) Math.round(obs));
+            } else {
+                tNode.putNull("observedReplicas");
+            }
+        }
+
+        int actionsUsed = 0;
+        if (control != null && control.path("actions").isArray()) {
+            for (JsonNode a : control.path("actions")) {
+                if (a.path("systemSetup").asBoolean(false)) continue;
+                if ("SET_LOAD".equalsIgnoreCase(a.path("action").asText(""))) continue;
+                String st = a.path("status").asText("");
+                if ("CONFIRMED".equals(st) || "RUNNING".equals(st) || "PENDING".equals(st)) actionsUsed++;
+            }
+        }
+        summary.put("actionsUsed", actionsUsed);
+        if (criteria != null && criteria.path("maxActions").isIntegralNumber() && criteria.path("maxActions").asInt() >= 1) {
+            summary.put("maxActions", criteria.path("maxActions").asInt());
+        }
+        if (allRecovered && lastRecoveryEnd != null) {
+            Instant startAnchor = firstFrameTs != null
+                    ? firstFrameTs
+                    : parseInstant(recoveryActions.get(0).path("requestedAt").asText(""));
+            if (startAnchor != null) {
+                long secs = Math.max(0L, java.time.Duration.between(startAnchor, lastRecoveryEnd).getSeconds());
+                summary.put("mttrSeconds", secs);
+            }
         }
     }
 

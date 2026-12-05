@@ -67,14 +67,22 @@ public class StudioTelemetryHub {
     }
 
     public boolean publish(UUID sessionId, JsonNode redactedTelemetry, String receivedAt, boolean forcePersist, String executionStatus) {
-        return publish(sessionId, redactedTelemetry, receivedAt, forcePersist, executionStatus, System.currentTimeMillis());
+        return publish(sessionId, redactedTelemetry, redactedTelemetry, receivedAt, forcePersist, executionStatus, System.currentTimeMillis());
+    }
+
+    public boolean publish(UUID sessionId, JsonNode redactedTelemetry, JsonNode studentTelemetry, String receivedAt, boolean forcePersist, String executionStatus) {
+        return publish(sessionId, redactedTelemetry, studentTelemetry, receivedAt, forcePersist, executionStatus, System.currentTimeMillis());
     }
 
     boolean publish(UUID sessionId, JsonNode redactedTelemetry, String receivedAt, boolean forcePersist, long nowMs) {
-        return publish(sessionId, redactedTelemetry, receivedAt, forcePersist, null, nowMs);
+        return publish(sessionId, redactedTelemetry, redactedTelemetry, receivedAt, forcePersist, null, nowMs);
     }
 
     boolean publish(UUID sessionId, JsonNode redactedTelemetry, String receivedAt, boolean forcePersist, String executionStatus, long nowMs) {
+        return publish(sessionId, redactedTelemetry, redactedTelemetry, receivedAt, forcePersist, executionStatus, nowMs);
+    }
+
+    boolean publish(UUID sessionId, JsonNode redactedTelemetry, JsonNode studentTelemetry, String receivedAt, boolean forcePersist, String executionStatus, long nowMs) {
         SessionStream stream = streams.computeIfAbsent(sessionId, ignored -> new SessionStream());
         ObjectNode compactFrame = buildCompactFrame(redactedTelemetry);
         boolean shouldPersist;
@@ -109,16 +117,25 @@ public class StudioTelemetryHub {
             }
         }
         if (!stream.subscribers.isEmpty()) {
-            ObjectNode payload = mapper.createObjectNode();
-            payload.set("telemetry", redactedTelemetry);
-            payload.put("telemetryReceivedAt", receivedAt);
-            payload.set("frame", compactFrame);
-            if (executionStatus != null && !executionStatus.isBlank()) {
-                payload.put("executionStatus", executionStatus);
-            }
-            broadcast(stream, "telemetry", payload);
+            ObjectNode fullPayload = buildTelemetryEventPayload(redactedTelemetry, compactFrame, receivedAt, executionStatus);
+            JsonNode effectiveStudentTelemetry = studentTelemetry != null ? studentTelemetry : redactedTelemetry;
+            ObjectNode studentPayload = effectiveStudentTelemetry == redactedTelemetry
+                    ? fullPayload
+                    : buildTelemetryEventPayload(effectiveStudentTelemetry, buildCompactFrame(effectiveStudentTelemetry), receivedAt, executionStatus);
+            broadcast(stream, "telemetry", studentPayload, fullPayload);
         }
         return shouldPersist;
+    }
+
+    private ObjectNode buildTelemetryEventPayload(JsonNode telemetry, ObjectNode compactFrame, String receivedAt, String executionStatus) {
+        ObjectNode payload = mapper.createObjectNode();
+        payload.set("telemetry", telemetry);
+        payload.put("telemetryReceivedAt", receivedAt);
+        payload.set("frame", compactFrame);
+        if (executionStatus != null && !executionStatus.isBlank()) {
+            payload.put("executionStatus", executionStatus);
+        }
+        return payload;
     }
 
     private static boolean isStrictlyNewer(String candidate, String current) {
@@ -258,8 +275,9 @@ public class StudioTelemetryHub {
         }
     }
 
-    private void broadcast(SessionStream stream, String eventName, JsonNode payload) {
+    private void broadcast(SessionStream stream, String eventName, JsonNode studentPayload, JsonNode fullPayload) {
         for (Subscriber sub : stream.subscribers) {
+            JsonNode payload = sub.redactForStudent() ? studentPayload : fullPayload;
             try {
                 sub.emitter().send(SseEmitter.event().name(eventName).data(payload));
             } catch (Exception ex) {

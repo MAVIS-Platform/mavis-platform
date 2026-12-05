@@ -204,7 +204,7 @@ export function LabStudioSection({
   );
   const impactTargetActions = useMemo(() => {
     const exType = exercise.data?.successCriteria?.exerciseType;
-    if (exType === "SCALE_UNDER_LOAD") return [];
+    if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER") return [];
     const raw =
       exercise.data?.successCriteria?.targetChangeActions?.length
         ? exercise.data.successCriteria.targetChangeActions
@@ -355,7 +355,12 @@ export function LabStudioSection({
           items.push(`${act.action} ${act.service}`);
         }
       }
-    } else if (targetAction?.service && targetAction.action !== "SCALE" && sc?.exerciseType !== "SCALE_UNDER_LOAD") {
+    } else if (
+      targetAction?.service &&
+      targetAction.action !== "SCALE" &&
+      sc?.exerciseType !== "SCALE_UNDER_LOAD" &&
+      sc?.exerciseType !== "CIRCUIT_BREAKER"
+    ) {
       if (targetAction.action === "THROTTLE_CPU") {
         items.push(`CPU ${targetAction.cpuPercent ?? 25}% ${targetAction.service}`);
       } else {
@@ -384,7 +389,11 @@ export function LabStudioSection({
       items.push(t(`Quota +${sc.maxExtraReplicas} pod`, `Kho +${sc.maxExtraReplicas} pod`));
     }
     if (sc?.predictionRequired) {
-      items.push(t("Prediction required", "Yêu cầu dự đoán trước"));
+      items.push(
+        sc.predictionMode === "ROOT_CAUSE"
+          ? t("Root-cause diagnosis", "Chẩn đoán nguyên nhân gốc")
+          : t("Prediction required", "Yêu cầu dự đoán trước"),
+      );
     }
     return items;
   }, [impactTargetActions, targetAction, stoppedSet, minReplicaMap, exercise.data?.successCriteria, exercise.data?.initialState?.initialLoadRps, t]);

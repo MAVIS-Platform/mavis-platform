@@ -516,6 +516,122 @@ public sealed class TraceTelemetryV2Tests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
+    [Fact]
+    public async Task LiveProbeMetricsAfterCapturesWarmProbeFrameForStartRecovery()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-start-probe-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["payment"] = new("java", 8082) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest, ProbeRps: 5);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  payment:\n    image: payment@sha256:{digest}\n",
+                profile, new("s1", [new("req", "payment", "GET", "/payments", 200)]),
+                new Dictionary<string, string> { ["payment"] = "id-1" },
+                "cfg", "scn", project, InteractiveStudio: true);
+            var stream = new RecordingLineStream();
+            var docker = new StartRecoveryStudioDocker(stream);
+            var handler = new StartRecoveryStudioHandler(definition);
+            using var studio = new JavaRuntimeClient(new Uri("http://127.0.0.1:8080"), "fixture-key", handler);
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker, studio: studio);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+            var endpoints = (Dictionary<string, Uri>)typeof(DockerComposeSession)
+                .GetField("_endpoints", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(session)!;
+            endpoints["payment"] = new Uri("http://payment:8082");
+            var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":10,"errorRatePercent":100.0,"p95Ms":840.0}}"""]);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350);
+                onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":0,"errorRatePercent":0.0,"p95Ms":42.5}}"""]);
+            });
+
+            var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+
+            var started = Assert.Single(actions);
+            Assert.True(started.Confirmed);
+            Assert.Equal("START", started.Action);
+            Assert.Equal(0, started.ReplicasBefore);
+            Assert.Equal(1, started.ReplicasAfter);
+            Assert.Equal("LIVE_PROBE", started.MetricsBefore["metricSource"]!.GetValue<string>());
+            Assert.Equal(100.0, started.MetricsBefore["errorRatePercent"]!.GetValue<double>());
+            Assert.Equal("LIVE_PROBE", started.MetricsAfter["metricSource"]!.GetValue<string>());
+            Assert.Equal(0.0, started.MetricsAfter["errorRatePercent"]!.GetValue<double>());
+            Assert.Equal(42.5, started.MetricsAfter["p95LatencyMs"]!.GetValue<double>());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class StartRecoveryStudioDocker(ILineStreamHandle stream) : IDockerCommands
+    {
+        private int _running;
+
+        public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
+        {
+            if (args[0] == "compose")
+            {
+                if (args.Contains("start")) { _running = 1; return Task.FromResult(new DockerCommandResult(0, "")); }
+                if (args.Contains("ps"))
+                {
+                    var fmtIdx = args.ToList().IndexOf("--format");
+                    var fmt = fmtIdx >= 0 ? args[fmtIdx + 1] : "";
+                    var state = _running > 0 ? "running" : "exited";
+                    return Task.FromResult(new DockerCommandResult(0,
+                        fmt.Contains("{{.Service}}", StringComparison.Ordinal) ? $"payment|payment-1|{state}\n" : $"payment-1|{state}\n"));
+                }
+            }
+            return Task.FromResult(new DockerCommandResult(0, ""));
+        }
+
+        public Task<ILineStreamHandle?> StartInteractiveLineStreamAsync(IReadOnlyList<string> args, string workingDirectory, string initialLine, Action<string> onLine, CancellationToken ct)
+            => Task.FromResult<ILineStreamHandle?>(stream);
+
+        public Task<DockerCommandResult> RunWithInputAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, string input, CancellationToken ct)
+        {
+            var outcome = new HttpScenarioOutcome("s1", "Passed",
+                [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 9)]);
+            var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+            return Task.FromResult(new DockerCommandResult(0, json));
+        }
+    }
+
+    private sealed class StartRecoveryStudioHandler(RuntimeRunDefinition definition) : HttpMessageHandler
+    {
+        private int _acked;
+        private readonly string _actionId = Guid.NewGuid().ToString();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var route = request.RequestUri!.Segments.Last();
+            object data = route switch
+            {
+                "commands" => _acked >= 1
+                    ? new { definition.SessionId, definition.ResourceProject, finishRequested = true, command = (object?)null }
+                    : new
+                    {
+                        definition.SessionId,
+                        definition.ResourceProject,
+                        finishRequested = false,
+                        command = new { actionId = _actionId, action = "START", service = "payment", replicas = (int?)null, cpuPercent = (int?)null, targetRps = (int?)null }
+                    },
+                "telemetry" => new { definition.SessionId, definition.ResourceProject },
+                _ => new { actionId = _actionId, status = _acked++ == 0 ? "CONFIRMED" : "CONFIRMED" }
+            };
+            var body = System.Text.Json.JsonSerializer.Serialize(new { status = 200, data }, RuntimeLifecycleJournal.Json);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        }
+    }
+
     private sealed class RecordingLineStream : ILineStreamHandle
     {
         public List<string> WrittenLines { get; } = [];

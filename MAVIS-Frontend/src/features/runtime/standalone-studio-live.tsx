@@ -1568,30 +1568,37 @@ function StandaloneStudioContent() {
                   }
                 : {}),
               ...(isRecoveryMode && nextRecoveryTarget
-                ? {
-                    exerciseType: "CIRCUIT_BREAKER" as const,
-                    blindMode: true,
-                    predictionRequired: true,
-                    predictionMode: "ROOT_CAUSE" as const,
-                    minImpactF1: "0.7",
-                    targetChangeAction: { action: "START" as const, service: nextRecoveryTarget },
-                    baselinePath: pickSmartPath(nextRecoveryTarget),
-                    instructions: buildStudentExerciseInstructions({
-                      exerciseType: "CIRCUIT_BREAKER",
-                      targetAction: { action: "START", service: nextRecoveryTarget },
-                      stoppedServices: nextStoppedServices,
-                      baselinePaths: [pickSmartPath(nextRecoveryTarget)],
-                      predictionRequired: true,
-                      predictionMode: "ROOT_CAUSE",
+                ? (() => {
+                    const smartPaths = Array.from(
+                      new Set(nextStoppedServices.map((s) => pickSmartPath(s))),
+                    ).slice(0, 4);
+                    return {
+                      exerciseType: "CIRCUIT_BREAKER" as const,
                       blindMode: true,
-                      maxActions: exercise.data?.successCriteria?.maxActions ?? null,
-                      maxExtraReplicas: exercise.data?.successCriteria?.maxExtraReplicas ?? null,
-                      maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
-                      locale,
-                    }),
-                  }
+                      predictionRequired: true,
+                      predictionMode: "ROOT_CAUSE" as const,
+                      minImpactF1: "0.7",
+                      targetChangeAction: null,
+                      allowedActions: ["START"],
+                      baselinePath: smartPaths[0] ?? pickSmartPath(nextRecoveryTarget),
+                      baselinePaths: smartPaths,
+                      instructions: buildStudentExerciseInstructions({
+                        exerciseType: "CIRCUIT_BREAKER",
+                        stoppedServices: nextStoppedServices,
+                        baselinePaths: smartPaths,
+                        predictionRequired: true,
+                        predictionMode: "ROOT_CAUSE",
+                        blindMode: true,
+                        maxActions: exercise.data?.successCriteria?.maxActions ?? null,
+                        maxExtraReplicas: exercise.data?.successCriteria?.maxExtraReplicas ?? null,
+                        maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
+                        locale,
+                      }),
+                    };
+                  })()
                 : isRecoveryMode
                   ? {
+                      targetChangeAction: null,
                       blindMode: false,
                       predictionRequired: false,
                       predictionMode: "BLAST_RADIUS" as const,
@@ -1822,7 +1829,7 @@ function StandaloneStudioContent() {
                 maxActions: null,
                 maxExtraReplicas: null,
                 rules: [],
-                targetChangeAction: { action: "START", service: faultTarget },
+                targetChangeAction: null,
                 stoppedServices: [faultTarget],
                 stoppedControllers: [],
                 cpuLimits: {},
@@ -1832,10 +1839,9 @@ function StandaloneStudioContent() {
                 maxP95Ms: "",
                 baselinePath: smartPath,
                 baselinePaths: [smartPath],
-                allowedActions: ["START", "STOP"],
+                allowedActions: ["START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CIRCUIT_BREAKER",
-                  targetAction: { action: "START", service: faultTarget },
                   stoppedServices: [faultTarget],
                   baselinePaths: [smartPath],
                   predictionRequired: true,
@@ -1897,14 +1903,13 @@ function StandaloneStudioContent() {
             if (chipId === "author-starts-down") {
               const isDown = initialStoppedServices.includes(service);
               if (!isDown && /(?:^|-)gateway|edge|proxy/i.test(service)) return;
-              const isSingleRecovery = exercise.data?.successCriteria?.exerciseType === "CIRCUIT_BREAKER";
               const nextStopped = isDown
                 ? initialStoppedServices.filter((s) => s !== service)
-                : isSingleRecovery
-                  ? [service]
-                  : [...initialStoppedServices, service];
+                : [...initialStoppedServices, service];
               const primaryDown = !isDown ? service : nextStopped[0];
-              const smartDownPath = primaryDown ? pickSmartPath(primaryDown) : undefined;
+              const smartDownPaths = Array.from(
+                new Set(nextStopped.map((s) => pickSmartPath(s))),
+              ).slice(0, 4);
               const nextTopology = previewTopology
                 ? {
                     ...previewTopology,
@@ -1926,15 +1931,16 @@ function StandaloneStudioContent() {
                       predictionMode: "ROOT_CAUSE" as const,
                       minImpactF1: "0.7",
                       minReplicas: [],
-                      targetChangeAction: { action: "START" as const, service: primaryDown },
+                      targetChangeAction: null,
+                      allowedActions: ["START"],
                       maxErrorRatePercent: "0",
-                      ...(smartDownPath
-                        ? { baselinePath: smartDownPath, baselinePaths: [smartDownPath] }
+                      ...(smartDownPaths.length > 0
+                        ? { baselinePath: smartDownPaths[0]!, baselinePaths: smartDownPaths }
                         : {}),
                       instructions: buildStudentExerciseInstructions({
                         exerciseType: "CIRCUIT_BREAKER",
-                        targetAction: { action: "START", service: primaryDown },
                         stoppedServices: nextStopped,
+                        baselinePaths: smartDownPaths,
                         predictionRequired: true,
                         predictionMode: "ROOT_CAUSE",
                         blindMode: true,
@@ -1943,6 +1949,7 @@ function StandaloneStudioContent() {
                       }),
                     }
                   : {
+                      targetChangeAction: null,
                       blindMode: hasDownAfter,
                       predictionRequired: hasDownAfter,
                       predictionMode: hasDownAfter ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),

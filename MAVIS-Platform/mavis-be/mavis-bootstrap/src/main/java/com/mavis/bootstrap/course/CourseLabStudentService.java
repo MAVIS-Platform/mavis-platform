@@ -360,7 +360,7 @@ public class CourseLabStudentService {
             ObjectNode sc = (ObjectNode) copy.get("successCriteria");
             sc.remove(List.of("rules", "minImpactF1", "expectedAffectedServices"));
             if (hideFaultSetup) {
-                sc.remove(List.of("targetChangeAction", "requiredTraceEdge", "minReplicas"));
+                sc.remove(List.of("targetChangeAction", "targetChangeActions", "requiredTraceEdge", "minReplicas"));
             }
         }
         if (copy.path("initialState").isObject()) {
