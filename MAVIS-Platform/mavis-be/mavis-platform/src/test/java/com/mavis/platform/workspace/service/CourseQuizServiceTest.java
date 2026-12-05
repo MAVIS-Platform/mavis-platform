@@ -87,8 +87,8 @@ class CourseQuizServiceTest {
         verify(assignments, never()).findLockedById(any());
     }
 
-    @Test void gradesAtTheExactThresholdWithoutRoundingUp() {
-        assertTrue(CourseQuizService.passes(7, 10, 70));
+    @Test void requiresAScoreStrictlyAboveTheThresholdWithoutRoundingUp() {
+        assertFalse(CourseQuizService.passes(7, 10, 70));
         assertFalse(CourseQuizService.passes(16, 23, 70));
         assertTrue(CourseQuizService.passes(17, 23, 70));
     }

@@ -1003,7 +1003,7 @@ test("MarkdownPreview renders safe headings, emphasis and links without raw HTML
   assert.doesNotMatch(html, /<script>/);
 });
 
-test("Quiz builder supports manual types, material generation settings, versions and 80 percent", () => {
+test("Quiz builder supports manual types, material generation settings, versions and a 70 percent default", () => {
   const builder = read("src/features/assignments/quiz-builder.tsx");
   const quiz = read("src/features/courses/course-quiz.tsx");
   const types = read("src/features/assignments/quiz-types.ts");
@@ -1025,7 +1025,7 @@ test("Quiz builder supports manual types, material generation settings, versions
   assert.match(builder, /min-w-0 space-y-4 overflow-x-hidden/);
   assert.match(builder, /block break-words font-semibold/);
   assert.match(builder, /className="min-w-0 flex-1"/);
-  assert.ok(types.includes("DEFAULT_PASS_PERCENT = 80"));
+  assert.ok(types.includes("DEFAULT_PASS_PERCENT = 70"));
   assert.ok(quiz.includes("selections:"));
   assert.ok(quiz.includes("Select all that apply"));
   assert.ok(quiz.includes("questionResults"));

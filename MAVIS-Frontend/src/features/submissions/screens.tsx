@@ -1102,7 +1102,6 @@ function SubmissionReviewContent({
     { enabled: Boolean(workspaceId) },
   );
   const publishedCourse = usePublishedCourse(workspaceId, Boolean(workspaceId));
-  const gradebook = useWorkspaceGradebook(workspaceId, canReview && Boolean(workspaceId));
 
   const essayPrompt = useMemo(() => {
     const modules = publishedCourse.data?.snapshot?.modules ?? [];
@@ -1123,48 +1122,6 @@ function SubmissionReviewContent({
     const matched = (assignmentsQuery.data ?? []).find((a) => a.id === submission.assignmentId);
     return matched?.instructions?.trim() || "";
   }, [publishedCourse.data?.snapshot?.modules, assignmentsQuery.data, submission.assignmentId]);
-
-  const fallbackQuizCell = useMemo(() => {
-    if (!canReview || !gradebook.data?.students?.length) return null;
-    const studentRow = gradebook.data.students.find((s) => s.userId === submission.studentId);
-    if (!studentRow) return null;
-    return studentRow.cells.find((c) => c.assignmentId === submission.assignmentId) ?? null;
-  }, [canReview, gradebook.data, submission.studentId, submission.assignmentId]);
-
-  const quizDisplay = useMemo(() => {
-    const quizEv = submission.courseQuizEvidence;
-    if (quizEv && quizEv.correctCount != null && quizEv.questionCount != null) {
-      const percent =
-        quizEv.questionCount > 0 ? Math.round((quizEv.correctCount / quizEv.questionCount) * 100) : 0;
-      const passed =
-        quizEv.status === "PASSED" ||
-        (quizEv.passPercent != null ? percent >= quizEv.passPercent : false);
-      return {
-        kind: "scored" as const,
-        correctCount: quizEv.correctCount,
-        questionCount: quizEv.questionCount,
-        percent,
-        passPercent: quizEv.passPercent ?? null,
-        passed,
-        submittedAt: quizEv.submittedAt ?? null,
-      };
-    }
-    if (fallbackQuizCell && fallbackQuizCell.quizBestScore != null) {
-      return {
-        kind: "percentOnly" as const,
-        percent: fallbackQuizCell.quizBestScore,
-        passed: fallbackQuizCell.quizPassed,
-      };
-    }
-    if (quizEv?.status === "NOT_ATTEMPTED") {
-      return {
-        kind: "notAttempted" as const,
-        questionCount: quizEv.questionCount ?? null,
-        passPercent: quizEv.passPercent ?? null,
-      };
-    }
-    return { kind: "notRequired" as const };
-  }, [submission.courseQuizEvidence, fallbackQuizCell]);
 
   const writtenBlocks = useMemo(() => {
     const blocks: Array<{ key: string; title: string; text: string }> = [];
@@ -1276,57 +1233,7 @@ function SubmissionReviewContent({
         }
       >
         <section id="review" className="min-w-0 scroll-mt-24 space-y-5">
-          <DetailPanel title={t("1. Quiz Result", "1. Kết quả bài kiểm tra (Quiz)")}>
-            {quizDisplay.kind === "scored" ? (
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="mavis-tabular text-lg font-bold text-foreground">
-                    {quizDisplay.correctCount}/{quizDisplay.questionCount} ({quizDisplay.percent}%)
-                  </span>
-                  <Badge variant={quizDisplay.passed ? "success" : "warning"}>
-                    {quizDisplay.passed ? t("Passed", "Đạt") : t("Not passed", "Chưa đạt")}
-                  </Badge>
-                  {quizDisplay.passPercent != null && (
-                    <span className="text-xs text-muted-foreground">
-                      {t("Pass", "Yêu cầu")} ≥ {quizDisplay.passPercent}%
-                    </span>
-                  )}
-                </div>
-                {quizDisplay.submittedAt && (
-                  <span className="text-xs text-muted-foreground">
-                    {t("Taken", "Làm lúc")}: {formatReviewTimestamp(quizDisplay.submittedAt, locale)}
-                  </span>
-                )}
-              </div>
-            ) : quizDisplay.kind === "percentOnly" ? (
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="mavis-tabular text-lg font-bold text-foreground">
-                  {quizDisplay.percent}%
-                </span>
-                <Badge variant={quizDisplay.passed ? "success" : "warning"}>
-                  {quizDisplay.passed ? t("Passed", "Đạt") : t("Not passed", "Chưa đạt")}
-                </Badge>
-              </div>
-            ) : quizDisplay.kind === "notAttempted" ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">{t("Not attempted", "Chưa làm bài")}</Badge>
-                {quizDisplay.questionCount != null && (
-                  <span className="text-xs text-muted-foreground">
-                    {quizDisplay.questionCount} {t("questions", "câu hỏi")}
-                    {quizDisplay.passPercent != null
-                      ? ` · ${t("Pass", "Yêu cầu")} ≥ ${quizDisplay.passPercent}%`
-                      : ""}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <div>
-                <Badge variant="outline">{t("No Quiz required", "Không yêu cầu Quiz")}</Badge>
-              </div>
-            )}
-          </DetailPanel>
-
-          <DetailPanel title={t("2. Student Written Assignment", "2. Bài tập tự luận của sinh viên")}>
+          <DetailPanel title={t("Student Written Assignment", "Bài tập tự luận của sinh viên")}>
             {essayPrompt && (
               <div className="space-y-1.5 rounded-xl border bg-muted/20 p-3.5 text-sm">
                 <p className="text-xs font-semibold text-muted-foreground">

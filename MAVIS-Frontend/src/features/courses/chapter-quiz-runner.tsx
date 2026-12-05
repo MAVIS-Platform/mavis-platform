@@ -533,7 +533,7 @@ export function ChapterQuizRunner({
       isLocalQuestionCorrect(question, toSelectedIndexes(activeAttempt.answers[question.id])),
     ).length;
     const computedScore = Math.round((pickedCorrect / Math.max(1, displayedQuestions.length)) * 100);
-    const passedNow = computedScore >= passPercent;
+    const passedNow = computedScore > passPercent;
     const nextAttempt: StoredQuizAttempt = {
       attemptId: activeAttempt.attemptId || makeAttemptId(),
       status: "SUBMITTED",
@@ -708,7 +708,7 @@ function QuizLanding({
           </div>
           <div className="flex items-center justify-between gap-3">
             <dt className="text-muted-foreground">{t("Passing score", "Điểm đạt")}</dt>
-            <dd className="font-semibold">{passPercent}%</dd>
+            <dd className="font-semibold">&gt; {passPercent}%</dd>
           </div>
           <div className="flex items-center justify-between gap-3">
             <dt className="text-muted-foreground">{t("Time limit", "Thời lượng")}</dt>
@@ -773,7 +773,7 @@ function QuizTaking({
               )}
             </span>
             <span aria-hidden="true">·</span>
-            <span>{t(`Passing score ${passPercent}%`, `Điểm đạt ${passPercent}%`)}</span>
+            <span>{t(`Passing score > ${passPercent}%`, `Điểm đạt > ${passPercent}%`)}</span>
           </div>
         </div>
         {durationSeconds && durationSeconds > 0 && (
@@ -942,7 +942,7 @@ function QuizResult({
   onNextLesson?: (() => void) | undefined;
 }) {
   const { locale, t } = useLocale();
-  const passed = typeof passedOverride === "boolean" ? passedOverride : scorePercent >= passPercent;
+  const passed = typeof passedOverride === "boolean" ? passedOverride : scorePercent > passPercent;
   const submittedLabel = submittedAt
     ? new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
         dateStyle: "medium",
@@ -982,7 +982,7 @@ function QuizResult({
             {passed ? t("You passed!", "Bạn đã đạt!") : t("Not passed yet", "Bạn chưa đạt")}
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            {t(`Passing score: ${passPercent}%.`, `Điểm đạt: ${passPercent}%.`)}
+            {t(`Passing score: > ${passPercent}%.`, `Điểm đạt: > ${passPercent}%.`)}
           </p>
           <p className="mt-3 text-3xl font-bold tabular-nums">{scorePercent}%</p>
           <p className="mt-1 text-sm text-muted-foreground">

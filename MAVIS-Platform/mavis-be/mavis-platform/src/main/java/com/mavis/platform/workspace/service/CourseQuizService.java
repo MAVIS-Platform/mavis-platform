@@ -481,7 +481,7 @@ public class CourseQuizService {
     }
 
     static boolean passes(int correct, int total, int threshold) {
-        return total > 0 && correct * 100 >= threshold * total;
+        return total > 0 && correct * 100 > threshold * total;
     }
 
     private static List<List<Integer>> requestedSelections(Submit request) {

@@ -17,7 +17,7 @@ export type QuizDraft = {
   questions: QuizQuestion[];
 };
 
-export const DEFAULT_PASS_PERCENT = 80;
+export const DEFAULT_PASS_PERCENT = 70;
 
 export function emptyQuestion(type: QuizQuestionType = "SINGLE_CHOICE"): QuizQuestion {
   if (type === "TRUE_FALSE") {

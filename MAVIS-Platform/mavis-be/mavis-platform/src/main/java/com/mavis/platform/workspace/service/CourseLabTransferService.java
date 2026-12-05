@@ -130,7 +130,7 @@ public class CourseLabTransferService {
                     INSERT INTO course_quiz_drafts(assignment_id, lesson, pass_percent, questions, updated_by, updated_at)
                     VALUES (?, ?, ?, CAST(? AS jsonb), ?, now())
                     """, lab.getId(), bundle.quiz().lesson() == null ? "" : bundle.quiz().lesson(),
-                    bundle.quiz().passPercent() == null ? 80 : bundle.quiz().passPercent(),
+                    bundle.quiz().passPercent() == null ? 70 : bundle.quiz().passPercent(),
                     encode(questions), actor.getId());
             quizImported = true;
         }
@@ -181,7 +181,7 @@ public class CourseLabTransferService {
             }
         }
         if (bundle.quiz() != null) {
-            int pass = bundle.quiz().passPercent() == null ? 80 : bundle.quiz().passPercent();
+            int pass = bundle.quiz().passPercent() == null ? 70 : bundle.quiz().passPercent();
             if (pass < 1 || pass > 100) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "LAB_BUNDLE_INVALID",
                         "Quiz pass percent must be between 1 and 100");

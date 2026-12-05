@@ -116,15 +116,15 @@ test("Adversarial QA hardening: portal lightbox, WebGL release, UUID URL guards,
   assert.match(apiError, /REPLICA_BOUNDS_EXCEEDED/);
 });
 
-test("Lecturer Submission Review Refactor: 2 clean left sections (Quiz + Written Assignment), collapsed technical artifacts, localized DiagramPreview, and streamlined right grading panel", () => {
+test("Lecturer Submission Review shows the written assignment and evidence without a quiz-result section", () => {
   const screens = read("src/features/submissions/screens.tsx");
   const grading = read("src/features/submissions/grading.tsx");
   const studioEvidence = read("src/features/submissions/studio-evidence.tsx");
   const frozen = read("src/features/submissions/frozen-artifacts.tsx");
   const diagramPreview = read("src/features/architecture/diagram-preview.tsx");
 
-  assert.match(screens, /t\("1\. Quiz Result", "1\. Kết quả bài kiểm tra \(Quiz\)"\)/);
-  assert.match(screens, /t\("2\. Student Written Assignment", "2\. Bài tập tự luận của sinh viên"\)/);
+  assert.doesNotMatch(screens, /Quiz Result/);
+  assert.match(screens, /t\("Student Written Assignment", "Bài tập tự luận của sinh viên"\)/);
   assert.match(screens, /t\("Back to submissions", "Quay lại danh sách bài nộp"\)/);
   assert.match(screens, /<details className="rounded-xl border bg-card px-4 py-3 text-xs">/);
   assert.doesNotMatch(screens, /<details open/);
