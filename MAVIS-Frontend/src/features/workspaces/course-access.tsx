@@ -23,7 +23,7 @@ type Lab = {
   position: number;
   title: string;
   state: "LOCKED" | "UNLOCKED" | "PASSED";
-  reason: "PREREQUISITE" | "COURSE_ARCHIVED" | null;
+  reason: "PREREQUISITE" | "COURSE_INACTIVE" | "COURSE_ARCHIVED" | null;
 };
 type Roadmap = {
   guided: boolean;
@@ -1227,6 +1227,8 @@ export function CourseRoadmap({
                           )
                         : lab.reason === "COURSE_ARCHIVED"
                           ? t("Class archived", "Lớp đã lưu trữ")
+                          : lab.reason === "COURSE_INACTIVE"
+                            ? t("Class temporarily paused", "Lớp đang tạm ngưng")
                           : t(
                               "Pass the preceding labs to unlock.",
                               "Đạt các Lab trước để mở khóa.",

@@ -114,6 +114,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(currentUser.getId())
                 .createdByName(currentUser.getFullName())
                 .status(workspace.getStatus())
+                .coursePauseReason(workspace.getCoursePauseReason())
+                .courseResumeAt(workspace.getCourseResumeAt())
+                .coursePauseNote(workspace.getCoursePauseNote())
                 .activePasskey(effectivePasskey)
                 .memberCount(1L)
                 .assignmentCount(0L)
@@ -197,6 +200,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                     .createdById(w.getCreatedBy() != null ? w.getCreatedBy().getId() : null)
                     .createdByName(w.getCreatedBy() != null ? w.getCreatedBy().getFullName() : null)
                     .status(w.getStatus())
+                    .coursePauseReason(w.getCoursePauseReason())
+                    .courseResumeAt(w.getCourseResumeAt())
+                    .coursePauseNote(w.getCoursePauseNote())
                     .activePasskey(canViewPasskey ? activePasskeys.get(w.getId()) : null)
                     .memberCount(memberCountMap.getOrDefault(w.getId(), 0L))
                     .assignmentCount(assignmentCountMap.getOrDefault(w.getId(), 0L))
@@ -237,6 +243,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getId() : null)
                 .createdByName(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getFullName() : null)
                 .status(workspace.getStatus())
+                .coursePauseReason(workspace.getCoursePauseReason())
+                .courseResumeAt(workspace.getCourseResumeAt())
+                .coursePauseNote(workspace.getCoursePauseNote())
                 .activePasskey(activePasskey)
                 .memberCount(memberCount)
                 .assignmentCount(assignmentCount)
@@ -274,6 +283,24 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             }
         }
 
+        if ("ACTIVE".equals(previousStatus) && "INACTIVE".equals(requestedStatus)) {
+            String pauseReason = request.getCoursePauseReason() == null ? "" : request.getCoursePauseReason().trim();
+            if (pauseReason.isEmpty()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "A pause reason is required when deactivating a class");
+            }
+            if (request.getCourseResumeAt() == null || !request.getCourseResumeAt().isAfter(OffsetDateTime.now())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "A future expected resume time is required when deactivating a class");
+            }
+            workspace.setCoursePauseReason(pauseReason);
+            workspace.setCourseResumeAt(request.getCourseResumeAt());
+            workspace.setCoursePauseNote(request.getCoursePauseNote() == null || request.getCoursePauseNote().isBlank()
+                    ? null : request.getCoursePauseNote().trim());
+        } else if ("ACTIVE".equals(requestedStatus)) {
+            workspace.setCoursePauseReason(null);
+            workspace.setCourseResumeAt(null);
+            workspace.setCoursePauseNote(null);
+        }
+
         workspace.setName(request.getName().trim());
         workspace.setDescription(request.getDescription());
         workspace.setStatus(requestedStatus);
@@ -297,6 +324,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getId() : null)
                 .createdByName(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getFullName() : null)
                 .status(workspace.getStatus())
+                .coursePauseReason(workspace.getCoursePauseReason())
+                .courseResumeAt(workspace.getCourseResumeAt())
+                .coursePauseNote(workspace.getCoursePauseNote())
                 .activePasskey(activePasskey)
                 .memberCount(memberCount)
                 .assignmentCount(assignmentCount)
@@ -334,6 +364,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .createdById(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getId() : null)
                 .createdByName(workspace.getCreatedBy() != null ? workspace.getCreatedBy().getFullName() : null)
                 .status(workspace.getStatus())
+                .coursePauseReason(workspace.getCoursePauseReason())
+                .courseResumeAt(workspace.getCourseResumeAt())
+                .coursePauseNote(workspace.getCoursePauseNote())
                 .memberCount(memberCount)
                 .assignmentCount(assignmentCount)
                 .myRoleInWorkspace("LECTURER")

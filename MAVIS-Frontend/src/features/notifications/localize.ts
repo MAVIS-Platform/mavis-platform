@@ -10,6 +10,8 @@ const EXACT_TITLE_MAP: Record<string, string> = {
   "Workspace role changed": "Vai trò trong lớp học đã thay đổi",
   "Workspace member joined": "Thành viên mới đã tham gia lớp học",
   "Workspace status changed": "Trạng thái lớp học đã thay đổi",
+  "Course temporarily paused": "Khóa học tạm ngưng",
+  "Course is active again": "Khóa học đã hoạt động trở lại",
   "New submission received": "Có bài nộp mới từ sinh viên",
   "Submission received": "Đã ghi nhận bài nộp của bạn",
   "Published review withdrawn": "Giảng viên đã rút lại kết quả chấm công bố",
@@ -122,6 +124,16 @@ export function localizeNotificationBody(body: string, locale: NotificationLocal
   if (locale === "en") return normalized;
   const trimmed = normalized;
   if (EXACT_BODY_MAP[trimmed]) return EXACT_BODY_MAP[trimmed];
+
+  const coursePausedMatch = /^(.+?) is temporarily paused while the lecturer updates it\. Expected to resume: (.+?)\. Reason: (.+?)(?: Note: (.+))?$/i.exec(trimmed);
+  if (coursePausedMatch) {
+    return `${coursePausedMatch[1]!.trim()} đang được giảng viên tạm ngưng để cập nhật. Dự kiến mở lại: ${coursePausedMatch[2]!.trim()}. Lý do: ${coursePausedMatch[3]!.trim()}${coursePausedMatch[4] ? `. Ghi chú: ${coursePausedMatch[4]!.trim()}` : ""}`;
+  }
+
+  const courseResumedMatch = /^(.+?) is available again\. Quiz, Studio Lab, and submissions remain subject to their prerequisites\.$/i.exec(trimmed);
+  if (courseResumedMatch) {
+    return `${courseResumedMatch[1]!.trim()} đã hoạt động trở lại. Quiz, Studio Lab và bài nộp vẫn áp dụng điều kiện tiên quyết.`;
+  }
 
   const executionMatch = /^(.+?)\.\s*Execution:\s*([^.]+)\.\s*Review evidence and cleanup\.$/i.exec(trimmed);
   if (executionMatch) {

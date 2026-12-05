@@ -22,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
+import java.time.OffsetDateTime;
 import java.util.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -273,6 +274,49 @@ class WorkspaceServiceImplTest {
         assertThat(response.getName()).isEqualTo("Updated Name");
         assertThat(response.getDescription()).isEqualTo("Updated Desc");
         verify(workspaceRepository).save(ws);
+    }
+
+    @Test
+    @DisplayName("Should persist pause details when lecturer deactivates an active class")
+    void shouldPersistPauseDetailsWhenDeactivatingClass() {
+        UUID wsId = UUID.randomUUID();
+        Workspace ws = Workspace.builder()
+                .id(wsId).code("SWP391").name("Architecture").createdBy(currentUser).status("ACTIVE").build();
+        OffsetDateTime expectedResume = OffsetDateTime.now().plusHours(2);
+        WorkspaceUpdateRequest request = WorkspaceUpdateRequest.builder()
+                .name("Architecture")
+                .status("INACTIVE")
+                .coursePauseReason("Updating the Studio Lab instructions")
+                .courseResumeAt(expectedResume)
+                .coursePauseNote("Please return after the update.")
+                .build();
+        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(ws));
+        when(workspaceRepository.save(any(Workspace.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(workspaceMemberRepository.countByWorkspaceId(wsId)).thenReturn(1L);
+        when(assignmentRepository.countByWorkspaceId(wsId)).thenReturn(0L);
+
+        WorkspaceResponseDTO response = workspaceService.updateWorkspace(wsId, request);
+
+        assertThat(response.getStatus()).isEqualTo("INACTIVE");
+        assertThat(response.getCoursePauseReason()).isEqualTo("Updating the Studio Lab instructions");
+        assertThat(response.getCourseResumeAt()).isEqualTo(expectedResume);
+        assertThat(response.getCoursePauseNote()).isEqualTo("Please return after the update.");
+        verify(courseLifecycleService).prepareAuthoring(wsId);
+    }
+
+    @Test
+    @DisplayName("Should require a future resume time and reason when deactivating a class")
+    void shouldRejectIncompletePauseDetails() {
+        UUID wsId = UUID.randomUUID();
+        Workspace ws = Workspace.builder()
+                .id(wsId).code("SWP391").name("Architecture").createdBy(currentUser).status("ACTIVE").build();
+        WorkspaceUpdateRequest request = WorkspaceUpdateRequest.builder()
+                .name("Architecture").status("INACTIVE").build();
+        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(ws));
+
+        assertThatThrownBy(() -> workspaceService.updateWorkspace(wsId, request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("pause reason");
     }
 
     @Test

@@ -175,6 +175,10 @@ export function WorkspaceControls({
     [memberRole, setMemberRole] = useState<"STUDENT" | "LECTURER">("STUDENT");
   const [lifecycleAction, setLifecycleAction] = useState<"activate" | "archive" | "restore" | "deactivate" | null>(null);
   const [activationIssue, setActivationIssue] = useState<string | null>(null);
+  const [pauseReason, setPauseReason] = useState("");
+  const [pauseResumeAt, setPauseResumeAt] = useState("");
+  const [pauseNote, setPauseNote] = useState("");
+  const [pauseIssue, setPauseIssue] = useState<string | null>(null);
   const archived = workspace.status === "ARCHIVED";
   const activeClass = workspace.status === "ACTIVE";
   const inactiveClass = workspace.status === "INACTIVE";
@@ -406,7 +410,12 @@ export function WorkspaceControls({
       ))}
       <Dialog
         open={lifecycleAction !== null}
-        onOpenChange={(open) => !open && setLifecycleAction(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setLifecycleAction(null);
+            setPauseIssue(null);
+          }
+        }}
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -441,8 +450,46 @@ export function WorkspaceControls({
                     )}
             </DialogDescription>
           </DialogHeader>
+          {lifecycleAction === "deactivate" && (
+            <div className="space-y-4">
+              <FormField label={t("Reason for pausing", "Lý do tạm ngưng")}>
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    required
+                    maxLength={500}
+                    value={pauseReason}
+                    placeholder={t("e.g. Updating the Studio Lab instructions", "Ví dụ: Đang cập nhật hướng dẫn Studio Lab")}
+                    onChange={(event) => setPauseReason(event.target.value)}
+                  />
+                )}
+              </FormField>
+              <FormField label={t("Expected resume time", "Thời điểm dự kiến mở lại")}>
+                {(props) => (
+                  <Input
+                    {...props}
+                    required
+                    type="datetime-local"
+                    value={pauseResumeAt}
+                    onChange={(event) => setPauseResumeAt(event.target.value)}
+                  />
+                )}
+              </FormField>
+              <FormField label={t("Additional note (optional)", "Ghi chú thêm (tùy chọn)")}>
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    maxLength={5000}
+                    value={pauseNote}
+                    onChange={(event) => setPauseNote(event.target.value)}
+                  />
+                )}
+              </FormField>
+              {pauseIssue && <p role="alert" className="text-sm text-destructive">{pauseIssue}</p>}
+            </div>
+          )}
           <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => setLifecycleAction(null)}>
+            <Button type="button" variant="outline" onClick={() => { setLifecycleAction(null); setPauseIssue(null); }}>
               {t("Cancel", "Hủy")}
             </Button>
             <Button
@@ -472,11 +519,33 @@ export function WorkspaceControls({
                     return;
                   }
                 }
+                if (lifecycleAction === "deactivate") {
+                  const expectedResume = pauseResumeAt ? new Date(pauseResumeAt) : null;
+                  if (!pauseReason.trim() || !expectedResume || Number.isNaN(expectedResume.getTime()) || expectedResume <= new Date()) {
+                    setPauseIssue(t("Enter a reason and a future expected resume time.", "Hãy nhập lý do và thời điểm dự kiến mở lại trong tương lai."));
+                    return;
+                  }
+                }
                 update.mutate(
-                  { workspaceId: workspace.id, name: workspace.name, status: lifecycleAction === "activate" ? "ACTIVE" : "INACTIVE" },
+                  {
+                    workspaceId: workspace.id,
+                    name: workspace.name,
+                    status: lifecycleAction === "activate" ? "ACTIVE" : "INACTIVE",
+                    ...(lifecycleAction === "deactivate"
+                      ? {
+                          coursePauseReason: pauseReason.trim(),
+                          courseResumeAt: new Date(pauseResumeAt).toISOString(),
+                          ...(pauseNote.trim() ? { coursePauseNote: pauseNote.trim() } : {}),
+                        }
+                      : {}),
+                  },
                   {
                     onSuccess: () => {
                       setLifecycleAction(null);
+                      setPauseReason("");
+                      setPauseResumeAt("");
+                      setPauseNote("");
+                      setPauseIssue(null);
                       onSaved?.();
                     },
                   },

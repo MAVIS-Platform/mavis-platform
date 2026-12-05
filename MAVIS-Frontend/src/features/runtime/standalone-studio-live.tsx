@@ -190,10 +190,27 @@ function StandaloneStudioContent() {
   const isFreshPlaytest = Boolean(params?.get("playtest") === "fresh");
   const initialSessionParam = params?.get("session") ?? "";
 
-  const workspaces = useApiQuery("workspaces", {});
+  // Course availability can change while a student is working in Studio Live.
+  // Keep the status fresh so the runtime surface is immediately made read-only
+  // when a lecturer temporarily pauses the course.
+  const workspaces = useApiQuery("workspaces", {}, { refreshMs: 20_000 });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const isAuthorMode = Boolean(canManage && requestedMode !== "student");
+  const courseIsPaused = !isAuthorMode && workspace?.status === "INACTIVE";
+
+  useEffect(() => {
+    const refreshCourseAvailability = () => void workspaces.refetch();
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === "visible") refreshCourseAvailability();
+    };
+    window.addEventListener("focus", refreshCourseAvailability);
+    document.addEventListener("visibilitychange", refreshWhenVisible);
+    return () => {
+      window.removeEventListener("focus", refreshCourseAvailability);
+      document.removeEventListener("visibilitychange", refreshWhenVisible);
+    };
+  }, [workspaces]);
 
   const requestedReturnTo = params?.get("returnTo") ?? null;
   const defaultReturnTo = isAuthorMode
@@ -2297,6 +2314,7 @@ function StandaloneStudioContent() {
     Boolean(workspaceId && assignmentId) &&
     !isInitialLoading &&
     !initialLoadError &&
+    !courseIsPaused &&
     !studentQuizLocked &&
     !(isAuthorMode && !projectId) &&
     !(isAuthorMode && !showAuthorCanvas);
@@ -2683,6 +2701,39 @@ function StandaloneStudioContent() {
         ) : isInitialLoading ? (
           <div className="m-auto p-6">
             <LoadingState label={t("Loading Studio Live…", "Đang tải Studio Live…")} />
+          </div>
+        ) : courseIsPaused ? (
+          <div className="m-auto max-w-md space-y-3 rounded-2xl border border-amber-400/50 bg-amber-50 p-6 text-center shadow-sm dark:bg-amber-500/10">
+            <Lock className="mx-auto size-7 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <h1 className="text-base font-semibold text-foreground">
+              {t("This course is temporarily paused", "Khóa học này đang tạm ngưng")}
+            </h1>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {t(
+                "Studio Live actions are unavailable until the lecturer reopens the course. Your existing session and saved work have been kept.",
+                "Các thao tác Studio Live tạm thời bị khóa đến khi giảng viên mở lại khóa học. Phiên làm việc và nội dung đã lưu của bạn vẫn được giữ nguyên.",
+              )}
+            </p>
+            {workspace?.coursePauseReason && (
+              <p className="rounded-lg border border-amber-400/40 bg-background/70 px-3 py-2 text-left text-xs text-foreground">
+                <span className="font-semibold">{t("Reason: ", "Lý do: ")}</span>
+                {workspace.coursePauseReason}
+              </p>
+            )}
+            {workspace?.courseResumeAt && (
+              <p className="text-xs text-muted-foreground">
+                {t("Expected to reopen: ", "Dự kiến mở lại: ")}
+                {new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(new Date(workspace.courseResumeAt))}
+              </p>
+            )}
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/roadmap?workspace=${encodeURIComponent(workspaceId)}`}>
+                {t("Back to Course Roadmap", "Quay lại Lộ trình khóa học")}
+              </Link>
+            </Button>
           </div>
         ) : studentQuizLocked ? (
           <div className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">

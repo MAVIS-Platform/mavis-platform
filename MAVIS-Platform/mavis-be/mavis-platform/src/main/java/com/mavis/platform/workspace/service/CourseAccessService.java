@@ -779,7 +779,10 @@ public class CourseAccessService {
             String state = !student ? "UNLOCKED" : completed ? "PASSED"
                     : ("ACTIVE".equals(workspace.getStatus()) && unlocked) ? "UNLOCKED" : "LOCKED";
             String reason = "LOCKED".equals(state)
-                    ? "ACTIVE".equals(workspace.getStatus()) ? "PREREQUISITE" : "COURSE_ARCHIVED" : null;
+                    ? "ACTIVE".equals(workspace.getStatus())
+                        ? "PREREQUISITE"
+                        : "INACTIVE".equals(workspace.getStatus()) ? "COURSE_INACTIVE" : "COURSE_ARCHIVED"
+                    : null;
             result.add(new Lab(assignment.getId(), assignment.getLabOrder(), assignment.getTitle(), state, reason));
         }
         if (!student) return new Roadmap(true, null, result);

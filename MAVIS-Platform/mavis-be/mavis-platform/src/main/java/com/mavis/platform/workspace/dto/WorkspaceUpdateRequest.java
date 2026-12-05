@@ -22,4 +22,12 @@ public class WorkspaceUpdateRequest {
 
     @Pattern(regexp = "^(ACTIVE|INACTIVE|ARCHIVED)?$", message = "Trạng thái chỉ có thể là ACTIVE, INACTIVE hoặc ARCHIVED")
     private String status;
+
+    @Size(max = 500, message = "Lý do tạm ngưng không được vượt quá 500 ký tự")
+    private String coursePauseReason;
+
+    private java.time.OffsetDateTime courseResumeAt;
+
+    @Size(max = 5000, message = "Ghi chú tạm ngưng không được vượt quá 5000 ký tự")
+    private String coursePauseNote;
 }

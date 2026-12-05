@@ -59,9 +59,9 @@ export function labTierMeta(tier: LabTier) {
     };
   }
   return {
-    en: "Theory + Quiz + Studio",
-    vi: "Lab Lý thuyết + Quiz + Studio",
-    shortEn: "Full Studio",
-    shortVi: "Có cả Studio",
+    en: "Studio Lab",
+    vi: "Studio Lab",
+    shortEn: "Studio Lab",
+    shortVi: "Studio Lab",
   };
 }

@@ -352,6 +352,8 @@ function CourseOutlineBody({
                       ? t("Ready to continue", "Có thể tiếp tục học")
                       : lab.reason === "COURSE_ARCHIVED"
                         ? t("Class archived", "Lớp đã lưu trữ")
+                        : lab.reason === "COURSE_INACTIVE"
+                          ? t("Class temporarily paused", "Lớp đang tạm ngưng")
                         : t(
                             "Complete the preceding Lab to unlock this one.",
                             "Hoàn thành Lab trước để mở khóa bài này.",
@@ -867,6 +869,11 @@ function CourseOutlineBody({
                                       "This class is archived; learning access is unavailable.",
                                       "Lớp đã lưu trữ nên không thể tiếp tục học.",
                                     )
+                                  : lab?.reason === "COURSE_INACTIVE"
+                                    ? t(
+                                        "This class is temporarily paused.",
+                                        "Lớp đang tạm ngưng.",
+                                      )
                                   : t(
                                       "Pass the preceding Labs to unlock this activity.",
                                       "Đạt các Lab trước để mở hoạt động này.",

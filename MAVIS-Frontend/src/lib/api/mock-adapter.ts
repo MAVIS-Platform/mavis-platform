@@ -155,6 +155,9 @@ export class MockAdapter implements ApiAdapter {
     passkey?: string;
     name: string;
     status: string;
+    coursePauseReason?: string | undefined;
+    courseResumeAt?: string | undefined;
+    coursePauseNote?: string | undefined;
     ownerId: string;
     members: Array<{ id: string; name: string; role: string }>;
   }> = [];
@@ -384,6 +387,9 @@ export class MockAdapter implements ApiAdapter {
       code: room.code,
       name: room.name,
       status: room.status,
+      ...(room.coursePauseReason ? { coursePauseReason: room.coursePauseReason } : {}),
+      ...(room.courseResumeAt ? { courseResumeAt: room.courseResumeAt } : {}),
+      ...(room.coursePauseNote ? { coursePauseNote: room.coursePauseNote } : {}),
       ...(room.passkey ? { activePasskey: room.passkey } : {}),
       createdById: room.ownerId,
       ...(ownerName ? { createdByName: ownerName } : {}),
@@ -1264,6 +1270,15 @@ export class MockAdapter implements ApiAdapter {
           room = this.classroom(p.workspaceId, true);
         room.name = p.name;
         if (p.status) room.status = p.status;
+        if (p.status === "INACTIVE") {
+          room.coursePauseReason = p.coursePauseReason;
+          room.courseResumeAt = p.courseResumeAt;
+          room.coursePauseNote = p.coursePauseNote;
+        } else if (p.status === "ACTIVE") {
+          room.coursePauseReason = undefined;
+          room.courseResumeAt = undefined;
+          room.coursePauseNote = undefined;
+        }
         return this.classroomView(room);
       }
       case "archiveWorkspace": {

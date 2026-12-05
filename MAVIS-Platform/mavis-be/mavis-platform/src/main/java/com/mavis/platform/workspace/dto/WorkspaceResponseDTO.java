@@ -21,6 +21,9 @@ public class WorkspaceResponseDTO {
     private UUID createdById;
     private String createdByName;
     private String status;
+    private String coursePauseReason;
+    private OffsetDateTime courseResumeAt;
+    private String coursePauseNote;
     private String activePasskey;
     private long memberCount;
     private long assignmentCount;

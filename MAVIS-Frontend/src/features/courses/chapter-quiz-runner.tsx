@@ -193,6 +193,7 @@ export function ChapterQuizRunner({
   nextLessonTitle,
   onNextLesson,
   hideTitle,
+  paused = false,
 }: {
   title: string;
   questions: RunnerQuestionData[];
@@ -204,6 +205,7 @@ export function ChapterQuizRunner({
   nextLessonTitle?: string | undefined;
   onNextLesson?: (() => void) | undefined;
   hideTitle?: boolean | undefined;
+  paused?: boolean | undefined;
 }) {
   const { t } = useLocale();
   const client = useApi();
@@ -528,6 +530,7 @@ export function ChapterQuizRunner({
   const isSubmitting = submitBackendAttempt.isPending || submitInlineBackendAttempt.isPending;
 
   const submitAttempt = () => {
+    if (paused) return;
     if ((backendQuizEnabled || inlineBackendQuizEnabled) && isSubmitting) return;
     const pickedCorrect = displayedQuestions.filter((question) =>
       isLocalQuestionCorrect(question, toSelectedIndexes(activeAttempt.answers[question.id])),
@@ -560,6 +563,7 @@ export function ChapterQuizRunner({
         questionCount={displayedQuestions.length}
         passPercent={passPercent}
         durationMinutes={durationMinutes}
+        paused={paused}
         onStart={() =>
           updateAttempt({
             attemptId: makeAttemptId(),
@@ -625,6 +629,7 @@ export function ChapterQuizRunner({
       startedAt={resolvedStartedAt}
       durationSeconds={resolvedDurationSeconds}
       onExpire={() => {
+        if (paused) return;
         if (
           isSubmitting ||
           autoSubmittedAttemptRef.current === currentAttempt.attemptId
@@ -635,6 +640,7 @@ export function ChapterQuizRunner({
         submitAttempt();
       }}
       onAnswer={(questionId, optionIndex, multi) => {
+        if (paused) return;
         const currentSelected = toSelectedIndexes(currentAttempt.answers[questionId]);
         const nextValue: number | number[] = multi
           ? currentSelected.includes(optionIndex)
@@ -649,6 +655,7 @@ export function ChapterQuizRunner({
         });
       }}
       submitting={isSubmitting}
+      paused={paused}
       submitError={submitBackendAttempt.error ?? submitInlineBackendAttempt.error}
       onSubmit={submitAttempt}
     />
@@ -662,6 +669,7 @@ function QuizLanding({
   passPercent,
   durationMinutes,
   onStart,
+  paused = false,
 }: {
   title: string;
   hideTitle?: boolean | undefined;
@@ -669,6 +677,7 @@ function QuizLanding({
   passPercent: number;
   durationMinutes: number;
   onStart: () => void;
+  paused?: boolean;
 }) {
   const { t } = useLocale();
   return (
@@ -687,7 +696,7 @@ function QuizLanding({
             "Hoàn thành bài kiểm tra để đánh giá mức độ hiểu bài và mở khóa bước học tiếp theo.",
           )}
         </p>
-        <Button type="button" className="mt-6 bg-primary px-5" onClick={onStart}>
+        <Button type="button" className="mt-6 bg-primary px-5" onClick={onStart} disabled={paused}>
           {t("Start assignment", "Bắt đầu làm bài")}
         </Button>
       </div>
@@ -734,6 +743,7 @@ function QuizTaking({
   onAnswer,
   onSubmit,
   submitting = false,
+  paused = false,
   submitError,
 }: {
   title: string;
@@ -747,6 +757,7 @@ function QuizTaking({
   onAnswer: (questionId: string, optionIndex: number, multi: boolean) => void;
   onSubmit: () => void;
   submitting?: boolean;
+  paused?: boolean;
   submitError?: Error | null;
 }) {
   const { t } = useLocale();
@@ -780,7 +791,7 @@ function QuizTaking({
           <QuizCountdownBanner
             startedAt={startedAt}
             durationSeconds={durationSeconds}
-            stopped={submitting}
+            stopped={submitting || paused}
             onExpire={onExpire}
           />
         )}
@@ -822,7 +833,7 @@ function QuizTaking({
                           value={optionIndex}
                           checked={selectedIndexes.includes(optionIndex)}
                           onChange={() => onAnswer(question.id, optionIndex, multi)}
-                          disabled={submitting}
+                          disabled={submitting || paused}
                           className="mt-1 size-4 shrink-0 accent-primary"
                         />
                         <span>{sanitizeQuizPlainText(option)}</span>
@@ -849,7 +860,7 @@ function QuizTaking({
         </p>
         <Button
           type="button"
-          disabled={submitting}
+          disabled={submitting || paused}
           onClick={() => {
             if (remainingCount > 0) {
               setConfirmPartialOpen(true);
@@ -861,6 +872,14 @@ function QuizTaking({
           {submitting ? t("Submitting…", "Đang nộp…") : t("Submit Quiz", "Nộp Quiz")}
         </Button>
       </div>
+      {paused && (
+        <p role="status" className="mt-3 text-sm text-amber-700 dark:text-amber-300">
+          {t(
+            "This course is temporarily paused. Your saved answers will remain available when it reopens.",
+            "Khóa học đang tạm ngưng. Các đáp án đã lưu sẽ được giữ nguyên khi lớp mở lại.",
+          )}
+        </p>
+      )}
       <Dialog open={confirmPartialOpen} onOpenChange={setConfirmPartialOpen}>
         <DialogContent>
           <DialogHeader>
@@ -882,7 +901,7 @@ function QuizTaking({
             </Button>
             <Button
               type="button"
-              disabled={submitting}
+              disabled={submitting || paused}
               onClick={() => {
                 setConfirmPartialOpen(false);
                 onSubmit();

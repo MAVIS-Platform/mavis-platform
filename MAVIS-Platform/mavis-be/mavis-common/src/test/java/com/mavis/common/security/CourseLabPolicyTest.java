@@ -35,6 +35,21 @@ class CourseLabPolicyTest {
     }
 
     @Test
+    void requireOpenRejectsStudentActionsWhenTheCourseIsTemporarilyInactive() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        CourseLabPolicy policy = new CourseLabPolicy(jdbc);
+        Workspace paused = Workspace.builder().id(UUID.randomUUID()).status("INACTIVE").build();
+        Assignment lab = Assignment.builder().id(UUID.randomUUID()).workspace(paused).labOrder(1).build();
+        User student = User.builder().id(UUID.randomUUID()).build();
+
+        var error = assertThrows(com.mavis.common.exception.BusinessException.class,
+                () -> policy.requireOpen(lab, student));
+
+        assertEquals("WORKSPACE_INACTIVE", error.getStableCode());
+        verifyNoInteractions(jdbc);
+    }
+
+    @Test
     void canOpenChecksExplicitLabPrerequisitesBeforeFallbackLabOrder() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         CourseLabPolicy policy = new CourseLabPolicy(jdbc);

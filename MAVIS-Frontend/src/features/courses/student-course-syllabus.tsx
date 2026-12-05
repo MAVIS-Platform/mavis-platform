@@ -172,6 +172,21 @@ export function StudentCourseSyllabus({
   const client = useApi();
   const session = useSession();
   const workspaceId = workspace.id;
+  const workspaceRefresh = useApiQuery("workspaces", {}, { refreshMs: 20_000 });
+  const currentWorkspace = workspaceRefresh.data?.find((candidate) => candidate.id === workspaceId) ?? workspace;
+  const courseIsPaused = currentWorkspace.status === "INACTIVE";
+  useEffect(() => {
+    const refreshWorkspace = () => void workspaceRefresh.refetch();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshWorkspace();
+    };
+    window.addEventListener("focus", refreshWorkspace);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("focus", refreshWorkspace);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [workspaceRefresh.refetch]);
   const theoryStorageKey = theoryCompletionStorageKey(session.data?.user?.id, workspaceId);
   const [completedTheoryIds, setCompletedTheoryIds] = useState<string[]>([]);
   useEffect(() => {
@@ -516,6 +531,7 @@ export function StudentCourseSyllabus({
   const isItemLocked = (item: OutlineItemData) => {
     if (item.type === "THEORY") return false;
     if (item.type === "STATIC_LAB" && !item.assignmentId) return false;
+    if (courseIsPaused) return true;
     if (isItemLockedLab(item)) return true;
     if (inlineQuizGateItemFor(item)) return true;
     return Boolean(lockedLabForItem(item));
@@ -725,6 +741,39 @@ export function StudentCourseSyllabus({
       )}
 
       <div className="min-w-0 space-y-6">
+        {courseIsPaused && (
+          <section
+            role="status"
+            className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-100"
+          >
+            <div className="font-semibold">
+              {t("This course is temporarily paused by the lecturer.", "Khóa học hiện được giảng viên tạm ngưng.")}
+            </div>
+            <p className="mt-1 leading-6">
+              {t(
+                "You can continue reading published lessons and diagrams, but Quiz, Studio Lab, and submissions are locked.",
+                "Bạn vẫn có thể xem bài học và sơ đồ đã công bố, nhưng Quiz, Studio Lab và bài nộp hiện đang bị khóa.",
+              )}
+            </p>
+            {currentWorkspace.coursePauseReason && (
+              <p className="mt-2 leading-6">
+                <strong>{t("Reason", "Lý do")}:</strong> {currentWorkspace.coursePauseReason}
+              </p>
+            )}
+            {currentWorkspace.courseResumeAt && (
+              <p className="mt-1 leading-6">
+                <strong>{t("Expected resume", "Dự kiến mở lại")}:</strong>{" "}
+                {new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-GB", {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(new Date(currentWorkspace.courseResumeAt))}
+              </p>
+            )}
+            {currentWorkspace.coursePauseNote && (
+              <p className="mt-1 leading-6">{currentWorkspace.coursePauseNote}</p>
+            )}
+          </section>
+        )}
         {!isLearningWorkspace && (
           <section className="mavis-hero-surface p-6 text-white">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -919,6 +968,11 @@ export function StudentCourseSyllabus({
                                       "This archived course is read-only",
                                       "Khóa học đã lưu trữ · chỉ xem",
                                     )
+                                  : courseIsPaused || lockedLabRecord?.reason === "COURSE_INACTIVE"
+                                    ? t(
+                                        "This course is temporarily paused",
+                                        "Khóa học đang tạm ngưng",
+                                      )
                                   : inlineQuizGate
                                     ? (() => {
                                         const reqPct = parseInlineQuizPassPercent(
@@ -996,6 +1050,11 @@ export function StudentCourseSyllabus({
                                     "This archived course is read-only",
                                     "Khóa học đã lưu trữ · chỉ xem",
                                   )
+                                : courseIsPaused || lockedLabRecord?.reason === "COURSE_INACTIVE"
+                                  ? t(
+                                      "This course is temporarily paused",
+                                      "Khóa học đang tạm ngưng",
+                                    )
                                 : submitQuizGate
                                   ? (() => {
                                       const reqPct = parseInlineQuizPassPercent(
@@ -1362,7 +1421,7 @@ export function StudentCourseSyllabus({
                                     : undefined
                                 }
                                 canManage={false}
-                                active={workspace.status !== "ARCHIVED"}
+                                active={currentWorkspace.status === "ACTIVE"}
                               />
                             )}
                         </div>
@@ -1396,6 +1455,7 @@ export function StudentCourseSyllabus({
                       assignmentId={activeItem.assignmentId}
                       courseItemId={activeItem.id}
                       inlinePassPercent={parseInlineQuizPassPercent(activeItem.content)}
+                      paused={courseIsPaused}
                     />
                   )}
 
@@ -1411,7 +1471,7 @@ export function StudentCourseSyllabus({
                             : undefined
                         }
                         canManage={false}
-                        active={workspace.status !== "ARCHIVED"}
+                        active={currentWorkspace.status === "ACTIVE"}
                       />
                     )}
 

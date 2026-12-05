@@ -277,6 +277,9 @@ export const workspaceSchema = z.object({
   activePasskey: z.string().nullish(),
   myRole: z.string().nullable().optional(),
   status: z.string().optional(),
+  coursePauseReason: z.string().nullish(),
+  courseResumeAt: z.string().nullish(),
+  coursePauseNote: z.string().nullish(),
   members: z.array(
     z.object({
       id: z.string(),

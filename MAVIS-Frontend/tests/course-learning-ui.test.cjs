@@ -1330,7 +1330,7 @@ test("FrozenArtifacts renders digest, quiz proof and snapshot explanations for L
   assert.ok(!html.includes("No diagram artifact required for this Lab mode."));
 });
 
-test("GradeForm renders student snapshot explanations and preserves dirty draft across review revision sync", () => {
+test("GradeForm renders snapshot score inputs and preserves dirty draft across review revision sync", () => {
   const React = require("react");
   const { renderToStaticMarkup } = require("react-dom/server");
   const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
@@ -1370,9 +1370,9 @@ test("GradeForm renders student snapshot explanations and preserves dirty draft 
             },
             studentSnapshots: [
               {
-                snapshotId: "THEORY_THEORY",
-                step: "THEORY",
-                title: "Theory explanation",
+                snapshotId: "STUDIO_CAPTURE_1",
+                step: "STEP_4_RUNTIME",
+                title: "Studio snapshot 1",
                 writtenExplanation: "Orders route controller delegates cleanly to payment.",
               },
             ],
@@ -1384,6 +1384,8 @@ test("GradeForm renders student snapshot explanations and preserves dirty draft 
 
   assert.ok(html.includes("Snapshot scores"));
   assert.ok(html.includes("Feedback for student"));
+  assert.ok(html.includes('aria-label="Score — Studio snapshot 1"'));
+  assert.ok(!html.includes('id="mavis-simple-score"'));
 });
 
 test("FE-02 Student Submissions eliminate ReadOnlyDrawio iframe/.drawio and isolate classes strictly by workspaceId", () => {
@@ -1986,11 +1988,11 @@ test("Bug #07: formatLabModeLabel humanizes labMode enums and SubmissionReview b
   const { formatLabModeLabel } = require("../src/lib/format/course-display.ts");
   assert.equal(
     formatLabModeLabel("THEORY_QUIZ_STUDIO", (en) => en),
-    "Theory + Quiz + Studio",
+    "Studio Lab",
   );
   assert.equal(
     formatLabModeLabel("THEORY_QUIZ_STUDIO", (_en, vi) => vi),
-    "Lý thuyết + Quiz + Studio",
+    "Studio Lab",
   );
   assert.equal(
     formatLabModeLabel("THEORY_QUIZ", (en) => en),
@@ -2017,7 +2019,7 @@ test("Bug #11: ChapterQuizRunner allows partial submit with confirmation, auto-s
   assert.match(runner, /const passPercent =/);
   assert.match(runner, /confirmPartialOpen/);
   assert.match(runner, /Bạn còn \$\{remainingCount\} câu chưa trả lời/);
-  assert.match(runner, /disabled=\{submitting\}/);
+  assert.match(runner, /disabled=\{submitting \|\| paused\}/);
   assert.match(runner, /autoSubmittedAttemptRef/);
   assert.doesNotMatch(runner, /if \(!backendQuizEnabled \|\| allAnsweredInRunner\)/);
   assert.match(timer, /Time left:/);
@@ -3025,4 +3027,28 @@ test("WF-02 & Student Flow Hardening: syllabus URL clear, STATIC_LAB badge, stri
   assert.match(screens, /return lockHint \? \(\s*<button[\s\S]{0,120}disabled/);
   assert.match(screens, /impactHighlight=\{svgImpactHighlight\}/);
   assert.match(screens, /onImpactHighlightChange=\{\(hl\) =>/);
+});
+
+test("Course pause lifecycle keeps reading available but blocks student quiz, Studio, and submission actions", () => {
+  const manage = read("src/features/workspaces/manage.tsx");
+  const syllabus = read("src/features/courses/student-course-syllabus.tsx");
+  const quiz = read("src/features/courses/chapter-quiz-runner.tsx");
+  const studio = read("src/features/runtime/standalone-studio-live.tsx");
+  const contracts = read("src/lib/api/contracts.ts");
+  const domain = read("src/types/domain.ts");
+
+  assert.match(manage, /coursePauseReason/);
+  assert.match(manage, /courseResumeAt/);
+  assert.match(manage, /coursePauseNote/);
+  assert.match(contracts, /coursePauseReason/);
+  assert.match(contracts, /courseResumeAt/);
+  assert.match(domain, /coursePauseReason/);
+  assert.match(syllabus, /refreshMs:\s*20_000/);
+  assert.match(syllabus, /const courseIsPaused = currentWorkspace\.status === "INACTIVE"/);
+  assert.match(syllabus, /item\.type === "THEORY" \|\| isStandaloneDiagramItem\(item\)/);
+  assert.match(syllabus, /paused=\{courseIsPaused\}/);
+  assert.match(quiz, /paused = false/);
+  assert.match(quiz, /if \(paused\) return/);
+  assert.match(studio, /const courseIsPaused = !isAuthorMode && workspace\?\.status === "INACTIVE"/);
+  assert.match(studio, /Studio Live actions are unavailable until the lecturer reopens the course/);
 });

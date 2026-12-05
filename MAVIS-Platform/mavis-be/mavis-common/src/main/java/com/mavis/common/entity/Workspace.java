@@ -45,6 +45,15 @@ public class Workspace {
     @Column(name = "max_students")
     private Integer maxStudents;
 
+    @Column(name = "course_pause_reason", length = 500)
+    private String coursePauseReason;
+
+    @Column(name = "course_resume_at")
+    private OffsetDateTime courseResumeAt;
+
+    @Column(name = "course_pause_note", columnDefinition = "TEXT")
+    private String coursePauseNote;
+
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private OffsetDateTime createdAt;

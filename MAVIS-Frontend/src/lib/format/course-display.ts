@@ -4,7 +4,7 @@ export function formatLabModeLabel(
 ): string {
   switch ((labMode ?? "").trim().toUpperCase()) {
     case "THEORY_QUIZ_STUDIO":
-      return t("Theory + Quiz + Studio", "Lý thuyết + Quiz + Studio");
+      return t("Studio Lab", "Studio Lab");
     case "THEORY_QUIZ":
       return t("Theory + Quiz", "Lý thuyết + Quiz");
     case "THEORY_ONLY":
