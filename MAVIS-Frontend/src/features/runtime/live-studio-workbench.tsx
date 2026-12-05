@@ -2009,9 +2009,8 @@ export function LiveStudioWorkbench({
       return;
     }
     if (activeGoalId === "change-impact") {
-      if (authoring.targetChangeAction?.service !== nextSvc) {
-        authoring.onApplyBlockChip?.("author-impact-target", nextSvc);
-      }
+      // Multi-target Change Impact only focuses the picked service; PAUSE/STOP buttons toggle targets explicitly.
+      return;
     } else if (activeGoalId === "scale") {
       if (authoring.replicaService !== nextSvc || Number(authoring.replicaCount) < 2) {
         authoring.onApplyBlockChip?.("author-scale-2x", nextSvc);
@@ -2325,7 +2324,7 @@ export function LiveStudioWorkbench({
         authoring.onApplyBlockChip?.(chipId as AuthorBlockChipId, svc);
       },
     };
-  }, [authoring, authoringTargetService, staticBlastRadius.upstreamImpacted]);
+  }, [authoring, authoringTargetService, multiBlastRadius.upstreamImpacted]);
 
   const missionDirty = Boolean(
     authoring &&
@@ -6095,16 +6094,37 @@ export function LiveStudioWorkbench({
                           ? selThrottleAct.cpuPercent
                           : 100;
                   const selActiveQuotaPct = selLiveQuotaPct < 100 ? selLiveQuotaPct : null;
+                  const isChangeImpactExercise =
+                    String(
+                      (data.exerciseCriteria as { exerciseType?: string } | null | undefined)?.exerciseType ??
+                        data.exerciseEvaluation?.exerciseType ??
+                        "",
+                    ).toUpperCase() === "CHANGE_IMPACT";
+                  // Keep Change Impact pinned at top after prediction lock so Apply STOP/PAUSE buttons never jump offscreen.
+                  const pinExercisePanelTop =
+                    !isPreviewMode &&
+                    studio.services.length > 0 &&
+                    data.executionStatus === "RUNNING" &&
+                    (needsPrediction || isChangeImpactExercise);
+                  const handleRunPrescribedChange = (
+                    kind: "START" | "STOP" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD",
+                    targetService: string,
+                    rep?: number,
+                    cpuPct?: number,
+                    targetRps?: number,
+                  ) => {
+                    if (kind === "STOP" || kind === "START" || kind === "SCALE") {
+                      void dispatchCommand(kind, targetService, rep);
+                    } else {
+                      void studio.send(kind, targetService, rep, cpuPct, targetRps);
+                    }
+                  };
                   return (
                     <section
                       aria-label={t("Live Service Controls", "Điều khiển Service")}
                       className={`space-y-3.5 text-[13px] ${isLight ? "text-slate-900" : "dark text-slate-100"}`}
                     >
-                      {/* When prediction/diagnosis lock is required and not locked yet, pin it at the very top so newcomers immediately see why Docker buttons wait. */}
-                      {needsPrediction &&
-                        !isPreviewMode &&
-                        studio.services.length > 0 &&
-                        data.executionStatus === "RUNNING" && (
+                      {pinExercisePanelTop && (
                           <StudioExercisePanel
                             data={data}
                             services={studio.services}
@@ -6114,13 +6134,7 @@ export function LiveStudioWorkbench({
                             onLockPrediction={(svcs, rationale) =>
                               void studio.submitPrediction(svcs, rationale)
                             }
-                            onRunPrescribedChange={(kind, svc, rep, cpuPct, targetRps) => {
-                              if (kind === "STOP" || kind === "START" || kind === "SCALE") {
-                                void dispatchCommand(kind, svc, rep);
-                              } else {
-                                void studio.send(kind, svc, rep, cpuPct, targetRps);
-                              }
-                            }}
+                            onRunPrescribedChange={handleRunPrescribedChange}
                           />
                         )}
                       {/* Service Picker & Status */}
@@ -6598,9 +6612,9 @@ export function LiveStudioWorkbench({
                         </div>
                       )}
 
-                      {/* Change Impact Exercise Panel (when prediction already locked or not gating actions) */}
+                      {/* Exercise Panel (when not pinned at top, e.g. post-lock recovery or completed evaluation) */}
                       {!isPreviewMode &&
-                        !needsPrediction &&
+                        !pinExercisePanelTop &&
                         studio.services.length > 0 &&
                         (data.executionStatus === "RUNNING" || Boolean(data.exerciseEvaluation)) && (
                           <StudioExercisePanel
@@ -6612,9 +6626,7 @@ export function LiveStudioWorkbench({
                             onLockPrediction={(svcs, rationale) =>
                               studio.submitPrediction(svcs, rationale)
                             }
-                            onRunPrescribedChange={(kind, svc, rep, cpu, rps) =>
-                              studio.send(kind, svc, rep, cpu, rps)
-                            }
+                            onRunPrescribedChange={handleRunPrescribedChange}
                           />
                         )}
 
@@ -7559,10 +7571,16 @@ export function LiveStudioWorkbench({
                               const nextList =
                                 nextAct == null
                                   ? authorImpactActions.filter((item) => item.service !== targetSvc)
-                                  : [
-                                      ...authorImpactActions.filter((item) => item.service !== targetSvc),
-                                      { action: nextAct, service: targetSvc } as TargetChangeAction,
-                                    ].slice(0, 6);
+                                  : authorImpactActions.some((item) => item.service === targetSvc)
+                                    ? authorImpactActions.map((item) =>
+                                        item.service === targetSvc
+                                          ? ({ action: nextAct, service: targetSvc } as TargetChangeAction)
+                                          : item,
+                                      )
+                                    : [
+                                        ...authorImpactActions,
+                                        { action: nextAct, service: targetSvc } as TargetChangeAction,
+                                      ].slice(0, 6);
                               authoring.onUpdateGoalRule?.({
                                 targetChangeActions: nextList,
                                 targetChangeAction: nextList[0] ?? null,
@@ -8784,7 +8802,7 @@ export function LiveStudioWorkbench({
                         )}
                         {authoring.playtesting
                           ? t("Starting…", "Đang chạy…")
-                          : t("Playtest SV", "Chạy thử SV")}
+                          : t("Playtest", "Chạy thử SV")}
                       </Button>
                     )}
                   </div>

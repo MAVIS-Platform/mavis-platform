@@ -1942,26 +1942,30 @@ function StandaloneStudioContent() {
             }
 
             if (chipId === "author-impact-target") {
-              const isSameTarget =
-                currentTargetAction?.service === service &&
-                (currentTargetAction.action === "PAUSE" || currentTargetAction.action === "STOP");
-              if (isSameTarget) {
-                saveVisualExercise.mutate({
-                  targetChangeAction: null,
-                  predictionRequired: false,
-                  minImpactF1: "",
-                });
-                return;
-              }
-              const act = currentTargetAction?.action === "STOP" ? "STOP" : "PAUSE";
+              const existingTargets =
+                exercise.data?.successCriteria?.targetChangeActions?.length
+                  ? exercise.data.successCriteria.targetChangeActions.filter(
+                      (item) => item?.service && (item.action === "PAUSE" || item.action === "STOP"),
+                    )
+                  : currentTargetAction?.service &&
+                      (currentTargetAction.action === "PAUSE" || currentTargetAction.action === "STOP")
+                    ? [currentTargetAction]
+                    : [];
+              const alreadyTargeted = existingTargets.some((item) => item.service === service);
+              const defaultAct: "PAUSE" | "STOP" =
+                currentTargetAction?.action === "STOP" ? "STOP" : "PAUSE";
+              const nextTargets = alreadyTargeted
+                ? existingTargets.filter((item) => item.service !== service)
+                : [...existingTargets, { action: defaultAct, service }].slice(0, 6);
               const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? true;
-              const smartImpactPath = pickSmartPath(service);
+              const smartImpactPath = pickSmartPath(nextTargets[0]?.service ?? service);
               saveVisualExercise.mutate({
                 exerciseType: "CHANGE_IMPACT",
                 predictionRequired: keepPredReq,
                 predictionMode: "BLAST_RADIUS",
                 minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
-                targetChangeAction: { action: act, service },
+                targetChangeActions: nextTargets,
+                targetChangeAction: nextTargets[0] ?? null,
                 stoppedServices: [],
                 minReplicas: [],
                 maxErrorRatePercent: "",
@@ -1971,7 +1975,8 @@ function StandaloneStudioContent() {
                 allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
-                  targetAction: { action: act, service },
+                  targetAction: nextTargets[0] ?? null,
+                  targetActions: nextTargets,
                   predictionRequired: keepPredReq,
                   minImpactF1: keepPredReq ? Number(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : 0.7,
                   locale,

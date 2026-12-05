@@ -3728,4 +3728,31 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     threeStageSrc.includes("if (edge.rps != null && edge.rps > 0)"),
     "3D traffic orbs must animate ONLY on live Docker-observed edges with real RPS",
   );
+
+  // Change Impact live-E2E bug fixes:
+  // 1. Selecting a 2nd service in Change Impact must NOT overwrite existing targetChangeActions
+  assert.ok(
+    !workbenchSrc.includes('authoring.onApplyBlockChip?.("author-impact-target", nextSvc)'),
+    "Picking a service in Change Impact dropdown/3D must only focus it, never overwrite existing targets",
+  );
+  assert.ok(
+    standaloneSrc.includes("targetChangeActions: nextTargets,"),
+    "author-impact-target chip must toggle/accumulate inside targetChangeActions instead of replacing",
+  );
+  // 2. Pin Change Impact exercise panel at top even after prediction lock + unify prescribed action handler
+  assert.ok(
+    workbenchSrc.includes("const pinExercisePanelTop =") &&
+      workbenchSrc.includes("(needsPrediction || isChangeImpactExercise)"),
+    "Change Impact panel must stay pinned at top after prediction lock so Apply buttons do not jump offscreen",
+  );
+  assert.ok(
+    workbenchSrc.includes("const handleRunPrescribedChange =") &&
+      !workbenchSrc.includes("studio.send(kind, svc, rep, cpu, rps)"),
+    "Both StudioExercisePanel mounts must share dispatchCommand-backed handleRunPrescribedChange",
+  );
+  // 3. EN i18n label must not leak Vietnamese 'Playtest SV'
+  assert.ok(
+    !workbenchSrc.includes('t("Playtest SV",'),
+    "Step 3 EN footer button must not read 'Playtest SV'",
+  );
 });
