@@ -1373,7 +1373,9 @@ test("Studio 3D WYSIWYG authoring: Reverse BFS blast radius (incl. cycles), repo
     [],
   );
   assert.equal(cpuDemo.exerciseType, "CONFIG_REGRESSION");
-  assert.equal(cpuDemo.targetChangeAction.cpuPercent, 25);
+  assert.equal(cpuDemo.initialCpuLimits["catalog-service"], 25);
+  assert.equal(cpuDemo.blindMode, true);
+  assert.equal(cpuDemo.predictionMode, "ROOT_CAUSE");
 
   const recoveryDemo = deriveExerciseFromLiveActions([], ["payment-service"]);
   assert.equal(recoveryDemo.exerciseType, "CIRCUIT_BREAKER");
@@ -3334,7 +3336,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-auto-rule-notice"'));
   assert.ok(workbenchSrc.includes("const autoBlindMode ="));
   assert.ok(workbenchSrc.includes("const isGatewayService ="));
-  assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };"));
+  assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 10 };"));
 
   // Strict Docker-OFF Authoring + Zero-Contradiction State Machine + 3D Blueprint Visual Cues
   assert.ok(standaloneSrc.includes('if (isAuthorMode) return "";'), "Author mode must stay strictly Docker-OFF (never bind live session)");
@@ -3520,8 +3522,8 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-empty-exam-warning"'));
   assert.ok(standaloneSrc.includes("if (!isDown && /(?:^|-)gateway|edge|proxy/i.test(service)) return;"));
   assert.ok(
-    standaloneSrc.includes('const nextCpuLimits: Record<string, number> = isCustomMode ? { ...initialCpuLimits } : {};'),
-    "Single-goal CPU mode must replace target instead of accumulating invisible CPU traps",
+    standaloneSrc.includes("isCustomMode || isCpuMode ? { ...initialCpuLimits } : {}"),
+    "CPU Degradation & Custom modes must support multi-target CPU traps with explicit removable chips",
   );
   assert.ok(standaloneSrc.includes('<span className="2xl:hidden">{t("Author", "Soạn bài")}</span>'));
   assert.ok(
@@ -3742,8 +3744,10 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   // 2. Pin Change Impact exercise panel at top even after prediction lock + unify prescribed action handler
   assert.ok(
     workbenchSrc.includes("const pinExercisePanelTop =") &&
-      workbenchSrc.includes("(needsPrediction || isChangeImpactExercise || isOutageRecoveryExercise)"),
-    "Change Impact and Outage Recovery panels must stay pinned at top after prediction/diagnosis lock",
+      workbenchSrc.includes("isChangeImpactExercise") &&
+      workbenchSrc.includes("isOutageRecoveryExercise") &&
+      workbenchSrc.includes("isCpuDegradationExercise"),
+    "Change Impact, Outage Recovery, and CPU Degradation panels must stay pinned at top after prediction/diagnosis lock",
   );
   assert.ok(
     workbenchSrc.includes("const handleRunPrescribedChange =") &&
@@ -3872,7 +3876,7 @@ test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, mu
   assert.ok(standaloneSrc.includes("alreadyScaled"));
 
   // 2. StudioExercisePanel removes 1-click SCALE shortcut & shows load-floor guide
-  assert.ok(panelSrc.includes("isOutageRecovery || isScaleUnderLoad"));
+  assert.ok(panelSrc.includes("isOutageRecovery || isCpuDegradation || isScaleUnderLoad"));
   assert.ok(panelSrc.includes('data-testid="studio-scale-exercise-guide"'));
 
   // 3. Deployment table shows real per-pod CPU readings instead of hardcoded 50%/pod formula
@@ -3880,7 +3884,9 @@ test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, mu
   assert.ok(!obsSrc.includes("Math.round(100 / row.replicasNow)"));
 
   // 4. Launchpad separates Scale targets (sky-blue >=2x) from amber Impact targets
-  assert.ok(labStudioSrc.includes('if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER") return []'));
+  assert.ok(
+    labStudioSrc.includes('if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER" || exType === "CONFIG_REGRESSION") return []'),
+  );
   assert.ok(labStudioSrc.includes("fill-sky-500/12 stroke-sky-500/75"));
 
   // 5. SpeedGrader surfaces Scale-Out runtime verification summary & LOAD_RPS i18n
@@ -4079,4 +4085,145 @@ test("Outage Recovery P0+P1 hardening: Blind Mode masking, multi-target authorin
   assert.ok(multiRecSnap.stats[0].value.includes("payment-service: UP (×1)") && multiRecSnap.stats[0].value.includes("inventory-service: UP (×1)"));
   assert.ok(multiRecSnap.stats[1].value.includes("RECOVERED"));
   assert.ok(multiRecSnap.stats[2].value.includes("100 → 0%"), `Expected 100 → 0%, got ${multiRecSnap.stats[2].value}`);
+});
+
+test("CPU Degradation (CONFIG_REGRESSION) P0+P1 hardening: multi-target authoring, 0-target guard, Launchpad violet CPU badges, Blind Mode UX, Smart Snapshot HUD, and SpeedGrader cpuSummary", () => {
+  const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const standaloneSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  const panelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  const launchpadSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/assignments/lab-studio-section.tsx"),
+    "utf8",
+  );
+  const evidenceSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/submissions/studio-evidence.tsx"),
+    "utf8",
+  );
+
+  // 1. Multi-target CPU authoring preserves existing limits, guards 0-target Playtest, and focuses allowedActions on THROTTLE_CPU + SET_LOAD
+  assert.ok(standaloneSrc.includes("isCustomMode || isCpuMode ? { ...initialCpuLimits } : {}"));
+  assert.ok(standaloneSrc.includes('allowedActions: ["THROTTLE_CPU", "SET_LOAD"]'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-cpu-empty-warning"'));
+  assert.ok(workbenchSrc.includes('(activeGoalId === "cpu" && plantedCpuCount === 0)'));
+  assert.ok(workbenchSrc.includes("lastCpuRemediationCompletedMs"));
+
+  // 2. Blind Mode opens Telemetry (p95) tab, pins panel at top, and Phase 2 shows CPU-specific guide (not Outage Recovery copy)
+  assert.ok(workbenchSrc.includes('setTab(liveExerciseType === "CONFIG_REGRESSION" ? "telemetry" : "logs")'));
+  assert.ok(workbenchSrc.includes("isCpuDegradationExercise"));
+  assert.ok(panelSrc.includes('data-testid="studio-cpu-exercise-guide"'));
+
+  // 3. Launchpad displays initialCpuLimits badges + violet Mini Topology nodes
+  assert.ok(launchpadSrc.includes("initialCpuMap"));
+  assert.ok(launchpadSrc.includes("hasLegendCpu"));
+  assert.ok(launchpadSrc.includes("fill-violet-500/12 stroke-violet-500/75"));
+
+  // 4. SpeedGrader checks cpuSummary before generic impact fallback and renders studio-cpu-runtime-summary
+  assert.ok(evidenceSrc.includes('data-testid="studio-cpu-runtime-summary"'));
+  const cpuSummaryIdx = evidenceSrc.indexOf("latestEval?.cpuSummary");
+  const impactFallbackIdx = evidenceSrc.indexOf("latestEval?.impact || latestEval?.predictionLocked");
+  assert.ok(cpuSummaryIdx > 0 && impactFallbackIdx > cpuSummaryIdx, "cpuSummary label check must precede generic impact fallback");
+
+  // 5. Smart Snapshot masks targets in Blind Mode, reads telemetry cpuQuotaPercent Before restore, and shows multi-target RESTORED After
+  const blindCpuSnap = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-blind-cpu",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "payment-service", "inventory-service"],
+      actions: [],
+      exerciseCriteria: { exerciseType: "CONFIG_REGRESSION", blindMode: true, predictionRequired: true, predictionMode: "ROOT_CAUSE", maxP95Ms: 500 },
+      telemetry: {
+        observedAt: "2026-12-05T11:00:00Z",
+        services: [
+          { service: "api-gateway", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+          { service: "payment-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 15, rps: 14.8, requests: 30, errors: 0, errorRatePercent: 0, p95Ms: 890 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: true, selectedService: "api-gateway" },
+  );
+  assert.equal(blindCpuSnap.focusServices.length, 0);
+  assert.ok(blindCpuSnap.stats[0].value.includes("Blind Mode"));
+  assert.ok(!blindCpuSnap.stats[0].value.includes("api-gateway"));
+
+  const beforeRestoreSnap = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-cpu-before",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "payment-service", "inventory-service"],
+      actions: [],
+      prediction: { predictedServices: ["payment-service", "inventory-service"] },
+      exerciseCriteria: { exerciseType: "CONFIG_REGRESSION", maxP95Ms: 500 },
+      telemetry: {
+        observedAt: "2026-12-05T11:01:00Z",
+        services: [
+          { service: "payment-service", replicas: 1, runningReplicas: 1, cpuQuotaPercent: 10, stats: [], logs: "" },
+          { service: "inventory-service", replicas: 1, runningReplicas: 1, cpuQuotaPercent: 10, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 15, rps: 14.5, requests: 30, errors: 0, errorRatePercent: 0, p95Ms: 920 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: false },
+  );
+  assert.ok(beforeRestoreSnap.stats[0].value.includes("payment-service: 10%") && beforeRestoreSnap.stats[0].value.includes("inventory-service: 10%"));
+  assert.ok(beforeRestoreSnap.stats[1].value.includes("THROTTLED (2 capped)"));
+
+  const afterRestoreSnap = buildSmartSnapshotPlan(
+    {
+      sessionId: "sess-cpu-after",
+      executionStatus: "RUNNING",
+      services: ["api-gateway", "order-service", "payment-service", "inventory-service"],
+      actions: [
+        {
+          actionId: "c1",
+          action: "THROTTLE_CPU",
+          service: "payment-service",
+          cpuPercent: 100,
+          status: "CONFIRMED",
+          result: { replicasBefore: 1, replicasAfter: 1, metricsBefore: { p95LatencyMs: 920, errorRatePercent: 0 }, metricsAfter: { p95LatencyMs: 410, errorRatePercent: 0 } },
+        },
+        {
+          actionId: "c2",
+          action: "THROTTLE_CPU",
+          service: "inventory-service",
+          cpuPercent: 100,
+          status: "CONFIRMED",
+          result: { replicasBefore: 1, replicasAfter: 1, metricsBefore: { p95LatencyMs: 410, errorRatePercent: 0 }, metricsAfter: { p95LatencyMs: 95, errorRatePercent: 0 } },
+        },
+      ],
+      prediction: { predictedServices: ["payment-service", "inventory-service"] },
+      exerciseCriteria: { exerciseType: "CONFIG_REGRESSION", maxP95Ms: 500 },
+      telemetry: {
+        observedAt: "2026-12-05T11:02:00Z",
+        services: [
+          { service: "payment-service", replicas: 1, runningReplicas: 1, cpuQuotaPercent: 100, stats: [], logs: "" },
+          { service: "inventory-service", replicas: 1, runningReplicas: 1, cpuQuotaPercent: 100, stats: [], logs: "" },
+        ],
+        probe: { targetRps: 15, rps: 15, requests: 30, errors: 0, errorRatePercent: 0, p95Ms: 95 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false, blindActive: false },
+  );
+  assert.ok(afterRestoreSnap.stats[0].value.includes("payment-service: 100%") && afterRestoreSnap.stats[0].value.includes("inventory-service: 100%"));
+  assert.ok(afterRestoreSnap.stats[1].value.includes("RESTORED (100%)"));
+  assert.ok(afterRestoreSnap.stats[2].value.includes("920 → 95 ms"), `Expected 920 → 95 ms, got ${afterRestoreSnap.stats[2].value}`);
 });

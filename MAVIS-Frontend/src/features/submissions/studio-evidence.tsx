@@ -114,6 +114,33 @@ const outageSummarySchema = z
   })
   .passthrough();
 
+const cpuSummarySchema = z
+  .object({
+    requiredLoadRps: z.number().nullish(),
+    finalTargetRps: z.number().nullish(),
+    finalActualRps: z.number().nullish(),
+    p95BeforeMs: z.number().nullish(),
+    p95AfterMs: z.number().nullish(),
+    errorRateBeforePct: z.number().nullish(),
+    errorRateAfterPct: z.number().nullish(),
+    targets: z
+      .array(
+        z
+          .object({
+            service: z.string(),
+            initialCpuPercent: z.number(),
+            observedCpuPercent: z.number().nullish(),
+            restored: z.boolean(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    actionsUsed: z.number().optional(),
+    maxActions: z.number().nullish(),
+    mttrSeconds: z.number().nullish(),
+  })
+  .passthrough();
+
 const exerciseEvaluationSchema = z
   .object({
     exerciseType: z.string().optional(),
@@ -127,6 +154,7 @@ const exerciseEvaluationSchema = z
     impact: evaluationImpactSchema.nullish(),
     scaleSummary: scaleSummarySchema.nullish(),
     outageSummary: outageSummarySchema.nullish(),
+    cpuSummary: cpuSummarySchema.nullish(),
     rules: z.array(evaluationRuleSchema).optional(),
     passedRules: z.number().optional(),
     totalRules: z.number().optional(),
@@ -259,6 +287,8 @@ function localizeRuleLabel(label: string, locale: string): string {
     .replace(/^Global p95 latency\b/i, "Độ trễ p95 toàn hệ thống")
     .replace(/^Replicas\(([^)]+)\)/i, "Số bản sao ($1)")
     .replace(/^Recovered\(([^)]+)\)/i, "Phục hồi service ($1)")
+    .replace(/^CPU Restored\(([^)]+)\)/i, "Gỡ giới hạn CPU ($1)")
+    .replace(/^CPU_QUOTA\(([^)]+)\)/i, "Hạn mức CPU ($1)")
     .replace(/^REPLICAS\(([^)]+)\)/i, "Số bản sao ($1)")
     .replace(/^ERROR_RATE\(([^)]+)\)/i, (_, tgt: string) => `Tỉ lệ lỗi (${localizeRuleTarget(tgt, locale)})`)
     .replace(/^EDGE_ERROR_RATE\(([^)]+)\)/i, "Tỉ lệ lỗi nhánh ($1)")
@@ -283,12 +313,20 @@ function localizeRuleReason(reason: string, locale: string): string {
       "Chưa khóa dự đoán ảnh hưởng trước khi chạy thao tác",
     )
     .replace(
-      /^Lock your Root Cause diagnosis before recovering the outage$/i,
+      /^Lock your Root Cause diagnosis before recovering the (?:outage|incident)$/i,
       "Chưa khóa chẩn đoán nguyên nhân gốc trước khi phục hồi sự cố",
+    )
+    .replace(
+      /^Lock your Root Cause diagnosis before restoring CPU quota$/i,
+      "Chưa khóa chẩn đoán nguyên nhân gốc trước khi gỡ giới hạn CPU",
     )
     .replace(
       /^Run START on the diagnosed service\(s\) to recover the outage$/i,
       "Chưa bấm START trên service đã chẩn đoán để phục hồi sự cố",
+    )
+    .replace(
+      /^Restore CPU quota to 100% on the throttled service\(s\)$/i,
+      "Chưa gỡ giới hạn CPU về 100% trên service bị nghẽn",
     )
     .replace(
       /^Apply the (?:required )?change action(?:\(s\))? to measure real impact$/i,
@@ -337,6 +375,9 @@ function detectSupportedExerciseLabel(
   }
   if (latestEval?.outageSummary) {
     return t("Outage Recovery", "Khôi phục sự cố (Outage Recovery)");
+  }
+  if (latestEval?.cpuSummary) {
+    return t("CPU Bottleneck & Latency", "Tắc nghẽn CPU & Độ trễ");
   }
   if (latestEval?.scaleSummary) {
     return t("Load & Horizontal Scaling", "Chịu tải & Scale ngang");
@@ -883,6 +924,111 @@ export function StudioSubmissionEvidence({
                   {tgt.recovered
                     ? `UP (${tgt.observedReplicas ?? 1}x)`
                     : `DOWN (${tgt.observedReplicas ?? 0}x)`}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {latestEval?.cpuSummary && (
+        <div
+          data-testid="studio-cpu-runtime-summary"
+          className="space-y-2 rounded-lg border bg-background p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-muted-foreground">
+              {t("CPU Degradation runtime verification", "Đối chiếu gỡ nghẽn CPU thực tế")}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+              {typeof latestEval.cpuSummary.actionsUsed === "number" && (
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5 text-foreground">
+                  {t("Changes", "Can thiệp")}: {latestEval.cpuSummary.actionsUsed}
+                  {typeof latestEval.cpuSummary.maxActions === "number"
+                    ? `/${latestEval.cpuSummary.maxActions}`
+                    : ""}
+                </span>
+              )}
+              {typeof latestEval.cpuSummary.mttrSeconds === "number" && (
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5 text-foreground">
+                  MTTR: {latestEval.cpuSummary.mttrSeconds}s
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-1.5 sm:grid-cols-4 text-[11px]">
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("Sustained Load", "Tải duy trì")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.cpuSummary.finalTargetRps === "number"
+                  ? `${latestEval.cpuSummary.finalTargetRps} RPS`
+                  : "—"}
+                {typeof latestEval.cpuSummary.requiredLoadRps === "number"
+                  ? ` (${t("min", "yêu cầu")} ${latestEval.cpuSummary.requiredLoadRps})`
+                  : ""}
+              </span>
+              {typeof latestEval.cpuSummary.finalActualRps === "number" && (
+                <span className="block font-mono text-[10px] text-muted-foreground">
+                  {t("Actual", "Thực đo")}: {latestEval.cpuSummary.finalActualRps} req/s
+                </span>
+              )}
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("p95 Before → After Fix", "p95 Trước → Sau gỡ CPU")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.cpuSummary.p95BeforeMs === "number" &&
+                typeof latestEval.cpuSummary.p95AfterMs === "number"
+                  ? `${Math.round(latestEval.cpuSummary.p95BeforeMs)} → ${Math.round(latestEval.cpuSummary.p95AfterMs)} ms`
+                  : typeof latestEval.cpuSummary.p95AfterMs === "number"
+                    ? `${Math.round(latestEval.cpuSummary.p95AfterMs)} ms`
+                    : "—"}
+              </span>
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("Error Before → After Fix", "Lỗi Trước → Sau gỡ CPU")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.cpuSummary.errorRateBeforePct === "number" &&
+                typeof latestEval.cpuSummary.errorRateAfterPct === "number"
+                  ? `${latestEval.cpuSummary.errorRateBeforePct}% → ${latestEval.cpuSummary.errorRateAfterPct}%`
+                  : typeof latestEval.cpuSummary.errorRateAfterPct === "number"
+                    ? `${latestEval.cpuSummary.errorRateAfterPct}%`
+                    : "—"}
+              </span>
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("CPU Quotas Restored", "Service đã gỡ CPU")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {latestEval.cpuSummary.targets.filter((tgt) => tgt.restored).length}/
+                {latestEval.cpuSummary.targets.length}
+              </span>
+            </div>
+          </div>
+
+          {latestEval.cpuSummary.targets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-medium text-muted-foreground">
+                {t("Throttled services:", "Service bị bóp CPU:")}
+              </span>
+              {latestEval.cpuSummary.targets.map((tgt) => (
+                <span
+                  key={`cpu-tgt-${tgt.service}`}
+                  className={`rounded-md border px-2 py-0.5 font-mono font-medium ${
+                    tgt.restored
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                      : "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+                  }`}
+                >
+                  {tgt.restored ? "✓" : "✕"} {tgt.service} {tgt.initialCpuPercent}% →{" "}
+                  {typeof tgt.observedCpuPercent === "number" ? `${tgt.observedCpuPercent}%` : "—"}
                 </span>
               ))}
             </div>

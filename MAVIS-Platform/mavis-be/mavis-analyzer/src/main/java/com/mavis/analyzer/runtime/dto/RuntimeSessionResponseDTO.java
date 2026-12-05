@@ -497,6 +497,7 @@ public class RuntimeSessionResponseDTO {
             String predMode = criteria.path("predictionMode").asText("");
             hideFaultSetup = hideFaultSetup
                     || "CIRCUIT_BREAKER".equalsIgnoreCase(exType)
+                    || "CONFIG_REGRESSION".equalsIgnoreCase(exType)
                     || "CUSTOM".equalsIgnoreCase(exType)
                     || "ROOT_CAUSE".equalsIgnoreCase(predMode)
                     || criteria.path("blindMode").asBoolean(false);

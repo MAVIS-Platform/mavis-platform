@@ -569,9 +569,60 @@ public sealed class TraceTelemetryV2Tests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
-    private sealed class StartRecoveryStudioDocker(ILineStreamHandle stream) : IDockerCommands
+    [Fact]
+    public async Task LiveProbeMetricsAfterCapturesWarmProbeFrameForThrottleCpu()
     {
-        private int _running;
+        var root = Path.Combine(Path.GetTempPath(), "mavis-cpu-probe-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["payment"] = new("java", 8082) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest, ProbeRps: 15);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  payment:\n    image: payment@sha256:{digest}\n",
+                profile, new("s1", [new("req", "payment", "GET", "/payments", 200)]),
+                new Dictionary<string, string> { ["payment"] = "id-1" },
+                "cfg", "scn", project, InteractiveStudio: true);
+            var stream = new RecordingLineStream();
+            var docker = new StartRecoveryStudioDocker(stream, initialRunning: 1);
+            var handler = new StartRecoveryStudioHandler(definition, action: "THROTTLE_CPU", cpuPercent: 100);
+            using var studio = new JavaRuntimeClient(new Uri("http://127.0.0.1:8080"), "fixture-key", handler);
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker, studio: studio);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+            var endpoints = (Dictionary<string, Uri>)typeof(DockerComposeSession)
+                .GetField("_endpoints", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(session)!;
+            endpoints["payment"] = new Uri("http://payment:8082");
+            var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            onProbeLine.Invoke(session, ["""{"probe":{"targetRps":15,"rps":15.0,"requests":30,"errors":0,"errorRatePercent":0.0,"p95Ms":680.0}}"""]);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(350);
+                onProbeLine.Invoke(session, ["""{"probe":{"targetRps":15,"rps":15.0,"requests":30,"errors":0,"errorRatePercent":0.0,"p95Ms":74.0}}"""]);
+            });
+
+            var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+
+            var restored = Assert.Single(actions);
+            Assert.True(restored.Confirmed);
+            Assert.Equal("THROTTLE_CPU", restored.Action);
+            Assert.Equal(100, restored.MetricsAfter["cpuPercent"]!.GetValue<int>());
+            Assert.Equal("LIVE_PROBE", restored.MetricsBefore["metricSource"]!.GetValue<string>());
+            Assert.Equal(680.0, restored.MetricsBefore["p95LatencyMs"]!.GetValue<double>());
+            Assert.Equal("LIVE_PROBE", restored.MetricsAfter["metricSource"]!.GetValue<string>());
+            Assert.Equal(74.0, restored.MetricsAfter["p95LatencyMs"]!.GetValue<double>());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class StartRecoveryStudioDocker(ILineStreamHandle stream, int initialRunning = 0) : IDockerCommands
+    {
+        private int _running = initialRunning;
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
         {
@@ -602,7 +653,7 @@ public sealed class TraceTelemetryV2Tests
         }
     }
 
-    private sealed class StartRecoveryStudioHandler(RuntimeRunDefinition definition) : HttpMessageHandler
+    private sealed class StartRecoveryStudioHandler(RuntimeRunDefinition definition, string action = "START", int? cpuPercent = null) : HttpMessageHandler
     {
         private int _acked;
         private readonly string _actionId = Guid.NewGuid().ToString();
@@ -619,7 +670,7 @@ public sealed class TraceTelemetryV2Tests
                         definition.SessionId,
                         definition.ResourceProject,
                         finishRequested = false,
-                        command = new { actionId = _actionId, action = "START", service = "payment", replicas = (int?)null, cpuPercent = (int?)null, targetRps = (int?)null }
+                        command = new { actionId = _actionId, action, service = "payment", replicas = (int?)null, cpuPercent, targetRps = (int?)null }
                     },
                 "telemetry" => new { definition.SessionId, definition.ResourceProject },
                 _ => new { actionId = _actionId, status = _acked++ == 0 ? "CONFIRMED" : "CONFIRMED" }

@@ -1355,8 +1355,11 @@ function StandaloneStudioContent() {
           hasVerifiedSession: Boolean(verifiedSession),
           publishHref,
           onSetInitialCpuLimit: (service, cpuPercent) => {
-            const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
-            const nextCpuLimits: Record<string, number> = isCustomMode ? { ...initialCpuLimits } : {};
+            const curType = exercise.data?.successCriteria?.exerciseType;
+            const isCustomMode = curType === "CUSTOM";
+            const isCpuMode = curType === "CONFIG_REGRESSION";
+            const nextCpuLimits: Record<string, number> =
+              isCustomMode || isCpuMode ? { ...initialCpuLimits } : {};
             if (cpuPercent == null || cpuPercent >= 100) {
               delete nextCpuLimits[service];
             } else {
@@ -1376,7 +1379,11 @@ function StandaloneStudioContent() {
                   })),
                 }
               : undefined;
-            const hasFaults = nextStopped.length > 0 || Object.keys(nextCpuLimits).length > 0;
+            const cpuServices = Object.keys(nextCpuLimits);
+            const smartCpuPaths = Array.from(
+              new Set(cpuServices.map((s) => pickSmartPath(s))),
+            ).slice(0, 4);
+            const hasFaults = nextStopped.length > 0 || cpuServices.length > 0;
             saveVisualExercise.mutate({
               cpuLimits: nextCpuLimits,
               stoppedServices: nextStopped,
@@ -1389,10 +1396,16 @@ function StandaloneStudioContent() {
                     minImpactF1: hasFaults ? "0.7" : "",
                   }
                 : {
+                    exerciseType: "CONFIG_REGRESSION" as const,
+                    targetChangeAction: null,
+                    allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
                     blindMode: hasFaults,
                     predictionRequired: hasFaults,
                     predictionMode: hasFaults ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
                     minImpactF1: hasFaults ? "0.7" : "",
+                    ...(smartCpuPaths.length > 0
+                      ? { baselinePath: smartCpuPaths[0]!, baselinePaths: smartCpuPaths }
+                      : {}),
                   }),
               ...(nextTopology ? { nextTopology } : {}),
             });
@@ -1855,14 +1868,13 @@ function StandaloneStudioContent() {
               return;
             }
 
-            // cpu degradation: pre-inject a hidden CPU bottleneck under 15 RPS so students diagnose via p95/Traces & fix
-            const nextTopology = baseTopology((svc, b) => ({
+            // cpu degradation: pre-inject a hidden 10% CPU bottleneck under 15 RPS so students diagnose via p95/Traces & restore 100%
+            const nextTopology = baseTopology((_svc, b) => ({
               ...b,
               initiallyStopped: false,
-              canScale: svc === faultTarget ? true : b.canScale,
             }));
             const smartCpuPath = pickSmartPath(faultTarget);
-            const nextCpuLimits: Record<string, number> = { [faultTarget]: 25 };
+            const nextCpuLimits: Record<string, number> = { [faultTarget]: 10 };
             saveVisualExercise.mutate({
               exerciseType: "CONFIG_REGRESSION",
               blindMode: true,
@@ -1879,10 +1891,10 @@ function StandaloneStudioContent() {
               initialLoadRps: 15,
               minReplicas: [],
               maxErrorRatePercent: "0",
-              maxP95Ms: "1500",
+              maxP95Ms: "500",
               baselinePath: smartCpuPath,
               baselinePaths: [smartCpuPath],
-              allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
+              allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CONFIG_REGRESSION",
                 initialCpuLimits: nextCpuLimits,
@@ -1892,7 +1904,7 @@ function StandaloneStudioContent() {
                 predictionMode: "ROOT_CAUSE",
                 blindMode: true,
                 maxErrorRatePercent: 0,
-                maxP95Ms: 1500,
+                maxP95Ms: 500,
                 locale,
               }),
               ...(nextTopology ? { nextTopology } : {}),
@@ -2050,42 +2062,46 @@ function StandaloneStudioContent() {
             if (chipId === "author-cpu-target") {
               const curPct = initialCpuLimits[service];
               const isSameCpu = curPct != null && curPct < 100;
-              if (isSameCpu) {
-                const nextCpuLimits = Object.fromEntries(
-                  Object.entries(initialCpuLimits).filter(([k]) => k !== service),
-                );
-                saveVisualExercise.mutate({ cpuLimits: nextCpuLimits, targetChangeAction: null });
-                return;
-              }
-              const existingPct = Object.values(initialCpuLimits).find((p) => p > 0 && p < 100) ?? 25;
-              const nextCpuLimits: Record<string, number> = { [service]: existingPct };
+              const existingPct = Object.values(initialCpuLimits).find((p) => p > 0 && p < 100) ?? 10;
+              const nextCpuLimits: Record<string, number> = isSameCpu
+                ? Object.fromEntries(
+                    Object.entries(initialCpuLimits).filter(([k]) => k !== service),
+                  )
+                : { ...initialCpuLimits, [service]: existingPct };
+              const cpuServices = Object.keys(nextCpuLimits);
+              const hasCpuAfter = cpuServices.length > 0;
               const nextLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
-              const smartCpuPath = pickSmartPath(service);
+              const nextMaxP95 = exercise.data?.successCriteria?.maxP95Ms ?? 500;
+              const smartCpuPaths = Array.from(
+                new Set(cpuServices.map((s) => pickSmartPath(s))),
+              ).slice(0, 4);
               saveVisualExercise.mutate({
                 exerciseType: "CONFIG_REGRESSION",
-                blindMode: true,
-                predictionRequired: true,
-                predictionMode: "ROOT_CAUSE",
-                minImpactF1: "0.7",
+                blindMode: hasCpuAfter,
+                predictionRequired: hasCpuAfter,
+                predictionMode: hasCpuAfter ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                minImpactF1: hasCpuAfter ? "0.7" : "",
                 targetChangeAction: null,
                 stoppedServices: [],
                 cpuLimits: nextCpuLimits,
                 initialLoadRps: nextLoadRps,
                 minReplicas: [],
                 maxErrorRatePercent: "0",
-                maxP95Ms: String(exercise.data?.successCriteria?.maxP95Ms ?? 1500),
-                baselinePath: smartCpuPath,
-                baselinePaths: [smartCpuPath],
-                allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
+                maxP95Ms: String(nextMaxP95),
+                ...(smartCpuPaths.length > 0
+                  ? { baselinePath: smartCpuPaths[0]!, baselinePaths: smartCpuPaths }
+                  : {}),
+                allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CONFIG_REGRESSION",
                   initialCpuLimits: nextCpuLimits,
                   initialLoadRps: nextLoadRps,
-                  predictionRequired: true,
-                  predictionMode: "ROOT_CAUSE",
-                  blindMode: true,
+                  baselinePaths: smartCpuPaths,
+                  predictionRequired: hasCpuAfter,
+                  predictionMode: hasCpuAfter ? "ROOT_CAUSE" : "BLAST_RADIUS",
+                  blindMode: hasCpuAfter,
                   maxErrorRatePercent: 0,
-                  maxP95Ms: exercise.data?.successCriteria?.maxP95Ms ?? 1500,
+                  maxP95Ms: nextMaxP95,
                   locale,
                 }),
               });
@@ -2115,14 +2131,22 @@ function StandaloneStudioContent() {
             saveVisualExercise.mutate({
               exerciseType: derived.exerciseType,
               predictionRequired: derived.predictionRequired,
+              ...(derived.predictionMode ? { predictionMode: derived.predictionMode } : {}),
+              ...(derived.blindMode !== undefined ? { blindMode: derived.blindMode } : {}),
               minImpactF1: derived.minImpactF1 != null ? String(derived.minImpactF1) : "",
               targetChangeAction: derived.targetChangeAction,
               stoppedServices: derived.stoppedServices,
+              ...(derived.initialCpuLimits ? { cpuLimits: derived.initialCpuLimits } : {}),
+              ...(derived.initialLoadRps !== undefined ? { initialLoadRps: derived.initialLoadRps } : {}),
               minReplicas: derived.minReplicas,
               allowedActions: derived.allowedActions,
               maxErrorRatePercent: derived.maxErrorRatePercent,
+              ...(derived.maxP95Ms !== undefined ? { maxP95Ms: derived.maxP95Ms } : {}),
               baselinePath: pickSmartPath(
-                derived.targetChangeAction?.service ?? derived.stoppedServices[0] ?? null,
+                derived.targetChangeAction?.service ??
+                  Object.keys(derived.initialCpuLimits ?? {})[0] ??
+                  derived.stoppedServices[0] ??
+                  null,
               ),
               instructions: derived.instructions,
               ...(nextTopology ? { nextTopology } : {}),

@@ -596,7 +596,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (afterWorkload is not null)
                 RememberTraceSteps(afterWorkload);
             JsonNode? warmProbeAfter = null;
-            if (expected && definition.InteractiveStudio && _probeStream is not null && action is "SCALE" or "SET_LOAD" or "START" or "RESUME")
+            if (expected && definition.InteractiveStudio && _probeStream is not null && action is "SCALE" or "SET_LOAD" or "START" or "RESUME" or "THROTTLE_CPU")
                 warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct);
             results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
             beforeWorkload = afterWorkload;

@@ -381,9 +381,13 @@ class StudioExerciseEvaluatorTest {
         control.putObject("prediction").putArray("predictedServices")
                 .add("fraud-service")
                 .add("pricing-service");
-        control.putArray("actions").addObject()
+        ArrayNode compoundActions = control.putArray("actions");
+        compoundActions.addObject()
                 .put("action", "START").put("service", "fraud-service").put("status", "CONFIRMED")
                 .put("requestedAt", "2026-11-28T01:00:10Z").put("completedAt", "2026-11-28T01:00:12Z");
+        compoundActions.addObject()
+                .put("action", "THROTTLE_CPU").put("service", "pricing-service").put("cpuPercent", 100).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-11-28T01:00:13Z").put("completedAt", "2026-11-28T01:00:14Z");
 
         // Frame 0 has a boot-time cold-start p95 spike (4460ms) followed by warm steady-state frames (~80ms)
         ObjectNode coldSpike = frame("2026-11-28T01:00:02Z", 1, 1, 0.0, 4460.0, 0.0, 20.0);
@@ -727,6 +731,72 @@ class StudioExerciseEvaluatorTest {
         assertEquals(2, summary.path("actionsUsed").asInt());
         assertEquals(3, summary.path("maxActions").asInt());
         assertEquals(40, summary.path("mttrSeconds").asInt());
+    }
+
+    @Test
+    void cpuDegradationRequiresEveryThrottledServiceRestoredTo100AndBuildsCpuSummary() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CONFIG_REGRESSION")
+                .put("blindMode", true)
+                .put("predictionRequired", true)
+                .put("predictionMode", "ROOT_CAUSE")
+                .put("minImpactF1", 0.70)
+                .put("maxErrorRatePercent", 0)
+                .put("maxP95Ms", 500)
+                .put("maxActions", 3);
+        ObjectNode initialState = mapper.createObjectNode().put("initialLoadRps", 15);
+        initialState.putObject("cpuLimits").put("payment", 10).put("inventory", 10);
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("prediction").putArray("predictedServices").add("payment").add("inventory");
+        ArrayNode actions = control.putArray("actions");
+        actions.addObject()
+                .put("action", "THROTTLE_CPU").put("service", "payment").put("cpuPercent", 100).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T11:00:20Z").put("completedAt", "2026-12-05T11:00:24Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 1);
+
+        ObjectNode beforeThrottle = frame("2026-12-05T11:00:05Z", 1, 1, 0.0, 980.0, 0.0, 820.0);
+        ((ObjectNode) beforeThrottle.get("probe")).put("targetRps", 15).put("rps", 14.2);
+        ((ObjectNode) beforeThrottle.get("services").get(1)).put("cpuQuotaPercent", 10);
+        ((ArrayNode) beforeThrottle.get("services")).addObject().put("service", "inventory").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 10);
+
+        // Only payment restored to 100% while inventory stays at 10% (even if p95 dropped below 500ms) -> MUST FAIL CPU_QUOTA(inventory)
+        ObjectNode partialLatest = frame("2026-12-05T11:00:28Z", 1, 1, 0.0, 320.0, 0.0, 120.0);
+        ((ObjectNode) partialLatest.get("probe")).put("targetRps", 15).put("rps", 15.0);
+        ((ObjectNode) partialLatest.get("services").get(1)).put("cpuQuotaPercent", 100);
+        ((ArrayNode) partialLatest.get("services")).addObject().put("service", "inventory").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 10);
+
+        ObjectNode partialEval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, partialLatest, List.of(beforeThrottle, partialLatest), initialState);
+        assertFalse(partialEval.path("passed").asBoolean(), "Leaving inventory at 10% CPU must fail CONFIG_REGRESSION");
+        assertTrue(partialEval.path("cpuSummary").isObject());
+        assertEquals(2, partialEval.path("cpuSummary").path("targets").size());
+        assertTrue(partialEval.path("cpuSummary").path("targets").get(0).path("restored").asBoolean());
+        assertFalse(partialEval.path("cpuSummary").path("targets").get(1).path("restored").asBoolean());
+        assertFalse(partialEval.path("cpuSummary").has("mttrSeconds"));
+
+        // Restore inventory to 100% -> PASS + full cpuSummary with MTTR
+        actions.addObject()
+                .put("action", "THROTTLE_CPU").put("service", "inventory").put("cpuPercent", 100).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T11:00:35Z").put("completedAt", "2026-12-05T11:00:40Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 1);
+        ObjectNode fullLatest = frame("2026-12-05T11:00:45Z", 1, 1, 0.0, 95.0, 0.0, 30.0);
+        ((ObjectNode) fullLatest.get("probe")).put("targetRps", 15).put("rps", 15.0);
+        ((ObjectNode) fullLatest.get("services").get(1)).put("cpuQuotaPercent", 100);
+        ((ArrayNode) fullLatest.get("services")).addObject().put("service", "inventory").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 100);
+
+        ObjectNode fullEval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, fullLatest, List.of(beforeThrottle, partialLatest, fullLatest), initialState);
+        assertTrue(fullEval.path("passed").asBoolean());
+        JsonNode summary = fullEval.path("cpuSummary");
+        assertEquals(15, summary.path("requiredLoadRps").asInt());
+        assertEquals(15.0, summary.path("finalTargetRps").asDouble(), 0.01);
+        assertEquals(980.0, summary.path("p95BeforeMs").asDouble(), 0.1);
+        assertEquals(95.0, summary.path("p95AfterMs").asDouble(), 0.1);
+        assertEquals(0.0, summary.path("errorRateAfterPct").asDouble(), 0.1);
+        assertEquals(2, summary.path("actionsUsed").asInt());
+        assertEquals(3, summary.path("maxActions").asInt());
+        assertEquals(35, summary.path("mttrSeconds").asInt());
     }
 
     private ObjectNode frame(String observedAt, int ordersRep, int paymentRep,

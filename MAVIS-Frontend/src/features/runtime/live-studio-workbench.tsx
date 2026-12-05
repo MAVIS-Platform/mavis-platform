@@ -2036,9 +2036,8 @@ export function LiveStudioWorkbench({
       // Multi-target Outage Recovery only focuses the picked service; Down 0x button toggles targets explicitly without overwriting existing stopped services.
       return;
     } else if (activeGoalId === "cpu") {
-      if (authoringCpuTarget !== nextSvc) {
-        authoring.onApplyBlockChip?.("author-cpu-target", nextSvc);
-      }
+      // Multi-target CPU Degradation only focuses the picked service; % buttons toggle targets explicitly without overwriting existing throttled services.
+      return;
     }
   };
 
@@ -2541,8 +2540,27 @@ export function LiveStudioWorkbench({
     }
     return latestMs;
   }, [liveExerciseType, data.actions]);
+  const lastCpuRemediationCompletedMs = useMemo(() => {
+    if (liveExerciseType !== "CONFIG_REGRESSION") return null;
+    let latestMs: number | null = null;
+    for (const a of data.actions) {
+      if (a.status !== "CONFIRMED") continue;
+      const kind = a.action.toUpperCase();
+      if (kind !== "THROTTLE_CPU" && kind !== "SET_LOAD") continue;
+      const rawTs = a.completedAt ?? a.requestedAt;
+      if (!rawTs) continue;
+      const ms = Date.parse(rawTs);
+      if (Number.isFinite(ms) && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    }
+    return latestMs;
+  }, [liveExerciseType, data.actions]);
   const lastObserveAnchorMs =
-    lastRequiredImpactCompletedMs ?? lastScaleOrLoadCompletedMs ?? lastRecoveryCompletedMs;
+    lastRequiredImpactCompletedMs ??
+    lastScaleOrLoadCompletedMs ??
+    lastRecoveryCompletedMs ??
+    lastCpuRemediationCompletedMs;
   const [observeNowMs, setObserveNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
     if (lastObserveAnchorMs !== null) {
@@ -2599,10 +2617,15 @@ export function LiveStudioWorkbench({
                         `Waiting for recovery telemetry to stabilize (${remainingObserveSec}s remaining)…`,
                         `Đang chờ telemetry xác nhận phục hồi (${remainingObserveSec}s)…`,
                       )
-                    : t(
-                        `Observing live error propagation (${remainingObserveSec}s remaining)…`,
-                        `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
-                      )
+                    : liveExerciseType === "CONFIG_REGRESSION"
+                      ? t(
+                          `Waiting for CPU recovery telemetry to stabilize (${remainingObserveSec}s remaining)…`,
+                          `Đang chờ telemetry xác nhận gỡ nghẽn CPU (${remainingObserveSec}s)…`,
+                        )
+                      : t(
+                          `Observing live error propagation (${remainingObserveSec}s remaining)…`,
+                          `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
+                        )
                 : (data.snapshots?.length ?? 0) === 0
                   ? t(
                       "Capture at least one evidence snapshot before finishing.",
@@ -2756,10 +2779,10 @@ export function LiveStudioWorkbench({
     setRightCardMode("service");
     setShowRight(true);
     if (isBlindDiagnosisActive) {
-      setTab("logs");
+      setTab(liveExerciseType === "CONFIG_REGRESSION" ? "telemetry" : "logs");
       setBottomCollapsed(false);
     }
-  }, [needsPrediction, isBlindDiagnosisActive, sessionId]);
+  }, [needsPrediction, isBlindDiagnosisActive, liveExerciseType, sessionId]);
   const rawMissionInstructions =
     missionCard?.instructions?.trim() ||
     authoring?.instructions?.trim() ||
@@ -2770,11 +2793,14 @@ export function LiveStudioWorkbench({
   const effectiveMissionInstructions = useMemo(() => {
     if (authoring) return rawMissionInstructions;
     const exType = (data.exerciseCriteria as { exerciseType?: string } | null | undefined)
-      ?.exerciseType;
-    const isOutage =
-      exType?.toUpperCase() === "CIRCUIT_BREAKER" ||
-      /chẩn đoán sự cố|tắt sẵn|pre-existing outage|stopped service/i.test(rawMissionInstructions);
-    if (!isOutage) return rawMissionInstructions;
+      ?.exerciseType?.toUpperCase();
+    const isHiddenFaultMission =
+      exType === "CIRCUIT_BREAKER" ||
+      exType === "CONFIG_REGRESSION" ||
+      /chẩn đoán sự cố|tắt sẵn|pre-existing outage|stopped service|bóp cpu ngầm|cpu bottleneck/i.test(
+        rawMissionInstructions,
+      );
+    if (!isHiddenFaultMission) return rawMissionInstructions;
     return rawMissionInstructions.replace(/\s*\(\s*[a-z0-9_,-]+-service(?:\s*,\s*[a-z0-9_,-]+)*\s*\)/gi, "");
   }, [authoring, data.exerciseCriteria, rawMissionInstructions]);
 
@@ -6265,12 +6291,16 @@ export function LiveStudioWorkbench({
                   ).toUpperCase();
                   const isChangeImpactExercise = selExerciseTypeUpper === "CHANGE_IMPACT";
                   const isOutageRecoveryExercise = selExerciseTypeUpper === "CIRCUIT_BREAKER";
-                  // Keep Change Impact and Outage Recovery pinned at top after prediction/diagnosis lock so Phase 2 cues never jump offscreen.
+                  const isCpuDegradationExercise = selExerciseTypeUpper === "CONFIG_REGRESSION";
+                  // Keep Change Impact, Outage Recovery, and CPU Degradation pinned at top after prediction/diagnosis lock so Phase 2 cues never jump offscreen.
                   const pinExercisePanelTop =
                     !isPreviewMode &&
                     studio.services.length > 0 &&
                     data.executionStatus === "RUNNING" &&
-                    (needsPrediction || isChangeImpactExercise || isOutageRecoveryExercise);
+                    (needsPrediction ||
+                      isChangeImpactExercise ||
+                      isOutageRecoveryExercise ||
+                      isCpuDegradationExercise);
                   const handleRunPrescribedChange = (
                     kind: "START" | "STOP" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD",
                     targetService: string,
@@ -6912,9 +6942,9 @@ export function LiveStudioWorkbench({
                       : "border-sky-500/40 bg-sky-500/15 text-sky-200";
               const resolvedAllowedActions = (): string[] => {
                 if (activeGoalId === "change-impact") return ["START", "STOP", "PAUSE", "RESUME"];
-                if (activeGoalId === "recovery") return ["START", "STOP"];
+                if (activeGoalId === "recovery") return ["START"];
                 if (activeGoalId === "scale") return ["SCALE", "SET_LOAD"];
-                if (activeGoalId === "cpu") return ["THROTTLE_CPU", "SCALE", "SET_LOAD"];
+                if (activeGoalId === "cpu") return ["THROTTLE_CPU", "SET_LOAD"];
                 return ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"];
               };
               const toggleBaselinePath = (epPath: string) => {
@@ -8074,97 +8104,159 @@ export function LiveStudioWorkbench({
                             </div>
                           )}
 
-                          {activeGoalId === "cpu" &&
-                            (svc ? (
+                          {activeGoalId === "cpu" && (() => {
+                            const hasSvcCpu = svcInitialCpuPct != null && svcInitialCpuPct > 0 && svcInitialCpuPct < 100;
+                            const isCustomSvcCpu = hasSvcCpu && ![10, 25, 50].includes(svcInitialCpuPct);
+                            return (
                               <div className="space-y-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                    {t("Initial CPU quota for", "Bóp CPU khởi đầu cho")}{" "}
-                                    <code className="font-mono font-semibold text-foreground">{svc}</code>
-                                  </span>
-                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                    {([10, 25, 50] as const).map((pct) => (
+                                {svc && !isSelectedInfra ? (
+                                  <>
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="flex min-w-0 items-center gap-1.5">
+                                        <code className="truncate font-mono text-xs font-semibold text-foreground">
+                                          {svc}
+                                        </code>
+                                        <span
+                                          className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                            hasSvcCpu
+                                              ? isLight
+                                                ? "border-violet-300 bg-violet-50 text-violet-800"
+                                                : "border-violet-500/40 bg-violet-500/15 text-violet-200"
+                                              : isLight
+                                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                                : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                          }`}
+                                        >
+                                          {hasSvcCpu ? `CPU ${svcInitialCpuPct}%` : t("Healthy", "Khỏe")}
+                                        </span>
+                                      </span>
+                                      <div className={`inline-flex shrink-0 p-0.5 ${styleCfg.tabTrackClass}`}>
+                                        {([10, 25, 50] as const).map((pct) => {
+                                          const isActivePct = svcInitialCpuPct === pct;
+                                          return (
+                                            <button
+                                              key={pct}
+                                              type="button"
+                                              aria-pressed={isActivePct}
+                                              disabled={authoring.busy || authoring.frozen}
+                                              title={
+                                                isActivePct
+                                                  ? t("Click again to remove CPU cap (Healthy)", "Bấm lại để gỡ bóp CPU (về Khỏe)")
+                                                  : undefined
+                                              }
+                                              onClick={() =>
+                                                authoring.onSetInitialCpuLimit?.(svc, isActivePct ? null : pct)
+                                              }
+                                              style={{ fontSize: 11 }}
+                                              className={`px-2 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                                isActivePct ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                              }`}
+                                            >
+                                              {pct}%
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <div className="relative flex-1">
+                                        <input
+                                          type="number"
+                                          min={10}
+                                          max={80}
+                                          step={5}
+                                          disabled={authoring.busy || authoring.frozen}
+                                          data-testid="studio-custom-cpu-input"
+                                          aria-label={t("Custom CPU limit (10–80%)", "Nhập giới hạn CPU tùy chọn (10–80%)")}
+                                          value={customCpuDraft}
+                                          onChange={(e) => setCustomCpuDraft(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key !== "Enter") return;
+                                            e.preventDefault();
+                                            const n = Number(customCpuDraft);
+                                            if (!Number.isFinite(n)) return;
+                                            const clamped = Math.max(10, Math.min(80, Math.round(n)));
+                                            setCustomCpuDraft(String(clamped));
+                                            authoring.onSetInitialCpuLimit?.(svc, clamped);
+                                          }}
+                                          placeholder={
+                                            isCustomSvcCpu
+                                              ? `${svcInitialCpuPct}%`
+                                              : t("Custom 10–80%", "Tự nhập 10–80%")
+                                          }
+                                          className={`h-8 w-full border px-2 pr-6 font-mono text-xs shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
+                                        />
+                                        <span className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] ${themeSubtleText}`}>
+                                          %
+                                        </span>
+                                      </div>
                                       <button
-                                        key={pct}
                                         type="button"
-                                        disabled={authoring.busy || authoring.frozen}
-                                        onClick={() => authoring.onSetInitialCpuLimit?.(svc, pct)}
-                                        style={{ fontSize: 11 }}
-                                        className={`px-2 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                          cpuTargetPct === pct
-                                            ? styleCfg.tabActiveClass
-                                            : styleCfg.tabIdleClass
+                                        data-testid="studio-custom-cpu-apply-btn"
+                                        disabled={
+                                          authoring.busy ||
+                                          authoring.frozen ||
+                                          !customCpuDraft.trim() ||
+                                          !Number.isFinite(Number(customCpuDraft))
+                                        }
+                                        onClick={() => {
+                                          const n = Number(customCpuDraft);
+                                          if (!Number.isFinite(n)) return;
+                                          const clamped = Math.max(10, Math.min(80, Math.round(n)));
+                                          setCustomCpuDraft(String(clamped));
+                                          authoring.onSetInitialCpuLimit?.(svc, clamped);
+                                        }}
+                                        className={`h-8 shrink-0 border px-2.5 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
+                                          isCustomSvcCpu ? themeActiveBtn : themeIdleBtn
                                         }`}
                                       >
-                                        {pct}%
+                                        {t("Apply", "Áp dụng")}
                                       </button>
-                                    ))}
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                  <div className="relative flex-1">
-                                    <input
-                                      type="number"
-                                      min={10}
-                                      max={80}
-                                      step={5}
-                                      disabled={authoring.busy || authoring.frozen}
-                                      data-testid="studio-custom-cpu-input"
-                                      aria-label={t("Custom CPU limit (10–80%)", "Nhập giới hạn CPU tùy chọn (10–80%)")}
-                                      value={customCpuDraft}
-                                      onChange={(e) => setCustomCpuDraft(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key !== "Enter") return;
-                                        e.preventDefault();
-                                        const n = Number(customCpuDraft);
-                                        if (!Number.isFinite(n)) return;
-                                        const clamped = Math.max(10, Math.min(80, Math.round(n)));
-                                        setCustomCpuDraft(String(clamped));
-                                        authoring.onSetInitialCpuLimit?.(svc, clamped);
-                                      }}
-                                      placeholder={
-                                        ![10, 25, 50].includes(cpuTargetPct)
-                                          ? `${cpuTargetPct}%`
-                                          : t("Custom 10–80%", "Tự nhập 10–80%")
-                                      }
-                                      className={`h-8 w-full border px-2 pr-6 font-mono text-xs shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
-                                    />
-                                    <span className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[11px] ${themeSubtleText}`}>
-                                      %
+                                    </div>
+                                  </>
+                                ) : (
+                                  <p style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t(
+                                      "Select a service above or click a 3D block to throttle its CPU.",
+                                      "Chọn service phía trên hoặc bấm khối 3D để bóp CPU.",
+                                    )}
+                                  </p>
+                                )}
+                                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                  <span className={themeSubtleText}>
+                                    {t("CPU throttled at start:", "Đang bóp CPU sẵn:")}
+                                  </span>
+                                  {initialCpuEntries.length > 0 ? (
+                                    initialCpuEntries.map(([cpuName, pct]) => (
+                                      <span
+                                        key={`cpu-goal-${cpuName}`}
+                                        className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                          isLight
+                                            ? "border-violet-300 bg-violet-50 text-violet-900"
+                                            : "border-violet-500/40 bg-violet-500/15 text-violet-200"
+                                        }`}
+                                      >
+                                        {cpuName} · CPU {pct}%
+                                        <button
+                                          type="button"
+                                          disabled={authoring.busy || authoring.frozen}
+                                          aria-label={`Remove ${cpuName} CPU cap`}
+                                          onClick={() => authoring.onSetInitialCpuLimit?.(cpuName, null)}
+                                          className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                        >
+                                          ×
+                                        </button>
+                                      </span>
+                                    ))
+                                  ) : (
+                                    <span className={themeSubtleText}>
+                                      {t("None (click a 3D block)", "Chưa chọn (bấm khối 3D)")}
                                     </span>
-                                  </div>
-                                  <button
-                                    type="button"
-                                    data-testid="studio-custom-cpu-apply-btn"
-                                    disabled={
-                                      authoring.busy ||
-                                      authoring.frozen ||
-                                      !customCpuDraft.trim() ||
-                                      !Number.isFinite(Number(customCpuDraft))
-                                    }
-                                    onClick={() => {
-                                      const n = Number(customCpuDraft);
-                                      if (!Number.isFinite(n)) return;
-                                      const clamped = Math.max(10, Math.min(80, Math.round(n)));
-                                      setCustomCpuDraft(String(clamped));
-                                      authoring.onSetInitialCpuLimit?.(svc, clamped);
-                                    }}
-                                    className={`h-8 shrink-0 border px-2.5 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
-                                      ![10, 25, 50].includes(cpuTargetPct) ? themeActiveBtn : themeIdleBtn
-                                    }`}
-                                  >
-                                    {t("Apply", "Áp dụng")}
-                                  </button>
+                                  )}
                                 </div>
                               </div>
-                            ) : (
-                              <p style={{ fontSize: 12 }} className={themeSubtleText}>
-                                {t(
-                                  "Select a service above or click a 3D block to throttle its CPU.",
-                                  "Chọn service phía trên hoặc bấm khối 3D để bóp CPU.",
-                                )}
-                              </p>
-                            ))}
+                            );
+                          })()}
                         </div>
                       )}
 
@@ -8467,7 +8559,7 @@ export function LiveStudioWorkbench({
                         )}
 
                         {/* Cluster Scale Quota (reserve pool of extra scale pods across all services) */}
-                        {(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && (
+                        {(activeGoalId === "scale" || activeGoalId === null) && (
                           <div data-testid="studio-max-extra-replicas" className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className={`text-[11px] font-medium ${themeSubtleText}`}>
@@ -8814,6 +8906,21 @@ export function LiveStudioWorkbench({
                             )}
                           </p>
                         )}
+                        {activeGoalId === "cpu" && plantedCpuCount === 0 && (
+                          <p
+                            data-testid="studio-cpu-empty-warning"
+                            className={`rounded border px-2 py-1.5 text-[11px] font-medium ${
+                              isLight
+                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                            }`}
+                          >
+                            {t(
+                              "Select at least 1 service with a CPU limit (< 100%) in Step 2 before playtesting.",
+                              "Cần chọn ít nhất 1 service bị bóp CPU (< 100%) ở Bước 2 trước khi chạy thử.",
+                            )}
+                          </p>
+                        )}
                         {activeGoalId === "scale" && activeScaleTargets.length === 0 && (
                           <p
                             data-testid="studio-scale-empty-warning"
@@ -8971,7 +9078,7 @@ export function LiveStudioWorkbench({
                       : activeGoalId === "scale"
                         ? ["SCALE", "SET_LOAD"]
                         : activeGoalId === "cpu"
-                          ? ["THROTTLE_CPU", "SCALE", "SET_LOAD"]
+                          ? ["THROTTLE_CPU", "SET_LOAD"]
                           : ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"];
                 const safeScaleSvc = activeScaleTargets[0]?.service ?? "";
                 return {
@@ -9044,7 +9151,8 @@ export function LiveStudioWorkbench({
                           authoring.playtesting ||
                           (activeGoalId === "change-impact" && authorImpactActions.length === 0) ||
                           (activeGoalId === "scale" && activeScaleTargets.length === 0) ||
-                          (activeGoalId === "recovery" && plantedStoppedCount === 0)
+                          (activeGoalId === "recovery" && plantedStoppedCount === 0) ||
+                          (activeGoalId === "cpu" && plantedCpuCount === 0)
                         }
                         onClick={() => {
                           setP95ValidationError("");

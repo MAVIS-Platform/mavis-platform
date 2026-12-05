@@ -980,4 +980,59 @@ class RuntimeStudioServiceTest {
             org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
         }
     }
+
+    @Test
+    void cpuDegradationBlindModeMasksCpuQuotaAndStatsUntilDiagnosisLockedAndEnforcesSettleWindow() {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        try {
+            var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+            var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+            session.setTriggeredBy(studentUser);
+            session.setConfirmedServiceMappings(Map.of(
+                    "order-service", UUID.randomUUID().toString(),
+                    "payment", UUID.randomUUID().toString()));
+            ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria")
+                    .put("exerciseType", "CONFIG_REGRESSION")
+                    .put("blindMode", true)
+                    .put("predictionRequired", true)
+                    .put("predictionMode", "ROOT_CAUSE")
+                    .put("maxP95Ms", 500);
+            ObjectNode initState = ((ObjectNode) session.getScenarioConfig()).putObject("initialState").put("initialLoadRps", 15);
+            initState.putObject("cpuLimits").put("payment", 10);
+
+            ObjectNode frame = mapper.createObjectNode().put("observedAt", "2026-12-05T11:00:00Z");
+            var svcs = frame.putArray("services");
+            ObjectNode orderSvc = svcs.addObject().put("service", "order-service").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 100);
+            orderSvc.putArray("stats").addObject().put("cpu", "6.1%").put("memory", "120MiB / 512MiB");
+            ObjectNode paySvc = svcs.addObject().put("service", "payment").put("replicas", 1).put("runningReplicas", 1).put("cpuQuotaPercent", 10);
+            paySvc.putArray("stats").addObject().put("cpu", "5.0%").put("memory", "125MiB / 512MiB");
+            service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame));
+
+            // Before locking diagnosis: student view must mask cpuQuotaPercent and stats uniformly
+            when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+            var blindView = service.state(id);
+            var blindServices = blindView.path("telemetry").path("services");
+            assertFalse(blindServices.get(1).has("cpuQuotaPercent"));
+            assertEquals(0, blindServices.get(1).path("stats").size());
+
+            // Lock root-cause diagnosis -> real cpuQuotaPercent=10 and stats immediately unlock
+            var unlockedView = service.submitPrediction(id, new RuntimeStudioService.PredictionRequest(
+                    java.util.List.of("payment"), "Trace waterfall shows payment span spiking to 820ms"));
+            assertEquals(10, unlockedView.path("telemetry").path("services").get(1).path("cpuQuotaPercent").asInt());
+            assertEquals(1, unlockedView.path("telemetry").path("services").get(1).path("stats").size());
+
+            // Restore CPU to 100% and try finishing immediately (<4s) -> OBSERVATION_WINDOW_ACTIVE
+            UUID cpuActId = UUID.randomUUID();
+            service.submit(id, new RuntimeStudioService.ActionRequest(cpuActId, "THROTTLE_CPU", "payment", null, 100));
+            service.poll(id, session.getResourceProject());
+            service.acknowledge(id, new RuntimeStudioService.AckRequest(cpuActId, id, session.getResourceProject(), "CONFIRMED",
+                    mapper.createObjectNode().put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "payment")
+                            .put("replicasBefore", 1).put("replicasAfter", 1).set("metricsAfter", mapper.createObjectNode().put("cpuPercent", 100))));
+            var settleEx = assertThrows(BusinessException.class, () -> service.finish(id));
+            assertEquals("OBSERVATION_WINDOW_ACTIVE", settleEx.getStableCode());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
+        }
+    }
 }

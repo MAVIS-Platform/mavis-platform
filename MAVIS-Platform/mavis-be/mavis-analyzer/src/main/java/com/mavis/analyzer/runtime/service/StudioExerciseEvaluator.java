@@ -208,6 +208,10 @@ public final class StudioExerciseEvaluator {
                 || (initialState != null && initialState.path("stoppedServices").isArray() && !initialState.path("stoppedServices").isEmpty())) {
             attachOutageSummary(out, criteria, initialState, control, frames, latestTelemetry, confirmedActions);
         }
+        if ("CONFIG_REGRESSION".equals(exerciseType)
+                || (initialState != null && initialState.path("cpuLimits").isObject() && !initialState.path("cpuLimits").isEmpty())) {
+            attachCpuSummary(out, criteria, initialState, control, frames, latestTelemetry, confirmedActions);
+        }
 
         int totalRules = specs.size();
         boolean predictionReady = !predictionRequired || (predictionLocked && (hasChange || (isRootCauseMode && !rootCauseExpected.isEmpty())));
@@ -714,6 +718,21 @@ public final class StudioExerciseEvaluator {
                 }
             }
         }
+        if (initialState != null && initialState.path("cpuLimits").isObject() && !initialState.path("cpuLimits").isEmpty()) {
+            Set<String> existingCpuTargets = new HashSet<>();
+            for (RuleSpec existing : specs) {
+                if ("CPU_QUOTA".equals(existing.metric) && existing.target != null) {
+                    existingCpuTargets.add(existing.target.trim().toLowerCase(Locale.ROOT));
+                }
+            }
+            initialState.path("cpuLimits").fields().forEachRemaining(entry -> {
+                String svc = entry.getKey() == null ? "" : entry.getKey().trim();
+                int pct = entry.getValue().asInt(100);
+                if (!svc.isBlank() && pct >= 10 && pct < 100 && existingCpuTargets.add(svc.toLowerCase(Locale.ROOT))) {
+                    specs.add(new RuleSpec("CPU Restored(" + svc + ") >= 100%", "CPU_QUOTA", svc, "GTE", 100.0));
+                }
+            });
+        }
         if (requiredImpactTargets != null && !requiredImpactTargets.isEmpty()) {
             specs.add(new RuleSpec(
                     "Required target actions executed (" + requiredImpactTargets.size() + ")",
@@ -736,7 +755,8 @@ public final class StudioExerciseEvaluator {
 
     private static Integer resolveRequiredLoadRps(JsonNode criteria, JsonNode initialState) {
         if (criteria == null || initialState == null || !initialState.isObject()) return null;
-        if (!"SCALE_UNDER_LOAD".equalsIgnoreCase(criteria.path("exerciseType").asText(""))) return null;
+        String exType = criteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT);
+        if (!"SCALE_UNDER_LOAD".equals(exType) && !"CONFIG_REGRESSION".equals(exType)) return null;
         if (!initialState.has("initialLoadRps") || !initialState.get("initialLoadRps").isIntegralNumber()) return null;
         int rps = initialState.get("initialLoadRps").asInt();
         return (rps >= 5 && rps <= 50) ? rps : null;
@@ -769,6 +789,7 @@ public final class StudioExerciseEvaluator {
         Double observed = switch (spec.metric) {
             case "IMPACT_F1" -> f1Score;
             case "REPLICAS" -> resolveReplicas(spec.target, latestTelemetry, confirmedActions);
+            case "CPU_QUOTA" -> resolveCpuQuotaPercent(spec.target, latestTelemetry, confirmedActions, initialState);
             case "LOAD_RPS" -> resolveLoadRps(latestTelemetry, confirmedActions, initialState);
             case "TRACE_EDGE" -> resolveTraceEdgeObserved(spec.target, latestTelemetry, split, canonicalServices);
             case "ERROR_RATE" -> resolveErrorRate(spec.target, latestTelemetry, split.after(), confirmedActions, canonicalServices);
@@ -780,13 +801,19 @@ public final class StudioExerciseEvaluator {
 
         if ("IMPACT_F1".equals(spec.metric) && observed == null) {
             boolean rootCauseRule = spec.label != null && spec.label.toLowerCase(Locale.ROOT).contains("root cause");
+            boolean hasCpuTraps = initialState != null && initialState.path("cpuLimits").isObject() && !initialState.path("cpuLimits").isEmpty();
+            boolean hasStoppedTraps = initialState != null && initialState.path("stoppedServices").isArray() && !initialState.path("stoppedServices").isEmpty();
             String msg = !predictionLocked
                     ? (rootCauseRule
-                            ? "Lock your Root Cause diagnosis before recovering the outage"
+                            ? (hasCpuTraps && !hasStoppedTraps
+                                    ? "Lock your Root Cause diagnosis before restoring CPU quota"
+                                    : "Lock your Root Cause diagnosis before recovering the incident")
                             : "Lock your Change Impact prediction before running the change")
                     : (!hasChange
                             ? (rootCauseRule
-                                    ? "Run START on the diagnosed service(s) to recover the outage"
+                                    ? (hasCpuTraps && !hasStoppedTraps
+                                            ? "Restore CPU quota to 100% on the throttled service(s)"
+                                            : "Run START on the diagnosed service(s) to recover the outage")
                                     : "Apply the required change action(s) to measure real impact")
                             : (noUpstreamObserved
                                     ? "No upstream degradation observed in runtime telemetry — verify Probe API covers target(s) and allow propagation window"
@@ -1129,6 +1156,181 @@ public final class StudioExerciseEvaluator {
                     : parseInstant(recoveryActions.get(0).path("requestedAt").asText(""));
             if (startAnchor != null) {
                 long secs = Math.max(0L, java.time.Duration.between(startAnchor, lastRecoveryEnd).getSeconds());
+                summary.put("mttrSeconds", secs);
+            }
+        }
+    }
+
+    private static Double resolveCpuQuotaPercent(
+            String service,
+            JsonNode latestTelemetry,
+            List<JsonNode> confirmedActions,
+            JsonNode initialState) {
+        if (latestTelemetry != null && latestTelemetry.path("services").isArray()) {
+            for (JsonNode s : latestTelemetry.path("services")) {
+                if (service.equals(s.path("service").asText()) && s.path("cpuQuotaPercent").isNumber()) {
+                    return s.path("cpuQuotaPercent").asDouble();
+                }
+            }
+        }
+        for (int i = confirmedActions.size() - 1; i >= 0; i--) {
+            JsonNode a = confirmedActions.get(i);
+            if (service.equals(a.path("service").asText())
+                    && "THROTTLE_CPU".equalsIgnoreCase(a.path("action").asText(""))) {
+                JsonNode afterPct = a.path("result").path("metricsAfter").path("cpuPercent");
+                if (afterPct.isNumber()) return afterPct.asDouble();
+                if (a.path("cpuPercent").isNumber()) return a.path("cpuPercent").asDouble();
+            }
+        }
+        if (initialState != null && initialState.path("cpuLimits").isObject()
+                && initialState.path("cpuLimits").path(service).isNumber()) {
+            return initialState.path("cpuLimits").path(service).asDouble();
+        }
+        return null;
+    }
+
+    private static void attachCpuSummary(
+            ObjectNode out,
+            JsonNode criteria,
+            JsonNode initialState,
+            JsonNode control,
+            List<JsonNode> frames,
+            JsonNode latestTelemetry,
+            List<JsonNode> confirmedActions) {
+        ObjectNode summary = out.putObject("cpuSummary");
+        if (initialState != null && initialState.path("initialLoadRps").isIntegralNumber()) {
+            int reqRps = initialState.path("initialLoadRps").asInt();
+            if (reqRps >= 1) summary.put("requiredLoadRps", reqRps);
+        }
+        Double finalTargetRps = resolveLoadRps(latestTelemetry, confirmedActions, initialState);
+        if (finalTargetRps != null && Double.isFinite(finalTargetRps)) {
+            summary.put("finalTargetRps", round2(finalTargetRps));
+        }
+        if (latestTelemetry != null && latestTelemetry.path("probe").path("rps").isNumber()) {
+            summary.put("finalActualRps", round2(latestTelemetry.path("probe").path("rps").asDouble()));
+        }
+
+        List<JsonNode> cpuActions = confirmedActions.stream()
+                .filter(a -> "THROTTLE_CPU".equalsIgnoreCase(a.path("action").asText("")))
+                .toList();
+        Double p95Before = null;
+        Double p95After = null;
+        Double errBefore = null;
+        Double errAfter = null;
+        Instant firstFrameTs = null;
+        for (JsonNode f : frames) {
+            Instant ts = parseInstant(f.path("observedAt").asText(""));
+            if (ts != null && (firstFrameTs == null || ts.isBefore(firstFrameTs))) {
+                firstFrameTs = ts;
+            }
+        }
+        Instant lastCpuEnd = null;
+        if (!cpuActions.isEmpty()) {
+            JsonNode firstCpu = cpuActions.get(0);
+            JsonNode lastCpu = cpuActions.get(cpuActions.size() - 1);
+            Instant firstStart = parseInstant(firstCpu.path("requestedAt").asText(""));
+            lastCpuEnd = parseInstant(lastCpu.path("completedAt").asText(lastCpu.path("requestedAt").asText("")));
+            List<JsonNode> beforeFrames = new ArrayList<>();
+            List<JsonNode> afterFrames = new ArrayList<>();
+            for (JsonNode f : frames) {
+                Instant ts = parseInstant(f.path("observedAt").asText(""));
+                if (ts == null) continue;
+                if (firstStart != null && !ts.isAfter(firstStart)) {
+                    beforeFrames.add(f);
+                } else if (lastCpuEnd != null && !ts.isBefore(lastCpuEnd)) {
+                    afterFrames.add(f);
+                }
+            }
+            p95Before = avgWindowP95("ALL", beforeFrames, Map.of());
+            if (p95Before == null && firstCpu.path("result").path("metricsBefore").path("p95LatencyMs").isNumber()) {
+                p95Before = firstCpu.path("result").path("metricsBefore").path("p95LatencyMs").asDouble();
+            }
+            p95After = avgWindowP95("ALL", afterFrames, Map.of());
+            if (p95After == null && latestTelemetry != null && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
+                p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
+            }
+            if (p95After == null && lastCpu.path("result").path("metricsAfter").path("p95LatencyMs").isNumber()) {
+                p95After = lastCpu.path("result").path("metricsAfter").path("p95LatencyMs").asDouble();
+            }
+            errBefore = avgWindowErrorPct(beforeFrames);
+            if (errBefore == null && firstCpu.path("result").path("metricsBefore").path("errorRatePercent").isNumber()) {
+                errBefore = firstCpu.path("result").path("metricsBefore").path("errorRatePercent").asDouble();
+            }
+            errAfter = avgWindowErrorPct(afterFrames);
+            if (errAfter == null && latestTelemetry != null && latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
+                errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
+            }
+            if (errAfter == null && lastCpu.path("result").path("metricsAfter").path("errorRatePercent").isNumber()) {
+                errAfter = lastCpu.path("result").path("metricsAfter").path("errorRatePercent").asDouble();
+            }
+        } else if (latestTelemetry != null && latestTelemetry.path("probe").isObject()) {
+            if (latestTelemetry.path("probe").path("p95Ms").isNumber()) {
+                p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
+            }
+            if (latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
+                errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
+            }
+        }
+        if (p95Before != null && Double.isFinite(p95Before)) summary.put("p95BeforeMs", round2(p95Before));
+        if (p95After != null && Double.isFinite(p95After)) summary.put("p95AfterMs", round2(p95After));
+        if (errBefore != null && Double.isFinite(errBefore)) summary.put("errorRateBeforePct", round2(errBefore));
+        if (errAfter != null && Double.isFinite(errAfter)) summary.put("errorRateAfterPct", round2(errAfter));
+
+        Map<String, Integer> plantedCpu = new LinkedHashMap<>();
+        if (initialState != null && initialState.path("cpuLimits").isObject()) {
+            initialState.path("cpuLimits").fields().forEachRemaining(entry -> {
+                String svc = entry.getKey() == null ? "" : entry.getKey().trim();
+                int pct = entry.getValue().asInt(100);
+                if (!svc.isBlank() && pct >= 10 && pct < 100) {
+                    plantedCpu.put(svc, pct);
+                }
+            });
+        }
+        if (plantedCpu.isEmpty()) {
+            for (JsonNode act : cpuActions) {
+                String svc = act.path("service").asText("").trim();
+                int pct = act.path("cpuPercent").asInt(100);
+                if (!svc.isBlank()) plantedCpu.putIfAbsent(svc, pct);
+            }
+        }
+        ArrayNode targetsArr = summary.putArray("targets");
+        boolean allRestored = !plantedCpu.isEmpty();
+        for (var entry : plantedCpu.entrySet()) {
+            String svc = entry.getKey();
+            int initPct = entry.getValue();
+            Double obs = resolveCpuQuotaPercent(svc, latestTelemetry, confirmedActions, initialState);
+            boolean restored = obs != null && obs >= 100.0;
+            if (!restored) allRestored = false;
+            ObjectNode tNode = targetsArr.addObject()
+                    .put("service", svc)
+                    .put("initialCpuPercent", initPct)
+                    .put("restored", restored);
+            if (obs != null) {
+                tNode.put("observedCpuPercent", (int) Math.round(obs));
+            } else {
+                tNode.putNull("observedCpuPercent");
+            }
+        }
+
+        int actionsUsed = 0;
+        if (control != null && control.path("actions").isArray()) {
+            for (JsonNode a : control.path("actions")) {
+                if (a.path("systemSetup").asBoolean(false)) continue;
+                if ("SET_LOAD".equalsIgnoreCase(a.path("action").asText(""))) continue;
+                String st = a.path("status").asText("");
+                if ("CONFIRMED".equals(st) || "RUNNING".equals(st) || "PENDING".equals(st)) actionsUsed++;
+            }
+        }
+        summary.put("actionsUsed", actionsUsed);
+        if (criteria != null && criteria.path("maxActions").isIntegralNumber() && criteria.path("maxActions").asInt() >= 1) {
+            summary.put("maxActions", criteria.path("maxActions").asInt());
+        }
+        if (allRestored && lastCpuEnd != null) {
+            Instant startAnchor = firstFrameTs != null
+                    ? firstFrameTs
+                    : parseInstant(cpuActions.get(0).path("requestedAt").asText(""));
+            if (startAnchor != null) {
+                long secs = Math.max(0L, java.time.Duration.between(startAnchor, lastCpuEnd).getSeconds());
                 summary.put("mttrSeconds", secs);
             }
         }

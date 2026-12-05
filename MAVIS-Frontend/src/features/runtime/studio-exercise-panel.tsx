@@ -79,13 +79,13 @@ export function StudioExercisePanel({
   const isCompoundIncident =
     isRootCauseMode || Boolean(criteria?.blindMode);
   const isScaleUnderLoad = exerciseType === "SCALE_UNDER_LOAD";
+  const isCpuDegradation = exerciseType === "CONFIG_REGRESSION";
   const isOutageRecovery =
     exerciseType === "CIRCUIT_BREAKER" ||
-    isCompoundIncident ||
-    (exerciseType === "CONFIG_REGRESSION" && (isRootCauseMode || Boolean(criteria?.blindMode)));
-  // Scale-Out has no 1-click prescribed shortcut button — students scale manually via Scale Replicas within Budget & Quota.
+    (isCompoundIncident && !isCpuDegradation);
+  // Scale-Out, Outage Recovery, and CPU Degradation use manual Docker controls within Budget rather than 1-click shortcut buttons.
   const prescribedList: PrescribedChange[] =
-    isOutageRecovery || isScaleUnderLoad
+    isOutageRecovery || isCpuDegradation || isScaleUnderLoad
       ? []
       : criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
         ? criteria.targetChangeActions.filter((item) => Boolean(item?.action && item?.service))
@@ -282,10 +282,15 @@ export function StudioExercisePanel({
                     "Bạn đã chạy thao tác trước khi khóa dự đoán.",
                   )
                 : isRootCauseMode
-                  ? t(
-                      "1. Open Logs & Trace Waterfall and RED charts (3D faults stay hidden until diagnosed), then select the root-cause service(s) before fixing:",
-                      "1. Mở Log, Trace Waterfall và biểu đồ lỗi (trạng thái lỗi trên 3D đang ẩn), sau đó chọn đúng service nguyên nhân gốc trước khi sửa:",
-                    )
+                  ? isCpuDegradation
+                    ? t(
+                        "1. Open Service Telemetry (p95 Latency) & Trace Waterfall (CPU quota & container stats stay masked until diagnosed), then select the CPU-throttled service(s) before fixing:",
+                        "1. Mở Thông số dịch vụ (độ trễ p95) & Trace Waterfall (chỉ số CPU/quota đang ẩn), sau đó chọn đúng service bị bóp CPU trước khi sửa:",
+                      )
+                    : t(
+                        "1. Open Logs & Trace Waterfall and RED charts (3D faults stay hidden until diagnosed), then select the root-cause service(s) before fixing:",
+                        "1. Mở Log, Trace Waterfall và biểu đồ lỗi (trạng thái lỗi trên 3D đang ẩn), sau đó chọn đúng service nguyên nhân gốc trước khi sửa:",
+                      )
                   : t(
                       "1. Predict which services will degrade before applying a fault/change:",
                       "1. Chọn các service dự kiến bị ảnh hưởng trước khi thao tác:",
@@ -402,7 +407,29 @@ export function StudioExercisePanel({
         ))}
 
       {/* Step 2: Show remediation cue only after diagnosis lock (avoids contradicting locked Docker buttons) */}
-      {data.executionStatus === "RUNNING" && isOutageRecovery && !(predictionRequired && !predictionLocked) ? (
+      {data.executionStatus === "RUNNING" && isCpuDegradation && !(predictionRequired && !predictionLocked) ? (
+        <div
+          data-testid="studio-cpu-exercise-guide"
+          className={`space-y-1 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
+            isLight
+              ? "border-violet-200 bg-violet-50/75 text-violet-950"
+              : "border-violet-500/35 bg-violet-950/35 text-violet-200"
+          }`}
+        >
+          <p className="font-semibold">
+            {t(
+              "Phase 2: Capture Snapshot #1 (Before), then restore CPU quota to 100% on every throttled service",
+              "Pha 2: Chụp Snapshot #1 (Before), sau đó gỡ giới hạn CPU về 100% cho toàn bộ service bị nghẽn",
+            )}
+          </p>
+          <p className="opacity-90">
+            {t(
+              "CPU quota badges & container stats are now revealed. Capture Snapshot #1 first, select each throttled service and click CPU 100% below within your Change Budget, wait for p95 latency to stabilize, then capture Snapshot #2.",
+              "Chỉ số giới hạn CPU và CPU/RAM container đã hé lộ. Hãy chụp Snapshot #1 trước, chọn từng service bị bóp CPU và bấm CPU 100% bên dưới trong ngân sách lệnh, chờ độ trễ p95 ổn định rồi chụp Snapshot #2.",
+            )}
+          </p>
+        </div>
+      ) : data.executionStatus === "RUNNING" && isOutageRecovery && !(predictionRequired && !predictionLocked) ? (
         <div
           data-testid="studio-outage-exercise-guide"
           className={`space-y-1 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${

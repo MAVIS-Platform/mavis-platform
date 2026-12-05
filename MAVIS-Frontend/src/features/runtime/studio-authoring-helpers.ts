@@ -1046,23 +1046,23 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       const throttledPhraseEn = cpuCount > 1 ? `all ${cpuCount} CPU-throttled services` : "the CPU-throttled service";
       if (isVi) {
         const step1 = isRootCause
-          ? `1. Kiểm tra biểu đồ độ trễ p95, OpenTelemetry Trace Waterfall và Log để phát hiện ${throttledPhraseVi}, sau đó chọn và bấm Khóa chẩn đoán.`
+          ? `1. Kiểm tra bảng Thông số dịch vụ (độ trễ p95), OpenTelemetry Trace Waterfall và biểu đồ RED (chỉ số CPU/RAM & nhãn giới hạn CPU đang ẩn) để phát hiện ${throttledPhraseVi}, sau đó chọn và bấm Khóa chẩn đoán.`
           : `1. Kiểm tra biểu đồ độ trễ p95, chỉ số CPU từng container và Trace Waterfall để tìm ${cpuCount > 1 ? `${cpuCount} service` : "service"} đang bị nghẽn cổ chai CPU.`;
         return [
           `Mục tiêu: Chẩn đoán và xử lý tắc nghẽn CPU (${cpuCount} service bị giới hạn CPU) khiến độ trễ p95 tăng cao${apiClause}${loadVi}.`,
           step1,
-          `2. Gỡ giới hạn CPU về 100% (hoặc Scale thêm replica) cho ${cpuCount > 1 ? `đủ ${cpuCount} service` : "service"} bị nghẽn${budgetVi}${quotaVi} để đưa hệ thống về SLA (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
-          "3. Chụp snapshot Trước/Sau khi xử lý hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.",
+          `2. Chụp Snapshot #1 (Before) ghi lại độ trễ và giới hạn CPU ban đầu, sau đó gỡ giới hạn CPU về 100% cho ${cpuCount > 1 ? `đủ ${cpuCount} service` : "service"} bị nghẽn${budgetVi}${quotaVi} để đưa hệ thống về SLA (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
+          "3. Chờ telemetry ổn định, chụp Snapshot #2 (After) làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.",
         ].join("\n");
       }
       const step1En = isRootCause
-        ? `1. Inspect p95 latency charts, OpenTelemetry Trace Waterfall, and Logs to isolate ${throttledPhraseEn}, then select and click Lock Diagnosis.`
+        ? `1. Inspect Service Telemetry (p95 latency), OpenTelemetry Trace Waterfall, and RED charts (CPU/RAM stats & quota badges are masked) to isolate ${throttledPhraseEn}, then select and click Lock Diagnosis.`
         : `1. Inspect p95 latency charts, per-container CPU stats, and Trace Waterfall to identify ${throttledPhraseEn}.`;
       return [
         `Goal: Diagnose and remediate a hidden CPU bottleneck (${cpuCount} throttled service${cpuCount > 1 ? "s" : ""}) degrading p95 latency${apiClause}${loadEn}.`,
         step1En,
-        `2. Restore CPU quota to 100% (or Scale replicas) on ${throttledPhraseEn}${budgetEn}${quotaEn} to meet SLA (error rate <= ${errLimit}%${p95En}).`,
-        "3. Capture Before/After snapshots or record a video explaining the bottleneck, then click Finish Studio to submit for lecturer grading.",
+        `2. Capture Snapshot #1 (Before) showing the CPU cap & elevated p95, then restore CPU quota to 100% on ${throttledPhraseEn}${budgetEn}${quotaEn} to meet SLA (error rate <= ${errLimit}%${p95En}).`,
+        "3. Wait for telemetry to stabilize, capture Snapshot #2 (After) as evidence, then click Finish Studio to submit for lecturer grading.",
       ].join("\n");
     }
     const svc = targetAction?.service || "target-service";
@@ -1093,13 +1093,18 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
 export interface DerivedExerciseFromDemo {
   exerciseType: ExerciseTypeKey;
   predictionRequired: boolean;
+  predictionMode?: "BLAST_RADIUS" | "ROOT_CAUSE";
+  blindMode?: boolean;
   minImpactF1: number | null;
   targetChangeAction: TargetChangeAction | null;
   stoppedServices: string[];
+  initialCpuLimits?: Record<string, number>;
+  initialLoadRps?: number | null;
   minReplicas: Array<{ service: string; count: number }>;
   scalableServices: string[];
   allowedActions: string[];
   maxErrorRatePercent: string;
+  maxP95Ms?: string;
   instructions: string;
   summary: string;
 }
@@ -1160,26 +1165,37 @@ export function deriveExerciseFromLiveActions(
 
   if (latestCpu) {
     const target = latestCpu.service;
-    const pct = Math.max(5, Math.min(90, latestCpu.cpuPercent ?? 25));
+    const pct = Math.max(10, Math.min(80, latestCpu.cpuPercent && latestCpu.cpuPercent < 100 ? latestCpu.cpuPercent : 10));
     return {
       exerciseType: "CONFIG_REGRESSION",
-      predictionRequired: false,
-      minImpactF1: null,
-      targetChangeAction: { action: "THROTTLE_CPU", service: target, cpuPercent: pct },
+      predictionRequired: true,
+      predictionMode: "ROOT_CAUSE",
+      blindMode: true,
+      minImpactF1: 0.7,
+      targetChangeAction: null,
       stoppedServices: [],
+      initialCpuLimits: { [target]: pct },
+      initialLoadRps: latestLoad?.targetRps ?? 15,
       minReplicas: [],
-      scalableServices: [target],
-      allowedActions: ["THROTTLE_CPU", "SET_LOAD", "SCALE", "START", "STOP"],
-      maxErrorRatePercent: "",
+      scalableServices: [],
+      allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
+      maxErrorRatePercent: "0",
+      maxP95Ms: "500",
       instructions: buildStudentExerciseInstructions({
         exerciseType: "CONFIG_REGRESSION",
-        targetAction: { action: "THROTTLE_CPU", service: target, cpuPercent: pct },
+        initialCpuLimits: { [target]: pct },
+        initialLoadRps: latestLoad?.targetRps ?? 15,
+        predictionRequired: true,
+        predictionMode: "ROOT_CAUSE",
+        blindMode: true,
+        maxErrorRatePercent: 0,
+        maxP95Ms: 500,
         locale,
       }),
       summary:
         locale === "vi"
-          ? `Tắc nghẽn CPU: ${target} mức ${pct}% CPU`
-          : `CPU Degradation: ${target} at ${pct}% CPU`,
+          ? `Tắc nghẽn CPU: ${target} mức ${pct}% CPU -> gỡ về 100%`
+          : `CPU Degradation: ${target} at ${pct}% CPU -> restore 100%`,
     };
   }
 

@@ -676,14 +676,16 @@ public class RuntimeStudioService {
                             "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.");
                 }
             } else if (exerciseCriteria != null
-                    && Set.of("SCALE_UNDER_LOAD", "CIRCUIT_BREAKER").contains(
+                    && Set.of("SCALE_UNDER_LOAD", "CIRCUIT_BREAKER", "CONFIG_REGRESSION").contains(
                             exerciseCriteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT))
                     && !control.path("simulatedSandbox").asBoolean(false)
                     && telemetryHub != null) {
-                // Ensure post-scale/load or post-recovery live telemetry settles before sealing evaluation.
+                // Ensure post-scale/load, post-recovery, or post-CPU-restore live telemetry settles before sealing evaluation.
                 String exKind = exerciseCriteria.path("exerciseType").asText("").trim().toUpperCase(Locale.ROOT);
                 boolean isOutage = "CIRCUIT_BREAKER".equals(exKind);
-                Set<String> settleActions = isOutage ? Set.of("START", "RESUME") : Set.of("SCALE", "SET_LOAD");
+                boolean isCpu = "CONFIG_REGRESSION".equals(exKind);
+                Set<String> settleActions = isOutage ? Set.of("START", "RESUME")
+                        : (isCpu ? Set.of("THROTTLE_CPU", "SET_LOAD") : Set.of("SCALE", "SET_LOAD"));
                 java.time.Instant latestSettleAt = null;
                 for (JsonNode act : control.withArray("actions")) {
                     if (act.path("systemSetup").asBoolean(false) || !"CONFIRMED".equals(act.path("status").asText())) continue;
@@ -704,7 +706,9 @@ public class RuntimeStudioService {
                     throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
                             isOutage
                                     ? "Wait a few seconds for live telemetry to confirm recovery before finishing Studio."
-                                    : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio.");
+                                    : (isCpu
+                                            ? "Wait a few seconds for live telemetry to confirm CPU recovery before finishing Studio."
+                                            : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio."));
                 }
             }
             if (exerciseCriteria != null || control.hasNonNull("prediction")) {
@@ -1289,6 +1293,7 @@ public class RuntimeStudioService {
             String exType = criteria.path("exerciseType").asText("");
             String predMode = criteria.path("predictionMode").asText("");
             hideFaultSetup = "CIRCUIT_BREAKER".equalsIgnoreCase(exType)
+                    || "CONFIG_REGRESSION".equalsIgnoreCase(exType)
                     || "CUSTOM".equalsIgnoreCase(exType)
                     || "ROOT_CAUSE".equalsIgnoreCase(predMode)
                     || criteria.path("blindMode").asBoolean(false);

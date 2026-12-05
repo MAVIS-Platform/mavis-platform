@@ -195,6 +195,15 @@ export function LabStudioSection({
     () => new Set(exercise.data?.initialState?.stoppedServices ?? []),
     [exercise.data?.initialState?.stoppedServices],
   );
+  const initialCpuMap = useMemo(
+    () =>
+      new Map(
+        Object.entries(exercise.data?.initialState?.cpuLimits ?? {}).filter(
+          ([svc, pct]) => Boolean(svc) && typeof pct === "number" && pct > 0 && pct < 100,
+        ),
+      ),
+    [exercise.data?.initialState?.cpuLimits],
+  );
   const minReplicaMap = useMemo(
     () =>
       new Map(
@@ -204,7 +213,7 @@ export function LabStudioSection({
   );
   const impactTargetActions = useMemo(() => {
     const exType = exercise.data?.successCriteria?.exerciseType;
-    if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER") return [];
+    if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER" || exType === "CONFIG_REGRESSION") return [];
     const raw =
       exercise.data?.successCriteria?.targetChangeActions?.length
         ? exercise.data.successCriteria.targetChangeActions
@@ -334,6 +343,7 @@ export function LabStudioSection({
   const miniLayout = useMemo(() => {
     const priority = [
       ...Array.from(stoppedSet),
+      ...Array.from(initialCpuMap.keys()),
       ...impactTargets,
       ...Array.from(minReplicaMap.keys()),
     ];
@@ -341,7 +351,7 @@ export function LabStudioSection({
       priorityServices: priority,
       maxNodes: 12,
     });
-  }, [displayServices, topologyEdges, stoppedSet, impactTargets, minReplicaMap]);
+  }, [displayServices, topologyEdges, stoppedSet, initialCpuMap, impactTargets, minReplicaMap]);
 
   const criteriaItems = useMemo(() => {
     const items: string[] = [];
@@ -359,7 +369,8 @@ export function LabStudioSection({
       targetAction?.service &&
       targetAction.action !== "SCALE" &&
       sc?.exerciseType !== "SCALE_UNDER_LOAD" &&
-      sc?.exerciseType !== "CIRCUIT_BREAKER"
+      sc?.exerciseType !== "CIRCUIT_BREAKER" &&
+      sc?.exerciseType !== "CONFIG_REGRESSION"
     ) {
       if (targetAction.action === "THROTTLE_CPU") {
         items.push(`CPU ${targetAction.cpuPercent ?? 25}% ${targetAction.service}`);
@@ -369,6 +380,13 @@ export function LabStudioSection({
     }
     if (stoppedSet.size > 0) {
       items.push(`${t("Starts down", "Tắt sẵn")}: ${Array.from(stoppedSet).join(", ")}`);
+    }
+    if (initialCpuMap.size > 0) {
+      items.push(
+        `${t("CPU cap", "Bóp CPU")}: ${Array.from(initialCpuMap.entries())
+          .map(([svc, pct]) => `${svc} (${pct}%)`)
+          .join(", ")}`,
+      );
     }
     for (const [svc, count] of minReplicaMap.entries()) {
       if (count > 1) items.push(`Scale >= ${count}x ${svc}`);
@@ -396,11 +414,12 @@ export function LabStudioSection({
       );
     }
     return items;
-  }, [impactTargetActions, targetAction, stoppedSet, minReplicaMap, exercise.data?.successCriteria, exercise.data?.initialState?.initialLoadRps, t]);
+  }, [impactTargetActions, targetAction, stoppedSet, initialCpuMap, minReplicaMap, exercise.data?.successCriteria, exercise.data?.initialState?.initialLoadRps, t]);
 
   const hasConfiguredExercise = Boolean(
     goalSummary ||
       stoppedSet.size > 0 ||
+      initialCpuMap.size > 0 ||
       impactTargets.length > 0 ||
       minReplicaMap.size > 0 ||
       exercise.data?.successCriteria?.requiredTraceEdge ||
@@ -429,6 +448,7 @@ export function LabStudioSection({
   ];
 
   const hasLegendDown = miniLayout.nodes.some((n) => stoppedSet.has(n.service));
+  const hasLegendCpu = miniLayout.nodes.some((n) => initialCpuMap.has(n.service) && !stoppedSet.has(n.service));
   const hasLegendTarget = miniLayout.nodes.some(
     (n) => impactTargetSet.has(n.service) && !stoppedSet.has(n.service),
   );
@@ -730,12 +750,18 @@ export function LabStudioSection({
                     </span>
                   )}
                 </div>
-                {(hasLegendDown || hasLegendTarget || hasLegendImpacted || hasLegendScale) && (
+                {(hasLegendDown || hasLegendCpu || hasLegendTarget || hasLegendImpacted || hasLegendScale) && (
                   <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
                     {hasLegendDown && (
                       <span className="inline-flex items-center gap-1">
                         <span className="size-1.5 rounded-full bg-rose-500" aria-hidden="true" />
                         Down
+                      </span>
+                    )}
+                    {hasLegendCpu && (
+                      <span className="inline-flex items-center gap-1">
+                        <span className="size-1.5 rounded-full bg-violet-500" aria-hidden="true" />
+                        CPU Cap
                       </span>
                     )}
                     {hasLegendTarget && (
@@ -826,17 +852,21 @@ export function LabStudioSection({
 
                     {miniLayout.nodes.map((node) => {
                       const startsDown = stoppedSet.has(node.service);
+                      const cpuCapPct = initialCpuMap.get(node.service);
+                      const isCpuTarget = !startsDown && cpuCapPct != null;
                       const isTarget = impactTargetSet.has(node.service);
                       const isImpacted = impactedUpstreamSet.has(node.service);
                       const minRep = minReplicaMap.get(node.service);
-                      const isScaleTarget = !startsDown && !isTarget && Boolean(minRep && minRep > 1);
+                      const isScaleTarget = !startsDown && !isCpuTarget && !isTarget && Boolean(minRep && minRep > 1);
                       const tagText = startsDown
                         ? "0x"
-                        : isTarget
-                          ? "Target"
-                          : isScaleTarget
-                            ? `>=${minRep}x`
-                            : null;
+                        : isCpuTarget
+                          ? `${cpuCapPct}%`
+                          : isTarget
+                            ? "Target"
+                            : isScaleTarget
+                              ? `>=${minRep}x`
+                              : null;
                       const maxChars = tagText ? 11 : 16;
                       const label =
                         node.service.length > maxChars
@@ -845,27 +875,33 @@ export function LabStudioSection({
 
                       const boxClass = startsDown
                         ? "fill-rose-500/10 stroke-rose-500/65"
-                        : isTarget
-                          ? "fill-amber-500/12 stroke-amber-500/75"
-                          : isScaleTarget
-                            ? "fill-sky-500/12 stroke-sky-500/75"
-                            : isImpacted
-                              ? "fill-amber-500/6 stroke-amber-500/45"
-                              : "fill-background stroke-border";
+                        : isCpuTarget
+                          ? "fill-violet-500/12 stroke-violet-500/75"
+                          : isTarget
+                            ? "fill-amber-500/12 stroke-amber-500/75"
+                            : isScaleTarget
+                              ? "fill-sky-500/12 stroke-sky-500/75"
+                              : isImpacted
+                                ? "fill-amber-500/6 stroke-amber-500/45"
+                                : "fill-background stroke-border";
                       const dotClass = startsDown
                         ? "fill-rose-500"
-                        : isTarget
-                          ? "fill-amber-500"
-                          : isScaleTarget
-                            ? "fill-sky-500"
-                            : isImpacted
-                              ? "fill-amber-400"
-                              : "fill-emerald-500";
+                        : isCpuTarget
+                          ? "fill-violet-500"
+                          : isTarget
+                            ? "fill-amber-500"
+                            : isScaleTarget
+                              ? "fill-sky-500"
+                              : isImpacted
+                                ? "fill-amber-400"
+                                : "fill-emerald-500";
                       const tagClass = startsDown
                         ? "fill-rose-600 dark:fill-rose-400"
-                        : isTarget
-                          ? "fill-amber-700 dark:fill-amber-300"
-                          : "fill-sky-600 dark:fill-sky-400";
+                        : isCpuTarget
+                          ? "fill-violet-700 dark:fill-violet-300"
+                          : isTarget
+                            ? "fill-amber-700 dark:fill-amber-300"
+                            : "fill-sky-600 dark:fill-sky-400";
 
                       return (
                         <g key={node.service}>
@@ -876,7 +912,7 @@ export function LabStudioSection({
                             width={node.w}
                             height={node.h}
                             rx={8}
-                            strokeWidth={startsDown || isTarget || isScaleTarget ? 1.5 : 1.15}
+                            strokeWidth={startsDown || isCpuTarget || isTarget || isScaleTarget ? 1.5 : 1.15}
                             className={boxClass}
                           />
                           <circle

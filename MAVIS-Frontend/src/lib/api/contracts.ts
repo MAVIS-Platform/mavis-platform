@@ -1035,6 +1035,30 @@ export const contracts = {
               mttrSeconds: z.number().nullish(),
             })
             .nullish(),
+          cpuSummary: z
+            .object({
+              requiredLoadRps: z.number().nullish(),
+              finalTargetRps: z.number().nullish(),
+              finalActualRps: z.number().nullish(),
+              p95BeforeMs: z.number().nullish(),
+              p95AfterMs: z.number().nullish(),
+              errorRateBeforePct: z.number().nullish(),
+              errorRateAfterPct: z.number().nullish(),
+              targets: z
+                .array(
+                  z.object({
+                    service: z.string(),
+                    initialCpuPercent: z.number(),
+                    observedCpuPercent: z.number().nullish(),
+                    restored: z.boolean(),
+                  }),
+                )
+                .default([]),
+              actionsUsed: z.number().optional(),
+              maxActions: z.number().nullish(),
+              mttrSeconds: z.number().nullish(),
+            })
+            .nullish(),
           rules: z.array(
             z.object({
               id: z.string(),

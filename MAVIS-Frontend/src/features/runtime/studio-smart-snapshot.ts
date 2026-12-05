@@ -652,44 +652,133 @@ export function buildSmartSnapshotPlan(
   } else if (exerciseType === "CONFIG_REGRESSION") {
     badge = t("CPU DEGRADATION", "TẮC NGHẼN CPU");
     accentColor = "#8b5cf6";
-    primaryService =
-      throttledService ??
-      criteria?.targetChangeAction?.service ??
-      options?.authoringTargetService ??
-      options?.selectedService ??
-      null;
+    const isBlindPhase = Boolean(options?.blindActive);
+    if (isBlindPhase) {
+      primaryService = null;
+      focusCandidates = [];
+      const liveRpsLabel = probe
+        ? `${fmtNum(probe.rps, 1) ?? "0"} req/s${probe.targetRps ? ` (target ${probe.targetRps})` : ""}`
+        : "—";
+      stats = [
+        {
+          label: t("Incident State", "Trạng thái sự cố"),
+          value: t("CPU Bottleneck (Blind Mode)", "Nghẽn CPU (Chế độ mù)"),
+          tone: "warn",
+        },
+        {
+          label: t("Load (RPS)", "Lưu lượng (RPS)"),
+          value: liveRpsLabel,
+          tone: "neutral",
+        },
+        {
+          label: t("p95 Latency", "Độ trễ p95"),
+          value: `${fmtNum(liveP95Ms, 0) ?? "—"} ms`,
+          tone: (liveP95Ms ?? 0) >= (criteria?.maxP95Ms ?? 500) ? "warn" : "good",
+        },
+        {
+          label: t("Error Rate", "Tỉ lệ lỗi"),
+          value: `${fmtNum(liveErrPct, 1) ?? "0"}%`,
+          tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
+        },
+      ];
+    } else {
+      const allowAutoFaultFocus =
+        options?.includeAutoCheck !== false ||
+        confirmed.length > 0 ||
+        Boolean(data.prediction?.predictedServices?.length);
+      const liveThrottledServices = allowAutoFaultFocus
+        ? (data.telemetry?.services ?? [])
+            .filter((s) => typeof s.cpuQuotaPercent === "number" && s.cpuQuotaPercent > 0 && s.cpuQuotaPercent < 100)
+            .map((s) => s.service)
+        : [];
+      const cpuActionServices = confirmed
+        .filter((a) => a.action === "THROTTLE_CPU" && Boolean(a.service))
+        .map((a) => a.service);
+      const cpuTargets = Array.from(
+        new Set([
+          ...liveThrottledServices,
+          ...cpuActionServices,
+          ...(throttledService ? [throttledService] : []),
+          ...(criteria?.targetChangeAction?.service ? [criteria.targetChangeAction.service] : []),
+        ]),
+      );
+      primaryService =
+        cpuTargets[0] ??
+        options?.authoringTargetService ??
+        options?.selectedService ??
+        null;
 
-    const upstream = primaryService ? findDirectNeighbors(primaryService, data, "upstream") : [];
-    focusCandidates = [primaryService, ...upstream.slice(0, 2)];
+      const effectiveTargets = cpuTargets.length > 0 ? cpuTargets : primaryService ? [primaryService] : [];
+      const upstream = Array.from(
+        new Set(effectiveTargets.flatMap((tgt) => findDirectNeighbors(tgt, data, "upstream"))),
+      );
+      focusCandidates = [...effectiveTargets, ...upstream.slice(0, 2)];
 
-    const throttleAction = primaryService
-      ? [...confirmed].reverse().find((a) => a.action === "THROTTLE_CPU" && a.service === primaryService)
-      : actionOf("THROTTLE_CPU");
-    const svcLive = readServiceCpuMem(data, primaryService);
-    const cpuLimit = throttleAction?.cpuPercent ?? criteria?.targetChangeAction?.cpuPercent;
+      const firstCpuAction = confirmed.find((a) => a.action === "THROTTLE_CPU");
+      const cpuBeforeP95Ms =
+        typeof firstCpuAction?.result?.metricsBefore?.["p95LatencyMs"] === "number"
+          ? (firstCpuAction.result.metricsBefore["p95LatencyMs"] as number)
+          : beforeP95Ms;
+      const cpuBeforeErrPct =
+        typeof firstCpuAction?.result?.metricsBefore?.["errorRatePercent"] === "number"
+          ? (firstCpuAction.result.metricsBefore["errorRatePercent"] as number)
+          : beforeErrPct;
 
-    stats = [
-      {
-        label: t("CPU Throttle", "Giới hạn CPU"),
-        value: `${primaryService ?? "service"} · ${cpuLimit ? `Quota ${cpuLimit}%` : svcLive.cpu ? `Live ${svcLive.cpu}` : "100%"}`,
-        tone: cpuLimit && cpuLimit < 100 ? "warn" : "neutral",
-      },
-      {
-        label: t("p95 Latency", "Độ trễ p95"),
-        value: formatDelta(beforeP95Ms, liveP95Ms, " ms", 0),
-        tone: (liveP95Ms ?? 0) >= 250 ? "warn" : "good",
-      },
-      {
-        label: t("Error Rate", "Tỉ lệ lỗi"),
-        value: formatDelta(beforeErrPct, liveErrPct, "%"),
-        tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
-      },
-      {
-        label: t("Resources", "Tài nguyên"),
-        value: `${svcLive.cpu ?? "—"} CPU · ${svcLive.memory ? svcLive.memory.split("/")[0]?.trim() : "—"} RAM`,
-        tone: "neutral",
-      },
-    ];
+      const targetStatuses = effectiveTargets.map((svcName) => {
+        const obs = (data.telemetry?.services ?? []).find((s) => s.service === svcName);
+        const lastAct = [...confirmed]
+          .reverse()
+          .find((a) => a.action === "THROTTLE_CPU" && a.service === svcName);
+        const quota =
+          typeof obs?.cpuQuotaPercent === "number"
+            ? obs.cpuQuotaPercent
+            : typeof lastAct?.cpuPercent === "number"
+              ? lastAct.cpuPercent
+              : 100;
+        const restored = quota >= 100;
+        return {
+          svc: svcName,
+          quota,
+          restored,
+          label: restored ? `${svcName}: 100%` : `${svcName}: ${quota}%`,
+        };
+      });
+      const throttledCount = targetStatuses.filter((s) => !s.restored).length;
+      const allRestored = targetStatuses.length > 0 && throttledCount === 0;
+      const cpuSummaryText =
+        targetStatuses.length === 0
+          ? `${primaryService ?? "service"} · 100%`
+          : targetStatuses.length === 1
+            ? `${targetStatuses[0]!.svc} · Quota ${targetStatuses[0]!.quota}%`
+            : targetStatuses.map((s) => s.label).join(" · ");
+      const svcLive = readServiceCpuMem(data, primaryService);
+      const rpsSuffix = probe ? `${fmtNum(probe.rps, 1) ?? "0"} rps` : null;
+
+      stats = [
+        {
+          label: targetStatuses.length > 1 ? t("CPU Quotas", "Giới hạn CPU") : t("CPU Throttle", "Giới hạn CPU"),
+          value: cpuSummaryText,
+          tone: allRestored ? "good" : "warn",
+        },
+        {
+          label: t("CPU Status", "Trạng thái CPU"),
+          value: allRestored
+            ? t("RESTORED (100%)", "ĐÃ GỠ GIỚI HẠN (100%)")
+            : t(`THROTTLED (${throttledCount} capped)`, `ĐANG BÓP CPU (${throttledCount} dịch vụ)`),
+          tone: allRestored ? "good" : "warn",
+        },
+        {
+          label: t("p95 Latency", "Độ trễ p95"),
+          value: formatDelta(cpuBeforeP95Ms, liveP95Ms, " ms", 0),
+          tone: (liveP95Ms ?? 0) > (criteria?.maxP95Ms ?? 500) ? "warn" : "good",
+        },
+        {
+          label: t("Error / Load", "Lỗi / Tải"),
+          value: `${formatDelta(cpuBeforeErrPct, liveErrPct, "%")}${rpsSuffix ? ` · ${rpsSuffix}` : svcLive.cpu ? ` · ${svcLive.cpu}` : ""}`,
+          tone: (liveErrPct ?? 0) >= 5 ? "bad" : "good",
+        },
+      ];
+    }
   } else {
     badge = "STUDIO SNAPSHOT";
     accentColor = "#10b981";

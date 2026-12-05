@@ -46,7 +46,7 @@ public class LabStudioExerciseService {
     private static final Set<String> EXERCISE_TYPES = Set.of(
             "CHANGE_IMPACT", "CASCADING_FAILURE", "CIRCUIT_BREAKER", "SCALE_UNDER_LOAD", "CONFIG_REGRESSION", "CUSTOM");
     private static final Set<String> RULE_METRICS = Set.of(
-            "ERROR_RATE", "EDGE_ERROR_RATE", "P95_MS", "P95_DELTA_PCT", "REPLICAS", "TRACE_EDGE", "IMPACT_F1", "LOAD_RPS");
+            "ERROR_RATE", "EDGE_ERROR_RATE", "P95_MS", "P95_DELTA_PCT", "REPLICAS", "TRACE_EDGE", "IMPACT_F1", "LOAD_RPS", "CPU_QUOTA");
     private static final Set<String> RULE_OPERATORS = Set.of("LT", "LTE", "GT", "GTE", "EQ");
     private static final Set<String> PREDICTION_MODES = Set.of("BLAST_RADIUS", "ROOT_CAUSE");
     private static final Set<String> METHODS = Set.of("GET", "HEAD");
