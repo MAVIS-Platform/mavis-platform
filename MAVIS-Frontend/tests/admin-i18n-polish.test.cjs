@@ -196,7 +196,7 @@ test("Lecturer UX Pack 1: single-line breadcrumbs & class tabs, Google mark isol
   assert.match(builder, /scrollIntoView\(\{ behavior: "smooth", block: "nearest" \}\)/);
   assert.match(workspaces, /gradebookLoading/);
   assert.match(subScreens, /Next pending/);
-  assert.match(grading, /applyScoreToAllSnapshots/);
+  assert.match(grading, /Snapshot scores/);
   assert.doesNotMatch(subComponents, /Technical verification IDs & digests/);
 });
 

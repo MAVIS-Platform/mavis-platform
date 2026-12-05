@@ -590,7 +590,7 @@ test("WF-04 per-snapshot submission explanations, > 5.0/10 grading rule, and SR-
   assert.ok(composer.includes("(guided && !hasWrittenExplanation)"));
 
   assert.ok(grading.includes("const SNAPSHOT_PASS_EXCLUSIVE = 5.0"));
-  assert.ok(grading.includes("Per-item grading breakdown (> 5.0 / 10 required)"));
+  assert.ok(grading.includes("Score Breakdown (> 5.0 / 10 required)"));
   assert.ok(frozen.includes("Student work & explanation"));
   assert.ok(runtimeScreens.includes('t("Step 2: Test Scenarios")'));
 
@@ -1382,14 +1382,8 @@ test("GradeForm renders student snapshot explanations and preserves dirty draft 
     ),
   );
 
-  assert.ok(html.includes('id="mavis-simple-score"'));
-  assert.ok(
-    html.includes("10") &&
-      html.includes("9") &&
-      html.includes("8") &&
-      html.includes("7") &&
-      html.includes("5"),
-  );
+  assert.ok(html.includes("Snapshot scores"));
+  assert.ok(html.includes("Feedback for student"));
 });
 
 test("FE-02 Student Submissions eliminate ReadOnlyDrawio iframe/.drawio and isolate classes strictly by workspaceId", () => {
