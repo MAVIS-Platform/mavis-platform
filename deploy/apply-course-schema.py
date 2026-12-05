@@ -441,7 +441,10 @@ class PostgresClient:
         )
 
     def probe(self):
-        result = self.run("psql", "-XAtw", "-v", "ON_ERROR_STOP=1", "-c", self.schema_probe,
+        # A probe may perform idempotent setup (V53 creates its deployment
+        # marker table). Quiet mode ensures psql returns only the final
+        # ready/missing/partial value rather than command-status text.
+        result = self.run("psql", "-XAtw", "-q", "-v", "ON_ERROR_STOP=1", "-c", self.schema_probe,
                           stdout=subprocess.PIPE)
         return result.stdout.decode().strip()
 

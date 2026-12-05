@@ -104,6 +104,7 @@ class MigrationTest(unittest.TestCase):
                 migration.write_text("SELECT 1;", encoding="utf-8")
                 run.return_value.stdout = b"missing\n"
                 self.assertEqual(client.probe(), "missing")
+                self.assertIn("-q", run.call_args.args)
                 self.assertIn(marker, run.call_args.args[-1])
                 if version == 53:
                     self.assertIn("CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions", run.call_args.args[-1])
