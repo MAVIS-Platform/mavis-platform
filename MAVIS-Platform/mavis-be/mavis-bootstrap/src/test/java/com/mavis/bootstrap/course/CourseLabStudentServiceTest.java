@@ -619,4 +619,58 @@ class CourseLabStudentServiceTest {
         assertThat(clonedGrandChild.getParentElement()).isNotNull();
         assertThat(clonedGrandChild.getParentElement().getName()).isEqualTo("OrderModule");
     }
+
+    @Test
+    void startLabStudioSessionRunsPrecheckAndProvisionInTransactionsWhileImageCheckRunsOutside() {
+        var txDepth = new java.util.concurrent.atomic.AtomicInteger(0);
+        var topLevelTxCount = new java.util.concurrent.atomic.AtomicInteger(0);
+        var imageCheckWasOutsideTx = new java.util.concurrent.atomic.AtomicBoolean(false);
+        var txTemplate = new org.springframework.transaction.support.TransactionTemplate() {
+            @Override
+            public <T> T execute(org.springframework.transaction.support.TransactionCallback<T> action) {
+                if (txDepth.incrementAndGet() == 1) topLevelTxCount.incrementAndGet();
+                try {
+                    return action.doInTransaction(null);
+                } finally {
+                    txDepth.decrementAndGet();
+                }
+            }
+        };
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "transactionTemplate", txTemplate);
+
+        when(courseLabs.hasPassedCurrentQuiz(lab, student.getId())).thenAnswer(inv -> {
+            assertThat(txDepth.get()).as("precheck lazy checks must run inside an active transaction").isPositive();
+            return true;
+        });
+        ObjectNode profile = json.createObjectNode().put("sandboxCompose", "services:\n  api:\n    image: mavis/api:latest\n");
+        var refCfg = new RuntimeConfiguration();
+        refCfg.setProjectId(refProject.getId());
+        refCfg.setSourceSnapshotId(refSnapshot.getId());
+        refCfg.setProfile(profile);
+        when(runtimeConfigurations.findById(refProject.getId())).thenReturn(Optional.of(refCfg));
+        when(runtimePlanningService.ensureLocalImagesPresent(eq(refProject.getId()), eq(refSnapshot.getId()), anyString()))
+                .thenAnswer(inv -> {
+                    imageCheckWasOutsideTx.set(txDepth.get() == 0);
+                    return inv.getArgument(2);
+                });
+        when(runtimeSessions.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(labId, student.getId())).thenReturn(List.of());
+        when(runtimeSessions.findByProject_Workspace_IdAndTriggeredBy_IdOrderByCreatedAtDesc(workspaceId, student.getId())).thenReturn(List.of());
+        when(projects.findByOwnerIdOrderByCreatedAtDesc(student.getId())).thenReturn(List.of());
+        when(projects.saveAndFlush(any())).thenAnswer(inv -> { Project p = inv.getArgument(0); p.setId(UUID.randomUUID()); return p; });
+        when(snapshots.saveAndFlush(any())).thenAnswer(inv -> { SourceSnapshot s = inv.getArgument(0); s.setId(UUID.randomUUID()); return s; });
+        when(models.saveAndFlush(any())).thenAnswer(inv -> { ModelVersion m = inv.getArgument(0); m.setId(UUID.randomUUID()); return m; });
+        when(elements.findByModelVersionId(refModel.getId())).thenReturn(List.of());
+        UUID createdId = UUID.randomUUID();
+        when(runtimeSessionService.createRuntimeSession(any())).thenAnswer(inv -> {
+            assertThat(txDepth.get()).as("session provisioning must run inside an active transaction").isPositive();
+            return RuntimeSessionResponseDTO.builder().id(createdId).build();
+        });
+        when(runtimeSessionService.approveAndStartSession(createdId)).thenReturn(
+                RuntimeSessionResponseDTO.builder().id(createdId).executionStatus("READY_FOR_DISPATCH").assignmentId(labId).build());
+
+        var started = service.startLabStudioSession(workspaceId, labId);
+        assertThat(started.getId()).isEqualTo(createdId);
+        assertThat(topLevelTxCount.get()).isEqualTo(2);
+        assertThat(imageCheckWasOutsideTx.get()).isTrue();
+    }
 }

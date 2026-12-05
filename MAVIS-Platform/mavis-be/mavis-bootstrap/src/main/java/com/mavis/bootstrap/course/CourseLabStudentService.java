@@ -383,12 +383,60 @@ public class CourseLabStudentService {
         return copy;
     }
 
+    private record StudioStartPrecheck(
+            UUID actorId,
+            boolean isStudentActor,
+            UUID runtimeProjectId,
+            UUID runtimeSnapshotId,
+            UUID runtimeModelId,
+            JsonNode activeExercise,
+            JsonNode refProfile,
+            String preparedCompose) {}
+
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     public RuntimeSessionResponseDTO startLabStudioSession(UUID workspaceId, UUID assignmentId) {
+        // Phase 1 (short transaction): load lazy JPA graphs, enforce access/quiz gates, and extract plain values.
+        StudioStartPrecheck pre = transactionTemplate != null
+                ? transactionTemplate.execute(status -> precheckLabStudioStart(workspaceId, assignmentId))
+                : precheckLabStudioStart(workspaceId, assignmentId);
+        if (pre == null) {
+            throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "Could not prepare Studio session precheck");
+        }
+
+        // Phase 2 (no DB transaction held): verify/build local Docker images before locking & provisioning.
+        String preparedCompose = pre.preparedCompose();
+        if (!preparedCompose.isBlank() && runtimePlanningService != null) {
+            String verifiedCompose = runtimePlanningService.ensureLocalImagesPresent(
+                    pre.runtimeProjectId(),
+                    pre.runtimeSnapshotId(),
+                    preparedCompose);
+            if (verifiedCompose != null && !verifiedCompose.isBlank()) {
+                preparedCompose = verifiedCompose;
+            }
+        }
+        final String resolvedCompose = preparedCompose;
+
+        // Phase 3 (per-user lock + fresh transaction): re-attach managed JPA entities and provision the session.
+        int stripe = Math.floorMod(java.util.Objects.hash(pre.actorId()), startSessionLocks.length);
+        var startLock = startSessionLocks[stripe];
+        startLock.lock();
+        try {
+            RuntimeSessionResponseDTO started = transactionTemplate != null
+                    ? transactionTemplate.execute(status -> startLabStudioSessionManaged(
+                            workspaceId, assignmentId, pre, resolvedCompose))
+                    : startLabStudioSessionManaged(workspaceId, assignmentId, pre, resolvedCompose);
+            return pre.isStudentActor() ? RuntimeSessionResponseDTO.redactForStudent(started) : started;
+        } finally {
+            startLock.unlock();
+        }
+    }
+
+    private StudioStartPrecheck precheckLabStudioStart(UUID workspaceId, UUID assignmentId) {
         User actor = access.requireCurrentActiveUser();
         access.requireWorkspaceMember(workspaceId);
         Assignment lab = requireLab(workspaceId, assignmentId);
-        if (CourseLabPolicy.isStudent(actor)) {
+        boolean isStudentActor = CourseLabPolicy.isStudent(actor);
+        if (isStudentActor) {
             courseLabs.requireOpen(lab, actor);
             requireStandaloneInlineQuizPassed(workspaceId, assignmentId, actor.getId());
             if (!courseLabs.hasPassedCurrentQuiz(lab, actor.getId())) {
@@ -399,7 +447,6 @@ public class CourseLabStudentService {
         ModelVersion refModel = lab.getReferenceModel();
         var exercise = labStudioExercises.findByAssignmentId(lab.getId()).orElse(null);
         JsonNode frozenExercise = lab.getStudioExerciseSnapshot();
-        boolean isStudentActor = CourseLabPolicy.isStudent(actor);
         boolean isActivePublishedLab = lab.getLabOrder() != null
                 && lab.getWorkspace() != null
                 && lab.getWorkspace().isCourseMode()
@@ -432,45 +479,48 @@ public class CourseLabStudentService {
                         "Studio runtime source has no project or snapshot");
             }
         }
-
         if (runtimeModel.getProject().getWorkspace() == null
                 || !workspaceId.equals(runtimeModel.getProject().getWorkspace().getId())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Studio runtime source belongs to another workspace");
         }
-
+        UUID runtimeProjectId = runtimeModel.getProject().getId();
         UUID runtimeSnapshotId = runtimeModel.getSourceSnapshot().getId();
-        RuntimeConfiguration refConfiguration = runtimeConfigurations.findById(runtimeModel.getProject().getId())
+        RuntimeConfiguration refConfiguration = runtimeConfigurations.findById(runtimeProjectId)
                 .filter(configuration -> runtimeSnapshotId.equals(configuration.getSourceSnapshotId()))
                 .orElse(null);
-        JsonNode refProfile = refConfiguration != null ? refConfiguration.getProfile() : null;
+        JsonNode refProfile = refConfiguration != null && refConfiguration.getProfile() != null
+                ? refConfiguration.getProfile().deepCopy()
+                : null;
         String preparedCompose = refProfile != null ? refProfile.path("sandboxCompose").asText("") : "";
-        if (!preparedCompose.isBlank() && runtimePlanningService != null) {
-            String verifiedCompose = runtimePlanningService.ensureLocalImagesPresent(
-                    runtimeModel.getProject().getId(),
-                    runtimeSnapshotId,
-                    preparedCompose);
-            if (verifiedCompose != null && !verifiedCompose.isBlank()) {
-                preparedCompose = verifiedCompose;
-            }
-        }
-        final ModelVersion resolvedRuntimeModel = runtimeModel;
-        final String resolvedCompose = preparedCompose;
+        return new StudioStartPrecheck(
+                actor.getId(),
+                isStudentActor,
+                runtimeProjectId,
+                runtimeSnapshotId,
+                runtimeModel.getId(),
+                activeExercise != null ? activeExercise.deepCopy() : null,
+                refProfile,
+                preparedCompose);
+    }
 
-        int stripe = Math.floorMod(java.util.Objects.hash(actor.getId()), startSessionLocks.length);
-        var startLock = startSessionLocks[stripe];
-        startLock.lock();
-        try {
-            RuntimeSessionResponseDTO started = transactionTemplate != null
-                    ? transactionTemplate.execute(status -> startLabStudioSessionLocked(
-                            workspaceId, assignmentId, actor, lab, resolvedRuntimeModel, activeExercise, exercise,
-                            isStudentActor, refProfile, resolvedCompose))
-                    : startLabStudioSessionLocked(
-                            workspaceId, assignmentId, actor, lab, resolvedRuntimeModel, activeExercise, exercise,
-                            isStudentActor, refProfile, resolvedCompose);
-            return isStudentActor ? RuntimeSessionResponseDTO.redactForStudent(started) : started;
-        } finally {
-            startLock.unlock();
-        }
+    private RuntimeSessionResponseDTO startLabStudioSessionManaged(
+            UUID workspaceId,
+            UUID assignmentId,
+            StudioStartPrecheck pre,
+            String resolvedCompose) {
+        User actor = access.requireCurrentActiveUser();
+        Assignment lab = requireLab(workspaceId, assignmentId);
+        var exercise = labStudioExercises.findByAssignmentId(lab.getId()).orElse(null);
+        ModelVersion refModel = lab.getReferenceModel();
+        ModelVersion runtimeModel = (pre.runtimeModelId() != null
+                && (refModel == null || !pre.runtimeModelId().equals(refModel.getId())))
+                ? models.findById(pre.runtimeModelId())
+                        .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST,
+                                "Studio runtime model not found for this Lab"))
+                : refModel;
+        return startLabStudioSessionLocked(
+                workspaceId, assignmentId, actor, lab, runtimeModel, pre.activeExercise(), exercise,
+                pre.isStudentActor(), pre.refProfile(), resolvedCompose);
     }
 
     private void requireStandaloneInlineQuizPassed(UUID workspaceId, UUID assignmentId, UUID userId) {
