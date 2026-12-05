@@ -116,7 +116,7 @@ test("Adversarial QA hardening: portal lightbox, WebGL release, UUID URL guards,
   assert.match(apiError, /REPLICA_BOUNDS_EXCEEDED/);
 });
 
-test("Lecturer Submission Review shows the written assignment and evidence without a quiz-result section", () => {
+test("Lecturer Submission Review keeps Student Submission ungraded and scores only snapshots", () => {
   const screens = read("src/features/submissions/screens.tsx");
   const grading = read("src/features/submissions/grading.tsx");
   const studioEvidence = read("src/features/submissions/studio-evidence.tsx");
@@ -124,7 +124,9 @@ test("Lecturer Submission Review shows the written assignment and evidence witho
   const diagramPreview = read("src/features/architecture/diagram-preview.tsx");
 
   assert.doesNotMatch(screens, /Quiz Result/);
-  assert.match(screens, /t\("Student Written Assignment", "Bài tập tự luận của sinh viên"\)/);
+  assert.match(screens, /t\("Assignment Requirements", "Yêu cầu bài tập"\)/);
+  assert.match(screens, /t\("Student Submission", "Bài nộp của sinh viên"\)/);
+  assert.match(screens, /mode="media"[\s\S]*?<DetailPanel title=\{t\("Student Submission"/);
   assert.match(screens, /t\("Back to submissions", "Quay lại danh sách bài nộp"\)/);
   assert.match(screens, /<details className="rounded-xl border bg-card px-4 py-3 text-xs">/);
   assert.doesNotMatch(screens, /<details open/);
@@ -138,7 +140,10 @@ test("Lecturer Submission Review shows the written assignment and evidence witho
   assert.match(diagramPreview, /t\("Fit diagram", "Vừa khung"\)/);
   assert.match(diagramPreview, /t\("Fullscreen", "Toàn màn hình"\)/);
 
-  assert.match(grading, /\["10", "9", "8", "7", "5"\]/);
+  assert.match(grading, /Score Breakdown \(> 5\.0 \/ 10 required\)/);
+  assert.match(grading, /isStudentSubmissionGrade/);
+  assert.match(grading, /Snapshot scores/);
+  assert.doesNotMatch(grading, /\["10", "9", "8", "7", "5"\]/);
   assert.doesNotMatch(grading, /Phân tích đúng nguyên nhân và minh chứng Studio rõ ràng/);
   assert.doesNotMatch(grading, /giải trình/i);
   assert.doesNotMatch(frozen, /giải trình/i);

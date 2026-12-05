@@ -62,11 +62,13 @@ function formatGradeRowTitle(rawTitle: string, locale: string, isVideo = false):
     }
     return isVideo ? `Video Studio #${studioMatch[1]}` : `Ảnh chụp Studio #${studioMatch[1]}`;
   }
-  if (locale !== "vi") return /^theory explanation$/i.test(trimmed) ? "Written assignment" : trimmed;
-  if (/^theory explanation$/i.test(trimmed) || /^written assignment$/i.test(trimmed)) {
-    return "Bài làm tự luận";
-  }
   return trimmed;
+}
+
+function isStudentSubmissionGrade(grade: { snapshotId: string; title?: string | null | undefined }): boolean {
+  return /^(theory explanation|written assignment|student submission)$/i.test(
+    `${grade.title ?? ""}`.trim(),
+  ) || /^(theory|written|submission)([_-]|$)/i.test(grade.snapshotId);
 }
 
 export function GradingPanel({
@@ -100,7 +102,6 @@ export function GradingPanel({
       <RequestState query={query}>
         {query.data && (
           <div className="space-y-3">
-            {canReview && studioAssistant}
             <div className="flex flex-wrap items-center gap-3">
               <StatusBadge
                 status={query.data.status}
@@ -128,15 +129,12 @@ export function GradingPanel({
               )}
             </div>
             {query.data.snapshotGrades &&
-              query.data.snapshotGrades.length > 0 &&
-              (resolveSubmissionOutcome(query.data) === "NEEDS REVISION" ||
-                new Set(query.data.snapshotGrades.map((g) => g.score)).size > 1 ||
-                query.data.snapshotGrades.some((g) => Boolean(g.comment?.trim()))) && (
+              query.data.snapshotGrades.filter((grade) => !isStudentSubmissionGrade(grade)).length > 0 && (
                 <div className="space-y-1.5 rounded-lg border bg-muted/20 p-3 text-xs">
                   <p className="font-medium">
-                    {t("Per-item grading breakdown (> 5.0 / 10 required)", "Chi tiết điểm từng mục (> 5.0 / 10 đạt)")}
+                    {t("Score Breakdown (> 5.0 / 10 required)", "Chi tiết điểm Snapshot (> 5.0 / 10 đạt)")}
                   </p>
-                  {query.data.snapshotGrades.map((g, idx) => (
+                  {query.data.snapshotGrades.filter((grade) => !isStudentSubmissionGrade(grade)).map((g, idx) => (
                     <div
                       key={`${g.snapshotId}-${idx}`}
                       className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2.5 py-1.5"
@@ -223,6 +221,7 @@ export function GradingPanel({
                   }}
                 />
               )}
+            {canReview && studioAssistant}
           </div>
         )}
       </RequestState>
@@ -243,7 +242,7 @@ export function buildInitialSnapshotGrades(
 ): EditableSnapshotGrade[] {
   if (studentSnapshots?.length) {
     const grades = new Map(review.snapshotGrades?.map((grade) => [grade.snapshotId, grade]));
-    return studentSnapshots.map((snapshot) => {
+    return studentSnapshots.filter((snapshot) => !isStudentSubmissionGrade(snapshot)).map((snapshot) => {
       const grade = grades.get(snapshot.snapshotId);
       return {
         snapshotId: snapshot.snapshotId,
@@ -254,7 +253,7 @@ export function buildInitialSnapshotGrades(
     });
   }
   if (review.snapshotGrades?.length) {
-    return review.snapshotGrades.map((grade) => ({
+    return review.snapshotGrades.filter((grade) => !isStudentSubmissionGrade(grade)).map((grade) => ({
       snapshotId: grade.snapshotId,
       title: grade.title || grade.snapshotId,
       score: String(grade.score),
@@ -324,34 +323,10 @@ export function GradeForm({
   const [snapshotRows, setSnapshotRows] = useState<EditableSnapshotGrade[]>(() =>
     buildInitialSnapshotGrades(review, studentSnapshots),
   );
-  const [bulkScore, setBulkScore] = useState(() => {
-    const initialRows = buildInitialSnapshotGrades(review, studentSnapshots);
-    const nonEmpty = initialRows.map((r) => r.score.trim()).filter(Boolean);
-    if (nonEmpty.length === initialRows.length && new Set(nonEmpty).size === 1) {
-      return nonEmpty[0] ?? "";
-    }
-    return review.score === null ? "" : String(Number((review.score / 10).toFixed(2)));
-  });
   const [score, setScore] = useState(() =>
     review.score === null ? "" : String(Number((review.score / 10).toFixed(2))),
   );
   const [summary, setSummary] = useState(review.summary);
-
-  const applyScoreToAllSnapshots = (valueStr: string) => {
-    const trimmed = valueStr.trim();
-    setDirty(true);
-    setBulkScore(valueStr);
-    if (!trimmed) {
-      setSnapshotRows((prev) => prev.map((item) => ({ ...item, score: "" })));
-      return;
-    }
-    const num = Number(trimmed);
-    if (!/^\d+(\.\d{1,2})?$/.test(trimmed) || !Number.isFinite(num) || num < 0 || num > 10) {
-      setSnapshotRows((prev) => prev.map((item) => ({ ...item, score: trimmed })));
-      return;
-    }
-    setSnapshotRows((prev) => prev.map((item) => ({ ...item, score: trimmed })));
-  };
 
   useEffect(() => {
     if (review.revision !== syncedRevision) {
@@ -487,47 +462,12 @@ export function GradeForm({
         <div className="space-y-2.5">
           <div className="space-y-2 rounded-xl border bg-muted/20 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="mavis-simple-score" className="text-xs font-semibold text-foreground">
-                {t("Score (0–10)", "Điểm (0–10)")}
-              </label>
+              <p className="text-xs font-semibold text-foreground">{t("Snapshot scores", "Điểm từng Snapshot")}</p>
               {computedTenScale !== null && (
                 <span className="mavis-tabular text-xs font-semibold text-foreground">
-                  {computedTenScale.toFixed(2)} / 10
+                  {t("Average", "Trung bình")}: {computedTenScale.toFixed(2)} / 10
                 </span>
               )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                id="mavis-simple-score"
-                type="number"
-                min={0}
-                max={10}
-                step="0.01"
-                aria-label={t("Score (0–10)", "Điểm (0–10)")}
-                placeholder="0 – 10"
-                value={bulkScore}
-                onChange={(e) => applyScoreToAllSnapshots(e.target.value)}
-                className="w-28 bg-background font-mono text-sm font-semibold"
-              />
-              <div className="flex flex-wrap items-center gap-1.5">
-                {["10", "9", "8", "7", "5"].map((preset) => {
-                  const active = bulkScore.trim() === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                        active
-                          ? "border-indigo-500 bg-indigo-600 text-white"
-                          : "bg-background text-foreground hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
-                      }`}
-                      onClick={() => applyScoreToAllSnapshots(preset)}
-                    >
-                      {preset}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
             <p className="text-[11px] text-muted-foreground">
               {t(
@@ -536,17 +476,8 @@ export function GradeForm({
               )}
             </p>
           </div>
-
-          {snapshotRows.length > 1 && (
-            <details className="rounded-lg border bg-muted/10 px-3 py-2 text-xs">
-              <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                {t(
-                  `Optional: grade each item separately (${snapshotRows.length})`,
-                  `Tùy chọn: chấm riêng từng mục (${snapshotRows.length})`,
-                )}
-              </summary>
-              <div className="mt-2.5 space-y-2">
-                {snapshotRows.map((row, idx) => {
+          <div className="space-y-2">
+            {snapshotRows.map((row, idx) => {
                   const num = row.score.trim() === "" ? null : Number(row.score);
                   const isValidCell =
                     num !== null &&
@@ -572,7 +503,7 @@ export function GradeForm({
                           </Badge>
                         )}
                       </div>
-                      <div className="grid gap-2 sm:grid-cols-[110px_minmax(0,1fr)]">
+                      <div className="max-w-32">
                         <Input
                           type="number"
                           min={0}
@@ -590,27 +521,11 @@ export function GradeForm({
                             );
                           }}
                         />
-                        <Input
-                          aria-label={`${t("Snapshot comment (optional)")} — ${row.title}`}
-                          placeholder={t("Optional comment", "Nhận xét riêng (tùy chọn)")}
-                          maxLength={2000}
-                          value={row.comment}
-                          onChange={(e) => {
-                            setDirty(true);
-                            setSnapshotRows((prev) =>
-                              prev.map((item, i) =>
-                                i === idx ? { ...item, comment: e.target.value } : item,
-                              ),
-                            );
-                          }}
-                        />
                       </div>
                     </div>
                   );
                 })}
-              </div>
-            </details>
-          )}
+          </div>
         </div>
       ) : guidedLab ? null : (
         <div className="space-y-2 rounded-xl border bg-muted/20 p-3.5">
@@ -631,28 +546,6 @@ export function GradeForm({
               />
             )}
           </FormField>
-          <div className="flex flex-wrap gap-1.5">
-            {["10", "9", "8", "7", "5"].map((preset) => {
-              const active = score.trim() === preset;
-              return (
-                <button
-                  key={preset}
-                  type="button"
-                  className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    active
-                      ? "border-indigo-500 bg-indigo-600 text-white"
-                      : "bg-background text-foreground hover:border-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40"
-                  }`}
-                  onClick={() => {
-                    setDirty(true);
-                    setScore(preset);
-                  }}
-                >
-                  {preset}
-                </button>
-              );
-            })}
-          </div>
           <p className="text-[11px] text-muted-foreground">
             {t(
               "> 5.0: Pass and unlock next Module · ≤ 5.0: Needs revision",

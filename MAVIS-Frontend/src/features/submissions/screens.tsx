@@ -1070,7 +1070,7 @@ function formatReviewTimestamp(iso: string | null | undefined, locale: string): 
 function formatWrittenBlockTitle(rawTitle: string | null | undefined, locale: string): string {
   const trimmed = (rawTitle || "").trim();
   if (!trimmed || /^theory explanation$/i.test(trimmed) || /^written assignment$/i.test(trimmed)) {
-    return locale === "vi" ? "Bài làm tự luận" : "Written assignment";
+    return locale === "vi" ? "Bài nộp của sinh viên" : "Student Submission";
   }
   const studioMatch = /^studio snapshot\s+(\d+)$/i.exec(trimmed);
   if (studioMatch) {
@@ -1152,7 +1152,7 @@ function SubmissionReviewContent({
     if (cleanedNotes && !seenTexts.has(cleanedNotes)) {
       blocks.push({
         key: "submission-notes",
-        title: locale === "vi" ? "Bài làm tự luận" : "Written assignment",
+        title: locale === "vi" ? "Bài nộp của sinh viên" : "Student Submission",
         text: cleanedNotes,
       });
     }
@@ -1233,14 +1233,27 @@ function SubmissionReviewContent({
         }
       >
         <section id="review" className="min-w-0 scroll-mt-24 space-y-5">
-          <DetailPanel title={t("Student Written Assignment", "Bài tập tự luận của sinh viên")}>
+          {essayPrompt && (
+            <DetailPanel title={t("Assignment Requirements", "Yêu cầu bài tập")}>
+              <MarkdownPreview markdown={essayPrompt} />
+            </DetailPanel>
+          )}
+
+          <StudioSubmissionEvidence
+            key={submission.id}
+            submissionId={submission.id}
+            available={Boolean(submission.studioEvidence)}
+            mode="media"
+          />
+
+          <DetailPanel title={t("Student Submission", "Bài nộp của sinh viên")}>
             {essayPrompt && (
-              <div className="space-y-1.5 rounded-xl border bg-muted/20 p-3.5 text-sm">
-                <p className="text-xs font-semibold text-muted-foreground">
-                  {t("Assignment prompt", "Đề bài tự luận")}
-                </p>
-                <MarkdownPreview markdown={essayPrompt} />
-              </div>
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "Use the assignment requirements and each snapshot explanation as the basis for manual grading.",
+                  "Dựa vào yêu cầu bài tập và phần giải thích cho từng Snapshot để chấm thủ công.",
+                )}
+              </p>
             )}
 
             {writtenBlocks.length > 0 ? (
@@ -1266,12 +1279,6 @@ function SubmissionReviewContent({
               </p>
             )}
 
-            <StudioSubmissionEvidence
-              key={submission.id}
-              submissionId={submission.id}
-              available={Boolean(submission.studioEvidence)}
-              mode="media"
-            />
           </DetailPanel>
 
           {submission.diagramLayout && (

@@ -803,7 +803,7 @@ export function StudioSubmissionEvidence({
 
   if (mode === "assistant") {
     if (!canSeeEvaluation) return null;
-    if (!canReview && !exported.isPending && !exported.isError && !latestEval) return null;
+    if (!exported.isPending && !exported.isError && !latestEval) return null;
     return (
       <details
         open={!canReview}
