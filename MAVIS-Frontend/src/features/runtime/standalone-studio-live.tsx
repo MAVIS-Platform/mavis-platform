@@ -2519,17 +2519,6 @@ function StandaloneStudioContent() {
           <Button
             type="button"
             size="sm"
-            variant="outline"
-            disabled={playtesting}
-            title={t("Start fresh Docker session as Student", "Chạy thử 1 phiên Docker sạch với góc nhìn Sinh viên")}
-            className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
-            onClick={() => void authoringProps?.onPlaytestAsStudent?.()}
-          >
-            {playtesting ? t("Starting…", "Đang mở…") : t("Playtest as Student", "Thử vai SV")}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
             className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2 text-xs text-white hover:bg-emerald-500"
             onClick={() => {
               const isFrozenActiveCourse = setup.data?.status === "ACTIVE";

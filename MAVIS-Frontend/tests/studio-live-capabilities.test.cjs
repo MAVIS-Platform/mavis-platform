@@ -4381,4 +4381,8 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
   // 4. Step 3 Mission textarea auto-scales to content & Review Summary renders structured pill chips
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-textarea"') && workbenchSrc.includes("missionTextareaRef"));
   assert.ok(workbenchSrc.includes('data-testid="studio-review-summary"') && workbenchSrc.includes("summary-act-${a.service}"));
+
+  // 5. Top bar omits duplicate "Playtest as Student" button & BOOTING status pill spins visibly
+  assert.ok(!standaloneSrc.includes('t("Playtest as Student"'));
+  assert.match(workbenchSrc, /isBooting \|\| isQueued \|\| isCancelling \?\s*\(\s*<RefreshCw[^>]*animate-spin/);
 });

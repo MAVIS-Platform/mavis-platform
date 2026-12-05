@@ -2892,20 +2892,20 @@ export function LiveStudioWorkbench({
                 : statusTone
             }`}
           >
-            <span
-              className={`size-2 rounded-full ${
-                data.executionStatus === "RUNNING"
-                  ? "animate-pulse bg-emerald-500"
-                  : isQueued || isCancelling
-                    ? "animate-pulse bg-amber-500"
-                    : isBooting
-                      ? "animate-pulse bg-sky-500"
-                      : lastSessionFailed
-                        ? "bg-rose-500"
-                        : "bg-slate-400"
-              }`}
-              aria-hidden="true"
-            />
+            {isBooting || isQueued || isCancelling ? (
+              <RefreshCw aria-hidden="true" className="size-3 animate-spin" />
+            ) : (
+              <span
+                className={`size-2 rounded-full ${
+                  data.executionStatus === "RUNNING"
+                    ? "animate-pulse bg-emerald-500"
+                    : lastSessionFailed
+                      ? "bg-rose-500"
+                      : "bg-slate-400"
+                }`}
+                aria-hidden="true"
+              />
+            )}
             {displayStatusLabel}
           </span>
         )}
