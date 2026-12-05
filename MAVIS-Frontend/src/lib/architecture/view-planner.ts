@@ -5,6 +5,7 @@ import {
   projectDiagram,
   type DiagramDocument,
 } from "../drawio/rules";
+import { resolveSystemName } from "./system-name";
 export const VIEW_POLICY_VERSION = "architecture-views-2";
 export type ArchitectureView = {
   id: string;
@@ -209,7 +210,14 @@ export function planArchitectureViews(
   const unresolvedNodes = containerSelection.filter(
     (node) => !insideSystemScope(node) && !outsideAsExternal(node),
   );
-  const boundaryName = options?.systemName?.trim() || "Analyzed system";
+  const modelMeta = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const boundaryName = resolveSystemName({
+    elements: nodes,
+    modelSystemName: typeof modelMeta["systemName"] === "string" ? (modelMeta["systemName"] as string) : undefined,
+    repositoryUrl: typeof modelMeta["repositoryUrl"] === "string" ? (modelMeta["repositoryUrl"] as string) : undefined,
+    explicitSystemName: options?.systemName,
+    fallback: "Analyzed system",
+  });
   const containerNodes = insideNodes.length
     ? [
         ...insideNodes.map((node) => ({ ...node, parentId: SYSTEM_BOUNDARY_ID })),

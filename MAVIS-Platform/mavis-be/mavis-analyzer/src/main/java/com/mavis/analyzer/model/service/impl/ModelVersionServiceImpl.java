@@ -24,7 +24,7 @@ public class ModelVersionServiceImpl implements ModelVersionService {
         list(id);return models.findByProjectId(id).stream().sorted(Comparator.comparing(ModelVersion::getRevision).reversed()).map(com.mavis.analyzer.model.dto.ModelVersionResponseDTO::fromEntity).toList();
     }
     @Transactional(readOnly=true)
-    public com.mavis.analyzer.model.dto.ModelVersionResponseDTO getModelVersionById(UUID id){var model=models.findById(id).orElseThrow(()->missing());owner(model.getProject());return com.mavis.analyzer.model.dto.ModelVersionResponseDTO.fromEntity(model);}
+    public com.mavis.analyzer.model.dto.ModelVersionResponseDTO getModelVersionById(UUID id){var model=models.findById(id).orElseThrow(()->missing());owner(model.getProject());return com.mavis.analyzer.model.dto.ModelVersionResponseDTO.fromEntity(model,elements.findByModelVersionId(id));}
 
     @Transactional(rollbackFor=Exception.class)
     public com.mavis.analyzer.model.dto.ModelVersionResponseDTO createControlledRevision(UUID base,com.mavis.analyzer.model.dto.ModelRevisionRequestDTO request){

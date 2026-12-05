@@ -19,6 +19,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
+import { resolveSystemName } from "@/lib/architecture/system-name";
 import { SearchInput } from "@/components/shared/forms";
 import { useApi, useApiMutation, useApiQuery, useSelection, useSession } from "@/hooks/use-api";
 import {
@@ -2326,12 +2327,16 @@ function StepContent({
                             }
                           }}
                           hideKindSelector
-                          systemName={
-                            referenceArchitecture?.projectName ||
-                            (adaptedLens.track === "CSHARP"
-                              ? "Mộc Hương Fruit Store (.NET)"
-                              : "Mộc Hương Shop Platform")
-                          }
+                          systemName={resolveSystemName({
+                            elements: activeModel.elements,
+                            modelSystemName: activeModel.systemName ?? referenceArchitecture?.systemName,
+                            repositoryUrl: activeModel.repositoryUrl,
+                            explicitSystemName:
+                              referenceArchitecture?.projectName ||
+                              (adaptedLens.track === "CSHARP"
+                                ? "Mộc Hương Fruit Store (.NET)"
+                                : "Mộc Hương Shop Platform"),
+                          })}
                           selectedId={selectedGraphId}
                           onSelect={setSelectedGraphId}
                           focusFilter={diagramFocusFilter}

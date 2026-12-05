@@ -218,6 +218,8 @@ export function modelDocument(model: ArchitecturalModel): DiagramDocument {
     modelVersionId: model.id,
     notation: "C4",
     level: "COMPONENT",
+    ...(model.systemName ? { systemName: model.systemName } : {}),
+    ...(model.repositoryUrl ? { repositoryUrl: model.repositoryUrl } : {}),
     layoutJson: {
       nodes,
       edges,

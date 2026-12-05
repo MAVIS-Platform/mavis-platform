@@ -147,6 +147,8 @@ export const modelSchema = z
     snapshotId: z.string(),
     revision: z.number().int().positive(),
     label: z.string(),
+    systemName: z.string().nullable().optional(),
+    repositoryUrl: z.string().nullable().optional(),
     elements: z.array(elementSchema),
     edges: z.array(edgeSchema),
   })
@@ -454,6 +456,8 @@ export const modelSummarySchema = z.object({
   revision: z.number().int().positive(),
   origin: z.string().nullable().optional(),
   label: z.string(),
+  systemName: z.string().nullable().optional(),
+  repositoryUrl: z.string().nullable().optional(),
   latest: z.boolean().optional(),
   createdAt: z.string().nullable().optional(),
 });

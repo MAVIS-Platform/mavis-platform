@@ -72,8 +72,9 @@ public class DiagramProjectionServiceImpl implements DiagramProjectionService {
             return DiagramVersion.builder().modelVersion(model).notation("C4").level("CONTEXT").layoutJson(layout).build();
         }
         String systemId = "system:" + model.getProject().getId();
+        String systemName = com.mavis.common.utils.SystemNameResolver.resolve(model, nodes);
         positions.addObject().put("id", systemId).put("kind", "SYSTEM")
-                .put("name", model.getProject().getName()).put("x", 280).put("y", 0);
+                .put("name", systemName).put("x", 280).put("y", 0);
         var included = new LinkedHashSet<UUID>();
         var structuralEdges = edges.stream()
                 .filter(edge -> !"DEPLOYMENT".equals(edge.getOriginLayer()) && !"RUNTIME".equals(edge.getOriginLayer()))

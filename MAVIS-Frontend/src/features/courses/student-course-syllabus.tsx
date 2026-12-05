@@ -22,6 +22,7 @@ import { StatusBadge } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { RequestState } from "@/components/shared/request-state";
 import { useApi, useApiQuery, useSession } from "@/hooks/use-api";
+import { resolveSystemName } from "@/lib/architecture/system-name";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
   formatCourseLabTitle,
@@ -1714,7 +1715,12 @@ function StandaloneInteractiveDiagramPanel({
                 }
               }}
               hideKindSelector
-              systemName={courseTitle || activeModel.label}
+              systemName={resolveSystemName({
+                elements: activeModel.elements,
+                modelSystemName: activeModel.systemName,
+                repositoryUrl: activeModel.repositoryUrl,
+                fallback: activeModel.label,
+              })}
               selectedId={selectedId}
               onSelect={setSelectedId}
             />

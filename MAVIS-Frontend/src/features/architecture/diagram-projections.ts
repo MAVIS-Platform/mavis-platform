@@ -3,6 +3,7 @@ import type { ArchitecturalModel } from "@/types/domain";
 import { palette, type DiagramDocument, type DiagramNode, type DrawioTheme } from "@/lib/drawio/rules";
 import { isDeclarativeClientElement } from "./classifier-semantics";
 import { compressCodeToAstSkeleton } from "./scenario-design";
+import { resolveSystemName } from "@/lib/architecture/system-name";
 
 type Edge = DiagramDocument["layoutJson"]["edges"][number];
 const deployed = (edge: Edge) =>
@@ -147,7 +148,13 @@ export function contextProjection(
       .filter((node) => !["EXTERNAL_SYSTEM", "PERSON"].includes(node.kind ?? ""))
       .map((node) => node.id),
   );
-  const resolvedSystemName = options?.systemName?.trim() || "System under analysis";
+  const resolvedSystemName = resolveSystemName({
+    elements: model.elements,
+    modelSystemName: model.systemName,
+    repositoryUrl: model.repositoryUrl,
+    explicitSystemName: options?.systemName,
+    fallback: "System under analysis",
+  });
   const systemDescription = resolveSystemDescription(model, resolvedSystemName);
   const system: DiagramNode = {
     id: `system:${model.projectId}`,
@@ -618,7 +625,13 @@ export function buildC4CompactContext(
   containerId?: string,
   systemName?: string,
 ): CompactC4AiContext {
-  const resolvedSystemName = systemName?.trim() || model.label || "System under analysis";
+  const resolvedSystemName = resolveSystemName({
+    elements: model.elements,
+    modelSystemName: model.systemName,
+    repositoryUrl: model.repositoryUrl,
+    explicitSystemName: systemName,
+    fallback: model.label || "System under analysis",
+  });
   const rawChunks: string[] = [];
 
   let focusElements = model.elements;
@@ -753,7 +766,13 @@ export function buildContextDiagramDrawioXml(
   const baseContext = deriveC4ContextModel(model);
   const internalNodeIds = baseContext.internalNodeIds;
   // Context assertions come from the reviewed model. AI wording cannot replace them.
-  const resolvedSystemName = systemName?.trim() || "System under analysis";
+  const resolvedSystemName = resolveSystemName({
+    elements: model.elements,
+    modelSystemName: model.systemName,
+    repositoryUrl: model.repositoryUrl,
+    explicitSystemName: systemName,
+    fallback: "System under analysis",
+  });
   const systemDescription =
     resolveSystemDescription(
       model,
