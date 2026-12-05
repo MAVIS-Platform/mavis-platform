@@ -1053,3 +1053,102 @@ test('C1 fallback, C3 single-service neighbors, and C3 ALL Services grid work fo
  assert.equal(payNode.x,0);
  assert.equal(payNode.y,240);
 });
+
+test('C1/C2 systemName resolves via confirmed review -> repo/ZIP/manifest -> explicit fallback (never class name)',()=>{
+ const {selectDiagram}=require('../src/features/architecture/diagram-catalog.ts');
+ const base={
+  id:'sys-m',projectId:'sys-p',snapshotId:'sys-s',revision:1,label:'Lớp Thầy Hoàng · Revision 1',
+  elements:[
+   {id:'svc-a',name:'order-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'svc-b',name:'payment-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+  ],
+  edges:[
+   {id:'e1',from:'svc-a',to:'svc-b',protocol:'SERVICE_HTTP_CALL',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+  ],
+ };
+ const fromRepo={...base,repositoryUrl:'https://github.com/acme-org/shop-core.git'};
+ const c1Repo=selectDiagram(fromRepo,'CONTEXT',undefined,{systemName:'Lớp Thầy Hoàng'});
+ const c2Repo=selectDiagram(fromRepo,'CONTAINER',undefined,{systemName:'Lớp Thầy Hoàng'});
+ assert.equal(c1Repo.document.layoutJson.nodes.find(n=>n.kind==='SYSTEM').name,'shop-core');
+ assert.equal(c2Repo.document.systemBoundary.name,'shop-core');
+
+ const fromZip={
+  ...base,
+  elements:[
+   {...base.elements[0],properties:{snapshotRootName:'billing-mesh-45b2a79e1234.zip'}},
+   base.elements[1],
+  ],
+ };
+ assert.equal(selectDiagram(fromZip,'CONTEXT',undefined,{systemName:'Lớp Thầy Hoàng'}).document.layoutJson.nodes.find(n=>n.kind==='SYSTEM').name,'billing-mesh');
+
+ const fromManifest={
+  ...base,
+  elements:[
+   {...base.elements[0],properties:{manifestSystemName:'orders-domain'}},
+   base.elements[1],
+  ],
+ };
+ assert.equal(selectDiagram(fromManifest,'CONTAINER',undefined,{systemName:'Lớp Thầy Hoàng'}).document.systemBoundary.name,'orders-domain');
+
+ const fromConfirmed={
+  ...fromRepo,
+  elements:[
+   {...base.elements[0],properties:{snapshotRootName:'zip-name',contextReview:{systemName:'Confirmed ERP Platform'}}},
+   base.elements[1],
+  ],
+ };
+ assert.equal(selectDiagram(fromConfirmed,'CONTEXT',undefined,{systemName:'Lớp Thầy Hoàng'}).document.layoutJson.nodes.find(n=>n.kind==='SYSTEM').name,'Confirmed ERP Platform');
+});
+
+test('C3 rolls up external components to owning container, merges parallel edges by priority, and orients MESSAGE_SUBSCRIBE broker -> consumer',()=>{
+ const {selectDiagram}=require('../src/features/architecture/diagram-catalog.ts');
+ const model={
+  id:'c3-m',projectId:'c3-p',snapshotId:'c3-s',revision:1,label:'Payments',
+  elements:[
+   {id:'gw',name:'api-gateway',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'edge',properties:{},evidence:[]},
+   {id:'pay',name:'payment-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'fraud',name:'fraud-service',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'noti',name:'notification-worker',elementType:'SERVICE_CONTAINER',parentId:null,description:'',layer:'domain',properties:{},evidence:[]},
+   {id:'mq',name:'RabbitMQ',elementType:'QUEUE_BROKER',parentId:null,description:'',layer:'platform',properties:{protocol:'AMQP'},evidence:[]},
+   {id:'pay-ctrl',name:'PaymentServiceController',elementType:'COMPONENT',parentId:'pay',description:'',layer:'domain',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+   {id:'fraud-ctrl',name:'FraudServiceController',elementType:'COMPONENT',parentId:'fraud',description:'',layer:'domain',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+   {id:'noti-ctrl',name:'NotificationWorkerController',elementType:'COMPONENT',parentId:'noti',description:'',layer:'domain',properties:{responsibility:'Exposes HTTP endpoints'},evidence:[]},
+  ],
+  edges:[
+   {id:'e-http-pf',from:'pay-ctrl',to:'fraud-ctrl',protocol:'SERVICE_HTTP_CALL',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+   {id:'e-cfg-pf',from:'pay',to:'fraud',protocol:'CONFIGURED_ENDPOINT',originLayer:'CONFIG',uncertain:false,properties:{},evidence:[]},
+   {id:'e-gw-route',from:'gw',to:'fraud-ctrl',protocol:'GATEWAY_ROUTE',originLayer:'CONFIG',uncertain:false,properties:{},evidence:[]},
+   {id:'e-gw-cfg',from:'gw',to:'fraud-ctrl',protocol:'CONFIGURED_ENDPOINT',originLayer:'CONFIG',uncertain:false,properties:{},evidence:[]},
+   {id:'e-sub-rev',from:'noti-ctrl',to:'mq',protocol:'MESSAGE_SUBSCRIBE',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+   {id:'e-pub-order',from:'pay-ctrl',to:'mq',protocol:'MESSAGE_PUBLISH',originLayer:'STATIC',uncertain:false,properties:{},evidence:[]},
+  ],
+ };
+
+ const c3Fraud=selectDiagram(model,'COMPONENT','fraud');
+ const fraudNodes=c3Fraud.document.layoutJson.nodes;
+ assert.ok(!fraudNodes.some(n=>n.id==='pay-ctrl'),'external PaymentServiceController must roll up into payment-service');
+ assert.equal(fraudNodes.filter(n=>n.id==='pay').length,1,'external container payment-service must appear exactly once');
+ assert.ok(fraudNodes.some(n=>n.id==='fraud-ctrl'&&n.parentId==='fraud'));
+
+ const payEdges=c3Fraud.document.layoutJson.edges.filter(e=>e.from==='pay'&&e.to==='fraud-ctrl');
+ assert.equal(payEdges.length,1,'parallel HTTP/CONFIGURED_ENDPOINT edges in C3 must merge into 1');
+ assert.equal(payEdges[0].relationType,'SERVICE_HTTP_CALL');
+ assert.deepEqual([...payEdges[0].underlyingEdgeIds].sort(),['e-cfg-pf','e-http-pf']);
+
+ const gwEdges=c3Fraud.document.layoutJson.edges.filter(e=>e.from==='gw'&&e.to==='fraud-ctrl');
+ assert.equal(gwEdges.length,1,'GATEWAY_ROUTE and CONFIGURED_ENDPOINT must merge into 1');
+ assert.equal(gwEdges[0].relationType,'GATEWAY_ROUTE');
+ assert.deepEqual([...gwEdges[0].underlyingEdgeIds].sort(),['e-gw-cfg','e-gw-route']);
+
+ const c3Noti=selectDiagram(model,'COMPONENT','noti');
+ const subEdge=c3Noti.document.layoutJson.edges.find(e=>e.relationType==='MESSAGE_SUBSCRIBE');
+ assert.ok(subEdge);
+ assert.equal(subEdge.from,'mq','MESSAGE_SUBSCRIBE must point FROM broker TO consumer');
+ assert.equal(subEdge.to,'noti-ctrl');
+ assert.equal(relationLabel(subEdge),'Delivers messages to');
+
+ const c2=selectDiagram(model,'CONTAINER');
+ const c2Sub=c2.document.layoutJson.edges.find(e=>e.relationType==='MESSAGE_SUBSCRIBE');
+ assert.equal(c2Sub.from,'mq');
+ assert.equal(c2Sub.to,'noti');
+});
