@@ -78,17 +78,20 @@ export function StudioExercisePanel({
   const exerciseType = (criteria?.exerciseType ?? evaluation?.exerciseType ?? "").toUpperCase();
   const isCompoundIncident =
     isRootCauseMode || Boolean(criteria?.blindMode);
+  const isScaleUnderLoad = exerciseType === "SCALE_UNDER_LOAD";
   const isOutageRecovery =
     exerciseType === "CIRCUIT_BREAKER" ||
     isCompoundIncident ||
     (exerciseType === "CONFIG_REGRESSION" && (isRootCauseMode || Boolean(criteria?.blindMode)));
-  const prescribedList: PrescribedChange[] = isOutageRecovery
-    ? []
-    : criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
-      ? criteria.targetChangeActions.filter((item) => Boolean(item?.action && item?.service))
-      : criteria?.targetChangeAction?.action && criteria?.targetChangeAction?.service
-        ? [criteria.targetChangeAction]
-        : [];
+  // Scale-Out has no 1-click prescribed shortcut button — students scale manually via Scale Replicas within Budget & Quota.
+  const prescribedList: PrescribedChange[] =
+    isOutageRecovery || isScaleUnderLoad
+      ? []
+      : criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
+        ? criteria.targetChangeActions.filter((item) => Boolean(item?.action && item?.service))
+        : criteria?.targetChangeAction?.action && criteria?.targetChangeAction?.service
+          ? [criteria.targetChangeAction]
+          : [];
   const prescribedTargetSet = new Set(
     prescribedList.map((item) => item.service).filter((s): s is string => Boolean(s)),
   );
@@ -405,25 +408,37 @@ export function StudioExercisePanel({
                 "Quan sát khối đỏ (0x) trên sơ đồ 3D hoặc Log & Trace để xác định service đang gặp sự cố, chọn khối đó rồi bấm Khởi động ở trên để phục hồi.",
               )}
         </div>
+      ) : isScaleUnderLoad && data.executionStatus === "RUNNING" ? (
+        <div
+          data-testid="studio-scale-exercise-guide"
+          className={`space-y-1.5 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
+            isLight
+              ? "border-sky-200 bg-sky-50/75 text-sky-900"
+              : "border-sky-500/30 bg-sky-950/35 text-sky-200"
+          }`}
+        >
+          <p className="font-semibold">
+            {typeof data.minLoadRps === "number" && data.minLoadRps >= 5
+              ? t(
+                  `Sustained load floor: >= ${data.minLoadRps} RPS (cannot be lowered)`,
+                  `Mức tải tối thiểu bắt buộc: >= ${data.minLoadRps} RPS (không được hạ thấp hơn)`,
+                )
+              : t(
+                  "Raise probe load (15–50 RPS) above to observe latency/CPU pressure first.",
+                  "Tăng tải Probe (15–50 RPS) ở bảng trên để quan sát áp lực độ trễ/CPU trước.",
+                )}
+          </p>
+          <p className="opacity-90">
+            {t(
+              "Select each target service on 3D or the list above, scale replicas (×2 / ×3) within your Change Budget & Cluster Scale Quota, wait for telemetry to stabilize, and capture Before/After Snapshots.",
+              "Chọn từng service mục tiêu trên sơ đồ 3D hoặc danh sách ở trên, nhân bản replica (×2 / ×3) trong Ngân sách & Kho mở rộng, chờ telemetry ổn định rồi chụp Snapshot Trước/Sau.",
+            )}
+          </p>
+        </div>
       ) : (
         prescribedList.length > 0 &&
         data.executionStatus === "RUNNING" && (
           <div className="space-y-1.5">
-            {exerciseType === "SCALE_UNDER_LOAD" &&
-              !data.actions.some((a) => a.status === "CONFIRMED" && a.action === "SET_LOAD") && (
-                <p
-                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug ${
-                    isLight
-                      ? "border-sky-200 bg-sky-50/75 text-sky-900"
-                      : "border-sky-500/30 bg-sky-950/35 text-sky-200"
-                  }`}
-                >
-                  {t(
-                    "Tip: Increase live load (5–15 RPS) above first to observe target saturation, then scale replicas to verify recovery (30–50 RPS tests downstream 0.5 vCPU bottlenecks).",
-                    "Gợi ý: Tăng tải lên 5–15 RPS ở bảng trên trước để thấy điểm nghẽn mục tiêu, rồi nhân bản replica để kiểm chứng hồi phục (mức 30–50 RPS có thể gây bão hòa dây chuyền ở các service tầng dưới 0.5 vCPU).",
-                  )}
-                </p>
-              )}
             {prescribedList.length > 1 && (
               <div className="flex items-center justify-between text-[10.5px] font-medium text-muted-foreground">
                 <span>{t("Required target actions", "Thao tác mục tiêu bắt buộc")}</span>

@@ -936,6 +936,7 @@ export const contracts = {
       maxActions: z.number().int().positive().nullable().optional(),
       extraPodsUsed: z.number().int().nonnegative().optional(),
       maxExtraReplicas: z.number().int().nonnegative().nullable().optional(),
+      minLoadRps: z.number().int().positive().nullable().optional(),
       prediction: z
         .object({
           predictedServices: z.array(z.string()),
@@ -986,6 +987,31 @@ export const contracts = {
                   tierAccuracy: z.number(),
                 })
                 .optional(),
+            })
+            .nullish(),
+          scaleSummary: z
+            .object({
+              requiredLoadRps: z.number().nullish(),
+              finalTargetRps: z.number().nullish(),
+              finalActualRps: z.number().nullish(),
+              p95BeforeMs: z.number().nullish(),
+              p95AfterMs: z.number().nullish(),
+              errorRateBeforePct: z.number().nullish(),
+              errorRateAfterPct: z.number().nullish(),
+              targets: z
+                .array(
+                  z.object({
+                    service: z.string(),
+                    requiredReplicas: z.number(),
+                    observedReplicas: z.number().nullish(),
+                    passed: z.boolean(),
+                  }),
+                )
+                .default([]),
+              actionsUsed: z.number().optional(),
+              maxActions: z.number().nullish(),
+              extraPodsUsed: z.number().optional(),
+              maxExtraReplicas: z.number().nullish(),
             })
             .nullish(),
           rules: z.array(

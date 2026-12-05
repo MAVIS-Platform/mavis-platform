@@ -23,8 +23,9 @@ public sealed class HttpScenarioRunner(bool allowContainerDns = false)
     private static readonly Regex Variable = new("\\{\\{([a-zA-Z][a-zA-Z0-9_]*)\\}\\}", RegexOptions.NonBacktracking);
     private const int MaxResponseBytes = 1_048_576;
 
-    public static HttpClient CreateClient() => new(new HttpClientHandler
-        { AllowAutoRedirect = false, UseProxy = false, AutomaticDecompression = DecompressionMethods.None })
+    // Rotate pooled connections every 5s so LiveProbe re-resolves Docker DNS across newly scaled replicas.
+    public static HttpClient CreateClient() => new(new SocketsHttpHandler
+        { AllowAutoRedirect = false, UseProxy = false, AutomaticDecompression = DecompressionMethods.None, PooledConnectionLifetime = TimeSpan.FromSeconds(5) })
         { Timeout = Timeout.InfiniteTimeSpan };
 
     public void ValidateDefinition(HttpScenarioDefinition scenario, IReadOnlyDictionary<string, Uri> endpoints, IReadOnlyDictionary<string, string> secrets)

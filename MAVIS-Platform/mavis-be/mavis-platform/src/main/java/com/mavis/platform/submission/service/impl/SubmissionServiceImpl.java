@@ -1049,7 +1049,7 @@ public class SubmissionServiceImpl implements SubmissionService {
         for (var act : control.path("actions")) {
             if (!act.path("systemSetup").asBoolean(false)
                     && "CONFIRMED".equalsIgnoreCase(act.path("status").asText(""))
-                    && java.util.Set.of("STOP", "PAUSE", "THROTTLE_CPU").contains(act.path("action").asText("").toUpperCase(java.util.Locale.ROOT))) {
+                    && java.util.Set.of("STOP", "PAUSE", "THROTTLE_CPU", "SCALE", "SET_LOAD").contains(act.path("action").asText("").toUpperCase(java.util.Locale.ROOT))) {
                 return true;
             }
         }

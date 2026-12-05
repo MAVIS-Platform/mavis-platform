@@ -586,6 +586,91 @@ class StudioExerciseEvaluatorTest {
         assertEquals(0, tier.path("tierSwapped").size());
     }
 
+    @Test
+    void scaleUnderLoadFailsWhenStudentDropsLoadBelowRequiredFloor() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "SCALE_UNDER_LOAD")
+                .put("maxErrorRatePercent", 5)
+                .put("maxP95Ms", 500);
+        criteria.putArray("minReplicas").addObject().put("service", "orders").put("count", 2);
+        ObjectNode initialState = mapper.createObjectNode().put("initialLoadRps", 30);
+
+        ObjectNode control = mapper.createObjectNode();
+        ArrayNode actions = control.putArray("actions");
+        actions.addObject()
+                .put("action", "SET_LOAD").put("service", "orders").put("targetRps", 1).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T08:00:05Z").put("completedAt", "2026-12-05T08:00:06Z");
+        actions.addObject()
+                .put("action", "SCALE").put("service", "orders").put("replicas", 2).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T08:00:10Z").put("completedAt", "2026-12-05T08:00:15Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 2);
+
+        ObjectNode latest = frame("2026-12-05T08:00:25Z", 2, 1, 0.0, 45.0, 0.0, 20.0);
+        ((ObjectNode) latest.get("probe")).put("targetRps", 1).put("rps", 1.0);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(mapper, criteria, control, latest, List.of(latest), initialState);
+        assertFalse(eval.path("passed").asBoolean(), "Dropping load to 1 RPS must fail the Scale-Out lab");
+        JsonNode loadRule = findRule(eval, "LOAD_RPS");
+        assertNotNull(loadRule);
+        assertFalse(loadRule.path("passed").asBoolean());
+        assertEquals(1.0, loadRule.path("observedValue").asDouble(), 0.01);
+        assertEquals(30.0, loadRule.path("threshold").asDouble(), 0.01);
+    }
+
+    @Test
+    void scaleUnderLoadPassesAtRequiredLoadAndBuildsScaleSummaryBeforeAfter() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "SCALE_UNDER_LOAD")
+                .put("maxErrorRatePercent", 5)
+                .put("maxP95Ms", 500)
+                .put("maxActions", 4)
+                .put("maxExtraReplicas", 3);
+        ArrayNode minRep = criteria.putArray("minReplicas");
+        minRep.addObject().put("service", "orders").put("count", 2);
+        minRep.addObject().put("service", "payment").put("count", 2);
+        ObjectNode initialState = mapper.createObjectNode().put("initialLoadRps", 30);
+
+        ObjectNode control = mapper.createObjectNode();
+        ArrayNode actions = control.putArray("actions");
+        actions.addObject()
+                .put("action", "SET_LOAD").put("service", "orders").put("targetRps", 30).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T08:00:05Z").put("completedAt", "2026-12-05T08:00:06Z");
+        actions.addObject()
+                .put("action", "SCALE").put("service", "orders").put("replicas", 2).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T08:00:15Z").put("completedAt", "2026-12-05T08:00:18Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 2);
+        actions.addObject()
+                .put("action", "SCALE").put("service", "payment").put("replicas", 2).put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T08:00:20Z").put("completedAt", "2026-12-05T08:00:23Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 2);
+
+        ObjectNode lowLoad = frame("2026-12-05T08:00:02Z", 1, 1, 0.0, 80.0, 0.0, 30.0);
+        ((ObjectNode) lowLoad.get("probe")).put("targetRps", 15).put("rps", 15.0);
+        ObjectNode preScaleHighLoad = frame("2026-12-05T08:00:12Z", 1, 1, 12.0, 680.0, 10.0, 420.0);
+        ((ObjectNode) preScaleHighLoad.get("probe")).put("targetRps", 30).put("rps", 29.0);
+        ObjectNode postScale = frame("2026-12-05T08:00:30Z", 2, 2, 0.0, 190.0, 0.0, 90.0);
+        ((ObjectNode) postScale.get("probe")).put("targetRps", 30).put("rps", 30.0);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(
+                mapper, criteria, control, postScale, List.of(lowLoad, preScaleHighLoad, postScale), initialState);
+        assertTrue(eval.path("passed").asBoolean());
+        JsonNode summary = eval.path("scaleSummary");
+        assertTrue(summary.isObject());
+        assertEquals(30, summary.path("requiredLoadRps").asInt());
+        assertEquals(30.0, summary.path("finalTargetRps").asDouble(), 0.01);
+        assertEquals(30.0, summary.path("finalActualRps").asDouble(), 0.01);
+        // Must anchor p95BeforeMs at preScaleHighLoad (680ms), NOT lowLoad (80ms) before SET_LOAD
+        assertEquals(680.0, summary.path("p95BeforeMs").asDouble(), 0.1);
+        assertEquals(190.0, summary.path("p95AfterMs").asDouble(), 0.1);
+        assertEquals(12.0, summary.path("errorRateBeforePct").asDouble(), 0.1);
+        assertEquals(0.0, summary.path("errorRateAfterPct").asDouble(), 0.1);
+        assertEquals(2, summary.path("targets").size());
+        assertEquals(2, summary.path("actionsUsed").asInt());
+        assertEquals(4, summary.path("maxActions").asInt());
+        assertEquals(2, summary.path("extraPodsUsed").asInt());
+        assertEquals(3, summary.path("maxExtraReplicas").asInt());
+    }
+
     private ObjectNode frame(String observedAt, int ordersRep, int paymentRep,
                              double probeErr, double probeP95, double edgeErr, double edgeP95) {
         ObjectNode f = mapper.createObjectNode().put("observedAt", observedAt);

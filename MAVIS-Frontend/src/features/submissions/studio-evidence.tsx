@@ -62,6 +62,34 @@ const impactDetailSchema = z
   })
   .passthrough();
 
+const scaleSummarySchema = z
+  .object({
+    requiredLoadRps: z.number().nullish(),
+    finalTargetRps: z.number().nullish(),
+    finalActualRps: z.number().nullish(),
+    p95BeforeMs: z.number().nullish(),
+    p95AfterMs: z.number().nullish(),
+    errorRateBeforePct: z.number().nullish(),
+    errorRateAfterPct: z.number().nullish(),
+    targets: z
+      .array(
+        z
+          .object({
+            service: z.string(),
+            requiredReplicas: z.number(),
+            observedReplicas: z.number().nullish(),
+            passed: z.boolean(),
+          })
+          .passthrough(),
+      )
+      .default([]),
+    actionsUsed: z.number().optional(),
+    maxActions: z.number().nullish(),
+    extraPodsUsed: z.number().optional(),
+    maxExtraReplicas: z.number().nullish(),
+  })
+  .passthrough();
+
 const exerciseEvaluationSchema = z
   .object({
     exerciseType: z.string().optional(),
@@ -72,6 +100,7 @@ const exerciseEvaluationSchema = z
     upstreamDegradationObserved: z.boolean().optional(),
     impactDetails: z.array(impactDetailSchema).optional(),
     impact: evaluationImpactSchema.nullish(),
+    scaleSummary: scaleSummarySchema.nullish(),
     rules: z.array(evaluationRuleSchema).optional(),
     passedRules: z.number().optional(),
     totalRules: z.number().optional(),
@@ -212,6 +241,8 @@ function localizeRuleLabel(label: string, locale: string): string {
     .replace(/^Root Cause Diagnosis F1\b/i, "Chẩn đoán nguyên nhân gốc (F1)")
     .replace(/^Change Impact F1\b/i, "Độ chính xác dự đoán (F1)")
     .replace(/^Required target actions executed\b/i, "Thực thi đủ thao tác mục tiêu")
+    .replace(/^Active load\b/i, "Tải kiểm thử duy trì")
+    .replace(/^LOAD_RPS\(([^)]+)\)/i, "Tải kiểm thử (RPS)")
     .replace(/^(?:Required|Observed) trace\b/i, "Luồng gọi bắt buộc")
     .replace(/<=/g, "≤")
     .replace(/>=/g, "≥");
@@ -614,6 +645,107 @@ export function StudioSubmissionEvidence({
                 ))}
               </ul>
             </details>
+          )}
+        </div>
+      )}
+
+      {latestEval?.scaleSummary && (
+        <div
+          data-testid="studio-scale-runtime-summary"
+          className="space-y-2 rounded-lg border bg-background p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-muted-foreground">
+              {t("Scale-Out runtime verification", "Đối chiếu chịu tải & Scale thực tế")}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px]">
+              {typeof latestEval.scaleSummary.actionsUsed === "number" && (
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5 text-foreground">
+                  {t("Changes", "Can thiệp")}: {latestEval.scaleSummary.actionsUsed}
+                  {typeof latestEval.scaleSummary.maxActions === "number"
+                    ? `/${latestEval.scaleSummary.maxActions}`
+                    : ""}
+                </span>
+              )}
+              {typeof latestEval.scaleSummary.extraPodsUsed === "number" && (
+                <span className="rounded border bg-muted/40 px-1.5 py-0.5 text-foreground">
+                  {t("Extra pods", "Pod mở rộng")}: +{latestEval.scaleSummary.extraPodsUsed}
+                  {typeof latestEval.scaleSummary.maxExtraReplicas === "number"
+                    ? `/+${latestEval.scaleSummary.maxExtraReplicas}`
+                    : ""}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="grid gap-1.5 sm:grid-cols-3 text-[11px]">
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("Sustained Load", "Tải duy trì")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.scaleSummary.finalTargetRps === "number"
+                  ? `${latestEval.scaleSummary.finalTargetRps} RPS`
+                  : "—"}
+                {typeof latestEval.scaleSummary.requiredLoadRps === "number"
+                  ? ` (${t("min", "yêu cầu")} ${latestEval.scaleSummary.requiredLoadRps})`
+                  : ""}
+              </span>
+              {typeof latestEval.scaleSummary.finalActualRps === "number" && (
+                <span className="block font-mono text-[10px] text-muted-foreground">
+                  {t("Actual", "Thực đo")}: {latestEval.scaleSummary.finalActualRps} req/s
+                </span>
+              )}
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("p95 Before → After Scale", "p95 Trước → Sau Scale")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.scaleSummary.p95BeforeMs === "number" &&
+                typeof latestEval.scaleSummary.p95AfterMs === "number"
+                  ? `${Math.round(latestEval.scaleSummary.p95BeforeMs)} → ${Math.round(latestEval.scaleSummary.p95AfterMs)} ms`
+                  : typeof latestEval.scaleSummary.p95AfterMs === "number"
+                    ? `${Math.round(latestEval.scaleSummary.p95AfterMs)} ms`
+                    : "—"}
+              </span>
+            </div>
+            <div className="rounded border bg-muted/20 px-2 py-1.5">
+              <span className="block text-[10px] text-muted-foreground">
+                {t("Error Before → After Scale", "Lỗi Trước → Sau Scale")}
+              </span>
+              <span className="font-mono font-semibold text-foreground">
+                {typeof latestEval.scaleSummary.errorRateBeforePct === "number" &&
+                typeof latestEval.scaleSummary.errorRateAfterPct === "number"
+                  ? `${latestEval.scaleSummary.errorRateBeforePct}% → ${latestEval.scaleSummary.errorRateAfterPct}%`
+                  : typeof latestEval.scaleSummary.errorRateAfterPct === "number"
+                    ? `${latestEval.scaleSummary.errorRateAfterPct}%`
+                    : "—"}
+              </span>
+            </div>
+          </div>
+
+          {latestEval.scaleSummary.targets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-medium text-muted-foreground">
+                {t("Scale targets:", "Mục tiêu Scale:")}
+              </span>
+              {latestEval.scaleSummary.targets.map((tgt) => (
+                <span
+                  key={`scale-tgt-${tgt.service}`}
+                  className={`rounded-md border px-2 py-0.5 font-mono font-medium ${
+                    tgt.passed
+                      ? "border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+                      : "border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200"
+                  }`}
+                >
+                  {tgt.passed ? "✓" : "✕"} {tgt.service} ≥ {tgt.requiredReplicas}x
+                  {typeof tgt.observedReplicas === "number"
+                    ? ` (${t("actual", "thực tế")} ${tgt.observedReplicas}x)`
+                    : ""}
+                </span>
+              ))}
+            </div>
           )}
         </div>
       )}

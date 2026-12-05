@@ -2012,9 +2012,8 @@ export function LiveStudioWorkbench({
       // Multi-target Change Impact only focuses the picked service; PAUSE/STOP buttons toggle targets explicitly.
       return;
     } else if (activeGoalId === "scale") {
-      if (authoring.replicaService !== nextSvc || Number(authoring.replicaCount) < 2) {
-        authoring.onApplyBlockChip?.("author-scale-2x", nextSvc);
-      }
+      // Multi-target Scale-Out only focuses the picked service; >= 2x / >= 3x buttons toggle targets explicitly without overwriting existing scale targets.
+      return;
     } else if (activeGoalId === "recovery") {
       if (!authoring.initialStoppedServices.includes(nextSvc)) {
         authoring.onApplyBlockChip?.("author-starts-down", nextSvc);
@@ -2493,19 +2492,36 @@ export function LiveStudioWorkbench({
     }
     return latestMs;
   }, [requiredImpactTargets, missingImpactTargets.length, data.actions]);
+  const lastScaleOrLoadCompletedMs = useMemo(() => {
+    if (liveExerciseType !== "SCALE_UNDER_LOAD") return null;
+    let latestMs: number | null = null;
+    for (const a of data.actions) {
+      if (a.status !== "CONFIRMED") continue;
+      const kind = a.action.toUpperCase();
+      if (kind !== "SCALE" && kind !== "SET_LOAD") continue;
+      const rawTs = a.completedAt ?? a.requestedAt;
+      if (!rawTs) continue;
+      const ms = Date.parse(rawTs);
+      if (Number.isFinite(ms) && (latestMs === null || ms > latestMs)) {
+        latestMs = ms;
+      }
+    }
+    return latestMs;
+  }, [liveExerciseType, data.actions]);
+  const lastObserveAnchorMs = lastRequiredImpactCompletedMs ?? lastScaleOrLoadCompletedMs;
   const [observeNowMs, setObserveNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
-    if (lastRequiredImpactCompletedMs !== null) {
+    if (lastObserveAnchorMs !== null) {
       setObserveNowMs(Date.now());
     }
-  }, [lastRequiredImpactCompletedMs]);
+  }, [lastObserveAnchorMs]);
   const remainingObserveSec =
     !authoring &&
     !isPreviewMode &&
     !data.simulatedSandbox &&
     data.executionStatus === "RUNNING" &&
-    lastRequiredImpactCompletedMs !== null
-      ? Math.min(5, Math.max(0, Math.ceil((lastRequiredImpactCompletedMs + 5000 - observeNowMs) / 1000)))
+    lastObserveAnchorMs !== null
+      ? Math.min(5, Math.max(0, Math.ceil((lastObserveAnchorMs + 5000 - observeNowMs) / 1000)))
       : 0;
   useEffect(() => {
     if (remainingObserveSec <= 0) return;
@@ -2539,10 +2555,15 @@ export function LiveStudioWorkbench({
                   `Cần chạy đủ tất cả thao tác mục tiêu (${requiredImpactTargets.length - missingImpactTargets.length}/${requiredImpactTargets.length}): còn thiếu ${missingImpactTargets.map((m) => `${m.action} ${m.service}`).join(", ")}`,
                 )
               : remainingObserveSec > 0
-                ? t(
-                    `Observing live error propagation (${remainingObserveSec}s remaining)…`,
-                    `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
-                  )
+                ? liveExerciseType === "SCALE_UNDER_LOAD"
+                  ? t(
+                      `Waiting for post-scale telemetry to stabilize (${remainingObserveSec}s remaining)…`,
+                      `Đang chờ telemetry ổn định sau khi Scale/đổi tải (${remainingObserveSec}s)…`,
+                    )
+                  : t(
+                      `Observing live error propagation (${remainingObserveSec}s remaining)…`,
+                      `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
+                    )
                 : (data.snapshots?.length ?? 0) === 0
                   ? t(
                       "Capture at least one evidence snapshot before finishing.",
@@ -6616,12 +6637,35 @@ export function LiveStudioWorkbench({
                         </div>
                         )}
 
-                        {/* Live Probe Load (RPS) — free of change budget so students can test load freely */}
-                        {isAllowed("SET_LOAD") && (
+                        {/* Live Probe Load (RPS) — free of change budget so students can test load freely (bounded by lab load floor) */}
+                        {isAllowed("SET_LOAD") && (() => {
+                          const effectiveMinLoadRps =
+                            typeof data.minLoadRps === "number" && data.minLoadRps >= 5
+                              ? data.minLoadRps
+                              : typeof missionCard?.initialLoadRps === "number" && missionCard.initialLoadRps >= 5
+                                ? missionCard.initialLoadRps
+                                : null;
+                          return (
                         <div className="space-y-1 border-t border-border/60 pt-2">
                           <div className={`flex items-center justify-between gap-2 text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
                             <span className="flex items-center gap-1.5">
                               <span>{t("Live Probe Load (RPS)", "Tải Probe trực tiếp (RPS)")}</span>
+                              {effectiveMinLoadRps != null && (
+                                <span
+                                  data-testid="studio-load-floor-pill"
+                                  title={t(
+                                    `Required minimum traffic floor for this lab (${effectiveMinLoadRps} RPS). You may raise load higher, but not lower it below ${effectiveMinLoadRps} RPS.`,
+                                    `Mức tải tối thiểu bắt buộc của bài (${effectiveMinLoadRps} RPS). Bạn có thể tăng tải cao hơn nhưng không được hạ thấp hơn ${effectiveMinLoadRps} RPS.`,
+                                  )}
+                                  className={`rounded border px-1 py-0 font-mono text-[9.5px] font-semibold normal-case tracking-normal ${
+                                    isLight
+                                      ? "border-sky-300 bg-sky-50 text-sky-800"
+                                      : "border-sky-500/35 bg-sky-500/10 text-sky-200"
+                                  }`}
+                                >
+                                  ≥{effectiveMinLoadRps}
+                                </span>
+                              )}
                               {exerciseMaxActions != null && (
                                 <span
                                   className={`rounded border px-1 py-0 text-[9.5px] font-semibold normal-case tracking-normal ${
@@ -6635,20 +6679,29 @@ export function LiveStudioWorkbench({
                               )}
                             </span>
                             <span className="font-mono font-bold text-foreground">
-                              {data.telemetry?.probe?.targetRps ?? 1} RPS
+                              {data.telemetry?.probe?.targetRps ?? effectiveMinLoadRps ?? 1} RPS
                             </span>
                           </div>
                           <div className="grid grid-cols-5 gap-1.5">
                             {[1, 5, 15, 30, 50].map((rps) => {
                               const activeTargetRps = data.telemetry?.probe?.targetRps ?? 1;
+                              const belowLoadFloor =
+                                !authoring && !isPreviewMode && effectiveMinLoadRps != null && rps < effectiveMinLoadRps;
                               return (
                                 <Button
                                   key={rps}
                                   type="button"
                                   size="sm"
                                   variant="outline"
-                                  title={disabledHint("SET_LOAD")}
-                                  disabled={!sessionLiveActive || busy || needsPrediction || !isAllowed("SET_LOAD") || activeTargetRps === rps}
+                                  title={
+                                    belowLoadFloor
+                                      ? t(
+                                          `Cannot lower load below this lab's required traffic floor (${effectiveMinLoadRps} RPS).`,
+                                          `Không thể hạ tải thấp hơn mức tối thiểu của đề (${effectiveMinLoadRps} RPS).`,
+                                        )
+                                      : disabledHint("SET_LOAD")
+                                  }
+                                  disabled={!sessionLiveActive || busy || needsPrediction || !isAllowed("SET_LOAD") || activeTargetRps === rps || belowLoadFloor}
                                   onClick={() =>
                                     void studio.send("SET_LOAD", selSvc, undefined, undefined, rps)
                                   }
@@ -6664,7 +6717,8 @@ export function LiveStudioWorkbench({
                             })}
                           </div>
                         </div>
-                        )}
+                          );
+                        })()}
                       </div>
 
                       {/* Quick Service Switcher Chips */}
@@ -8700,6 +8754,29 @@ export function LiveStudioWorkbench({
                                   .join(" · ")}
                           </code>
                         </p>
+                        {activeGoalId === "scale" && activeScaleTargets.length === 0 && (
+                          <p
+                            data-testid="studio-scale-empty-warning"
+                            className={`rounded border px-2 py-1.5 text-[11px] font-medium ${
+                              isLight
+                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                            }`}
+                          >
+                            {t(
+                              "Select at least 1 service to scale (>= 2x or >= 3x) in Step 2 before playtesting.",
+                              "Cần chọn ít nhất 1 service yêu cầu Scale (>= 2x hoặc >= 3x) ở Bước 2 trước khi chạy thử.",
+                            )}
+                          </p>
+                        )}
+                        {activeGoalId === "scale" && activeScaleTargets.length > 0 && (
+                          <p className={isLight ? "text-slate-700" : "text-slate-300"}>
+                            {t("Scale Targets:", "Mục tiêu Scale:")}{" "}
+                            <code className={`font-mono font-semibold ${isLight ? "text-sky-700" : "text-sky-300"}`}>
+                              {activeScaleTargets.map((item) => `${item.service} >= ${item.count}x`).join(" · ")}
+                            </code>
+                          </p>
+                        )}
                         {activeGoalId === "change-impact" && authorImpactActions.length === 0 && (
                           <p
                             data-testid="studio-impact-empty-warning"
@@ -8905,7 +8982,8 @@ export function LiveStudioWorkbench({
                         disabled={
                           authoring.saving ||
                           authoring.playtesting ||
-                          (activeGoalId === "change-impact" && authorImpactActions.length === 0)
+                          (activeGoalId === "change-impact" && authorImpactActions.length === 0) ||
+                          (activeGoalId === "scale" && activeScaleTargets.length === 0)
                         }
                         onClick={() => {
                           setP95ValidationError("");

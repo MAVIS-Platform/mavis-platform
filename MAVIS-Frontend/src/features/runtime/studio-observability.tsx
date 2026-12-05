@@ -2079,6 +2079,7 @@ export function StudioObservability({
         replicasBefore,
         replicasNow,
         avgCpu,
+        cpuValues,
         cpuSampleCount: cpuValues.length,
         perInstanceRamMiB,
         totalServiceRamMiB,
@@ -3884,8 +3885,9 @@ export function StudioObservability({
                         </span>
                       ) : row.replicasNow > 1 ? (
                         <span>
-                          {t("Load balanced across")} {row.replicasNow} {t("instances")} (~
-                          {Math.round(100 / row.replicasNow)}%/pod)
+                          {row.cpuValues.length > 1
+                            ? `${t("Per-pod CPU", "CPU từng pod")}: ${row.cpuValues.map((c, idx) => `#${idx + 1} ${c.toFixed(1)}%`).join(" · ")}`
+                            : `${row.replicasNow} ${t("running instances", "bản sao đang chạy")}`}
                           {row.p95Before !== undefined && row.p95After !== undefined
                             ? ` · p95: ${row.p95Before}ms → ${row.p95After}ms`
                             : ""}

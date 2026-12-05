@@ -454,6 +454,68 @@ public sealed class TraceTelemetryV2Tests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
+    [Fact]
+    public void HttpScenarioRunnerClientRotatesPooledConnectionsForDockerDnsScaling()
+    {
+        using var client = HttpScenarioRunner.CreateClient();
+        var invokerField = typeof(HttpMessageInvoker).GetField("_handler", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        Assert.NotNull(invokerField);
+        var handler = Assert.IsType<SocketsHttpHandler>(invokerField!.GetValue(client));
+        Assert.True(handler.PooledConnectionLifetime > TimeSpan.Zero && handler.PooledConnectionLifetime <= TimeSpan.FromSeconds(10));
+        Assert.False(handler.AllowAutoRedirect);
+        Assert.False(handler.UseProxy);
+    }
+
+    [Fact]
+    public async Task LiveProbeMetricsAfterCapturesWarmProbeFrameForSetLoad()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-warmprobe-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest, ProbeRps: 15);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InteractiveStudio: true);
+            var probeStream = new RecordingLineStream();
+            var docker = new SetLoadStudioDocker(probeStream);
+            using var handler = new SetLoadStudioHandler(definition);
+            using var studio = new JavaRuntimeClient(new Uri("http://127.0.0.1:8080"), "fixture-key", handler);
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker, studio: studio);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+            var endpoints = (Dictionary<string, Uri>)typeof(DockerComposeSession)
+                .GetField("_endpoints", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .GetValue(session)!;
+            endpoints["orders"] = new Uri("http://orders:8080");
+            var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            onProbeLine.Invoke(session, ["""{"probe":{"targetRps":15,"rps":15.0,"requests":15,"errors":0,"errorRatePercent":0.0,"p95Ms":120.5}}"""]);
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(300);
+                onProbeLine.Invoke(session, ["""{"probe":{"targetRps":30,"rps":29.5,"requests":30,"errors":2,"errorRatePercent":6.67,"p95Ms":410.25}}"""]);
+            });
+
+            var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+
+            var setLoad = Assert.Single(actions);
+            Assert.True(setLoad.Confirmed);
+            Assert.Equal("LIVE_PROBE", setLoad.MetricsBefore["metricSource"]!.GetValue<string>());
+            Assert.Equal(120.5, setLoad.MetricsBefore["p95LatencyMs"]!.GetValue<double>());
+            Assert.Equal("LIVE_PROBE", setLoad.MetricsAfter["metricSource"]!.GetValue<string>());
+            Assert.Equal(410.25, setLoad.MetricsAfter["p95LatencyMs"]!.GetValue<double>());
+            Assert.Equal(6.67, setLoad.MetricsAfter["errorRatePercent"]!.GetValue<double>());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
     private sealed class RecordingLineStream : ILineStreamHandle
     {
         public List<string> WrittenLines { get; } = [];

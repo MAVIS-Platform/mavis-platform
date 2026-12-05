@@ -177,12 +177,12 @@ public final class StudioExerciseEvaluator {
         }
 
         // Build unified rule list (legacy fields + C3 declarative rules)
-        List<RuleSpec> specs = extractRuleSpecs(criteria, predictionRequired, isRootCauseMode, isChangeImpact ? targetSpecs : List.of());
+        List<RuleSpec> specs = extractRuleSpecs(criteria, initialState, predictionRequired, isRootCauseMode, isChangeImpact ? targetSpecs : List.of());
         ArrayNode rulesArr = out.putArray("rules");
         int passedCount = 0;
         for (int i = 0; i < specs.size(); i++) {
             RuleSpec spec = specs.get(i);
-            RuleOutcome outcome = evaluateRule(spec, split, frames, latestTelemetry, confirmedActions, f1Score, predictionLocked, hasChange, noUpstreamObserved, targetSpecs, matchedChanges, missingTargets, canonicalServices);
+            RuleOutcome outcome = evaluateRule(spec, split, frames, latestTelemetry, confirmedActions, initialState, f1Score, predictionLocked, hasChange, noUpstreamObserved, targetSpecs, matchedChanges, missingTargets, canonicalServices);
             if (outcome.passed) passedCount++;
             ObjectNode r = rulesArr.addObject()
                     .put("id", "rule-" + (i + 1))
@@ -198,6 +198,11 @@ public final class StudioExerciseEvaluator {
             } else {
                 r.putNull("observedValue");
             }
+        }
+
+        if ("SCALE_UNDER_LOAD".equals(exerciseType)
+                || (criteria != null && criteria.path("minReplicas").isArray() && !criteria.path("minReplicas").isEmpty())) {
+            attachScaleSummary(out, criteria, initialState, control, frames, latestTelemetry, confirmedActions);
         }
 
         int totalRules = specs.size();
@@ -640,7 +645,7 @@ public final class StudioExerciseEvaluator {
         tierNode.put("tierAccuracy", tierAccuracy);
     }
 
-    private static List<RuleSpec> extractRuleSpecs(JsonNode criteria, boolean predictionRequired, boolean isRootCauseMode, List<JsonNode> requiredImpactTargets) {
+    private static List<RuleSpec> extractRuleSpecs(JsonNode criteria, JsonNode initialState, boolean predictionRequired, boolean isRootCauseMode, List<JsonNode> requiredImpactTargets) {
         List<RuleSpec> specs = new ArrayList<>();
         if (criteria == null || !criteria.isObject()) return specs;
 
@@ -669,6 +674,7 @@ public final class StudioExerciseEvaluator {
             }
         }
         boolean hasExplicitF1Rule = false;
+        boolean hasExplicitLoadRule = false;
         if (criteria.path("rules").isArray()) {
             for (JsonNode r : criteria.path("rules")) {
                 if (!r.isObject()) continue;
@@ -682,8 +688,13 @@ public final class StudioExerciseEvaluator {
                     label = metric + "(" + target + ") " + opSymbol(op) + " " + formatNum(threshold);
                 }
                 if ("IMPACT_F1".equals(metric)) hasExplicitF1Rule = true;
+                if ("LOAD_RPS".equals(metric)) hasExplicitLoadRule = true;
                 specs.add(new RuleSpec(label, metric, target, op, threshold));
             }
+        }
+        Integer requiredLoadRps = resolveRequiredLoadRps(criteria, initialState);
+        if (requiredLoadRps != null && !hasExplicitLoadRule) {
+            specs.add(new RuleSpec("Active load >= " + requiredLoadRps + " RPS", "LOAD_RPS", "ALL", "GTE", requiredLoadRps));
         }
         if (requiredImpactTargets != null && !requiredImpactTargets.isEmpty()) {
             specs.add(new RuleSpec(
@@ -705,12 +716,21 @@ public final class StudioExerciseEvaluator {
         return specs;
     }
 
+    private static Integer resolveRequiredLoadRps(JsonNode criteria, JsonNode initialState) {
+        if (criteria == null || initialState == null || !initialState.isObject()) return null;
+        if (!"SCALE_UNDER_LOAD".equalsIgnoreCase(criteria.path("exerciseType").asText(""))) return null;
+        if (!initialState.has("initialLoadRps") || !initialState.get("initialLoadRps").isIntegralNumber()) return null;
+        int rps = initialState.get("initialLoadRps").asInt();
+        return (rps >= 5 && rps <= 50) ? rps : null;
+    }
+
     private static RuleOutcome evaluateRule(
             RuleSpec spec,
             WindowSplit split,
             List<JsonNode> allFrames,
             JsonNode latestTelemetry,
             List<JsonNode> confirmedActions,
+            JsonNode initialState,
             Double f1Score,
             boolean predictionLocked,
             boolean hasChange,
@@ -731,6 +751,7 @@ public final class StudioExerciseEvaluator {
         Double observed = switch (spec.metric) {
             case "IMPACT_F1" -> f1Score;
             case "REPLICAS" -> resolveReplicas(spec.target, latestTelemetry, confirmedActions);
+            case "LOAD_RPS" -> resolveLoadRps(latestTelemetry, confirmedActions, initialState);
             case "TRACE_EDGE" -> resolveTraceEdgeObserved(spec.target, latestTelemetry, split, canonicalServices);
             case "ERROR_RATE" -> resolveErrorRate(spec.target, latestTelemetry, split.after(), confirmedActions, canonicalServices);
             case "EDGE_ERROR_RATE" -> resolveEdgeErrorRate(spec.target, latestTelemetry, split.after(), canonicalServices);
@@ -772,6 +793,195 @@ public final class StudioExerciseEvaluator {
             }
         }
         return null;
+    }
+
+    private static Double resolveLoadRps(JsonNode latestTelemetry, List<JsonNode> confirmedActions, JsonNode initialState) {
+        JsonNode lastLoad = null;
+        for (int i = confirmedActions.size() - 1; i >= 0; i--) {
+            JsonNode a = confirmedActions.get(i);
+            if ("SET_LOAD".equalsIgnoreCase(a.path("action").asText(""))) {
+                lastLoad = a;
+                break;
+            }
+        }
+        Double actionRps = null;
+        Instant actionTs = null;
+        if (lastLoad != null) {
+            if (lastLoad.path("targetRps").isNumber()) {
+                actionRps = lastLoad.path("targetRps").asDouble();
+            } else if (lastLoad.path("result").path("metricsAfter").path("targetRps").isNumber()) {
+                actionRps = lastLoad.path("result").path("metricsAfter").path("targetRps").asDouble();
+            }
+            actionTs = parseInstant(lastLoad.path("completedAt").asText(lastLoad.path("requestedAt").asText("")));
+        }
+        Double probeTargetRps = latestTelemetry != null && latestTelemetry.path("probe").path("targetRps").isNumber()
+                ? latestTelemetry.path("probe").path("targetRps").asDouble()
+                : null;
+        Instant telemetryTs = latestTelemetry != null ? parseInstant(latestTelemetry.path("observedAt").asText("")) : null;
+        if (actionRps != null && (probeTargetRps == null || (actionTs != null && telemetryTs != null && actionTs.isAfter(telemetryTs)))) {
+            return actionRps;
+        }
+        if (probeTargetRps != null && probeTargetRps > 0) {
+            return probeTargetRps;
+        }
+        if (latestTelemetry != null && initialState != null && initialState.path("initialLoadRps").isNumber()) {
+            double initRps = initialState.path("initialLoadRps").asDouble();
+            if (initRps > 0) return initRps;
+        }
+        return null;
+    }
+
+    private static void attachScaleSummary(
+            ObjectNode out,
+            JsonNode criteria,
+            JsonNode initialState,
+            JsonNode control,
+            List<JsonNode> frames,
+            JsonNode latestTelemetry,
+            List<JsonNode> confirmedActions) {
+        ObjectNode summary = out.putObject("scaleSummary");
+        if (initialState != null && initialState.path("initialLoadRps").isIntegralNumber()) {
+            int reqRps = initialState.path("initialLoadRps").asInt();
+            if (reqRps >= 1) summary.put("requiredLoadRps", reqRps);
+        }
+        Double finalTargetRps = resolveLoadRps(latestTelemetry, confirmedActions, initialState);
+        if (finalTargetRps != null && Double.isFinite(finalTargetRps)) {
+            summary.put("finalTargetRps", round2(finalTargetRps));
+        }
+        if (latestTelemetry != null && latestTelemetry.path("probe").path("rps").isNumber()) {
+            summary.put("finalActualRps", round2(latestTelemetry.path("probe").path("rps").asDouble()));
+        }
+
+        List<JsonNode> scaleActions = confirmedActions.stream()
+                .filter(a -> "SCALE".equalsIgnoreCase(a.path("action").asText("")))
+                .toList();
+        Double p95Before = null;
+        Double p95After = null;
+        Double errBefore = null;
+        Double errAfter = null;
+        if (!scaleActions.isEmpty()) {
+            JsonNode firstScale = scaleActions.get(0);
+            JsonNode lastScale = scaleActions.get(scaleActions.size() - 1);
+            Instant firstStart = parseInstant(firstScale.path("requestedAt").asText(""));
+            Instant lastEnd = parseInstant(lastScale.path("completedAt").asText(lastScale.path("requestedAt").asText("")));
+            // Anchor pre-scale baseline after any earlier SET_LOAD so Before reflects high-load latency before scaling.
+            Instant loadFloorTs = null;
+            if (firstStart != null) {
+                for (JsonNode act : confirmedActions) {
+                    if (!"SET_LOAD".equalsIgnoreCase(act.path("action").asText(""))) continue;
+                    Instant ts = parseInstant(act.path("completedAt").asText(act.path("requestedAt").asText("")));
+                    if (ts != null && !ts.isAfter(firstStart) && (loadFloorTs == null || ts.isAfter(loadFloorTs))) {
+                        loadFloorTs = ts;
+                    }
+                }
+            }
+            List<JsonNode> beforeFrames = new ArrayList<>();
+            List<JsonNode> afterFrames = new ArrayList<>();
+            for (JsonNode f : frames) {
+                Instant ts = parseInstant(f.path("observedAt").asText(""));
+                if (ts == null) continue;
+                if (firstStart != null && !ts.isAfter(firstStart) && (loadFloorTs == null || !ts.isBefore(loadFloorTs))) {
+                    beforeFrames.add(f);
+                } else if (lastEnd != null && !ts.isBefore(lastEnd)) {
+                    afterFrames.add(f);
+                }
+            }
+            p95Before = avgWindowP95("ALL", beforeFrames, Map.of());
+            if (p95Before == null && firstScale.path("result").path("metricsBefore").path("p95LatencyMs").isNumber()) {
+                p95Before = firstScale.path("result").path("metricsBefore").path("p95LatencyMs").asDouble();
+            }
+            p95After = avgWindowP95("ALL", afterFrames, Map.of());
+            if (p95After == null && latestTelemetry != null && latestTelemetry.path("probe").path("p95Ms").isNumber()) {
+                p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
+            }
+            if (p95After == null && lastScale.path("result").path("metricsAfter").path("p95LatencyMs").isNumber()) {
+                p95After = lastScale.path("result").path("metricsAfter").path("p95LatencyMs").asDouble();
+            }
+            errBefore = avgWindowErrorPct(beforeFrames);
+            if (errBefore == null && firstScale.path("result").path("metricsBefore").path("errorRatePercent").isNumber()) {
+                errBefore = firstScale.path("result").path("metricsBefore").path("errorRatePercent").asDouble();
+            }
+            errAfter = avgWindowErrorPct(afterFrames);
+            if (errAfter == null && latestTelemetry != null && latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
+                errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
+            }
+            if (errAfter == null && lastScale.path("result").path("metricsAfter").path("errorRatePercent").isNumber()) {
+                errAfter = lastScale.path("result").path("metricsAfter").path("errorRatePercent").asDouble();
+            }
+        } else if (latestTelemetry != null && latestTelemetry.path("probe").isObject()) {
+            if (latestTelemetry.path("probe").path("p95Ms").isNumber()) {
+                p95After = latestTelemetry.path("probe").path("p95Ms").asDouble();
+            }
+            if (latestTelemetry.path("probe").path("errorRatePercent").isNumber()) {
+                errAfter = latestTelemetry.path("probe").path("errorRatePercent").asDouble();
+            }
+        }
+        if (p95Before != null && Double.isFinite(p95Before)) summary.put("p95BeforeMs", round2(p95Before));
+        if (p95After != null && Double.isFinite(p95After)) summary.put("p95AfterMs", round2(p95After));
+        if (errBefore != null && Double.isFinite(errBefore)) summary.put("errorRateBeforePct", round2(errBefore));
+        if (errAfter != null && Double.isFinite(errAfter)) summary.put("errorRateAfterPct", round2(errAfter));
+
+        ArrayNode targetsArr = summary.putArray("targets");
+        if (criteria != null && criteria.path("minReplicas").isArray()) {
+            for (JsonNode rep : criteria.path("minReplicas")) {
+                String svc = rep.path("service").asText("").trim();
+                int reqCount = rep.path("count").asInt(0);
+                if (svc.isBlank() || reqCount <= 0) continue;
+                Double obs = resolveReplicas(svc, latestTelemetry, confirmedActions);
+                ObjectNode tNode = targetsArr.addObject()
+                        .put("service", svc)
+                        .put("requiredReplicas", reqCount)
+                        .put("passed", obs != null && obs >= reqCount);
+                if (obs != null) {
+                    tNode.put("observedReplicas", (int) Math.round(obs));
+                } else {
+                    tNode.putNull("observedReplicas");
+                }
+            }
+        }
+
+        int actionsUsed = 0;
+        if (control != null && control.path("actions").isArray()) {
+            for (JsonNode a : control.path("actions")) {
+                if (a.path("systemSetup").asBoolean(false)) continue;
+                if ("SET_LOAD".equalsIgnoreCase(a.path("action").asText(""))) continue;
+                String st = a.path("status").asText("");
+                if ("CONFIRMED".equals(st) || "RUNNING".equals(st) || "PENDING".equals(st)) actionsUsed++;
+            }
+        }
+        summary.put("actionsUsed", actionsUsed);
+        if (criteria != null && criteria.path("maxActions").isIntegralNumber() && criteria.path("maxActions").asInt() >= 1) {
+            summary.put("maxActions", criteria.path("maxActions").asInt());
+        }
+        Map<String, Integer> reps = readReplicas(latestTelemetry);
+        if (reps.isEmpty()) {
+            for (JsonNode a : confirmedActions) {
+                if ("SCALE".equalsIgnoreCase(a.path("action").asText(""))) {
+                    String s = a.path("service").asText("").trim();
+                    int afterRep = a.path("result").path("replicasAfter").asInt(a.path("replicas").asInt(1));
+                    if (!s.isBlank()) reps.put(s, afterRep);
+                }
+            }
+        }
+        int extraPodsUsed = 0;
+        for (int rep : reps.values()) extraPodsUsed += Math.max(0, rep - 1);
+        summary.put("extraPodsUsed", extraPodsUsed);
+        if (criteria != null && criteria.path("maxExtraReplicas").isIntegralNumber() && criteria.path("maxExtraReplicas").asInt() >= 0) {
+            summary.put("maxExtraReplicas", criteria.path("maxExtraReplicas").asInt());
+        }
+    }
+
+    private static Double avgWindowErrorPct(List<JsonNode> frames) {
+        if (frames.isEmpty()) return null;
+        double sum = 0;
+        int count = 0;
+        for (JsonNode f : frames) {
+            if (f.path("probe").path("errorRatePercent").isNumber()) {
+                sum += f.path("probe").path("errorRatePercent").asDouble();
+                count++;
+            }
+        }
+        return count > 0 ? sum / count : null;
     }
 
     private static Double resolveTraceEdgeObserved(String edgeTarget, JsonNode latestTelemetry, WindowSplit split, Map<String, String> canonicalServices) {

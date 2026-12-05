@@ -565,7 +565,15 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 _ => before.running > 0 && after.running == item.Replicas && before.running != after.running
             };
             if (expected && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
+            {
                 expected = await WaitForServiceReadyAsync(service, ct);
+                if (expected && action == "SCALE")
+                {
+                    // Re-read state after readiness so a newly scaled replica that crashed mid-boot never confirms.
+                    after = await ReadServiceState(service, ct);
+                    expected = after.running == item.Replicas && before.running != after.running;
+                }
+            }
             if (expected && action == "SCALE" && after.runningIds.Length > 0
                 && _activeCpuLimits.TryGetValue(service, out var persistedPct) && persistedPct < 100)
             {
@@ -582,7 +590,10 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             var afterWorkload = expected && beforeWorkload is not null ? await ExecuteWorkloadAsync(ct) : null;
             if (afterWorkload is not null)
                 RememberTraceSteps(afterWorkload);
-            results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, null) };
+            JsonNode? warmProbeAfter = null;
+            if (expected && definition.InteractiveStudio && _probeStream is not null && action is "SCALE" or "SET_LOAD")
+                warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct);
+            results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
             beforeWorkload = afterWorkload;
             _scenario = afterWorkload ?? _scenario;
             if (!expected) throw new RuntimeStageException("INFRASTRUCTURE_ACTION_UNCONFIRMED");
@@ -781,6 +792,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private ILineStreamHandle? _probeStream;
     private int _currentProbeRps = 1;
     private JsonNode? _latestProbeNode;
+    private DateTimeOffset _latestProbeObservedAt = DateTimeOffset.MinValue;
     private JsonNode? _latestServiceGraphNode;
     private TraceCorrelationResult? _lastLiveTrace;
     private int _telemetryPublishCount;
@@ -838,11 +850,44 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (node is not JsonObject obj) return;
             lock (_probeLock)
             {
-                if (obj["probe"] is JsonNode probe) _latestProbeNode = probe.DeepClone();
+                if (obj["probe"] is JsonNode probe)
+                {
+                    _latestProbeNode = probe.DeepClone();
+                    _latestProbeObservedAt = DateTimeOffset.UtcNow;
+                }
                 if (obj["serviceGraph"] is JsonArray graph) _latestServiceGraphNode = graph.DeepClone();
             }
         }
         catch (JsonException) { }
+    }
+
+    // Wait briefly for a fresh post-action LiveProbe frame so SCALE/SET_LOAD MetricsAfter uses the same LIVE_PROBE basis as MetricsBefore.
+    private async Task<JsonNode?> WaitForWarmProbeAfterAsync(DateTimeOffset performedAt, int? expectedTargetRps, CancellationToken ct)
+    {
+        DateTimeOffset initialSeen;
+        lock (_probeLock) initialSeen = _latestProbeObservedAt;
+        if (initialSeen == DateTimeOffset.MinValue) return null;
+        var minObservedAt = performedAt.AddMilliseconds(1500);
+        var deadline = DateTimeOffset.UtcNow.AddMilliseconds(3500);
+        JsonNode? fallback = null;
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+            lock (_probeLock)
+            {
+                if (_latestProbeObservedAt >= performedAt && _latestProbeNode is JsonObject obj && obj["requests"]?.GetValue<int>() is > 0)
+                {
+                    var rpsMatch = expectedTargetRps is null || obj["targetRps"]?.GetValue<int>() == expectedTargetRps.Value;
+                    if (rpsMatch)
+                    {
+                        fallback = obj.DeepClone();
+                        if (_latestProbeObservedAt >= minObservedAt) return fallback;
+                    }
+                }
+            }
+            await Task.Delay(250, ct);
+        }
+        return fallback;
     }
 
     private async Task<bool> PublishStudioTelemetrySafeAsync(CancellationToken ct)

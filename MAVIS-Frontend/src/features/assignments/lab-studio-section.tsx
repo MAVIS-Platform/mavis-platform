@@ -203,14 +203,20 @@ export function LabStudioSection({
     [exercise.data?.successCriteria?.minReplicas],
   );
   const impactTargetActions = useMemo(() => {
+    const exType = exercise.data?.successCriteria?.exerciseType;
+    if (exType === "SCALE_UNDER_LOAD") return [];
     const raw =
       exercise.data?.successCriteria?.targetChangeActions?.length
         ? exercise.data.successCriteria.targetChangeActions
         : exercise.data?.successCriteria?.targetChangeAction?.service
           ? [exercise.data.successCriteria.targetChangeAction]
           : [];
-    return raw.filter((item) => Boolean(item?.service));
-  }, [exercise.data?.successCriteria?.targetChangeActions, exercise.data?.successCriteria?.targetChangeAction]);
+    return raw.filter((item) => Boolean(item?.service) && item.action !== "SCALE");
+  }, [
+    exercise.data?.successCriteria?.exerciseType,
+    exercise.data?.successCriteria?.targetChangeActions,
+    exercise.data?.successCriteria?.targetChangeAction,
+  ]);
   const impactTargets = useMemo(
     () => impactTargetActions.map((item) => item.service),
     [impactTargetActions],
@@ -339,6 +345,8 @@ export function LabStudioSection({
 
   const criteriaItems = useMemo(() => {
     const items: string[] = [];
+    const sc = exercise.data?.successCriteria;
+    const initLoadRps = exercise.data?.initialState?.initialLoadRps;
     if (impactTargetActions.length > 0) {
       for (const act of impactTargetActions) {
         if (act.action === "THROTTLE_CPU") {
@@ -347,7 +355,7 @@ export function LabStudioSection({
           items.push(`${act.action} ${act.service}`);
         }
       }
-    } else if (targetAction?.service) {
+    } else if (targetAction?.service && targetAction.action !== "SCALE" && sc?.exerciseType !== "SCALE_UNDER_LOAD") {
       if (targetAction.action === "THROTTLE_CPU") {
         items.push(`CPU ${targetAction.cpuPercent ?? 25}% ${targetAction.service}`);
       } else {
@@ -360,19 +368,26 @@ export function LabStudioSection({
     for (const [svc, count] of minReplicaMap.entries()) {
       if (count > 1) items.push(`Scale >= ${count}x ${svc}`);
     }
-    if (exercise.data?.successCriteria?.predictionRequired) {
+    if (typeof initLoadRps === "number" && initLoadRps > 1) {
+      items.push(`${t("Load", "Tải")} ${initLoadRps} RPS`);
+    }
+    if (sc?.maxErrorRatePercent != null && sc.exerciseType !== "CHANGE_IMPACT") {
+      items.push(`${t("Error", "Lỗi")} <= ${sc.maxErrorRatePercent}%`);
+    }
+    if (sc?.maxP95Ms != null && sc.exerciseType !== "CHANGE_IMPACT") {
+      items.push(`p95 <= ${sc.maxP95Ms}ms`);
+    }
+    if (sc?.maxActions != null && sc.exerciseType !== "CHANGE_IMPACT") {
+      items.push(t(`Max ${sc.maxActions} changes`, `Tối đa ${sc.maxActions} lệnh`));
+    }
+    if (sc?.maxExtraReplicas != null && sc.exerciseType !== "CHANGE_IMPACT") {
+      items.push(t(`Quota +${sc.maxExtraReplicas} pod`, `Kho +${sc.maxExtraReplicas} pod`));
+    }
+    if (sc?.predictionRequired) {
       items.push(t("Prediction required", "Yêu cầu dự đoán trước"));
     }
-    if (
-      items.length === 0 &&
-      exercise.data?.successCriteria?.maxErrorRatePercent != null
-    ) {
-      items.push(
-        `${t("Max error", "Lỗi tối đa")} <= ${exercise.data.successCriteria.maxErrorRatePercent}%`,
-      );
-    }
     return items;
-  }, [impactTargetActions, targetAction, stoppedSet, minReplicaMap, exercise.data?.successCriteria, t]);
+  }, [impactTargetActions, targetAction, stoppedSet, minReplicaMap, exercise.data?.successCriteria, exercise.data?.initialState?.initialLoadRps, t]);
 
   const hasConfiguredExercise = Boolean(
     goalSummary ||
@@ -805,11 +820,12 @@ export function LabStudioSection({
                       const isTarget = impactTargetSet.has(node.service);
                       const isImpacted = impactedUpstreamSet.has(node.service);
                       const minRep = minReplicaMap.get(node.service);
+                      const isScaleTarget = !startsDown && !isTarget && Boolean(minRep && minRep > 1);
                       const tagText = startsDown
                         ? "0x"
                         : isTarget
                           ? "Target"
-                          : minRep && minRep > 1
+                          : isScaleTarget
                             ? `>=${minRep}x`
                             : null;
                       const maxChars = tagText ? 11 : 16;
@@ -822,16 +838,20 @@ export function LabStudioSection({
                         ? "fill-rose-500/10 stroke-rose-500/65"
                         : isTarget
                           ? "fill-amber-500/12 stroke-amber-500/75"
-                          : isImpacted
-                            ? "fill-amber-500/6 stroke-amber-500/45"
-                            : "fill-background stroke-border";
+                          : isScaleTarget
+                            ? "fill-sky-500/12 stroke-sky-500/75"
+                            : isImpacted
+                              ? "fill-amber-500/6 stroke-amber-500/45"
+                              : "fill-background stroke-border";
                       const dotClass = startsDown
                         ? "fill-rose-500"
                         : isTarget
                           ? "fill-amber-500"
-                          : isImpacted
-                            ? "fill-amber-400"
-                            : "fill-emerald-500";
+                          : isScaleTarget
+                            ? "fill-sky-500"
+                            : isImpacted
+                              ? "fill-amber-400"
+                              : "fill-emerald-500";
                       const tagClass = startsDown
                         ? "fill-rose-600 dark:fill-rose-400"
                         : isTarget
@@ -847,7 +867,7 @@ export function LabStudioSection({
                             width={node.w}
                             height={node.h}
                             rx={8}
-                            strokeWidth={startsDown || isTarget ? 1.5 : 1.15}
+                            strokeWidth={startsDown || isTarget || isScaleTarget ? 1.5 : 1.15}
                             className={boxClass}
                           />
                           <circle

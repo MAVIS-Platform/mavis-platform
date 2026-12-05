@@ -149,6 +149,26 @@ function findDirectNeighbors(
   return result;
 }
 
+function parseCpuNum(raw?: string | null): number | null {
+  if (!raw) return null;
+  const n = Number.parseFloat(raw.replace("%", "").trim());
+  return Number.isFinite(n) ? n : null;
+}
+
+function parseMemMiB(raw?: string | null): number | null {
+  if (!raw) return null;
+  const used = raw.split("/")[0]?.trim() ?? "";
+  const m = used.match(/^([\d.]+)\s*(KiB|MiB|GiB|kB|MB|GB|B)$/i);
+  if (!m) return null;
+  const val = Number.parseFloat(m[1]!);
+  if (!Number.isFinite(val)) return null;
+  const unit = m[2]!.toLowerCase();
+  if (unit === "gib" || unit === "gb") return val * 1024;
+  if (unit === "mib" || unit === "mb") return val;
+  if (unit === "kib" || unit === "kb") return val / 1024;
+  return val / (1024 * 1024);
+}
+
 function readServiceCpuMem(
   data: Pick<Studio, "telemetry">,
   service: string | null,
@@ -157,6 +177,15 @@ function readServiceCpuMem(
   const live = data.telemetry?.services?.find((s) => s.service === service);
   if (!live) return { cpu: null, memory: null, runningReplicas: null };
   const statsList = Array.isArray(live.stats) ? live.stats : [];
+  if (statsList.length > 1) {
+    const cpus = statsList.map((s) => parseCpuNum(s.cpu)).filter((v): v is number => v !== null);
+    const rams = statsList.map((s) => parseMemMiB(s.memory)).filter((v): v is number => v !== null);
+    return {
+      cpu: cpus.length > 0 ? `${cpus.reduce((a, b) => a + b, 0).toFixed(1)}% (${cpus.length}p)` : null,
+      memory: rams.length > 0 ? `${Math.round(rams.reduce((a, b) => a + b, 0))} MiB` : null,
+      runningReplicas: live.runningReplicas,
+    };
+  }
   const firstStat = statsList.find((s) => s.cpu || s.memory) ?? statsList[0];
   return {
     cpu: firstStat?.cpu?.trim() || null,
@@ -391,26 +420,58 @@ export function buildSmartSnapshotPlan(
   } else if (exerciseType === "SCALE_UNDER_LOAD") {
     badge = t("SCALE UNDER LOAD", "CHỊU TẢI & SCALE");
     accentColor = "#0ea5e9";
+    const configuredScaleServices = (criteria?.minReplicas ?? [])
+      .filter((m): m is { service: string; count?: number } => Boolean(m?.service) && (m.count ?? 2) >= 2)
+      .map((m) => m.service);
+    const actedScaleServices = confirmed
+      .filter((a) => a.action === "SCALE" && Boolean(a.service))
+      .map((a) => a.service);
+    const scaleTargets = Array.from(
+      new Set([
+        ...configuredScaleServices,
+        ...actedScaleServices,
+        ...(scaledService ? [scaledService] : []),
+      ]),
+    );
     primaryService =
-      scaledService ??
+      scaleTargets[0] ??
       criteria?.targetChangeAction?.service ??
       options?.authoringTargetService ??
       options?.selectedService ??
       null;
 
-    const upstream = primaryService ? findDirectNeighbors(primaryService, data, "upstream") : [];
-    focusCandidates = [primaryService, ...upstream.slice(0, 2)];
+    const effectiveTargets = scaleTargets.length > 0 ? scaleTargets : primaryService ? [primaryService] : [];
+    const upstream = Array.from(
+      new Set(effectiveTargets.flatMap((tgt) => findDirectNeighbors(tgt, data, "upstream"))),
+    );
+    focusCandidates = [...effectiveTargets, ...upstream.slice(0, 2)];
 
-    const scaleAction = primaryService
-      ? [...confirmed].reverse().find((a) => a.action === "SCALE" && a.service === primaryService)
-      : actionOf("SCALE");
-    const svcLive = readServiceCpuMem(data, primaryService);
-    const repBefore = scaleAction?.result?.replicasBefore;
-    const repAfter = svcLive.runningReplicas ?? scaleAction?.result?.replicasAfter ?? scaleAction?.replicas;
+    const firstScaleAction = confirmed.find((a) => a.action === "SCALE");
+    const scaleBeforeP95Ms =
+      typeof firstScaleAction?.result?.metricsBefore?.["p95LatencyMs"] === "number"
+        ? (firstScaleAction.result.metricsBefore["p95LatencyMs"] as number)
+        : beforeP95Ms;
+
+    const describeScaleSvc = (svcName: string) => {
+      const act = [...confirmed].reverse().find((a) => a.action === "SCALE" && a.service === svcName);
+      const liveInfo = readServiceCpuMem(data, svcName);
+      const repBefore = act?.result?.replicasBefore;
+      const repAfter = liveInfo.runningReplicas ?? act?.result?.replicasAfter ?? act?.replicas ?? 1;
+      const delta =
+        typeof repBefore === "number" && repBefore !== repAfter
+          ? `${repBefore} → ${repAfter}×`
+          : `${repAfter}×`;
+      return { svc: svcName, repAfter, label: `${svcName}: ${delta}` };
+    };
+    const scaleDescriptions = effectiveTargets.map(describeScaleSvc);
     const replicaText =
-      typeof repBefore === "number" && typeof repAfter === "number" && repBefore !== repAfter
-        ? `${primaryService ?? "service"}: ${repBefore} → ${repAfter}×`
-        : `${primaryService ?? "service"}: ${repAfter ?? 1}×`;
+      scaleDescriptions.length === 0
+        ? "service: 1×"
+        : scaleDescriptions.length === 1
+          ? scaleDescriptions[0]!.label
+          : scaleDescriptions.map((d) => d.label).join(" · ");
+    const anyScaledUp = scaleDescriptions.some((d) => d.repAfter >= 2);
+    const svcLive = readServiceCpuMem(data, primaryService);
 
     const maxGraphRps = Math.max(
       0,
@@ -421,7 +482,11 @@ export function buildSmartSnapshotPlan(
     const rawEffectiveRps =
       probe?.rps != null || maxGraphRps > 0 ? Math.max(probe?.rps ?? 0, maxGraphRps) : null;
     const rpsNow = fmtNum(rawEffectiveRps, 1);
-    const targetRps = probe?.targetRps ?? actionOf("SET_LOAD")?.targetRps ?? criteria?.targetChangeAction?.targetRps;
+    const targetRps =
+      probe?.targetRps ??
+      actionOf("SET_LOAD")?.targetRps ??
+      data.minLoadRps ??
+      criteria?.targetChangeAction?.targetRps;
     const rpsText =
       rpsNow !== null
         ? `${rpsNow} req/s${targetRps ? ` (${t("target", "mục tiêu")} ${targetRps})` : ""}`
@@ -433,9 +498,9 @@ export function buildSmartSnapshotPlan(
 
     stats = [
       {
-        label: t("Replicas", "Bản sao (Scale)"),
+        label: scaleDescriptions.length > 1 ? t("Scaled Targets", "Mục tiêu Scale") : t("Replicas", "Bản sao (Scale)"),
         value: replicaText,
-        tone: (repAfter ?? 1) >= 2 ? "good" : "neutral",
+        tone: anyScaledUp ? "good" : "neutral",
       },
       {
         label: t("Load (RPS)", "Lưu lượng (RPS)"),
@@ -444,7 +509,7 @@ export function buildSmartSnapshotPlan(
       },
       {
         label: t("p95 Latency", "Độ trễ p95"),
-        value: formatDelta(beforeP95Ms, liveP95Ms, " ms", 0),
+        value: formatDelta(scaleBeforeP95Ms, liveP95Ms, " ms", 0),
         tone: (liveP95Ms ?? 0) > (criteria?.maxP95Ms ?? 500) ? "warn" : "good",
       },
       {

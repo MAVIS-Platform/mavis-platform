@@ -473,6 +473,13 @@ public class RuntimeStudioService {
             throw error(ErrorCode.BAD_REQUEST, "cpuPercent (10-100) is required only for THROTTLE_CPU.");
         if (("SET_LOAD".equals(request.action())) != (request.targetRps() != null))
             throw error(ErrorCode.BAD_REQUEST, "targetRps (1-50) is required only for SET_LOAD.");
+        if ("SET_LOAD".equals(request.action()) && isStudentActor()) {
+            Integer minLoadRps = extractMinLoadRps(session);
+            if (minLoadRps != null && request.targetRps() < minLoadRps) {
+                throw new BusinessException(ErrorCode.FORBIDDEN, "STUDIO_LOAD_FLOOR_RESTRICTED",
+                        "Load cannot be lowered below the lab's required traffic floor (" + minLoadRps + " RPS).");
+            }
+        }
         if (("SET_ENV".equals(request.action())) != (request.envKey() != null || request.envValue() != null))
             throw error(ErrorCode.BAD_REQUEST, "envKey and envValue are required only for SET_ENV.");
         if ("SET_ENV".equals(request.action())) {
@@ -658,6 +665,31 @@ public class RuntimeStudioService {
                         && java.time.Duration.between(latestTargetCompletedAt, java.time.Instant.now()).getSeconds() < 4) {
                     throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
                             "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.");
+                }
+            } else if (exerciseCriteria != null
+                    && "SCALE_UNDER_LOAD".equalsIgnoreCase(exerciseCriteria.path("exerciseType").asText(""))
+                    && !control.path("simulatedSandbox").asBoolean(false)
+                    && telemetryHub != null) {
+                // Ensure post-scale/load live telemetry settles before sealing Scale-Out evaluation.
+                java.time.Instant latestScaleOrLoadAt = null;
+                for (JsonNode act : control.withArray("actions")) {
+                    if (act.path("systemSetup").asBoolean(false) || !"CONFIRMED".equals(act.path("status").asText())) continue;
+                    String actKind = act.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+                    if (!Set.of("SCALE", "SET_LOAD").contains(actKind)) continue;
+                    String rawTs = act.path("completedAt").asText(act.path("requestedAt").asText(""));
+                    try {
+                        if (!rawTs.isBlank()) {
+                            java.time.Instant ts = OffsetDateTime.parse(rawTs).toInstant();
+                            if (latestScaleOrLoadAt == null || ts.isAfter(latestScaleOrLoadAt)) {
+                                latestScaleOrLoadAt = ts;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (latestScaleOrLoadAt != null
+                        && java.time.Duration.between(latestScaleOrLoadAt, java.time.Instant.now()).getSeconds() < 4) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
+                            "Wait a few seconds for live telemetry to stabilize under load before finishing Studio.");
                 }
             }
             if (exerciseCriteria != null || control.hasNonNull("prediction")) {
@@ -915,6 +947,10 @@ public class RuntimeStudioService {
         if (maxExtraReplicas != null) {
             result.put("maxExtraReplicas", maxExtraReplicas);
         }
+        Integer minLoadRps = extractMinLoadRps(session);
+        if (minLoadRps != null) {
+            result.put("minLoadRps", minLoadRps);
+        }
         if (interactive && (exerciseCriteria != null || result.hasNonNull("prediction"))) {
             if (terminal && result.hasNonNull("finalExerciseEvaluation") && result.get("finalExerciseEvaluation").isObject()) {
                 result.set("exerciseEvaluation", result.get("finalExerciseEvaluation").deepCopy());
@@ -1170,6 +1206,15 @@ public class RuntimeStudioService {
         return targets;
     }
 
+    private static Integer extractMinLoadRps(RuntimeSession session) {
+        JsonNode initial = extractInitialState(session);
+        if (initial == null || !initial.has("initialLoadRps") || !initial.get("initialLoadRps").isIntegralNumber()) {
+            return null;
+        }
+        int rps = initial.get("initialLoadRps").asInt();
+        return (rps >= 5 && rps <= 50) ? rps : null;
+    }
+
     private static JsonNode extractInitialState(RuntimeSession session) {
         if (session == null || session.getScenarioConfig() == null) return null;
         JsonNode init = session.getScenarioConfig().get("initialState");
@@ -1190,6 +1235,9 @@ public class RuntimeStudioService {
             criteria.remove(java.util.List.of("rules", "minImpactF1", "expectedAffectedServices"));
             if (hideFaultSetup) {
                 criteria.remove(java.util.List.of("targetChangeAction", "targetChangeActions", "requiredTraceEdge", "minReplicas"));
+            } else if ("SCALE_UNDER_LOAD".equalsIgnoreCase(exType)) {
+                // Students scale via the replica controls instead of a one-click prescribed shortcut button.
+                criteria.remove(java.util.List.of("targetChangeAction", "targetChangeActions"));
             }
         }
         // Always clear pre-configured initiallyStopped flags from student topology (students observe live runtime state).

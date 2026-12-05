@@ -876,4 +876,35 @@ class RuntimeStudioServiceTest {
         var finished = service.finish(id);
         assertTrue(finished.path("finishRequested").asBoolean());
     }
+
+    @Test
+    void scaleUnderLoadEnforcesLoadFloorExposesMinLoadAndHidesScaleShortcutForStudent() {
+        var studentUser = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .role(com.mavis.common.entity.Role.builder().code("STUDENT").build())
+                .build();
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+        session.setTriggeredBy(studentUser);
+        ((ObjectNode) session.getScenarioConfig()).putObject("initialState").put("initialLoadRps", 30);
+        ObjectNode criteria = ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria");
+        criteria.put("exerciseType", "SCALE_UNDER_LOAD").put("maxErrorRatePercent", 5).put("maxActions", 3).put("maxExtraReplicas", 2);
+        criteria.putObject("targetChangeAction").put("action", "SCALE").put("service", "orders").put("replicas", 2);
+        criteria.putArray("minReplicas").addObject().put("service", "orders").put("count", 2);
+
+        // View exposes minLoadRps and strips 1-click targetChangeAction shortcut for students
+        var state = service.state(id);
+        assertEquals(30, state.path("minLoadRps").asInt());
+        assertTrue(state.path("exerciseCriteria").path("targetChangeAction").isMissingNode());
+        assertEquals(1, state.path("exerciseCriteria").path("minReplicas").size());
+
+        // Student cannot cheat by dropping traffic below lab's 30 RPS load floor
+        var floorEx = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SET_LOAD", "orders", null, null, 1)));
+        assertEquals("STUDIO_LOAD_FLOOR_RESTRICTED", floorEx.getStableCode());
+
+        // Raising load above floor (>= 30 RPS) is permitted and stays free of change budget
+        var okLoad = service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SET_LOAD", "orders", null, null, 50));
+        assertEquals(0, okLoad.path("actionsUsed").asInt());
+    }
 }

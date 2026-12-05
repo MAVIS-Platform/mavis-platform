@@ -1663,15 +1663,11 @@ function StandaloneStudioContent() {
               ...(nextStopped.length !== initialStoppedServices.length
                 ? { stoppedServices: nextStopped }
                 : {}),
-              ...(isCustomMode ? { targetChangeAction: null } : {}),
+              // Scale-Out and Custom rely on minReplicas (never a 1-click prescribed targetChangeAction).
+              targetChangeAction: null,
               ...(!isCustomMode && primaryScale
                 ? {
                     exerciseType: "SCALE_UNDER_LOAD" as const,
-                    targetChangeAction: {
-                      action: "SCALE" as const,
-                      service: primaryScale.service,
-                      replicas: primaryScale.count,
-                    },
                   }
                 : {}),
               ...(nextTopology ? { nextTopology } : {}),
@@ -1770,11 +1766,11 @@ function StandaloneStudioContent() {
                 maxActions: null,
                 maxExtraReplicas: null,
                 rules: [],
-                targetChangeAction: { action: "SCALE", service: primaryScale, replicas: 2 },
+                targetChangeAction: null,
                 stoppedServices: [],
                 stoppedControllers: [],
                 cpuLimits: {},
-                initialLoadRps: 15,
+                initialLoadRps: 30,
                 minReplicas: [{ service: primaryScale, count: 2 }],
                 maxErrorRatePercent: "5",
                 maxP95Ms: "",
@@ -1783,8 +1779,7 @@ function StandaloneStudioContent() {
                 allowedActions: ["SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
-                  targetAction: { action: "SCALE", service: primaryScale, replicas: 2 },
-                  initialLoadRps: 15,
+                  initialLoadRps: 30,
                   baselinePaths: [smartPath],
                   minReplicas: [{ service: primaryScale, count: 2 }],
                   maxErrorRatePercent: 5,
@@ -1986,14 +1981,18 @@ function StandaloneStudioContent() {
             }
 
             if (chipId === "author-scale-2x") {
-              const keepReplicas = Math.max(
-                2,
-                exercise.data?.successCriteria?.minReplicas?.[0]?.count ??
-                  currentTargetAction?.replicas ??
-                  2,
+              const existingMinReplicas = (exercise.data?.successCriteria?.minReplicas ?? []).filter(
+                (item) => Boolean(item.service) && item.count >= 2,
               );
-              const keepLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
-              const smartScalePath = pickSmartPath(service);
+              const alreadyScaled = existingMinReplicas.some((item) => item.service === service);
+              const nextMinReplicas = alreadyScaled
+                ? existingMinReplicas.filter((item) => item.service !== service)
+                : [...existingMinReplicas, { service, count: 2 }].slice(0, 6);
+              const keepLoadRps = exercise.data?.initialState?.initialLoadRps ?? 30;
+              const keepMaxErr =
+                exercise.data?.successCriteria?.maxErrorRatePercent != null
+                  ? String(exercise.data.successCriteria.maxErrorRatePercent)
+                  : "5";
               const nextTopology = previewTopology
                 ? {
                     ...previewTopology,
@@ -2006,20 +2005,17 @@ function StandaloneStudioContent() {
                 exerciseType: "SCALE_UNDER_LOAD",
                 predictionRequired: false,
                 minImpactF1: "",
-                targetChangeAction: { action: "SCALE", service, replicas: keepReplicas },
+                targetChangeAction: null,
                 stoppedServices: [],
                 initialLoadRps: keepLoadRps,
-                minReplicas: [{ service, count: keepReplicas }],
-                maxErrorRatePercent: "5",
-                baselinePath: smartScalePath,
-                baselinePaths: [smartScalePath],
+                minReplicas: nextMinReplicas,
+                maxErrorRatePercent: keepMaxErr,
                 allowedActions: ["SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
-                  targetAction: { action: "SCALE", service, replicas: keepReplicas },
                   initialLoadRps: keepLoadRps,
-                  minReplicas: [{ service, count: keepReplicas }],
-                  maxErrorRatePercent: 5,
+                  minReplicas: nextMinReplicas,
+                  maxErrorRatePercent: Number(keepMaxErr),
                   locale,
                 }),
                 ...(nextTopology ? { nextTopology } : {}),

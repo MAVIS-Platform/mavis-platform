@@ -2771,7 +2771,7 @@ test("Wave-2 audit fixes: timeout waterfall fallback, root-cause diagnostics tre
   assert.ok(parity.includes("Boolean(authoring) &&"));
   assert.ok(terminal.includes('entry.level !== "WARN"'));
   assert.ok(terminal.includes("Cảnh báo"));
-  assert.ok(panel.includes("Increase live load (5–15 RPS)"));
+  assert.ok(panel.includes('data-testid="studio-scale-exercise-guide"'));
   assert.ok(standalone.includes("labSessions.refetch"));
 
   // Admin, Submissions, and References Wave-2 invariants
@@ -3835,4 +3835,135 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
       evidenceSrcCheck.includes("latestEval.impactDetails"),
     "SpeedGrader StudioSubmissionEvidence must surface attempt integrity, required targets checklist, tier priority, and impactDetails",
   );
+});
+
+test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, multi-target authoring/snapshot, sky-blue Launchpad, real per-pod CPU, and SpeedGrader summary", () => {
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const standaloneSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  const panelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  const obsSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
+    "utf8",
+  );
+  const labStudioSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/assignments/lab-studio-section.tsx"),
+    "utf8",
+  );
+  const evidenceSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/submissions/studio-evidence.tsx"),
+    "utf8",
+  );
+
+  // 1. Load floor guard + 0-target Playtest block + multi-scale focus without overwrite
+  assert.ok(workbenchSrc.includes('data-testid="studio-load-floor-pill"'));
+  assert.ok(workbenchSrc.includes("belowLoadFloor"));
+  assert.ok(workbenchSrc.includes('data-testid="studio-scale-empty-warning"'));
+  assert.ok(workbenchSrc.includes('(activeGoalId === "scale" && activeScaleTargets.length === 0)'));
+  assert.ok(standaloneSrc.includes("initialLoadRps: 30"));
+  assert.ok(standaloneSrc.includes("alreadyScaled"));
+
+  // 2. StudioExercisePanel removes 1-click SCALE shortcut & shows load-floor guide
+  assert.ok(panelSrc.includes("isOutageRecovery || isScaleUnderLoad"));
+  assert.ok(panelSrc.includes('data-testid="studio-scale-exercise-guide"'));
+
+  // 3. Deployment table shows real per-pod CPU readings instead of hardcoded 50%/pod formula
+  assert.ok(obsSrc.includes('t("Per-pod CPU", "CPU từng pod")'));
+  assert.ok(!obsSrc.includes("Math.round(100 / row.replicasNow)"));
+
+  // 4. Launchpad separates Scale targets (sky-blue >=2x) from amber Impact targets
+  assert.ok(labStudioSrc.includes('if (exType === "SCALE_UNDER_LOAD") return []'));
+  assert.ok(labStudioSrc.includes("fill-sky-500/12 stroke-sky-500/75"));
+
+  // 5. SpeedGrader surfaces Scale-Out runtime verification summary & LOAD_RPS i18n
+  assert.ok(evidenceSrc.includes('data-testid="studio-scale-runtime-summary"'));
+  assert.ok(evidenceSrc.includes("Active load"));
+
+  // 6. Smart Snapshot handles multi-target Scale-Out, multi-pod CPU/RAM aggregation, and anchors pre-scale p95 after SET_LOAD
+  const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
+  const multiScaleSnap = buildSmartSnapshotPlan(
+    {
+      executionStatus: "RUNNING",
+      minLoadRps: 30,
+      services: ["api-gateway", "order-service", "payment-service"],
+      actions: [
+        {
+          actionId: "a1",
+          action: "SET_LOAD",
+          service: "api-gateway",
+          targetRps: 30,
+          status: "CONFIRMED",
+          result: { metricsBefore: { p95LatencyMs: 90, errorRatePercent: 0 }, metricsAfter: { p95LatencyMs: 650, errorRatePercent: 10 } },
+        },
+        {
+          actionId: "a2",
+          action: "SCALE",
+          service: "order-service",
+          replicas: 2,
+          status: "CONFIRMED",
+          result: { replicasBefore: 1, replicasAfter: 2, metricsBefore: { p95LatencyMs: 650 }, metricsAfter: { p95LatencyMs: 240, errorRatePercent: 0 } },
+        },
+        {
+          actionId: "a3",
+          action: "SCALE",
+          service: "payment-service",
+          replicas: 2,
+          status: "CONFIRMED",
+          result: { replicasBefore: 1, replicasAfter: 2, metricsBefore: { p95LatencyMs: 240 }, metricsAfter: { p95LatencyMs: 140, errorRatePercent: 0 } },
+        },
+      ],
+      exerciseCriteria: {
+        exerciseType: "SCALE_UNDER_LOAD",
+        minReplicas: [
+          { service: "order-service", count: 2 },
+          { service: "payment-service", count: 2 },
+        ],
+      },
+      telemetry: {
+        observedAt: "2026-12-05T08:10:00Z",
+        services: [
+          {
+            service: "order-service",
+            replicas: 2,
+            runningReplicas: 2,
+            stats: [
+              { containerId: "c1", cpu: "32.0%", memory: "120 MiB / 512 MiB", network: "1 MB" },
+              { containerId: "c2", cpu: "28.0%", memory: "110 MiB / 512 MiB", network: "1 MB" },
+            ],
+            logs: "",
+          },
+          {
+            service: "payment-service",
+            replicas: 2,
+            runningReplicas: 2,
+            stats: [
+              { containerId: "c3", cpu: "20.0%", memory: "100 MiB / 512 MiB", network: "1 MB" },
+              { containerId: "c4", cpu: "18.0%", memory: "95 MiB / 512 MiB", network: "1 MB" },
+            ],
+            logs: "",
+          },
+        ],
+        probe: { targetRps: 30, rps: 29.4, requests: 30, errors: 0, errorRatePercent: 0, p95Ms: 140 },
+        serviceGraph: [],
+        spans: [],
+        interactions: [],
+      },
+    },
+    { locale: "en", includeAutoCheck: false },
+  );
+  assert.ok(multiScaleSnap.focusServices.includes("order-service") && multiScaleSnap.focusServices.includes("payment-service"));
+  const repStat = multiScaleSnap.stats.find((s) => s.label === "Scaled Targets");
+  assert.ok(repStat && repStat.value.includes("order-service: 1 → 2×") && repStat.value.includes("payment-service: 1 → 2×"));
+  const p95Stat = multiScaleSnap.stats.find((s) => s.label === "p95 Latency");
+  assert.ok(p95Stat && p95Stat.value.includes("650 → 140 ms"), `Expected 650 → 140 ms, got ${p95Stat?.value}`);
+  const resStat = multiScaleSnap.stats.find((s) => s.label === "Error / Resources");
+  assert.ok(resStat && resStat.value.includes("60.0% (2p)") && resStat.value.includes("230 MiB"), `Got ${resStat?.value}`);
 });
