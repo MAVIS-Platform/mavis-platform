@@ -114,6 +114,51 @@ const THEME_STYLES: Record<MarkdownTheme, ThemeClasses> = {
   },
 };
 
+const COMPACT_STYLES: ThemeClasses = {
+  root: "space-y-2 break-words text-[13px] leading-5 text-foreground",
+  h1: "mt-2.5 first:mt-0 text-sm font-bold tracking-tight text-foreground",
+  h2: "mt-2.5 first:mt-0 border-b border-border/50 pb-0.5 text-[13px] font-semibold text-foreground",
+  h3: "mt-2 first:mt-0 text-[13px] font-semibold text-foreground",
+  paragraph: "text-[13px] leading-5 text-foreground/95",
+  list: "ml-4 space-y-1.5 text-[13px] leading-5 text-foreground/95",
+  subList: "ml-4 mt-1 list-disc space-y-1 text-xs leading-5 text-foreground/90",
+  blockquote:
+    "border-l-2 border-blue-500/60 bg-blue-50/40 px-2.5 py-1.5 text-xs leading-5 text-foreground/90 dark:bg-blue-950/25",
+  codeBlock:
+    "overflow-x-auto rounded-md border bg-muted/50 p-2.5 font-mono text-[11px] leading-5",
+  tableWrap: "my-2 overflow-x-auto rounded-md border border-border",
+  thead: "bg-muted/50 text-foreground",
+  th: "border-b px-2 py-1.5 font-semibold",
+  td: "px-2 py-1.5 align-top text-foreground/90",
+};
+
+/** Normalizes common LLM Markdown quirks outside fenced code blocks so answers render consistently. */
+export function normalizeAiMarkdown(raw: string): string {
+  let normalized = raw.replace(/\r\n?/g, "\n");
+  if (!normalized.includes("\n") && normalized.includes("\\n")) {
+    normalized = normalized.replace(/\\n/g, "\n");
+  }
+  const out: string[] = [];
+  let inCodeFence = false;
+  for (const rawLine of normalized.split("\n")) {
+    if (rawLine.trim().startsWith("```")) {
+      inCodeFence = !inCodeFence;
+      out.push(rawLine);
+      continue;
+    }
+    if (inCodeFence) {
+      out.push(rawLine);
+      continue;
+    }
+    const fixed = rawLine
+      .replace(/^(#{1,6})([^\s#])/, "$1 $2")
+      .replace(/^(\s*)(\d+)\)\s+/, "$1$2. ")
+      .replace(/^(\s*)•([^\s])/, "$1• $2");
+    out.push(fixed);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 const INLINE =
   /(\[[^\]]+\]\((?:https?:\/\/|\/)[^\s)]+\)|`[^`]+`|\*\*[^*\n]+(?:\*(?!\*)[^*\n]*)*\*\*|\*(?!\s)[^*\n]+?(?<!\s)\*)/g;
 
@@ -211,7 +256,7 @@ function inline(text: string, depth = 0): ReactNode[] {
       return (
         <code
           key={index}
-          className="rounded border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.88em] font-medium text-teal-800 dark:text-teal-300"
+          className="break-words rounded border border-border/70 bg-muted px-1.5 py-0.5 font-mono text-[0.88em] font-medium text-teal-800 dark:text-teal-300"
         >
           {part.slice(1, -1)}
         </code>
@@ -278,15 +323,18 @@ export function MarkdownPreview({
   markdown,
   className = "",
   theme,
+  compact = false,
 }: {
   markdown: string;
   className?: string;
   theme?: MarkdownTheme | undefined;
+  compact?: boolean;
 }) {
   const parsed = extractMarkdownTheme(decodePlainTextEntities(markdown));
   const activeTheme: MarkdownTheme = theme ?? parsed.theme;
-  const styles = THEME_STYLES[activeTheme];
-  const lines = parsed.body.replace(/\r\n/g, "\n").split("\n");
+  const styles = compact ? COMPACT_STYLES : THEME_STYLES[activeTheme];
+  const bodyText = compact ? normalizeAiMarkdown(parsed.body) : parsed.body.replace(/\r\n/g, "\n");
+  const lines = bodyText.split("\n");
   const blocks: ReactNode[] = [];
   let paragraph: string[] = [];
   let list: { ordered: boolean; start: number; items: ListItem[] } | null = null;
@@ -471,8 +519,8 @@ export function MarkdownPreview({
       continue;
     }
 
-    const unordered = /^[-*•]\s+(.*)$/.exec(line);
-    const ordered = /^(\d+)\.\s+(.*)$/.exec(line);
+    const unordered = /^\s?[-*•]\s+(.*)$/.exec(line);
+    const ordered = /^\s?(\d+)\.\s+(.*)$/.exec(line);
     if (unordered || ordered) {
       flushParagraph();
       const orderedList = Boolean(ordered);

@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/shared/request-state";
 import { FilterControls, SearchInput, SelectField } from "@/components/shared/forms";
+import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import type { ArchitecturalModel, Evidence, ModelSummary } from "@/types/domain";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { computeArchitectureImpact } from "@/lib/architecture/reverse-bfs";
@@ -1516,9 +1517,7 @@ export function ElementDetailsPanel({
                       <p className="font-semibold text-blue-700 dark:text-blue-300">
                         {item.summary}
                       </p>
-                      <p className="whitespace-pre-line leading-5 text-foreground">
-                        {item.details}
-                      </p>
+                      <MarkdownPreview markdown={item.details} compact />
                       {item.cited.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-1">
                           {item.cited.map((c, cIdx) => (
