@@ -4166,8 +4166,8 @@ export function LiveStudioWorkbench({
               </div>
             )}
 
-            {/* CENTERED BOTTOM FLOATING COMMAND DOCK (Original MAVIS Signature — Figma/macOS style) */}
-            {bottomCollapsed && (
+            {/* CENTERED BOTTOM FLOATING COMMAND DOCK (Only when live Docker controls apply) */}
+            {showLiveSessionControls && bottomCollapsed && (
               <div
                 data-tour="studio-command-dock"
                 aria-label={t("Live Command Dock", "Thanh điều khiển trực tiếp")}
@@ -4182,30 +4182,7 @@ export function LiveStudioWorkbench({
                   </>
                 )}
 
-                {/* Author Design Mode: Docker is strictly OFF — show crisp single-line visual color legend */}
-                {authoring ? (
-                  <div
-                    data-testid="author-design-docker-off-pill"
-                    className="flex shrink-0 items-center gap-2.5 whitespace-nowrap text-[11.5px] font-medium text-muted-foreground"
-                  >
-                    <span className={`shrink-0 whitespace-nowrap font-semibold ${isLight ? "text-slate-800" : "text-slate-100"}`}>
-                      {t("3D Blueprint · Docker OFF", "Thiết kế 3D · Docker tắt")}
-                    </span>
-                    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap sm:inline-flex">
-                      <span className="size-2 rounded-full bg-rose-500" aria-hidden="true" />
-                      {t("0x", "Tắt 0x")}
-                    </span>
-                    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap sm:inline-flex">
-                      <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
-                      {t("CPU / Impact", "CPU / Ảnh hưởng")}
-                    </span>
-                    <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap md:inline-flex">
-                      <span className="size-2 rounded-full bg-blue-500" aria-hidden="true" />
-                      {t("Scale", "Scale")}
-                    </span>
-                  </div>
-                ) : (
-                  data.executionStatus !== "RUNNING" &&
+                {data.executionStatus !== "RUNNING" &&
                   (onStartSession ? (
                     <Button
                       type="button"
@@ -4233,8 +4210,7 @@ export function LiveStudioWorkbench({
                         {projectName ? `Prepare & start ${projectName}` : "Prepare & start Live"}
                       </Link>
                     </Button>
-                  ))
-                )}
+                  ))}
 
                 {/* Running controls: Snapshot + Finish Studio */}
                 {showLiveSessionControls && data.executionStatus === "RUNNING" && (

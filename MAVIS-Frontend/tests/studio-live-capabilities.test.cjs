@@ -1404,7 +1404,7 @@ test("Studio 3D WYSIWYG authoring: Reverse BFS blast radius (incl. cycles), repo
   assert.doesNotMatch(standaloneSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.match(workbenchSrc, /Visual Studio Builder/);
   assert.match(workbenchSrc, /Direct · Hop 1:/);
-  assert.match(workbenchSrc, /author-design-docker-off-pill/);
+  assert.doesNotMatch(workbenchSrc, /author-design-docker-off-pill/);
   assert.match(workbenchSrc, /Probe APIs/);
   assert.match(workbenchSrc, /relative z-40 flex h-12 shrink-0/);
   assert.match(threeSrc, /raycastEdgeAt/);
@@ -3341,7 +3341,8 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   // Strict Docker-OFF Authoring + Zero-Contradiction State Machine + 3D Blueprint Visual Cues
   assert.ok(standaloneSrc.includes('if (isAuthorMode) return "";'), "Author mode must stay strictly Docker-OFF (never bind live session)");
   assert.ok(standaloneSrc.includes("onStartSession={isAuthorMode ? undefined : () => {"), "Author mode must not render Docker start CTA");
-  assert.ok(workbenchSrc.includes('data-testid="author-design-docker-off-pill"'));
+  assert.ok(!workbenchSrc.includes('data-testid="author-design-docker-off-pill"'), "Static read-only Docker-OFF legend bar must be omitted in Author mode");
+  assert.ok(workbenchSrc.includes("{showLiveSessionControls && bottomCollapsed && ("), "Bottom command dock stays hidden in Author Design mode");
   assert.ok(!workbenchSrc.includes("Thao tác thử trực tiếp trên Docker"), "Live Docker test buttons must not mix into Authoring Step 2");
   assert.ok(!workbenchSrc.includes('data-testid="hard-impact-setup"'), "Compound mode must NOT mix Change Impact PAUSE/STOP with initial 0x faults");
   assert.ok(!workbenchSrc.includes('data-testid="studio-technical-options"'), "Technical 7-button clutter must be removed from Authoring UI");
