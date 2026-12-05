@@ -4,7 +4,14 @@ import {
   isDeclarativeClientElement,
 } from "./classifier-semantics";
 import { contextProjection, logicalProjection, processProjection } from "./diagram-projections";
-import { buildAllServicesComponentDocument, planArchitectureViews } from "@/lib/architecture/view-planner";
+import {
+  buildAllServicesComponentDocument,
+  isLogicalDatastore,
+  orientAiExternalEdge,
+  physicalHostOf,
+  planArchitectureViews,
+  propsOf,
+} from "@/lib/architecture/view-planner";
 import {
   baseProtocol,
   isMessagingBrokerKind,
@@ -482,19 +489,41 @@ export function enrichSingleServiceComponentDocument(
     }
   }
 
+  const containerNameLower =
+    rawById.get(containerId)?.name.trim().toLowerCase() ?? "";
+  const logicalByHostForContainer = new Map<string, DiagramDocument["layoutJson"]["nodes"][number]>();
+  for (const candidate of raw.layoutJson.nodes) {
+    if (!isLogicalDatastore(candidate)) continue;
+    const host = physicalHostOf(candidate);
+    if (!host) continue;
+    const ownerSvc = propsOf(candidate)?.["ownerService"];
+    const matchesOwner =
+      typeof ownerSvc === "string" && ownerSvc.trim().toLowerCase() === containerNameLower;
+    if (nodeIds.has(candidate.id) || matchesOwner || !logicalByHostForContainer.has(host)) {
+      logicalByHostForContainer.set(host, candidate);
+    }
+  }
+
   for (const rawEdge of raw.layoutJson.edges) {
-    const edge = orientMessagingEdge(rawEdge, rawById);
+    const edge = orientAiExternalEdge(orientMessagingEdge(rawEdge, rawById), rawById);
     const type = edge.relationType ?? edge.type ?? "";
     if (!C3_INTERACTION_TYPES.has(type)) continue;
     if (edge.originLayer === "DEPLOYMENT" || type === "DECLARED_COMPOSE" || type === "DECLARED_LINK") continue;
     if (edge.from !== containerId && edge.to !== containerId) continue;
 
-    const neighborId = edge.from === containerId ? edge.to : edge.from;
+    let neighborId = edge.from === containerId ? edge.to : edge.from;
     if (!neighborId || neighborId === containerId) continue;
-    const neighborNode = rawById.get(neighborId);
+    let neighborNode = rawById.get(neighborId);
     if (!neighborNode) continue;
     // External components/classifiers never sit outside the focused service boundary.
     if (["COMPONENT", "CLASS_INTERFACE"].includes(kindOf(neighborNode))) continue;
+    if (kindOf(neighborNode) === "DATABASE" && !isLogicalDatastore(neighborNode)) {
+      const logical = logicalByHostForContainer.get(neighborNode.name.trim().toLowerCase());
+      if (logical) {
+        neighborId = logical.id;
+        neighborNode = nodes.find((n) => n.id === logical.id) ?? logical;
+      }
+    }
 
     let direction = edge.to === containerId ? "in" : "out";
     if (type === "MESSAGE_SUBSCRIBE" && isMessagingBrokerKind(kindOf(neighborNode))) {
