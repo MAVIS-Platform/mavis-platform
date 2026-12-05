@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DetailPanel } from "@/components/shared/data";
+import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { ErrorState } from "@/components/shared/request-state";
 import { useApi, useApiMutation, useApiQuery } from "@/hooks/use-api";
 import type { ArchitecturalModel, Evidence } from "@/types/domain";
@@ -17,76 +18,8 @@ import {
   type ThreeEAiSimplifiedExplanation,
 } from "@/features/architecture/three-e-content";
 
-function formatInlineMarkdown(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
-      return (
-        <strong key={idx} className="font-semibold text-foreground">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-      return (
-        <code
-          key={idx}
-          className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return part;
-  });
-}
-
 export function renderFormattedExplanation(text: string): ReactNode {
-  const lines = text.split(/\r?\n/);
-  const blocks: ReactNode[] = [];
-  let listItems: string[] = [];
-
-  const flushList = (keyPrefix: string) => {
-    if (!listItems.length) return;
-    blocks.push(
-      <ul key={`${keyPrefix}-list`} className="ml-4 list-disc space-y-1.5 text-sm leading-6 text-muted-foreground">
-        {listItems.map((item, i) => (
-          <li key={i}>{formatInlineMarkdown(item)}</li>
-        ))}
-      </ul>,
-    );
-    listItems = [];
-  };
-
-  lines.forEach((rawLine, index) => {
-    const line = rawLine.trim();
-    if (!line) {
-      flushList(`line-${index}`);
-      return;
-    }
-    if (/^#{1,4}\s+/.test(line)) {
-      flushList(`line-${index}`);
-      const heading = line.replace(/^#{1,4}\s+/, "");
-      blocks.push(
-        <h4 key={`h-${index}`} className="pt-1 text-sm font-semibold text-foreground">
-          {formatInlineMarkdown(heading)}
-        </h4>,
-      );
-      return;
-    }
-    if (/^[-*•]\s+/.test(line)) {
-      listItems.push(line.replace(/^[-*•]\s+/, ""));
-      return;
-    }
-    flushList(`line-${index}`);
-    blocks.push(
-      <p key={`p-${index}`} className="text-sm leading-6 text-muted-foreground">
-        {formatInlineMarkdown(line)}
-      </p>,
-    );
-  });
-  flushList("end");
-  return <div className="space-y-2.5">{blocks}</div>;
+  return <MarkdownPreview markdown={text} compact />;
 }
 
 const QUICK_QUESTIONS = [
@@ -434,9 +367,11 @@ export function AIExplanationPanel({
               {current.structuredContent.whyItMatters && (
                 <div className="rounded-md border bg-muted/20 p-2.5 text-xs">
                   <p className="font-semibold text-foreground">Why it matters</p>
-                  <p className="mt-1 text-muted-foreground">
-                    {current.structuredContent.whyItMatters}
-                  </p>
+                  <MarkdownPreview
+                    markdown={current.structuredContent.whyItMatters}
+                    compact
+                    className="mt-1"
+                  />
                 </div>
               )}
               {current.structuredContent.evidenceSufficiency && (

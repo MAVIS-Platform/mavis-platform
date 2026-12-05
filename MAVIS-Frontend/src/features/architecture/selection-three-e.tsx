@@ -10,6 +10,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { BookOpen, FileCode2, ShieldCheck, X, Loader2 } from "lucide-react";
 import { InspectorSection } from "./inspector-section";
 import { StatusLabel } from "@/components/shared/data";
+import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { buildPeerConnectionGroups } from "./communication-evidence";
 import { ThreeEEvidence } from "./three-e-evidence";
 import { CommunicationPanel } from "./communication-panel";
@@ -527,7 +528,11 @@ export function SelectionThreeE({
                         <p className="text-[10px] font-semibold opacity-75">
                           {msg.role === "user" ? "You" : "AI 3E"}
                         </p>
-                        <p className="mt-0.5 whitespace-pre-wrap">{msg.content}</p>
+                        {msg.role === "user" ? (
+                          <p className="mt-0.5 whitespace-pre-wrap">{msg.content}</p>
+                        ) : (
+                          <MarkdownPreview markdown={msg.content} compact className="mt-1" />
+                        )}
                       </div>
                     ))}
                     {chatLoading && (

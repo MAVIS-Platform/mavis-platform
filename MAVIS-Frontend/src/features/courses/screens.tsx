@@ -2041,9 +2041,7 @@ function StepContent({
               <p className="flex items-center gap-1.5 font-semibold text-teal-950 dark:text-teal-200">
                 <Bot className="size-4" aria-hidden="true" /> MAVIS AI
               </p>
-              <p className="whitespace-pre-wrap leading-5 text-foreground/90">
-                {tutorReply.answer}
-              </p>
+              <MarkdownPreview markdown={tutorReply.answer} compact />
               {tutorReply.citations && tutorReply.citations.length > 0 && (
                 <p className="text-[11px] text-muted-foreground">
                   {t("Cited source evidence:", "Bằng chứng mã nguồn tham chiếu:")}{" "}
