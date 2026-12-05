@@ -1135,6 +1135,7 @@ export function LiveStudioWorkbench({
   );
   const [builderStep, setBuilderStep] = useState<"goal" | "canvas" | "review">("goal");
   const [endpointMenuOpen, setEndpointMenuOpen] = useState(false);
+  const [probeApisExpanded, setProbeApisExpanded] = useState(false);
   const endpointDropdownRef = useRef<HTMLDivElement>(null);
   const [missionDraft, setMissionDraft] = useState(authoring?.instructions ?? "");
   const missionManuallyEditedRef = useRef(false);
@@ -7947,27 +7948,69 @@ export function LiveStudioWorkbench({
                                 {multiBlastRadius.targets.length > 0 && (
                                   <div
                                     data-testid="studio-impact-hop-preview"
-                                    className="space-y-1 border-t border-border/60 pt-2 text-[11px]"
+                                    className="space-y-2 border-t border-border/60 pt-2.5 text-[11px]"
                                   >
-                                    <div>
-                                      <span className={themeSubtleText}>
-                                        {t("Direct · Hop 1:", "Trực tiếp · Tầng 1:")}
-                                      </span>{" "}
-                                      <code className={`font-mono font-semibold ${isLight ? "text-amber-800" : "text-amber-300"}`}>
-                                        {multiBlastRadius.directImpacted.length > 0
-                                          ? multiBlastRadius.directImpacted.join(", ")
-                                          : t("None", "Không có")}
-                                      </code>
+                                    <div className="space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold ${themeSubtleText}`}>
+                                          <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
+                                          {t("Direct · Hop 1:", "Trực tiếp · Tầng 1:")}
+                                        </span>
+                                        <span className={`font-mono text-[10px] ${themeSubtleText}`}>
+                                          {multiBlastRadius.directImpacted.length}
+                                        </span>
+                                      </div>
+                                      {multiBlastRadius.directImpacted.length > 0 ? (
+                                        <div className="flex flex-wrap gap-1">
+                                          {multiBlastRadius.directImpacted.map((svcName) => (
+                                            <span
+                                              key={`hop1-${svcName}`}
+                                              className={`whitespace-nowrap border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                                isLight
+                                                  ? "border-amber-300 bg-amber-50 text-amber-900"
+                                                  : "border-amber-500/35 bg-amber-500/10 text-amber-200"
+                                              }`}
+                                            >
+                                              {svcName}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      ) : (
+                                        <span className={`text-[10.5px] ${themeSubtleText}`}>
+                                          {t("None", "Không có")}
+                                        </span>
+                                      )}
                                     </div>
-                                    <div>
-                                      <span className={themeSubtleText}>
-                                        {t("Cascading · Hop 2+:", "Lan truyền · Tầng 2+:")}
-                                      </span>{" "}
-                                      <code className={`font-mono font-semibold ${isLight ? "text-indigo-700" : "text-indigo-300"}`}>
-                                        {multiBlastRadius.indirectImpacted.length > 0
-                                          ? multiBlastRadius.indirectImpacted.join(", ")
-                                          : t("None", "Không có")}
-                                      </code>
+                                    <div className="space-y-1">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold ${themeSubtleText}`}>
+                                          <span className="size-1.5 rounded-full bg-indigo-500" aria-hidden="true" />
+                                          {t("Cascading · Hop 2+:", "Lan truyền · Tầng 2+:")}
+                                        </span>
+                                        <span className={`font-mono text-[10px] ${themeSubtleText}`}>
+                                          {multiBlastRadius.indirectImpacted.length}
+                                        </span>
+                                      </div>
+                                      {multiBlastRadius.indirectImpacted.length > 0 ? (
+                                        <div className="flex flex-wrap gap-1">
+                                          {multiBlastRadius.indirectImpacted.map((svcName) => (
+                                            <span
+                                              key={`hop2-${svcName}`}
+                                              className={`whitespace-nowrap border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                                isLight
+                                                  ? "border-indigo-300 bg-indigo-50 text-indigo-900"
+                                                  : "border-indigo-500/35 bg-indigo-500/10 text-indigo-200"
+                                              }`}
+                                            >
+                                              {svcName}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      ) : (
+                                        <span className={`text-[10.5px] ${themeSubtleText}`}>
+                                          {t("None", "Không có")}
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
                                 )}
@@ -8292,7 +8335,8 @@ export function LiveStudioWorkbench({
                         </div>
                       )}
 
-                      {/* Background Traffic & Simple Game Rules */}
+                      {/* Background Traffic & Simple Game Rules (hidden on Change Impact — no RPS/Budget/Quota needed) */}
+                      {activeGoalId !== "change-impact" && (
                       <div
                         data-testid="studio-difficulty-rules"
                         className={`space-y-2.5 p-2.5 text-xs ${themeBox}`}
@@ -8301,7 +8345,7 @@ export function LiveStudioWorkbench({
                           {t("Traffic & Rules", "API tạo tải nền & Luật chơi")}
                         </p>
 
-                        {/* Background Probe Endpoints */}
+                        {/* Background Probe Endpoints (collapsed by default — auto-picked by target services) */}
                         {(() => {
                           const endpointOptions =
                             hasSelectedEndpoint || !baselineDraft
@@ -8313,15 +8357,33 @@ export function LiveStudioWorkbench({
                           const primaryEpLabel = primaryEp ? primaryEp.label : `GET ${primaryPath}`;
                           const extraEpCount = Math.max(0, baselinePathsDraft.length - 1);
                           return (
-                            <div ref={endpointDropdownRef} className="space-y-1">
+                            <div ref={endpointDropdownRef} className="space-y-1.5">
                               <div className="flex items-center justify-between gap-2">
                                 <span className={`text-[11.5px] font-medium ${themeSubtleText}`}>
-                                  {t("Probe APIs", "API kiểm thử")}
+                                  {t("Probe APIs", "API kiểm thử")}{" "}
+                                  <span className="font-mono text-[10.5px]">· {baselinePathsDraft.length}/4</span>
                                 </span>
-                                <span className={`font-mono text-[10.5px] font-semibold ${themeSubtleText}`}>
-                                  {baselinePathsDraft.length}/4
-                                </span>
+                                <button
+                                  type="button"
+                                  data-testid="studio-probe-apis-toggle"
+                                  aria-expanded={probeApisExpanded}
+                                  onClick={() => {
+                                    setProbeApisExpanded((open) => {
+                                      if (open) setEndpointMenuOpen(false);
+                                      return !open;
+                                    });
+                                  }}
+                                  className={`inline-flex items-center gap-0.5 text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 ${themeSubtleText}`}
+                                >
+                                  {probeApisExpanded ? t("Hide", "Ẩn") : t("Customize", "Tùy chỉnh")}
+                                  <ChevronDown
+                                    aria-hidden="true"
+                                    className={`size-3 transition-transform ${probeApisExpanded ? "rotate-180" : ""}`}
+                                  />
+                                </button>
                               </div>
+                              {probeApisExpanded && (
+                              <>
                               <button
                                 type="button"
                                 disabled={Boolean(authoring.frozen)}
@@ -8427,6 +8489,8 @@ export function LiveStudioWorkbench({
                                     </button>
                                   </div>
                                 )}
+                              </>
+                              )}
                             </div>
                           );
                         })()}
@@ -8467,29 +8531,23 @@ export function LiveStudioWorkbench({
                               : "border-slate-700/80 bg-slate-900/50 text-slate-300"
                           }`}
                         >
-                          {activeGoalId === "change-impact"
+                          {autoBlindMode
                             ? t(
-                                "Prediction locked before PAUSE/STOP.",
-                                "Khóa dự đoán trước khi chạy PAUSE/STOP.",
+                                "Faults stay hidden on 3D until diagnosed.",
+                                "Ẩn lỗi 3D cho đến khi SV khóa chẩn đoán.",
                               )
-                            : autoBlindMode
+                            : activeGoalId === null && activeScaleTargets.length === 0
                               ? t(
-                                  "Faults stay hidden on 3D until diagnosed.",
-                                  "Ẩn lỗi 3D cho đến khi SV khóa chẩn đoán.",
+                                  "Pick at least 1 fault or Scale target above.",
+                                  "Chọn ít nhất 1 sự cố hoặc mục tiêu Scale ở trên.",
                                 )
-                              : activeGoalId === null && activeScaleTargets.length === 0
-                                ? t(
-                                    "Pick at least 1 fault or Scale target above.",
-                                    "Chọn ít nhất 1 sự cố hoặc mục tiêu Scale ở trên.",
-                                  )
-                                : t(
-                                    "All services start healthy · Focus on scaling.",
-                                    "Mở bài khỏe 100% · Tập trung mở rộng replica.",
-                                  )}
+                              : t(
+                                  "All services start healthy · Focus on scaling.",
+                                  "Mở bài khỏe 100% · Tập trung mở rộng replica.",
+                                )}
                         </p>
 
-                        {/* Change Budget (hidden on Change Impact where prescribed fault actions are fixed, not trial-and-error) */}
-                        {activeGoalId !== "change-impact" && (
+                        {/* Change Budget */}
                         <div data-testid="studio-max-actions" className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-[11px] font-medium ${themeSubtleText}`}>
@@ -8588,7 +8646,6 @@ export function LiveStudioWorkbench({
                             );
                           })()}
                         </div>
-                        )}
 
                         {/* Cluster Scale Quota (reserve pool of extra scale pods across all services) */}
                         {(activeGoalId === "scale" || activeGoalId === null) && (
@@ -8703,6 +8760,7 @@ export function LiveStudioWorkbench({
                           </div>
                         )}
                       </div>
+                      )}
                     </div>
                   )}
 

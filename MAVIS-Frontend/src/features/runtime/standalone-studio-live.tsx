@@ -1990,7 +1990,13 @@ function StandaloneStudioContent() {
                 ? existingTargets.filter((item) => item.service !== service)
                 : [...existingTargets, { action: defaultAct, service }].slice(0, 6);
               const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? true;
-              const smartImpactPath = pickSmartPath(nextTargets[0]?.service ?? service);
+              const smartImpactPaths = Array.from(
+                new Set(
+                  (nextTargets.length > 0 ? nextTargets.map((item) => item.service) : [service]).map((s) =>
+                    pickSmartPath(s),
+                  ),
+                ),
+              ).slice(0, 4);
               saveVisualExercise.mutate({
                 exerciseType: "CHANGE_IMPACT",
                 predictionRequired: keepPredReq,
@@ -2002,8 +2008,8 @@ function StandaloneStudioContent() {
                 minReplicas: [],
                 maxErrorRatePercent: "",
                 maxP95Ms: "",
-                baselinePath: smartImpactPath,
-                baselinePaths: [smartImpactPath],
+                baselinePath: smartImpactPaths[0] ?? pickSmartPath(service),
+                baselinePaths: smartImpactPaths,
                 allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",

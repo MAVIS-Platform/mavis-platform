@@ -4371,4 +4371,9 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
   assert.ok(workbenchSrc.includes("{authoring && !isPreviewMode && ("));
   assert.ok(workbenchSrc.includes("{showLiveSessionControls && !bottomCollapsed && ("));
   assert.ok(workbenchSrc.includes("{showLiveSessionControls && !missionHidden && ("));
+
+  // 3. Probe APIs collapsed behind Customize toggle & entire Traffic & Rules card hidden on Change Impact
+  assert.ok(workbenchSrc.includes('data-testid="studio-probe-apis-toggle"'));
+  assert.match(workbenchSrc, /activeGoalId !== "change-impact" && \(\s*<div\s+data-testid="studio-difficulty-rules"/);
+  assert.ok(workbenchSrc.includes("hop1-${svcName}") && workbenchSrc.includes("hop2-${svcName}"));
 });
