@@ -3659,6 +3659,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   );
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-input"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-apply-btn"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-fault-service-status"'));
   assert.ok(workbenchSrc.includes("[10, 25, 50, 100].map((pct) => {"));
 
   // RPS-proportional traffic packet density & speed (1 RPS vs 5 vs 15 vs 30 vs 50 must differ visibly)

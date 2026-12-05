@@ -7007,10 +7007,25 @@ export function LiveStudioWorkbench({
                             const activeCpuTraps = initialCpuEntries;
                             const hasAnyPaintedFault =
                               authoring.initialStoppedServices.length > 0 || activeCpuTraps.length > 0;
-                            const painterBtn = (active: boolean) =>
-                              `h-8 border px-2 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
-                                active ? themeActiveBtn : themeIdleBtn
+                            const painterBtn = (
+                              active: boolean,
+                              tone: "rose" | "amber" = "amber",
+                            ) =>
+                              `h-8 border px-1.5 font-mono text-[11.5px] font-semibold transition disabled:opacity-45 ${themeRadius} ${
+                                active
+                                  ? tone === "rose"
+                                    ? isLight
+                                      ? "border-rose-400 bg-rose-50 text-rose-800 shadow-xs"
+                                      : "border-rose-500/60 bg-rose-500/20 text-rose-200"
+                                    : isLight
+                                      ? "border-amber-400 bg-amber-50 text-amber-900 shadow-xs"
+                                      : "border-amber-500/60 bg-amber-500/20 text-amber-200"
+                                  : themeIdleBtn
                               }`;
+                            const isCustomCpuActive =
+                              !startsDown &&
+                              selCpuLimit != null &&
+                              ![10, 25, 50].includes(selCpuLimit);
                             return (
                               <div
                                 data-testid="studio-3d-fault-painter"
@@ -7024,8 +7039,34 @@ export function LiveStudioWorkbench({
                                     {t("Initial Fault at Open", "Sự cố cài sẵn lúc mở bài")}
                                   </span>
                                   {(isSelectedInfra ? rawSelectedSvc : svc) && (
-                                    <span className="truncate font-mono text-xs font-semibold text-foreground">
-                                      {isSelectedInfra ? rawSelectedSvc : svc}
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                      <span className="truncate font-mono text-xs font-semibold text-foreground">
+                                        {isSelectedInfra ? rawSelectedSvc : svc}
+                                      </span>
+                                      {!isSelectedInfra && (
+                                        <span
+                                          data-testid="studio-fault-service-status"
+                                          className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                            startsDown
+                                              ? isLight
+                                                ? "border-rose-300 bg-rose-50 text-rose-700"
+                                                : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                              : selCpuLimit != null
+                                                ? isLight
+                                                  ? "border-amber-300 bg-amber-50 text-amber-800"
+                                                  : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                                : isLight
+                                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                          }`}
+                                        >
+                                          {startsDown
+                                            ? "0x"
+                                            : selCpuLimit != null
+                                              ? `CPU ${selCpuLimit}%`
+                                              : t("Healthy", "Khỏe")}
+                                        </span>
+                                      )}
                                     </span>
                                   )}
                                 </div>
@@ -7041,17 +7082,7 @@ export function LiveStudioWorkbench({
                                   <div className="grid grid-cols-4 gap-1.5">
                                     <button
                                       type="button"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      onClick={() => {
-                                        if (startsDown) authoring.onToggleInitialStopped(svc, false);
-                                        if (selCpuLimit != null) authoring.onSetInitialCpuLimit?.(svc, null);
-                                      }}
-                                      className={painterBtn(!startsDown && selCpuLimit == null)}
-                                    >
-                                      {t("Healthy", "Khỏe")}
-                                    </button>
-                                    <button
-                                      type="button"
+                                      aria-pressed={startsDown}
                                       disabled={
                                         authoring.busy ||
                                         authoring.frozen ||
@@ -7063,7 +7094,9 @@ export function LiveStudioWorkbench({
                                               "Entry gateway must stay running so probe traffic can enter the cluster.",
                                               "Không tắt cổng vào (api-gateway) để giữ traffic kiểm thử đi vào hệ thống.",
                                             )
-                                          : undefined
+                                          : startsDown
+                                            ? t("Click again to restore Healthy", "Bấm lại để bỏ tắt (về Khỏe)")
+                                            : undefined
                                       }
                                       onClick={() => {
                                         if (!startsDown && replicaSvcDraft === svc) {
@@ -7071,51 +7104,34 @@ export function LiveStudioWorkbench({
                                         }
                                         authoring.onToggleInitialStopped(svc, false);
                                       }}
-                                      className={painterBtn(startsDown)}
+                                      className={painterBtn(startsDown, "rose")}
                                     >
                                       {t("Down 0x", "Tắt 0x")}
                                     </button>
-                                    <button
-                                      type="button"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      onClick={() =>
-                                        authoring.onSetInitialCpuLimit?.(
-                                          svc,
-                                          !startsDown && selCpuLimit === 25 ? null : 25,
-                                        )
-                                      }
-                                      className={painterBtn(!startsDown && selCpuLimit === 25)}
-                                    >
-                                      CPU 25%
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      onClick={() =>
-                                        authoring.onSetInitialCpuLimit?.(
-                                          svc,
-                                          !startsDown && selCpuLimit === 50 ? null : 50,
-                                        )
-                                      }
-                                      className={painterBtn(!startsDown && selCpuLimit === 50)}
-                                    >
-                                      CPU 50%
-                                    </button>
+                                    {([10, 25, 50] as const).map((pct) => {
+                                      const active = !startsDown && selCpuLimit === pct;
+                                      return (
+                                        <button
+                                          key={pct}
+                                          type="button"
+                                          aria-pressed={active}
+                                          disabled={authoring.busy || authoring.frozen}
+                                          title={
+                                            active
+                                              ? t("Click again to restore Healthy", "Bấm lại để gỡ giới hạn CPU (về Khỏe)")
+                                              : undefined
+                                          }
+                                          onClick={() =>
+                                            authoring.onSetInitialCpuLimit?.(svc, active ? null : pct)
+                                          }
+                                          className={painterBtn(active, "amber")}
+                                        >
+                                          CPU {pct}%
+                                        </button>
+                                      );
+                                    })}
                                   </div>
                                   <div className="flex items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      onClick={() =>
-                                        authoring.onSetInitialCpuLimit?.(
-                                          svc,
-                                          !startsDown && selCpuLimit === 10 ? null : 10,
-                                        )
-                                      }
-                                      className={`${painterBtn(!startsDown && selCpuLimit === 10)} shrink-0`}
-                                    >
-                                      CPU 10%
-                                    </button>
                                     <div className="relative flex-1">
                                       <input
                                         type="number"
@@ -7137,9 +7153,9 @@ export function LiveStudioWorkbench({
                                           authoring.onSetInitialCpuLimit?.(svc, clamped);
                                         }}
                                         placeholder={
-                                          selCpuLimit != null && ![10, 25, 50].includes(selCpuLimit)
+                                          isCustomCpuActive
                                             ? `${selCpuLimit}%`
-                                            : t("Custom 10–80%", "Tự nhập 10–80%")
+                                            : t("Custom CPU 10–80%", "Tự nhập CPU 10–80%")
                                         }
                                         className={`h-8 w-full border px-2 pr-6 font-mono text-xs shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
                                       />
@@ -7163,14 +7179,25 @@ export function LiveStudioWorkbench({
                                         setCustomCpuDraft(String(clamped));
                                         authoring.onSetInitialCpuLimit?.(svc, clamped);
                                       }}
-                                      className={`${painterBtn(
-                                        !startsDown &&
-                                          selCpuLimit != null &&
-                                          ![10, 25, 50].includes(selCpuLimit),
-                                      )} shrink-0`}
+                                      className={`${painterBtn(isCustomCpuActive, "amber")} shrink-0 px-2.5`}
                                     >
                                       {t("Apply", "Áp dụng")}
                                     </button>
+                                    {isCustomCpuActive && (
+                                      <button
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        aria-label={t("Clear custom CPU limit", "Gỡ giới hạn CPU tự nhập")}
+                                        title={t("Clear custom CPU limit (back to Healthy)", "Gỡ giới hạn CPU tự nhập (về Khỏe)")}
+                                        onClick={() => {
+                                          setCustomCpuDraft("");
+                                          authoring.onSetInitialCpuLimit?.(svc, null);
+                                        }}
+                                        className={`h-8 shrink-0 border px-2 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${themeIdleBtn}`}
+                                      >
+                                        ×
+                                      </button>
+                                    )}
                                   </div>
                                   </div>
                                 ) : (
@@ -7455,21 +7482,28 @@ export function LiveStudioWorkbench({
                           {activeGoalId === "recovery" && (
                             <div className="space-y-2">
                               {svc && !isSelectedInfra && (
-                                <div className="grid grid-cols-2 gap-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <code className="truncate font-mono text-xs font-semibold text-foreground">
+                                      {svc}
+                                    </code>
+                                    <span
+                                      className={`shrink-0 rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                        startsDown
+                                          ? isLight
+                                            ? "border-rose-300 bg-rose-50 text-rose-700"
+                                            : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                          : isLight
+                                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                            : "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                      }`}
+                                    >
+                                      {startsDown ? "0x" : t("Healthy", "Khỏe")}
+                                    </span>
+                                  </span>
                                   <button
                                     type="button"
-                                    disabled={authoring.busy || authoring.frozen}
-                                    onClick={() => {
-                                      if (startsDown) authoring.onToggleInitialStopped(svc, false);
-                                    }}
-                                    className={`h-8 border font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
-                                      !startsDown ? themeActiveBtn : themeIdleBtn
-                                    }`}
-                                  >
-                                    {t("Healthy", "Khỏe")}
-                                  </button>
-                                  <button
-                                    type="button"
+                                    aria-pressed={startsDown}
                                     disabled={
                                       authoring.busy ||
                                       authoring.frozen ||
@@ -7481,13 +7515,17 @@ export function LiveStudioWorkbench({
                                             "Entry gateway must stay running so probe traffic can enter the cluster.",
                                             "Không tắt cổng vào (api-gateway) để giữ traffic kiểm thử đi vào hệ thống.",
                                           )
-                                        : undefined
+                                        : startsDown
+                                          ? t("Click again to restore Healthy", "Bấm lại để bỏ tắt (về Khỏe)")
+                                          : undefined
                                     }
-                                    onClick={() => {
-                                      if (!startsDown) authoring.onToggleInitialStopped(svc, false);
-                                    }}
-                                    className={`h-8 border font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
-                                      startsDown ? themeActiveBtn : themeIdleBtn
+                                    onClick={() => authoring.onToggleInitialStopped(svc, false)}
+                                    className={`h-8 shrink-0 border px-3 font-mono text-xs font-semibold transition disabled:opacity-45 ${themeRadius} ${
+                                      startsDown
+                                        ? isLight
+                                          ? "border-rose-400 bg-rose-50 text-rose-800 shadow-xs"
+                                          : "border-rose-500/60 bg-rose-500/20 text-rose-200"
+                                        : themeIdleBtn
                                     }`}
                                   >
                                     {t("Down 0x", "Tắt sẵn 0x")}
