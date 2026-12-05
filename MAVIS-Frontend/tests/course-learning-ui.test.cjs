@@ -1056,6 +1056,53 @@ test("quiz import parser validates JSON and CSV into typed questions", () => {
   assert.equal(json.draft.questions.length, 2);
   assert.equal(json.draft.questions[1].type, "MULTI_CHOICE");
 
+  const portableAsset = parseQuizJson(
+    JSON.stringify({
+      title: "Module 2 – Service Decomposition and API Design",
+      questions: [
+        {
+          id: "M2Q1",
+          type: "single_select",
+          question: "What is a bounded context?",
+          options: [
+            { value: "A", text: "A consistent domain boundary" },
+            { value: "B", text: "A dedicated database server" },
+          ],
+          correctAnswer: "A",
+        },
+        {
+          id: "M2Q5",
+          type: "multi_select",
+          question: "Choose event communication uses",
+          options: [
+            { value: "A", text: "Background processing" },
+            { value: "B", text: "Notifications" },
+            { value: "C", text: "Immediate request response" },
+            { value: "D", text: "Independent consumers" },
+          ],
+          correctAnswers: ["A", "B", "D"],
+        },
+        {
+          id: "M2Q6",
+          type: "true_false",
+          question: "Should services write every database?",
+          options: [{ value: "true", text: "True" }, { value: "false", text: "False" }],
+          correctAnswer: "false",
+        },
+      ],
+    }),
+  );
+  assert.deepEqual(portableAsset.errors, []);
+  assert.equal(portableAsset.draft.lesson, "Module 2 – Service Decomposition and API Design");
+  assert.deepEqual(portableAsset.draft.questions.map((question) => question.options), [
+    ["A consistent domain boundary", "A dedicated database server"],
+    ["Background processing", "Notifications", "Immediate request response", "Independent consumers"],
+    ["True", "False"],
+  ]);
+  assert.equal(portableAsset.draft.questions[0].correctOption, 0);
+  assert.deepEqual(portableAsset.draft.questions[1].correctOptions, [0, 1, 3]);
+  assert.equal(portableAsset.draft.questions[2].correctOption, 1);
+
   const csv = parseQuizCsv(
     'type,prompt,options,correct,explanation,points\nSINGLE_CHOICE,"Pick one","A|B",1,"Because B",1',
   );

@@ -85,23 +85,66 @@ function parseCorrect(value: string) {
     .map((part) => Number(part));
 }
 
+function normalizeJsonType(value: unknown): QuizQuestionType {
+  const type = typeof value === "string" ? value.trim().toUpperCase() : "SINGLE_CHOICE";
+  if (type === "SINGLE_SELECT" || type === "SINGLE_CHOICE") return "SINGLE_CHOICE";
+  if (type === "MULTI_SELECT" || type === "MULTI_CHOICE") return "MULTI_CHOICE";
+  if (type === "TRUE_FALSE" || type === "TRUE/FALSE") return "TRUE_FALSE";
+  return "SINGLE_CHOICE";
+}
+
+type JsonOption = { text: string; value?: string };
+
+function normalizeJsonOptions(value: unknown): JsonOption[] {
+  if (!Array.isArray(value)) return [];
+  return value.map((option) => {
+    if (option && typeof option === "object") {
+      const record = option as Record<string, unknown>;
+      return {
+        text: typeof record["text"] === "string" ? record["text"] : String(record["value"] ?? ""),
+        ...(typeof record["value"] === "string" ? { value: record["value"] } : {}),
+      };
+    }
+    return { text: String(option) };
+  });
+}
+
+function optionIndex(value: unknown, options: JsonOption[]): number | undefined {
+  if (typeof value === "number" && Number.isInteger(value)) return value;
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return undefined;
+  const byValue = options.findIndex((option) => option.value?.trim().toLowerCase() === normalized);
+  if (byValue >= 0) return byValue;
+  const byText = options.findIndex((option) => option.text.trim().toLowerCase() === normalized);
+  if (byText >= 0) return byText;
+  if (/^[a-z]$/i.test(normalized)) return normalized.charCodeAt(0) - "a".charCodeAt(0);
+  const numeric = Number(normalized);
+  return Number.isInteger(numeric) ? numeric : undefined;
+}
+
 function normalizeJsonQuestion(raw: unknown, index: number): QuizQuestion {
   if (!raw || typeof raw !== "object") throw new Error(`Question ${index + 1} must be an object`);
   const value = raw as Record<string, unknown>;
-  const options = Array.isArray(value["options"]) ? value["options"].map(String) : [];
-  const typeValue = typeof value["type"] === "string" ? value["type"].toUpperCase() : "SINGLE_CHOICE";
-  const type = (["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE"].includes(typeValue)
-    ? typeValue
-    : "SINGLE_CHOICE") as QuizQuestionType;
+  const sourceOptions = normalizeJsonOptions(value["options"]);
+  const options = sourceOptions.map((option) => option.text);
+  const type = normalizeJsonType(value["type"]);
+  const rawMulti = Array.isArray(value["correctOptions"])
+    ? value["correctOptions"]
+    : Array.isArray(value["correctAnswers"])
+      ? value["correctAnswers"]
+      : null;
+  const correctOptions = rawMulti?.map((answer) => optionIndex(answer, sourceOptions)).filter(
+    (answer): answer is number => answer !== undefined,
+  );
+  const correctOption = optionIndex(value["correctOption"] ?? value["correctAnswer"], sourceOptions);
   return {
     ...(typeof value["id"] === "string" ? { id: value["id"] } : {}),
-    prompt: typeof value["prompt"] === "string" ? value["prompt"] : "",
+    prompt: typeof value["prompt"] === "string" ? value["prompt"] : typeof value["question"] === "string" ? value["question"] : "",
     type,
     options,
-    ...(typeof value["correctOption"] === "number" ? { correctOption: value["correctOption"] } : {}),
-    ...(Array.isArray(value["correctOptions"])
-      ? { correctOptions: value["correctOptions"].map(Number) }
-      : {}),
+    ...(type === "MULTI_CHOICE" && correctOptions ? { correctOptions } : {}),
+    ...(type !== "MULTI_CHOICE" && correctOption !== undefined ? { correctOption } : {}),
     explanation: typeof value["explanation"] === "string" ? value["explanation"] : "",
     points: typeof value["points"] === "number" ? value["points"] : 1,
   };
@@ -116,7 +159,7 @@ export function parseQuizJson(text: string): { draft: QuizDraft; errors: string[
   const rawQuestions = Array.isArray(source["questions"]) ? source["questions"] : [];
   const questions = rawQuestions.map((question, index) => normalizeJsonQuestion(question, index));
   const draft: QuizDraft = {
-    lesson: typeof source["lesson"] === "string" ? source["lesson"] : "",
+    lesson: typeof source["lesson"] === "string" ? source["lesson"] : typeof source["title"] === "string" ? source["title"] : "",
     passPercent:
       typeof source["passPercent"] === "number" ? source["passPercent"] : DEFAULT_PASS_PERCENT,
     questions,
