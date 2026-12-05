@@ -31,12 +31,13 @@ public class DiagramProjectionServiceImpl implements DiagramProjectionService {
         if(nodes.size()>10000 || edges.size()>50000)throw new BusinessException(ErrorCode.BAD_REQUEST,"Diagram projection exceeds supported budget");
         var ordered=nodes.stream().sorted(Comparator.comparing(e->e.getId().toString())).toList();
         var containerKinds=Set.of("SERVICE_CONTAINER","DATABASE","EXTERNAL_SYSTEM","QUEUE_BROKER","MESSAGE_CHANNEL");
-        var containers=ordered.stream().filter(e->containerKinds.contains(e.getElementType())).toList();
-        var components=ordered.stream().filter(e->!"CLASS_INTERFACE".equals(e.getElementType())).toList();
+        var reviewFiltered=ordered.stream().filter(e->!isExcludedContextElement(e)).toList();
+        var containers=reviewFiltered.stream().filter(e->containerKinds.contains(e.getElementType())).toList();
+        var components=reviewFiltered.stream().filter(e->!"CLASS_INTERFACE".equals(e.getElementType())).toList();
         var projections = new ArrayList<>(List.of(
-                create(model,"DEPENDENCY_GRAPH","SERVICE",containers,edges),
-                create(model,"C4","CONTAINER",containers,edges),
-                create(model,"C4","COMPONENT",components,edges)));
+                create(model,"DEPENDENCY_GRAPH","SERVICE",containers,ordered,edges),
+                create(model,"C4","CONTAINER",containers,ordered,edges),
+                create(model,"C4","COMPONENT",components,ordered,edges)));
         var workspace = model.getProject().getWorkspace();
         if (workspace != null && (workspace.isCourseMode()
                 || "TEACHER_REFERENCE".equalsIgnoreCase(model.getProject().getProjectType())
@@ -126,9 +127,35 @@ public class DiagramProjectionServiceImpl implements DiagramProjectionService {
         }
         return false;
     }
-    private DiagramVersion create(ModelVersion model,String notation,String level,List<ModelElement> nodes,List<ModelRelationship> edges){
+    private static boolean isExcludedContextElement(ModelElement node) {
+        if (!"EXTERNAL_SYSTEM".equals(node.getElementType()) && !"PERSON".equals(node.getElementType())) {
+            return false;
+        }
+        var properties = node.getProperties();
+        if (properties == null) return false;
+        String state = properties.path("contextReviewState").asText();
+        return "PROPOSED".equals(state) || "REJECTED".equals(state);
+    }
+
+    private static UUID resolveProjectedEndpoint(UUID startId, Set<UUID> visibleIds, Map<UUID, ModelElement> byId) {
+        if (startId == null) return null;
+        if (visibleIds.contains(startId)) return startId;
+        var visited = new HashSet<UUID>();
+        ModelElement cur = byId.get(startId);
+        while (cur != null && visited.add(cur.getId())) {
+            if (visibleIds.contains(cur.getId())) return cur.getId();
+            ModelElement parent = cur.getParentElement();
+            if (parent == null) break;
+            cur = byId.getOrDefault(parent.getId(), parent);
+        }
+        return null;
+    }
+
+    private DiagramVersion create(ModelVersion model,String notation,String level,List<ModelElement> nodes,List<ModelElement> allNodes,List<ModelRelationship> edges){
         var layout=json.createObjectNode().put("schemaVersion","1.0").put("modelVersionId",model.getId().toString());
         var positions=layout.putArray("nodes");var ids=new HashSet<UUID>();nodes.forEach(n->ids.add(n.getId()));
+        var allById=new HashMap<UUID,ModelElement>();allNodes.forEach(n->allById.put(n.getId(),n));
+        boolean rollUpToContainer=("C4".equals(notation)&&"CONTAINER".equals(level))||("DEPENDENCY_GRAPH".equals(notation)&&"SERVICE".equals(level));
         for(int i=0;i<nodes.size();i++){
             var node=nodes.get(i);ids.add(node.getId());
             var point=positions.addObject().put("id",node.getId().toString()).put("name",node.getName()).put("kind",node.getElementType()).put("type",node.getElementType()).put("status",node.getStatus()).put("x",(i%8)*280).put("y",(i/8)*180);
@@ -143,10 +170,20 @@ public class DiagramProjectionServiceImpl implements DiagramProjectionService {
             if(node.getParentElement()!=null && ids.contains(node.getParentElement().getId()))point.put("parentId",node.getParentElement().getId().toString());
         }
         var connections=layout.putArray("edges");
-        edges.stream().filter(e->ids.contains(e.getSourceElement().getId())&&ids.contains(e.getTargetElement().getId())).sorted(Comparator.comparing(e->e.getId().toString())).forEach(e->connections.addObject()
-                .put("id",e.getId().toString()).put("from",e.getSourceElement().getId().toString()).put("to",e.getTargetElement().getId().toString()).put("type",e.getRelationType())
-                .put("source",e.getSourceElement().getId().toString()).put("target",e.getTargetElement().getId().toString()).put("relationType",e.getRelationType()).put("label",e.getRelationType()).put("originLayer",e.getOriginLayer()).put("direction",e.getDirection())
-                .put("resolutionStatus", e.getProperties() == null ? "UNKNOWN" : e.getProperties().path("resolutionStatus").asText("UNKNOWN")));
+        var seenEdges=new HashSet<String>();
+        edges.stream().sorted(Comparator.comparing(e->e.getId().toString())).forEach(e->{
+            UUID src=e.getSourceElement().getId();
+            UUID tgt=e.getTargetElement().getId();
+            UUID effSrc=rollUpToContainer?resolveProjectedEndpoint(src,ids,allById):(ids.contains(src)?src:null);
+            UUID effTgt=rollUpToContainer?resolveProjectedEndpoint(tgt,ids,allById):(ids.contains(tgt)?tgt:null);
+            if(effSrc==null||effTgt==null||effSrc.equals(effTgt))return;
+            String dedupKey=effSrc+":"+effTgt+":"+e.getRelationType();
+            if(rollUpToContainer && !seenEdges.add(dedupKey))return;
+            connections.addObject()
+                .put("id",e.getId().toString()).put("from",effSrc.toString()).put("to",effTgt.toString()).put("type",e.getRelationType())
+                .put("source",effSrc.toString()).put("target",effTgt.toString()).put("relationType",e.getRelationType()).put("label",e.getRelationType()).put("originLayer",e.getOriginLayer()).put("direction",e.getDirection())
+                .put("resolutionStatus", e.getProperties() == null ? "UNKNOWN" : e.getProperties().path("resolutionStatus").asText("UNKNOWN"));
+        });
         return DiagramVersion.builder().modelVersion(model).notation(notation).level(level).layoutJson(layout).build();
     }
     @Override @Transactional(readOnly=true)

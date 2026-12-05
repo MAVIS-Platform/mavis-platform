@@ -33,6 +33,7 @@ public class AiExplainRequestDTO {
     @Schema(description = "ID phiên thực nghiệm (nếu phạm vi là RUNTIME_TRACE)")
     private UUID runtimeSessionId;
 
+    @com.fasterxml.jackson.annotation.JsonAlias("question")
     @Schema(description = "Câu hỏi bổ sung từ người dùng (nếu có)")
     private String userQuestion;
     private UUID findingId;

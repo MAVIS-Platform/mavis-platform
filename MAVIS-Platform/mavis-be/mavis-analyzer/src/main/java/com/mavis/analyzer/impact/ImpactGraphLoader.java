@@ -61,7 +61,11 @@ public class ImpactGraphLoader {
     );
 
     public record EvidenceView(String id,UUID sourceSnapshotId,String locator,String adapterVersion,String sourceType,JsonNode provenance){}
-    public record Snapshot(ImpactWorkerClient.Request request,Map<String,String> serviceNames,Map<String,EvidenceView> evidence,List<String> warnings){}
+    public record Snapshot(ImpactWorkerClient.Request request,Map<String,String> serviceNames,Map<String,EvidenceView> evidence,List<String> warnings,Map<String,String> elementTypes){
+        public Snapshot(ImpactWorkerClient.Request request,Map<String,String> serviceNames,Map<String,EvidenceView> evidence,List<String> warnings){
+            this(request,serviceNames,evidence,warnings,Map.of());
+        }
+    }
     @Transactional(readOnly=true)
     public Snapshot load(UUID modelId,UUID target,String expectedRevision,int maxDepth,int maxPaths){
         if(maxDepth<1||maxDepth>100||maxPaths<1||maxPaths>10000)throw invalid();
@@ -73,9 +77,13 @@ public class ImpactGraphLoader {
         if(!ready)throw new BusinessException(ErrorCode.BAD_REQUEST,"Impact requires a completed, version-pinned model");
         var allEls = elements.findByModelVersionId(modelId);
         var names = new TreeMap<String, String>();
+        var types = new TreeMap<String, String>();
         allEls.stream()
                 .filter(e -> e.getElementType() != null && IMPACT_NODE_TYPES.contains(e.getElementType()))
-                .forEach(e -> names.put(e.getId().toString(), e.getName()));
+                .forEach(e -> {
+                    names.put(e.getId().toString(), e.getName());
+                    types.put(e.getId().toString(), e.getElementType());
+                });
 
         UUID resolvedTargetId = target;
         if (!names.containsKey(target.toString())) {
@@ -218,7 +226,7 @@ public class ImpactGraphLoader {
             throw new IllegalStateException("Cannot fingerprint service graph");
         }
         if (expectedRevision != null && !expectedRevision.equals(revision)) throw new BusinessException(ErrorCode.BAD_REQUEST, "Graph revision mismatch");
-        return new Snapshot(new ImpactWorkerClient.Request(modelId.toString(), modelId.toString(), revision, true, resolvedTargetId.toString(), new ArrayList<>(names.keySet()), edges, maxDepth, List.of(), maxPaths), Map.copyOf(names), Map.copyOf(evidenceViews), List.of("SERVICE_HTTP_EDGES_INCLUDED", "CASCADING_MULTI_HOP_CONTAINER_RESOLVED"));
+        return new Snapshot(new ImpactWorkerClient.Request(modelId.toString(), modelId.toString(), revision, true, resolvedTargetId.toString(), new ArrayList<>(names.keySet()), edges, maxDepth, List.of(), maxPaths), Map.copyOf(names), Map.copyOf(evidenceViews), List.of("SERVICE_HTTP_EDGES_INCLUDED", "CASCADING_MULTI_HOP_CONTAINER_RESOLVED"), Map.copyOf(types));
     }
 
     private boolean isChannelOrBroker(ModelElement el) {

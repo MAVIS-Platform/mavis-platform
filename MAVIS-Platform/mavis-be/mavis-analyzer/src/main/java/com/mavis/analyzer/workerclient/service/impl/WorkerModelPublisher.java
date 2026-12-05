@@ -62,7 +62,7 @@ public class WorkerModelPublisher {
         boolean complete=outcome.status()==WorkerContract.Status.COMPLETED;
         boolean notApplicable=outcome.status()==WorkerContract.Status.NOT_APPLICABLE;
         if(outcome.status()==WorkerContract.Status.CANCELLED)throw new IllegalStateException("Worker attempt cancelled");
-        if(!hasJava && !complete)throw new IllegalStateException("Csharp analysis did not complete");
+        if(!hasJava && !complete && !notApplicable)throw new IllegalStateException("Csharp analysis did not complete");
         if(complete) {
             if(execution.context()==null || !execution.context().jobId().equals(jobId.toString()) || !execution.context().attemptId().equals(attempt.toString()) ||
                     !execution.context().sourceSnapshotId().equals(job.getSourceSnapshot().getId().toString()) || !execution.context().projectId().equals(project.getId().toString()))
@@ -203,8 +203,8 @@ public class WorkerModelPublisher {
                         : ("EXTERNAL_SYSTEM".equals(actorType) ? "External system integration" : "Interacts with system");
                 if(actorEl==null) {
                     ObjectNode props=json.createObjectNode()
-                            .put("contextReviewState","CONFIRMED")
-                            .put("contextFactOrigin","USER_CONFIRMED")
+                            .put("contextReviewState","PROPOSED")
+                            .put("contextFactOrigin","AI_INFERRED")
                             .put("contextActionLabel",actionLabel)
                             .put("enrichmentSource","AI_C4_SKILL");
                     if(actor.responsibility()!=null && !actor.responsibility().isBlank()) props.put("responsibility",actor.responsibility().trim());
@@ -345,10 +345,14 @@ public class WorkerModelPublisher {
 
     private Evidence relationshipEvidence(SourceSnapshot snapshot,ModelVersion version,ModelRelationship rel,String path,String excerpt) {
         String base=path!=null && !path.isBlank()?path:"repository";
-        String loc=truncate(base.matches(".*:\\d+.*")?base:base+":1",500);
-        return Evidence.builder().sourceSnapshot(snapshot).modelVersion(version).relationship(rel).sourceType(inferEvidenceSourceType(base))
+        String sourceType=inferEvidenceSourceType(base);
+        String loc="STATIC_CODE".equals(sourceType)
+                ? truncate(base.matches(".*:\\d+.*")?base:base+":1",500)
+                : truncate(base,500);
+        String role="STATIC_CODE".equals(sourceType) ? "CALL_SITE" : "CLIENT_CONFIGURATION";
+        return Evidence.builder().sourceSnapshot(snapshot).modelVersion(version).relationship(rel).sourceType(sourceType)
                 .locator(loc).adapterVersion("DEEPSEEK_C4_SKILL")
-                .provenance(json.createObjectNode().put("communicationRole","CALL_SITE"))
+                .provenance(json.createObjectNode().put("communicationRole",role))
                 .excerpt(excerpt!=null && !excerpt.isBlank()?excerpt:"AI_C4_SKILL").build();
     }
 }

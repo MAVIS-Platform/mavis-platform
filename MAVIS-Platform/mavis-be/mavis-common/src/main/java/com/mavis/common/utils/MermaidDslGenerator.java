@@ -37,7 +37,7 @@ public final class MermaidDslGenerator {
         }
 
         if ("C4".equalsIgnoreCase(notation)) {
-            return generateC4Diagram(layoutJson, "COMPONENT".equalsIgnoreCase(level));
+            return generateC4Diagram(layoutJson, level);
         }
 
         return generateGraphDiagram(layoutJson);
@@ -89,8 +89,12 @@ public final class MermaidDslGenerator {
                 .build();
     }
 
-    private static MermaidResult generateC4Diagram(JsonNode layoutJson, boolean componentView) {
-        StringBuilder sb = new StringBuilder(componentView ? "C4Component\n" : "C4Container\n");
+    private static MermaidResult generateC4Diagram(JsonNode layoutJson, String level) {
+        boolean componentView = "COMPONENT".equalsIgnoreCase(level);
+        String header = "CONTEXT".equalsIgnoreCase(level)
+                ? "C4Context\n"
+                : (componentView ? "C4Component\n" : "C4Container\n");
+        StringBuilder sb = new StringBuilder(header);
         Map<String, UUID> clickMap = new LinkedHashMap<>();
         Map<String, JsonNode> nodes = new LinkedHashMap<>();
         Map<String, List<JsonNode>> children = new LinkedHashMap<>();
@@ -227,7 +231,7 @@ public final class MermaidDslGenerator {
 
     public static String toSafeAlias(String id) {
         if (id == null) return "node_null";
-        return "n_" + id.replace("-", "");
+        return "n_" + id.replace("-", "").replaceAll("[^A-Za-z0-9_]", "_");
     }
 
     private static String sanitizeParticipant(String name) {
