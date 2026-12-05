@@ -66,6 +66,8 @@ import {
   safeInternalReturnTo,
 } from "@/lib/list-return-state";
 import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
+import type { ImpactHighlight } from "@/features/architecture/architecture-svg-viewer";
+import { syncSelectionForDiagramKind } from "@/features/architecture/diagram-catalog";
 import {
   ArchitectureGraph,
   ElementDetailsPanel,
@@ -1635,8 +1637,25 @@ function StandaloneInteractiveDiagramPanel({
   const [c3Service, setC3Service] = useState<string | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
+  const [impactHighlight, setImpactHighlight] = useState<ImpactHighlight | null>(null);
+  const [graphHighlightIds, setGraphHighlightIds] = useState<string[]>([]);
   const modelQuery = useApiQuery("model", { modelId }, { enabled: Boolean(modelId) });
   const activeModel = modelQuery.data;
+
+  const handleViewChange = (nextView: "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH") => {
+    if (activeModel) {
+      const synced = syncSelectionForDiagramKind(activeModel, selectedId, nextView);
+      if (synced !== selectedId) setSelectedId(synced);
+    }
+    setView(nextView);
+  };
+
+  useEffect(() => {
+    if (!selectedId) {
+      setImpactHighlight(null);
+      setGraphHighlightIds([]);
+    }
+  }, [selectedId]);
 
   if (!modelId) {
     return (
@@ -1671,7 +1690,7 @@ function StandaloneInteractiveDiagramPanel({
             aria-selected={view === id}
             size="sm"
             variant={view === id ? "default" : "outline"}
-            onClick={() => setView(id)}
+            onClick={() => handleViewChange(id)}
           >
             {label}
           </Button>
@@ -1711,7 +1730,7 @@ function StandaloneInteractiveDiagramPanel({
                   nextKind === "CONTAINER" ||
                   nextKind === "COMPONENT"
                 ) {
-                  setView(nextKind);
+                  handleViewChange(nextKind);
                 }
               }}
               hideKindSelector
@@ -1723,6 +1742,7 @@ function StandaloneInteractiveDiagramPanel({
               })}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              impactHighlight={impactHighlight}
             />
           </div>
           <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
@@ -1732,11 +1752,20 @@ function StandaloneInteractiveDiagramPanel({
               onSelect={setSelectedId}
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
+              onHighlightImpact={setGraphHighlightIds}
+              onClearHighlight={() => {
+                setImpactHighlight(null);
+                setGraphHighlightIds([]);
+              }}
+              onImpactHighlightChange={(hl) => {
+                setImpactHighlight(hl);
+                setGraphHighlightIds(hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : []);
+              }}
               onInspectServiceC3={
                 view === "CONTAINER"
                   ? (svcId) => {
                       setC3Service(svcId);
-                      setView("COMPONENT");
+                      handleViewChange("COMPONENT");
                     }
                   : undefined
               }
@@ -1751,6 +1780,11 @@ function StandaloneInteractiveDiagramPanel({
               guidedStatic
               selectedId={selectedId}
               onSelect={setSelectedId}
+              highlightIds={graphHighlightIds}
+              onClearHighlight={() => {
+                setImpactHighlight(null);
+                setGraphHighlightIds([]);
+              }}
             />
           </div>
           <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
@@ -1760,6 +1794,15 @@ function StandaloneInteractiveDiagramPanel({
               onSelect={setSelectedId}
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
+              onHighlightImpact={setGraphHighlightIds}
+              onClearHighlight={() => {
+                setImpactHighlight(null);
+                setGraphHighlightIds([]);
+              }}
+              onImpactHighlightChange={(hl) => {
+                setImpactHighlight(hl);
+                setGraphHighlightIds(hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : []);
+              }}
             />
           </aside>
         </div>

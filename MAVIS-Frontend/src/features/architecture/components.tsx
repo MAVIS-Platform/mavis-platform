@@ -32,6 +32,7 @@ import {
 } from "./three-e-content";
 import { projectGraphModel } from "./graph-projection";
 import { DependencyNetwork } from "./dependency-network";
+import type { ImpactHighlight } from "./architecture-svg-viewer";
 
 const LAYER_LABELS: Record<string, { en: string; vi: string }> = {
   edge: { en: "Edge", vi: "Cổng biên" },
@@ -492,7 +493,9 @@ function humanizeTechnology(tech: string | null | undefined): string | null {
   const upper = raw.toUpperCase();
   if (upper === "JAVA_SPRING") return "Java / Spring Boot";
   if (upper === "JAVA") return "Java";
-  if (upper === "CSHARP" || upper === "DOTNET" || upper === "ASPNET") return ".NET / C#";
+  if (upper === "CSHARP" || upper === "DOTNET" || upper === "ASPNET" || upper === "CSHARP_DOTNET" || upper === "DOTNET_CSHARP") {
+    return ".NET / C#";
+  }
   if (upper.includes("POSTGRES")) return "PostgreSQL";
   if (upper.includes("MYSQL")) return "MySQL";
   if (upper.includes("MONGO")) return "MongoDB";
@@ -508,8 +511,11 @@ function humanizeProtocolLabel(
   t: (en: string, vi?: string) => string,
 ): string {
   const raw = protocol.split("·")[0]?.trim().toUpperCase() ?? protocol.toUpperCase();
-  const isKafka = /kafka/i.test(peerHint);
-  const broker = isKafka ? "Kafka" : "RabbitMQ";
+  const broker = /kafka/i.test(peerHint)
+    ? "Kafka"
+    : /rabbit|amqp/i.test(peerHint)
+      ? "RabbitMQ"
+      : null;
   switch (raw) {
     case "DECLARED_COMPOSE":
       return t("Docker Compose dependency", "Khai báo Docker Compose");
@@ -525,9 +531,13 @@ function humanizeProtocolLabel(
     case "DATABASE_QUERY":
       return t("Database access", "Truy cập Cơ sở dữ liệu");
     case "MESSAGE_PUBLISH":
-      return t(`Publish ${broker} event`, `Phát sự kiện ${broker}`);
+      return broker
+        ? t(`Publish ${broker} event`, `Phát sự kiện ${broker}`)
+        : t("Publish message event", "Phát sự kiện hàng đợi");
     case "MESSAGE_SUBSCRIBE":
-      return t(`Consume ${broker} event`, `Nhận sự kiện ${broker}`);
+      return broker
+        ? t(`Consume ${broker} event`, `Nhận sự kiện ${broker}`)
+        : t("Consume message event", "Nhận sự kiện hàng đợi");
     case "SERVICE_DISCOVERY":
       return t("Service discovery", "Khám phá dịch vụ");
     case "TRACING_EXPORT":
@@ -577,6 +587,7 @@ export function ElementDetailsPanel({
   onInspectServiceC3,
   onHighlightImpact,
   onClearHighlight,
+  onImpactHighlightChange,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -588,6 +599,7 @@ export function ElementDetailsPanel({
   onInspectServiceC3?: ((serviceId: string) => void) | undefined;
   onHighlightImpact?: ((ids: string[]) => void) | undefined;
   onClearHighlight?: (() => void) | undefined;
+  onImpactHighlightChange?: ((highlight: ImpactHighlight | null) => void) | undefined;
 }) {
   const localeCtx = useLocale();
   const { locale, t } = localeCtx;
@@ -606,7 +618,8 @@ export function ElementDetailsPanel({
   useEffect(() => {
     if (!onTabChange) setInternalTab("overview");
     setImpactHighlighted(false);
-  }, [selectedId, onTabChange]);
+    onImpactHighlightChange?.(null);
+  }, [selectedId, model.id, onTabChange]);
 
   const normalizedSelectedId = selectedId?.replace(/^projection:/, "") ?? selectedId;
   const element =
@@ -710,7 +723,7 @@ export function ElementDetailsPanel({
     element
       ? { modelId: model.id, elementId: element.id }
       : { modelId: model.id, relationshipId: edge?.id ?? "" },
-    { enabled: api.mode === "backend" && !!edge && !element },
+    { enabled: api.mode === "backend" && (!!element || !!edge) },
   );
 
   const scopeKey = element?.id ?? edge?.id ?? "none";
@@ -755,10 +768,9 @@ export function ElementDetailsPanel({
             ...threeECtx.buildExplainRequest({
               ...(finding ? { finding } : {}),
               runId: latestRunId,
-              forceRefresh: false,
+              forceRefresh: true,
             }),
-            question,
-            focus: question,
+            userQuestion: question,
             locale,
           };
           const raw = await backend<{
@@ -857,14 +869,34 @@ export function ElementDetailsPanel({
     if (!reverseImpact) return;
     if (impactHighlighted) {
       setImpactHighlighted(false);
+      onImpactHighlightChange?.(null);
       onClearHighlight?.();
     } else {
-      const impactedIds = [
-        impactTargetId,
-        ...hop1Impact.map((h) => h.elementId),
-        ...hop2PlusImpact.map((h) => h.elementId),
-      ].filter(Boolean);
+      const expandNodeAndFamily = (ids: string[]) => {
+        const set = new Set<string>();
+        for (const id of ids) {
+          if (!id) continue;
+          set.add(id);
+          const node = byId.get(id);
+          if (node?.parentId) set.add(node.parentId);
+          for (const child of model.elements) {
+            if (child.parentId === id) set.add(child.id);
+          }
+        }
+        return set;
+      };
+      const hop1Set = expandNodeAndFamily(hop1Impact.map((h) => h.elementId));
+      hop1Set.delete(impactTargetId);
+      const hop2Set = expandNodeAndFamily(hop2PlusImpact.map((h) => h.elementId));
+      hop2Set.delete(impactTargetId);
+      for (const h1 of hop1Set) hop2Set.delete(h1);
+      const impactedIds = [impactTargetId, ...hop1Set, ...hop2Set].filter(Boolean);
       setImpactHighlighted(true);
+      onImpactHighlightChange?.({
+        targetId: impactTargetId,
+        hop1Ids: hop1Set,
+        hop2Ids: hop2Set,
+      });
       onHighlightImpact?.(impactedIds);
     }
   }

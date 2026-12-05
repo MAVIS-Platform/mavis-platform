@@ -378,6 +378,43 @@ export function diagramMembers(doc: DiagramDocument, id: string, model: Architec
     : [];
 }
 
+/**
+ * Keeps Inspector selection synchronized when jumping from C3 Components back to
+ * C2 Containers or Dependency Graph (rolling internal COMPONENT / CLASS_INTERFACE up
+ * to its owning parent SERVICE_CONTAINER).
+ */
+export function syncSelectionForDiagramKind(
+  model: ArchitecturalModel,
+  selectedId: string | null,
+  nextKind: string,
+): string | null {
+  if (!selectedId || (nextKind !== "CONTAINER" && nextKind !== "GRAPH")) {
+    return selectedId;
+  }
+  const normalizedId = selectedId.replace(/^(?:projection:|view:|diagram:|c4:)/, "");
+  const selected =
+    model.elements.find((el) => el.id === selectedId) ??
+    model.elements.find((el) => el.id === normalizedId);
+  if (
+    !selected ||
+    (selected.elementType !== "COMPONENT" && selected.elementType !== "CLASS_INTERFACE") ||
+    !selected.parentId
+  ) {
+    return selectedId;
+  }
+  const byId = new Map(model.elements.map((el) => [el.id, el]));
+  const seen = new Set<string>([selected.id]);
+  let cur: ArchitecturalModel["elements"][number] | undefined = byId.get(selected.parentId);
+  while (cur && !seen.has(cur.id)) {
+    if (cur.elementType === "SERVICE_CONTAINER") {
+      return cur.id;
+    }
+    seen.add(cur.id);
+    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+  }
+  return selected.parentId;
+}
+
 const C3_INTERACTION_TYPES = new Set([
   "SERVICE_HTTP_CALL",
   "GATEWAY_ROUTE",

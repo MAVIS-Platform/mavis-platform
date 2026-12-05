@@ -1724,7 +1724,7 @@ test("Step 2 Reference Architecture and C1-C3 native SVG preview eliminate Draw.
   assert.doesNotMatch(diagrams, /This view shows the system boundary/);
   assert.match(
     diagrams,
-    /<ArchitectureSvgViewer[\s\S]*selectedId=\{selectedId\}[\s\S]*onSelect=\{onSelect\}/,
+    /<ArchitectureSvgViewer[\s\S]*selectedId=\{selectedId\}[\s\S]*onSelect=\{resolveCanvasSelect\}/,
   );
   assert.match(svgViewer, /getSvgNodePalette/);
   assert.match(svgViewer, /shape === "cylinder"/);

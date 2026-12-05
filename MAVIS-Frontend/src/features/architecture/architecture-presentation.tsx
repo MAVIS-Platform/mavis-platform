@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ArchitecturalModel } from "@/types/domain";
 import { DependencyNetwork } from "./dependency-network";
 import { ArchitectureDiagrams } from "./architecture-diagrams";
+import type { ImpactHighlight } from "./architecture-svg-viewer";
 import type { DiagramKind } from "./diagram-catalog";
 import { networkConnections } from "./network-connections";
 import { ConnectionDetailsPanel } from "./connection-details-panel";
@@ -29,6 +30,7 @@ type Props = {
   onServiceChange?: ((serviceId: string) => void) | undefined;
   onKindChange?: ((kind: DiagramKind, targetServiceId?: string) => void) | undefined;
   hideKindSelector?: boolean | undefined;
+  impactHighlight?: ImpactHighlight | null | undefined;
 };
 
 const DEFAULT_GUIDED_HIDDEN_CATEGORIES: GraphCategory[] = [
@@ -51,6 +53,7 @@ export function ArchitecturePresentation({
   onServiceChange,
   onKindChange,
   hideKindSelector = false,
+  impactHighlight,
 }: Props) {
   const defaultHiddenCategories = useMemo<GraphCategory[]>(
     () => (guidedStatic ? DEFAULT_GUIDED_HIDDEN_CATEGORIES : []),
@@ -282,6 +285,7 @@ export function ArchitecturePresentation({
               onServiceChange={onServiceChange}
               onKindChange={onKindChange}
               hideKindSelector={hideKindSelector}
+              impactHighlight={impactHighlight}
               onSelect={handleSelect}
               onSelectSequence={(id, seqCtx) => {
                 setHighlight(null);

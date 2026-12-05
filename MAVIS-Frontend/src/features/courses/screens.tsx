@@ -69,6 +69,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { ArchitectureGraph, ElementDetailsPanel, type InspectorTab } from "@/features/architecture/components";
 import { ArchitectureDiagrams } from "@/features/architecture/architecture-diagrams";
+import type { ImpactHighlight } from "@/features/architecture/architecture-svg-viewer";
+import { syncSelectionForDiagramKind } from "@/features/architecture/diagram-catalog";
 import type { GraphCategory } from "@/features/architecture/graph-projection";
 import {
   adaptAuditLensToModel,
@@ -1522,6 +1524,7 @@ function StepContent({
   const initializedLensModelKeyRef = useRef<string | null>(null);
   const [impactAnalysisOpen, setImpactAnalysisOpen] = useState(false);
   const [impactHighlightIds, setImpactHighlightIds] = useState<string[]>([]);
+  const [svgImpactHighlight, setSvgImpactHighlight] = useState<ImpactHighlight | null>(null);
   const [tutorInput, setTutorInput] = useState("");
   const [tutorLoading, setTutorLoading] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");
@@ -1678,6 +1681,7 @@ function StepContent({
     setTutorInput("");
     setImpactAnalysisOpen(false);
     setImpactHighlightIds([]);
+    setSvgImpactHighlight(null);
     setInspectorTab("overview");
     setGraphHiddenCategories([]);
 
@@ -1791,6 +1795,7 @@ function StepContent({
   const closeImpactAnalysis = () => {
     setImpactAnalysisOpen(false);
     setImpactHighlightIds([]);
+    setSvgImpactHighlight(null);
   };
   useEffect(() => {
     if (inlineC4View !== "GRAPH" && impactAnalysisOpen) {
@@ -1798,6 +1803,12 @@ function StepContent({
       setImpactHighlightIds([]);
     }
   }, [impactAnalysisOpen, inlineC4View]);
+  useEffect(() => {
+    if (!selectedGraphId) {
+      setSvgImpactHighlight(null);
+      setImpactHighlightIds([]);
+    }
+  }, [selectedGraphId]);
   const askAiTutor = async (rawQuestion: string) => {
     const q = rawQuestion.trim();
     if (!q || tutorLoading) return;
@@ -2295,6 +2306,14 @@ function StepContent({
                       variant={inlineC4View === tab.id ? "default" : "outline"}
                       onClick={() => {
                         setActiveLensChipId(null);
+                        if (activeModel) {
+                          const synced = syncSelectionForDiagramKind(
+                            activeModel,
+                            selectedGraphId,
+                            tab.id,
+                          );
+                          if (synced !== selectedGraphId) setSelectedGraphId(synced);
+                        }
                         onSelectInlineC4View(tab.id);
                       }}
                     >
@@ -2323,6 +2342,14 @@ function StepContent({
                               nextKind === "CONTAINER" ||
                               nextKind === "COMPONENT"
                             ) {
+                              if (activeModel) {
+                                const synced = syncSelectionForDiagramKind(
+                                  activeModel,
+                                  selectedGraphId,
+                                  nextKind,
+                                );
+                                if (synced !== selectedGraphId) setSelectedGraphId(synced);
+                              }
                               onSelectInlineC4View(nextKind);
                             }
                           }}
@@ -2340,6 +2367,7 @@ function StepContent({
                           selectedId={selectedGraphId}
                           onSelect={setSelectedGraphId}
                           focusFilter={diagramFocusFilter}
+                          impactHighlight={svgImpactHighlight}
                         />
                       </div>
                       <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
@@ -2352,6 +2380,17 @@ function StepContent({
                             activeTab={inspectorTab}
                             onTabChange={setInspectorTab}
                             onExplainWithAi={() => setInspectorTab("ai")}
+                            onHighlightImpact={setImpactHighlightIds}
+                            onClearHighlight={() => {
+                              setSvgImpactHighlight(null);
+                              setImpactHighlightIds([]);
+                            }}
+                            onImpactHighlightChange={(hl) => {
+                              setSvgImpactHighlight(hl);
+                              setImpactHighlightIds(
+                                hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : [],
+                              );
+                            }}
                             onInspectServiceC3={
                               inlineC4View === "CONTAINER"
                                 ? (svcId) => {
@@ -2419,6 +2458,17 @@ function StepContent({
                           activeTab={inspectorTab}
                           onTabChange={setInspectorTab}
                           onExplainWithAi={() => setInspectorTab("ai")}
+                          onHighlightImpact={setImpactHighlightIds}
+                          onClearHighlight={() => {
+                            setSvgImpactHighlight(null);
+                            setImpactHighlightIds([]);
+                          }}
+                          onImpactHighlightChange={(hl) => {
+                            setSvgImpactHighlight(hl);
+                            setImpactHighlightIds(
+                              hl ? [hl.targetId, ...hl.hop1Ids, ...hl.hop2Ids] : [],
+                            );
+                          }}
                         />
                       </div>
                     </aside>
