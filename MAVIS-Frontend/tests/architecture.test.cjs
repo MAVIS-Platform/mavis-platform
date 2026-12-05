@@ -6788,3 +6788,77 @@ test("Sprint 2 #02 Static Inspector: defers SVG pointer capture until drag thres
   assert.doesNotMatch(components, /Giải thích bằng AI/);
   assert.doesNotMatch(screens, /evidence mã nguồn/);
 });
+
+test("4-tab 3E student inspector deduplicates child components, localizes relation tags, computes Reverse-BFS Hop 1/Hop 2+, and renders starter AI chips", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { QueryClient, QueryClientProvider } = require("@tanstack/react-query");
+  const { ApiContext } = require("../src/providers/app-context.ts");
+  const { ElementDetailsPanel } = require("../src/features/architecture/components.tsx");
+
+  const model = {
+    id: "m-3e",
+    projectId: "p-3e",
+    snapshotId: "s-3e",
+    revision: 2,
+    label: "Shop Core",
+    elements: [
+      { id: "gw", name: "api-gateway", elementType: "SERVICE_CONTAINER", layer: "edge", technology: "JAVA_SPRING", description: "", evidence: [] },
+      { id: "ord", name: "order-service", elementType: "SERVICE_CONTAINER", layer: "domain", technology: "JAVA_SPRING", description: "", evidence: [] },
+      { id: "pay", name: "payment-service", elementType: "SERVICE_CONTAINER", layer: "domain", technology: "JAVA_SPRING", description: "", evidence: [] },
+      { id: "mq", name: "RabbitMQ", elementType: "QUEUE_BROKER", layer: "platform", description: "", evidence: [] },
+      { id: "app-1", name: "PaymentServiceApplication", elementType: "COMPONENT", parentId: "pay", layer: "domain", description: "", evidence: [] },
+      { id: "app-2", name: "PaymentServiceApplication", elementType: "COMPONENT", parentId: "pay", layer: "domain", description: "", evidence: [] },
+      { id: "ctrl", name: "PaymentController", elementType: "COMPONENT", parentId: "pay", layer: "domain", description: "", evidence: [] },
+    ],
+    edges: [
+      { id: "e1", from: "gw", to: "ord", protocol: "SERVICE_HTTP_CALL", originLayer: "STATIC", uncertain: false, evidence: [] },
+      { id: "e2", from: "ord", to: "pay", protocol: "SERVICE_HTTP_CALL", originLayer: "STATIC", uncertain: false, evidence: [] },
+      { id: "e3", from: "ord", to: "pay", protocol: "DECLARED_COMPOSE", originLayer: "DEPLOYMENT", uncertain: false, evidence: [] },
+      { id: "e4", from: "pay", to: "mq", protocol: "MESSAGE_PUBLISH", originLayer: "STATIC", uncertain: false, evidence: [] },
+    ],
+  };
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const api = { mode: "static" };
+  const renderPanel = (props) =>
+    renderToStaticMarkup(
+      React.createElement(
+        QueryClientProvider,
+        { client },
+        React.createElement(
+          ApiContext.Provider,
+          { value: api },
+          React.createElement(ElementDetailsPanel, { model, ...props }),
+        ),
+      ),
+    );
+
+  const overviewHtml = renderPanel({ selectedId: "pay", activeTab: "overview" });
+  assert.equal((overviewHtml.match(/PaymentServiceApplication/g) || []).length, 1, "duplicate child component must be deduplicated");
+  assert.doesNotMatch(overviewHtml, /\bSERVICE_CONTAINER\b|\bJAVA_SPRING\b/, "raw enum tokens must not appear as primary badges");
+  assert.match(overviewHtml, /role="tab".*Overview/);
+  assert.match(overviewHtml, /role="tab".*Issues &amp; Impact/);
+  assert.match(overviewHtml, /role="tab".*Evidence/);
+  assert.match(overviewHtml, /role="tab".*Ask AI/);
+
+  const impactHtml = renderPanel({ selectedId: "pay", activeTab: "relationships" });
+  assert.doesNotMatch(impactHtml, /\bDECLARED_COMPOSE\b|\bSERVICE_HTTP_CALL\b|\bMESSAGE_PUBLISH\b/, "raw relation enums must be localized");
+  assert.match(impactHtml, /HTTP API call/);
+  assert.match(impactHtml, /Docker Compose dependency/);
+  assert.match(impactHtml, /Publish RabbitMQ event/);
+  assert.match(impactHtml, /Direct impact \(Hop 1 · 2\)/);
+  assert.match(impactHtml, /Indirect impact \(Hop 2\+ · 1\)/);
+  assert.match(impactHtml, /order-service/);
+  assert.match(impactHtml, /api-gateway/);
+
+  const aiHtml = renderPanel({ selectedId: "pay", activeTab: "ai" });
+  assert.match(aiHtml, /What does this service do\?/);
+  assert.match(aiHtml, /What happens if this service goes down\?/);
+  assert.match(aiHtml, /Explain architectural warnings/);
+  assert.match(aiHtml, /Sensitive data filtered/);
+
+  const emptyHtml = renderPanel({ selectedId: null });
+  assert.match(emptyHtml, /Quick 3-step guide/);
+  client.clear();
+});
