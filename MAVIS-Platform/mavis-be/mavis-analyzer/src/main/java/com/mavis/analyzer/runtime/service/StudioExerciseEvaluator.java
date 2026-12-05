@@ -60,7 +60,11 @@ public final class StudioExerciseEvaluator {
         out.put("predictionLocked", predictionLocked);
 
         List<JsonNode> confirmedActions = collectConfirmedActions(control);
-        JsonNode primaryChange = selectPrimaryChangeAction(criteria, confirmedActions);
+        List<JsonNode> targetSpecs = collectTargetActionSpecs(criteria);
+        List<JsonNode> matchedChanges = selectMatchedChangeActions(targetSpecs, confirmedActions);
+        JsonNode primaryChange = !matchedChanges.isEmpty()
+                ? matchedChanges.get(0)
+                : selectPrimaryChangeAction(criteria, confirmedActions);
         boolean hasTelemetry = latestTelemetry != null && latestTelemetry.isObject();
         boolean hasChange = primaryChange != null;
 
@@ -79,7 +83,7 @@ public final class StudioExerciseEvaluator {
         ArrayNode predictedArr = out.putArray("predictedServices");
         predicted.forEach(predictedArr::add);
 
-        WindowSplit split = splitBeforeAfter(frames, primaryChange, confirmedActions, latestTelemetry);
+        WindowSplit split = splitBeforeAfter(frames, matchedChanges, primaryChange, confirmedActions, latestTelemetry);
 
         Map<String, ServiceImpact> observedMap = detectObservedAffectedServices(
                 confirmedActions, primaryChange, split.before(), split.after(), latestTelemetry, canonicalServices);
@@ -107,14 +111,23 @@ public final class StudioExerciseEvaluator {
             if (isRootCauseMode && !rootCauseExpected.isEmpty()) {
                 effectiveObserved = rootCauseExpected;
             } else {
-                String primaryTarget = primaryChange != null ? primaryChange.path("service").asText("").trim() : "";
+                Set<String> targetServices = new LinkedHashSet<>();
+                for (JsonNode spec : targetSpecs) {
+                    String s = spec.path("service").asText("").trim();
+                    if (!s.isBlank()) targetServices.add(normalizeServiceName(s, canonicalServices).toLowerCase(Locale.ROOT));
+                }
+                if (targetServices.isEmpty() && primaryChange != null) {
+                    String s = primaryChange.path("service").asText("").trim();
+                    if (!s.isBlank()) targetServices.add(normalizeServiceName(s, canonicalServices).toLowerCase(Locale.ROOT));
+                }
                 Set<String> observed = observedMap.keySet();
-                // Step 1 asks students to predict propagated callers; do not penalize omitting the fault target itself when callers exist.
-                effectiveObserved = (!primaryTarget.isBlank()
-                        && predicted.stream().noneMatch(s -> s.equalsIgnoreCase(primaryTarget))
-                        && observed.stream().anyMatch(s -> !s.equalsIgnoreCase(primaryTarget)))
+                // Step 1 asks students to predict propagated callers; do not penalize omitting the fault targets themselves when callers exist.
+                boolean omittedAllTargets = !targetServices.isEmpty()
+                        && predicted.stream().noneMatch(s -> targetServices.contains(s.toLowerCase(Locale.ROOT)))
+                        && observed.stream().anyMatch(s -> !targetServices.contains(s.toLowerCase(Locale.ROOT)));
+                effectiveObserved = omittedAllTargets
                         ? observed.stream()
-                                .filter(s -> !s.equalsIgnoreCase(primaryTarget))
+                                .filter(s -> !targetServices.contains(s.toLowerCase(Locale.ROOT)))
                                 .collect(java.util.stream.Collectors.toCollection(TreeSet::new))
                         : observed;
             }
@@ -218,6 +231,41 @@ public final class StudioExerciseEvaluator {
         return confirmed;
     }
 
+    private static List<JsonNode> collectTargetActionSpecs(JsonNode criteria) {
+        List<JsonNode> specs = new ArrayList<>();
+        if (criteria == null || !criteria.isObject()) return specs;
+        if (criteria.path("targetChangeActions").isArray() && !criteria.path("targetChangeActions").isEmpty()) {
+            for (JsonNode entry : criteria.path("targetChangeActions")) {
+                if (entry != null && entry.isObject() && !entry.path("service").asText("").isBlank()) {
+                    specs.add(entry);
+                }
+            }
+        }
+        if (specs.isEmpty() && criteria.path("targetChangeAction").isObject()
+                && !criteria.path("targetChangeAction").path("service").asText("").isBlank()) {
+            specs.add(criteria.path("targetChangeAction"));
+        }
+        return specs;
+    }
+
+    private static List<JsonNode> selectMatchedChangeActions(List<JsonNode> targetSpecs, List<JsonNode> confirmedActions) {
+        if (targetSpecs.isEmpty() || confirmedActions.isEmpty()) return List.of();
+        List<JsonNode> matched = new ArrayList<>();
+        for (JsonNode spec : targetSpecs) {
+            String wantedAction = spec.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+            String wantedService = spec.path("service").asText("").trim();
+            for (JsonNode a : confirmedActions) {
+                boolean actionMatch = wantedAction.isBlank() || wantedAction.equalsIgnoreCase(a.path("action").asText(""));
+                boolean svcMatch = wantedService.isBlank() || wantedService.equals(a.path("service").asText(""));
+                if (actionMatch && svcMatch) {
+                    matched.add(a);
+                    break;
+                }
+            }
+        }
+        return matched;
+    }
+
     private static JsonNode selectPrimaryChangeAction(JsonNode criteria, List<JsonNode> confirmedActions) {
         if (confirmedActions.isEmpty()) return null;
         JsonNode target = criteria != null ? criteria.path("targetChangeAction") : null;
@@ -235,6 +283,7 @@ public final class StudioExerciseEvaluator {
 
     private static WindowSplit splitBeforeAfter(
             List<JsonNode> history,
+            List<JsonNode> matchedChanges,
             JsonNode changeAction,
             List<JsonNode> confirmedActions,
             JsonNode latestTelemetry) {
@@ -242,11 +291,27 @@ public final class StudioExerciseEvaluator {
         if (all.isEmpty() && latestTelemetry != null && latestTelemetry.isObject()) {
             return new WindowSplit(List.of(), List.of(latestTelemetry));
         }
-        if (changeAction == null) {
+        List<JsonNode> activeChanges = !matchedChanges.isEmpty()
+                ? matchedChanges
+                : (changeAction != null ? List.of(changeAction) : List.of());
+        if (activeChanges.isEmpty()) {
             return new WindowSplit(all.isEmpty() ? List.of() : List.of(all.get(0)), all);
         }
-        Instant changeStart = parseInstant(changeAction.path("requestedAt").asText(""));
-        Instant changeEnd = parseInstant(changeAction.path("completedAt").asText(""));
+        Instant changeStart = null;
+        Instant changeEnd = null;
+        Set<String> faultServices = new LinkedHashSet<>();
+        for (JsonNode actNode : activeChanges) {
+            Instant s = parseInstant(actNode.path("requestedAt").asText(""));
+            Instant e = parseInstant(actNode.path("completedAt").asText(""));
+            if (e == null) e = s;
+            if (s != null && (changeStart == null || s.isBefore(changeStart))) changeStart = s;
+            if (e != null && (changeEnd == null || e.isAfter(changeEnd))) changeEnd = e;
+            String kind = actNode.path("action").asText("").trim().toUpperCase(Locale.ROOT);
+            String svc = actNode.path("service").asText("").trim();
+            if (("PAUSE".equals(kind) || "STOP".equals(kind)) && !svc.isBlank()) {
+                faultServices.add(svc);
+            }
+        }
         if (changeEnd == null) changeEnd = changeStart;
         if (changeStart == null) {
             int mid = Math.max(1, all.size() / 2);
@@ -256,15 +321,13 @@ public final class StudioExerciseEvaluator {
         List<JsonNode> after = new ArrayList<>();
         Instant beforeFloor = changeStart.minusSeconds(30);
         Instant afterCeiling = changeEnd.plusSeconds(30);
-        // Stop the post-fault window before a subsequent RESUME/START recovery on the same service dilutes the observed impact.
-        String primaryAction = changeAction.path("action").asText("").trim().toUpperCase(Locale.ROOT);
-        String primaryService = changeAction.path("service").asText("").trim();
-        if (("PAUSE".equals(primaryAction) || "STOP".equals(primaryAction)) && confirmedActions != null) {
+        // Stop the post-fault window before a subsequent RESUME/START recovery on a faulted target dilutes the observed impact.
+        if (!faultServices.isEmpty() && confirmedActions != null) {
             for (JsonNode candidate : confirmedActions) {
-                if (candidate == changeAction) continue;
+                if (activeChanges.contains(candidate)) continue;
                 String act = candidate.path("action").asText("").trim().toUpperCase(Locale.ROOT);
                 String svc = candidate.path("service").asText("").trim();
-                if (!primaryService.equals(svc) || !("RESUME".equals(act) || "START".equals(act))) continue;
+                if (!faultServices.contains(svc) || !("RESUME".equals(act) || "START".equals(act))) continue;
                 Instant recoveryStart = parseInstant(candidate.path("requestedAt").asText(""));
                 if (recoveryStart != null && recoveryStart.isAfter(changeEnd) && recoveryStart.isBefore(afterCeiling)) {
                     afterCeiling = recoveryStart;

@@ -46,6 +46,8 @@ export function StudioExercisePanel({
 }) {
   const { t } = useLocale();
   const [selectedPredicted, setSelectedPredicted] = useState<string[]>([]);
+  const [tierByService, setTierByService] = useState<Record<string, "direct" | "indirect">>({});
+  const [activeTier, setActiveTier] = useState<"direct" | "indirect">("direct");
   const [rationale, setRationale] = useState("");
 
   const evaluation = data.exerciseEvaluation;
@@ -57,6 +59,7 @@ export function StudioExercisePanel({
         blindMode?: boolean;
         predictionMode?: string;
         targetChangeAction?: PrescribedChange | null;
+        targetChangeActions?: PrescribedChange[] | null;
       }
     | null
     | undefined;
@@ -75,17 +78,27 @@ export function StudioExercisePanel({
     exerciseType === "CIRCUIT_BREAKER" ||
     isCompoundIncident ||
     (exerciseType === "CONFIG_REGRESSION" && (isRootCauseMode || Boolean(criteria?.blindMode)));
-  const prescribed = isOutageRecovery ? null : (criteria?.targetChangeAction ?? null);
-  const prescribedCompleted = Boolean(
-    prescribed?.action &&
-      prescribed?.service &&
-      data.actions.some(
-        (a) =>
-          a.status === "CONFIRMED" &&
-          a.action.toUpperCase() === prescribed.action?.toUpperCase() &&
-          a.service === prescribed.service,
-      ),
+  const prescribedList: PrescribedChange[] = isOutageRecovery
+    ? []
+    : criteria?.targetChangeActions && criteria.targetChangeActions.length > 0
+      ? criteria.targetChangeActions.filter((item) => Boolean(item?.action && item?.service))
+      : criteria?.targetChangeAction?.action && criteria?.targetChangeAction?.service
+        ? [criteria.targetChangeAction]
+        : [];
+  const prescribedTargetSet = new Set(
+    prescribedList.map((item) => item.service).filter((s): s is string => Boolean(s)),
   );
+  const isPrescribedDone = (item: PrescribedChange) =>
+    Boolean(
+      item.action &&
+        item.service &&
+        data.actions.some(
+          (a) =>
+            a.status === "CONFIRMED" &&
+            a.action.toUpperCase() === item.action?.toUpperCase() &&
+            a.service === item.service,
+        ),
+    );
   const canLockPrediction =
     !busy &&
     !submittingPrediction &&
@@ -95,20 +108,58 @@ export function StudioExercisePanel({
     selectedPredicted.length > 0;
 
   const toggleService = (svc: string) => {
-    setSelectedPredicted((prev) =>
-      prev.includes(svc) ? prev.filter((item) => item !== svc) : [...prev, svc],
-    );
+    if (isRootCauseMode) {
+      setSelectedPredicted((prev) =>
+        prev.includes(svc) ? prev.filter((item) => item !== svc) : [...prev, svc],
+      );
+      return;
+    }
+    const existingTier = tierByService[svc];
+    if (selectedPredicted.includes(svc) && existingTier === activeTier) {
+      setSelectedPredicted((prev) => prev.filter((item) => item !== svc));
+      setTierByService((prev) => {
+        const next = { ...prev };
+        delete next[svc];
+        return next;
+      });
+      return;
+    }
+    if (!selectedPredicted.includes(svc)) {
+      setSelectedPredicted((prev) => [...prev, svc]);
+    }
+    setTierByService((prev) => ({ ...prev, [svc]: activeTier }));
   };
 
-  const runPrescribed = () => {
-    if (!prescribed?.action || !prescribed?.service) return;
-    const kind = prescribed.action.toUpperCase() as StudioActionKind;
+  const handleLock = () => {
+    if (isRootCauseMode) {
+      void onLockPrediction(selectedPredicted, rationale);
+      return;
+    }
+    const direct = selectedPredicted.filter((svc) => (tierByService[svc] ?? "direct") === "direct");
+    const indirect = selectedPredicted.filter((svc) => tierByService[svc] === "indirect");
+    const ordered = [...direct, ...indirect];
+    const tierParts = [
+      direct.length > 0 ? `${t("Direct (Hop 1)", "Tầng 1 (Trực tiếp)")}: ${direct.join(", ")}` : null,
+      indirect.length > 0 ? `${t("Cascading (Hop 2+)", "Tầng 2+ (Lan truyền)")}: ${indirect.join(", ")}` : null,
+    ].filter(Boolean);
+    const combinedRationale = [
+      tierParts.length > 0 ? `[${tierParts.join(" | ")}]` : null,
+      rationale.trim() || null,
+    ]
+      .filter(Boolean)
+      .join(" — ");
+    void onLockPrediction(ordered, combinedRationale);
+  };
+
+  const runPrescribedItem = (item: PrescribedChange) => {
+    if (!item.action || !item.service) return;
+    const kind = item.action.toUpperCase() as StudioActionKind;
     void onRunPrescribedChange(
       kind,
-      prescribed.service,
-      prescribed.replicas ?? undefined,
-      prescribed.cpuPercent ?? undefined,
-      prescribed.targetRps ?? undefined,
+      item.service,
+      item.replicas ?? undefined,
+      item.cpuPercent ?? undefined,
+      item.targetRps ?? undefined,
     );
   };
 
@@ -220,29 +271,78 @@ export function StudioExercisePanel({
             </p>
             {!hasConfirmedAction && (
               <>
+                {!isRootCauseMode && (
+                  <div
+                    data-testid="studio-prediction-tier-toggle"
+                    className="grid grid-cols-2 gap-1"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={activeTier === "direct"}
+                      onClick={() => setActiveTier("direct")}
+                      className={`rounded border px-1.5 py-1 text-[10.5px] font-semibold transition ${
+                        activeTier === "direct"
+                          ? isLight
+                            ? "border-amber-400 bg-amber-50 text-amber-900"
+                            : "border-amber-400/60 bg-amber-500/20 text-amber-200"
+                          : isLight
+                            ? "border-slate-200 bg-slate-50 text-slate-600"
+                            : "border-slate-700 bg-slate-900 text-slate-400"
+                      }`}
+                    >
+                      {t("Hop 1 · Direct", "Tầng 1 · Trực tiếp")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={activeTier === "indirect"}
+                      onClick={() => setActiveTier("indirect")}
+                      className={`rounded border px-1.5 py-1 text-[10.5px] font-semibold transition ${
+                        activeTier === "indirect"
+                          ? isLight
+                            ? "border-indigo-400 bg-indigo-50 text-indigo-900"
+                            : "border-indigo-400/60 bg-indigo-500/25 text-indigo-100"
+                          : isLight
+                            ? "border-slate-200 bg-slate-50 text-slate-600"
+                            : "border-slate-700 bg-slate-900 text-slate-400"
+                      }`}
+                    >
+                      {t("Hop 2+ · Cascading", "Tầng 2+ · Lan truyền")}
+                    </button>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-1">
                   {(isRootCauseMode
                     ? services
-                    : services.filter((svc) => !prescribed?.service || svc !== prescribed.service)
+                    : services.filter((svc) => !prescribedTargetSet.has(svc))
                   ).map((svc) => {
-                      const active = selectedPredicted.includes(svc);
+                    const active = selectedPredicted.includes(svc);
+                    const tier = !isRootCauseMode && active ? (tierByService[svc] ?? "direct") : null;
                     return (
                       <button
                         key={svc}
                         type="button"
                         aria-pressed={active}
                         onClick={() => toggleService(svc)}
-                        className={`rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition-colors ${
-                          active
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition-colors ${
+                          tier === "direct"
                             ? isLight
-                              ? "border-indigo-500 bg-indigo-50 text-indigo-800"
-                              : "border-indigo-400 bg-indigo-500/25 text-indigo-100"
-                            : isLight
-                              ? "border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400"
-                              : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
+                              ? "border-amber-500 bg-amber-50 text-amber-900"
+                              : "border-amber-400 bg-amber-500/25 text-amber-100"
+                            : active
+                              ? isLight
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                                : "border-indigo-400 bg-indigo-500/25 text-indigo-100"
+                              : isLight
+                                ? "border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400"
+                                : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
                         }`}
                       >
-                        {svc}
+                        <span>{svc}</span>
+                        {tier && (
+                          <span className="rounded bg-black/15 px-1 text-[9px] font-bold">
+                            {tier === "direct" ? "H1" : "H2+"}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -262,7 +362,7 @@ export function StudioExercisePanel({
                   type="button"
                   size="sm"
                   disabled={!canLockPrediction}
-                  onClick={() => void onLockPrediction(selectedPredicted, rationale)}
+                  onClick={handleLock}
                   className="h-7 w-full bg-indigo-600 text-[11px] text-white hover:bg-indigo-500"
                 >
                   <Lock className="mr-1 size-3" aria-hidden="true" />
@@ -299,8 +399,7 @@ export function StudioExercisePanel({
               )}
         </div>
       ) : (
-        prescribed?.action &&
-        prescribed?.service &&
+        prescribedList.length > 0 &&
         data.executionStatus === "RUNNING" && (
           <div className="space-y-1.5">
             {exerciseType === "SCALE_UNDER_LOAD" &&
@@ -318,35 +417,41 @@ export function StudioExercisePanel({
                   )}
                 </p>
               )}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy || (predictionRequired && !predictionLocked)}
-            onClick={runPrescribed}
-            className={`h-auto min-h-8 w-full whitespace-normal px-2.5 py-1.5 text-center font-mono text-[11px] leading-snug ${
-              prescribedCompleted
-                ? isLight
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                  : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
-                : isLight
-                  ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-            }`}
-          >
-            {prescribedCompleted ? (
-              <CheckCircle2 className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
-            ) : (
-              <Play className="mr-1.5 size-3 shrink-0" aria-hidden="true" />
-            )}
-            <span>
-              {prescribedCompleted ? t("Applied:", "Đã chạy:") : t("Apply", "Chạy")}{" "}
-              {prescribed.action} {t("on", "trên")} {prescribed.service}
-              {prescribed.cpuPercent ? ` (${prescribed.cpuPercent}%)` : ""}
-              {prescribed.targetRps ? ` (${prescribed.targetRps} RPS)` : ""}
-              {prescribed.replicas ? ` (×${prescribed.replicas})` : ""}
-            </span>
-          </Button>
+            {prescribedList.map((item, idx) => {
+              const done = isPrescribedDone(item);
+              return (
+                <Button
+                  key={`${item.action}:${item.service}:${idx}`}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || (predictionRequired && !predictionLocked)}
+                  onClick={() => runPrescribedItem(item)}
+                  className={`h-auto min-h-8 w-full whitespace-normal px-2.5 py-1.5 text-center font-mono text-[11px] leading-snug ${
+                    done
+                      ? isLight
+                        ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                      : isLight
+                        ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                        : "border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                  }`}
+                >
+                  {done ? (
+                    <CheckCircle2 className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Play className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {done ? t("Applied:", "Đã chạy:") : t("Apply", "Chạy")}{" "}
+                    {item.action} {t("on", "trên")} {item.service}
+                    {item.cpuPercent ? ` (${item.cpuPercent}%)` : ""}
+                    {item.targetRps ? ` (${item.targetRps} RPS)` : ""}
+                    {item.replicas ? ` (×${item.replicas})` : ""}
+                  </span>
+                </Button>
+              );
+            })}
           </div>
         )
       )}

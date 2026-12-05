@@ -143,6 +143,86 @@ export interface StaticBlastRadius {
   impactedEdgeKeys: Set<string>;
 }
 
+export interface MultiTargetBlastRadius {
+  targets: string[];
+  directImpacted: string[];
+  indirectImpacted: string[];
+  upstreamImpacted: string[];
+  hopByService: Record<string, number>;
+  impactedEdgeKeys: Set<string>;
+}
+
+/**
+ * Multi-source Reverse BFS on directed service edges (caller `from` depends on callee `to`).
+ * Computes shortest hop distance from ANY fault target so Hop 1 (direct callers) and Hop 2+ (cascading callers) stay distinct.
+ */
+export function computeMultiTargetBlastRadius(
+  targets: readonly string[] | null | undefined,
+  edges: ReadonlyArray<{ from: string; to: string }>,
+): MultiTargetBlastRadius {
+  const cleanTargets = Array.from(
+    new Set((targets ?? []).map((t) => t.trim()).filter(Boolean)),
+  );
+  if (cleanTargets.length === 0) {
+    return {
+      targets: [],
+      directImpacted: [],
+      indirectImpacted: [],
+      upstreamImpacted: [],
+      hopByService: {},
+      impactedEdgeKeys: new Set(),
+    };
+  }
+  const reverseAdj = new Map<string, string[]>();
+  for (const edge of edges) {
+    if (!edge.from || !edge.to || edge.from === edge.to) continue;
+    const callers = reverseAdj.get(edge.to) ?? [];
+    if (!callers.includes(edge.from)) callers.push(edge.from);
+    reverseAdj.set(edge.to, callers);
+  }
+  const targetSet = new Set(cleanTargets);
+  const hopMap = new Map<string, number>();
+  const impactedEdgeKeys = new Set<string>();
+  const queue: Array<{ node: string; hop: number }> = [];
+  for (const t of cleanTargets) {
+    hopMap.set(t, 0);
+    queue.push({ node: t, hop: 0 });
+  }
+  let head = 0;
+  while (head < queue.length) {
+    const { node, hop } = queue[head++]!;
+    const callers = (reverseAdj.get(node) ?? []).slice().sort();
+    for (const caller of callers) {
+      impactedEdgeKeys.add(`${caller}->${node}`);
+      const nextHop = hop + 1;
+      if (!hopMap.has(caller)) {
+        hopMap.set(caller, nextHop);
+        queue.push({ node: caller, hop: nextHop });
+      }
+    }
+  }
+  const directImpacted: string[] = [];
+  const indirectImpacted: string[] = [];
+  const hopByService: Record<string, number> = {};
+  for (const [svc, hop] of hopMap.entries()) {
+    if (targetSet.has(svc) || hop <= 0) continue;
+    hopByService[svc] = hop;
+    if (hop === 1) directImpacted.push(svc);
+    else indirectImpacted.push(svc);
+  }
+  directImpacted.sort();
+  indirectImpacted.sort();
+  const upstreamImpacted = [...directImpacted, ...indirectImpacted].sort();
+  return {
+    targets: cleanTargets,
+    directImpacted,
+    indirectImpacted,
+    upstreamImpacted,
+    hopByService,
+    impactedEdgeKeys,
+  };
+}
+
 /**
  * Static Reverse BFS on directed service edges (caller `from` depends on callee `to`).
  * Terminates safely on cycles and returns all upstream services & edges affected when `target` fails.
@@ -472,6 +552,7 @@ export function smartPickBaselineEndpoint(params: {
 export interface StudentInstructionsParams {
   exerciseType?: ExerciseTypeKey | null | undefined;
   targetAction?: TargetChangeAction | null | undefined;
+  targetActions?: readonly TargetChangeAction[] | null | undefined;
   stoppedServices?: readonly string[] | undefined;
   initialCpuLimits?: Readonly<Record<string, number>> | null | undefined;
   initialLoadRps?: number | null | undefined;
@@ -573,6 +654,7 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   const {
     exerciseType,
     targetAction,
+    targetActions,
     stoppedServices = [],
     initialCpuLimits,
     initialLoadRps,
@@ -776,7 +858,9 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   const resolvedType: ExerciseTypeKey | null =
     exerciseType && exerciseType !== "CUSTOM"
       ? exerciseType
-      : targetAction?.action === "PAUSE" || targetAction?.action === "STOP"
+      : (targetActions && targetActions.length > 0 && targetActions.every((a) => a.action === "PAUSE" || a.action === "STOP")) ||
+          targetAction?.action === "PAUSE" ||
+          targetAction?.action === "STOP"
         ? "CHANGE_IMPACT"
         : targetAction?.action === "THROTTLE_CPU"
           ? "CONFIG_REGRESSION"
@@ -787,9 +871,24 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
               : null;
 
   if (resolvedType === "CHANGE_IMPACT") {
-    const svc = targetAction?.service || "target-service";
-    const act = targetAction?.action === "STOP" ? "STOP" : "PAUSE";
+    const impactTargets = (
+      targetActions && targetActions.length > 0
+        ? targetActions
+        : targetAction?.service
+          ? [targetAction]
+          : []
+    ).filter((a) => a.service && (a.action === "PAUSE" || a.action === "STOP"));
+    const isMultiTarget = impactTargets.length > 1;
+    const svc = impactTargets[0]?.service || targetAction?.service || "target-service";
+    const act = impactTargets[0]?.action === "STOP" ? "STOP" : "PAUSE";
     const recoverAct = act === "STOP" ? "START" : "RESUME";
+    const multiSpecVi = impactTargets
+      .map((a) => `${a.action === "STOP" ? "dừng (STOP)" : "tạm dừng (PAUSE)"} ${a.service}`)
+      .join(" và ");
+    const multiSpecEn = impactTargets
+      .map((a) => `${a.action} ${a.service}`)
+      .join(" and ");
+    const multiTargetNames = impactTargets.map((a) => a.service).join(", ");
     const hasSlaRecovery = maxErrorRatePercent != null || maxP95Ms != null;
     void minImpactF1;
     if (isVi) {
@@ -800,17 +899,25 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         maxP95Ms ? `p95 <= ${maxP95Ms} ms` : null,
       ].filter(Boolean);
       const step1 = predictionRequired
-        ? `1. Quan sát sơ đồ phụ thuộc 3D, chọn các service gọi ngược vào ${svc} sẽ bị kéo lỗi và bấm Khóa dự đoán.`
-        : `1. Quan sát sơ đồ phụ thuộc 3D để nắm các nhánh đang gọi vào ${svc} ở trạng thái bình thường.`;
+        ? isMultiTarget
+          ? `1. Quan sát sơ đồ 3D và Trace sống lúc hệ thống đang khỏe để phân biệt service ảnh hưởng trực tiếp (Tầng 1) và lan truyền (Tầng 2+) khi ${impactTargets.length} service (${multiTargetNames}) gặp sự cố đồng thời, rồi bấm Khóa dự đoán.`
+          : `1. Quan sát sơ đồ 3D và Trace sống lúc hệ thống đang khỏe, chọn các service gọi ngược vào ${svc} sẽ bị kéo lỗi (phân tầng Trực tiếp / Lan truyền) rồi bấm Khóa dự đoán.`
+        : `1. Quan sát sơ đồ phụ thuộc 3D và Trace sống để nắm các nhánh đang gọi vào ${isMultiTarget ? multiTargetNames : svc} ở trạng thái bình thường.`;
       const extraVi = extraRulesNote ? ` Yêu cầu bổ sung: ${extraRulesNote}.` : "";
       const lines = [
-        `Mục tiêu: Kiểm chứng phạm vi lan truyền sự cố${apiClause} khi ${actLabel} service ${svc}.`,
+        isMultiTarget
+          ? `Mục tiêu: Kiểm chứng phạm vi lan truyền đồng thời${apiClause} khi ${multiSpecVi}.`
+          : `Mục tiêu: Kiểm chứng phạm vi lan truyền sự cố${apiClause} khi ${actLabel} service ${svc}.`,
         step1,
-        `2. Thực hiện ${act} trên ${svc}${budgetVi}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream.${extraVi}`,
+        isMultiTarget
+          ? `2. Thực hiện lần lượt ${multiSpecVi}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream để đối chiếu dự đoán.${extraVi}`
+          : `2. Thực hiện ${act} trên ${svc}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream để đối chiếu dự đoán.${extraVi}`,
       ];
       if (hasSlaRecovery) {
         lines.push(
-          `3. Sau khi ghi nhận sự cố lan truyền, ${recoverLabel} service ${svc} để đưa hệ thống về SLA (${slaParts.join(" và ")}).`,
+          isMultiTarget
+            ? `3. Sau khi ghi nhận sự cố lan truyền, khôi phục toàn bộ ${multiTargetNames} để đưa hệ thống về SLA (${slaParts.join(" và ")}).`
+            : `3. Sau khi ghi nhận sự cố lan truyền, ${recoverLabel} service ${svc} để đưa hệ thống về SLA (${slaParts.join(" và ")}).`,
           "4. Chụp snapshot Trước/Sau hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.",
         );
       } else {
@@ -826,17 +933,25 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       maxP95Ms ? `p95 <= ${maxP95Ms} ms` : null,
     ].filter(Boolean);
     const step1 = predictionRequired
-      ? `1. Inspect the 3D dependency graph, select every upstream service affected if ${svc} fails, and lock your prediction.`
-      : `1. Inspect the 3D dependency graph to identify callers depending on ${svc} under healthy traffic.`;
+      ? isMultiTarget
+        ? `1. Inspect the 3D dependency graph and healthy live Traces to separate direct (Hop 1) vs cascading (Hop 2+) callers impacted if ${impactTargets.length} services (${multiTargetNames}) fail together, then lock your prediction.`
+        : `1. Inspect the 3D dependency graph and healthy live Traces, select every upstream service affected if ${svc} fails (tagging Direct vs Cascading priority), and lock your prediction.`
+      : `1. Inspect the 3D dependency graph and live Traces to identify callers depending on ${isMultiTarget ? multiTargetNames : svc} under healthy traffic.`;
     const extraEn = extraRulesNote ? ` Additional requirements: ${extraRulesNote}.` : "";
     const lines = [
-      `Goal: Verify the blast radius${apiClause} when ${svc} is ${actVerb}.`,
+      isMultiTarget
+        ? `Goal: Verify the combined blast radius${apiClause} when executing ${multiSpecEn}.`
+        : `Goal: Verify the blast radius${apiClause} when ${svc} is ${actVerb}.`,
       step1,
-      `2. Execute ${act} on ${svc}${budgetEn} and observe error propagation across upstream traces and service health.${extraEn}`,
+      isMultiTarget
+        ? `2. Execute ${multiSpecEn} and observe real error propagation across upstream traces to validate your prediction.${extraEn}`
+        : `2. Execute ${act} on ${svc} and observe real error propagation across upstream traces to validate your prediction.${extraEn}`,
     ];
     if (hasSlaRecovery) {
       lines.push(
-        `3. After observing fault propagation, execute ${recoverAct} on ${svc} to restore SLA (${slaPartsEn.join(" and ")}).`,
+        isMultiTarget
+          ? `3. After observing fault propagation, recover ${multiTargetNames} to restore SLA (${slaPartsEn.join(" and ")}).`
+          : `3. After observing fault propagation, execute ${recoverAct} on ${svc} to restore SLA (${slaPartsEn.join(" and ")}).`,
         "4. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.",
       );
     } else {
@@ -848,8 +963,11 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   }
 
   if (resolvedType === "SCALE_UNDER_LOAD") {
-    const svc = minReplicas[0]?.service || targetAction?.service || "target-service";
-    const count = Math.max(2, minReplicas[0]?.count ?? targetAction?.replicas ?? 2);
+    const scaleTargets = minReplicas.filter((r) => r.service && r.count >= 2);
+    const svc = scaleTargets[0]?.service || targetAction?.service || "target-service";
+    const count = Math.max(2, scaleTargets[0]?.count ?? targetAction?.replicas ?? 2);
+    const isMultiScale = scaleTargets.length > 1;
+    const multiTargetList = scaleTargets.map((r) => `${r.service} (>= ${r.count}x)`).join(", ");
     const errLimit = maxErrorRatePercent != null ? maxErrorRatePercent : 5;
     const effectiveRps = targetRps && targetRps > 0 ? targetRps : initialLoadRps && initialLoadRps > 1 ? initialLoadRps : null;
     const rpsText = effectiveRps ? ` ${effectiveRps} RPS` : "";
@@ -861,9 +979,13 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
           ? `1. Quan sát độ trễ p95 và tỉ lệ lỗi dưới tải nền sẵn có (${initialLoadRps} RPS), có thể tăng thêm tải (Set Load) nếu cần kiểm chứng.`
           : `1. Ghi nhận chỉ số p95/tỉ lệ lỗi ban đầu, sau đó tăng tải probe${rpsText ? ` lên${rpsText}` : ""} (Set Load) để mô phỏng cao điểm.`;
       return [
-        `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
+        isMultiScale
+          ? `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${scaleTargets.length} service: ${multiTargetList}.`
+          : `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
         step1,
-        `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
+        isMultiScale
+          ? `2. Tăng số replica cho đầy đủ ${multiTargetList}${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`
+          : `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
         `3. Chụp snapshot Trước/Sau khi scale hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
@@ -872,9 +994,13 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         ? `1. Observe p95 latency and error rate under the pre-configured ${initialLoadRps} RPS load (raise load further if needed).`
         : `1. Record baseline metrics, then raise probe load${rpsText ? ` to${rpsText}` : ""} to simulate peak traffic.`;
     return [
-      `Goal: Handle a traffic spike${apiClause} by scaling out ${svc} to at least ${count} replicas.`,
+      isMultiScale
+        ? `Goal: Handle a traffic spike${apiClause} by scaling out ${scaleTargets.length} services: ${multiTargetList}.`
+        : `Goal: Handle a traffic spike${apiClause} by scaling out ${svc} to at least ${count} replicas.`,
       step1En,
-      `2. Scale ${svc} to at least ${count}x replicas${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
+      isMultiScale
+        ? `2. Scale ${multiTargetList}${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`
+        : `2. Scale ${svc} to at least ${count}x replicas${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
       `3. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }

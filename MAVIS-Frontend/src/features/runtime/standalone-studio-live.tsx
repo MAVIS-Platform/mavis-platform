@@ -87,6 +87,13 @@ export type StudioExerciseView = {
       cpuPercent?: number | null;
       targetRps?: number | null;
     } | null;
+    targetChangeActions?: Array<{
+      action: "STOP" | "START" | "SCALE" | "PAUSE" | "RESUME" | "THROTTLE_CPU" | "SET_LOAD";
+      service: string;
+      replicas?: number | null;
+      cpuPercent?: number | null;
+      targetRps?: number | null;
+    }>;
     rules?: Array<{
       metric:
         | "ERROR_RATE"
@@ -810,6 +817,7 @@ function StandaloneStudioContent() {
     maxExtraReplicas?: number | null;
     rules?: DeclarativeRuleInput[] | null;
     targetChangeAction?: TargetChangeAction | null;
+    targetChangeActions?: TargetChangeAction[] | null;
     requiredTraceEdge?: { from: string; to: string } | null;
     allowedActions?: string[];
     nextTopology?: StudioTopology;
@@ -909,10 +917,20 @@ function StandaloneStudioContent() {
         : (cur?.successCriteria?.maxExtraReplicas ?? null);
     const nextRules =
       "rules" in input ? (input.rules ?? []) : (cur?.successCriteria?.rules ?? []);
+    const nextTargetActions =
+      "targetChangeActions" in input
+        ? (input.targetChangeActions ?? []).filter((a) => Boolean(a?.service && a?.action))
+        : "targetChangeAction" in input
+          ? input.targetChangeAction?.service
+            ? [input.targetChangeAction]
+            : []
+          : (cur?.successCriteria?.targetChangeActions ?? []);
     const nextTargetAction =
       "targetChangeAction" in input
         ? input.targetChangeAction
-        : (cur?.successCriteria?.targetChangeAction ?? null);
+        : "targetChangeActions" in input
+          ? (nextTargetActions[0] ?? null)
+          : (cur?.successCriteria?.targetChangeAction ?? nextTargetActions[0] ?? null);
     const nextRequiredTraceEdge =
       "requiredTraceEdge" in input
         ? input.requiredTraceEdge
@@ -941,6 +959,7 @@ function StandaloneStudioContent() {
       "cpuLimits" in input ||
       "minReplicas" in input ||
       "targetChangeAction" in input ||
+      "targetChangeActions" in input ||
       "initialLoadRps" in input ||
       "baselinePath" in input ||
       "baselinePaths" in input ||
@@ -955,6 +974,7 @@ function StandaloneStudioContent() {
           ? buildStudentExerciseInstructions({
               exerciseType: nextExerciseType,
               targetAction: nextTargetAction,
+              targetActions: nextTargetActions,
               stoppedServices: nextStoppedServices,
               initialCpuLimits: nextCpuLimits,
               initialLoadRps: nextInitialLoadRps,
@@ -1001,6 +1021,7 @@ function StandaloneStudioContent() {
         maxExtraReplicas: nextMaxExtraReplicas,
         minImpactF1: nextMinImpactF1,
         targetChangeAction: nextTargetAction,
+        targetChangeActions: nextTargetActions,
         rules: nextRules,
       },
       instructions: resolvedInstructions,
@@ -1283,6 +1304,12 @@ function StandaloneStudioContent() {
               ? String(exercise.data.successCriteria.maxP95Ms)
               : "",
           targetChangeAction: currentTargetAction,
+          targetChangeActions:
+            exercise.data?.successCriteria?.targetChangeActions?.length
+              ? exercise.data.successCriteria.targetChangeActions
+              : currentTargetAction
+                ? [currentTargetAction]
+                : [],
           requiredTraceEdge: currentRequiredTraceEdge,
           allowedActions: currentAllowedActions,
           endpointOptions,
@@ -1299,6 +1326,9 @@ function StandaloneStudioContent() {
             exercise.data?.successCriteria?.minReplicas?.[0]?.count == null
               ? ""
               : String(exercise.data.successCriteria.minReplicas[0].count),
+          minReplicas: (exercise.data?.successCriteria?.minReplicas ?? []).filter(
+            (item) => Boolean(item.service) && item.count >= 2,
+          ),
           busy: autoStudio.isPending,
           frozen: setup.data?.status === "ACTIVE" && Boolean(published),
           saving: saveVisualExercise.isPending,
@@ -1602,6 +1632,16 @@ function StandaloneStudioContent() {
           onSetReplicaTarget: (service, count) => {
             const clamped = Math.max(1, Math.min(3, Math.round(count)));
             const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
+            const existingMinReplicas = (exercise.data?.successCriteria?.minReplicas ?? []).filter(
+              (item) => Boolean(item.service) && item.count >= 2,
+            );
+            const nextMinReplicas =
+              clamped >= 2
+                ? [
+                    ...existingMinReplicas.filter((item) => item.service !== service),
+                    { service, count: clamped },
+                  ]
+                : existingMinReplicas.filter((item) => item.service !== service);
             // Mutual exclusion: a service required to Scale cannot simultaneously start stopped at 0x.
             const nextStopped =
               clamped >= 2
@@ -1617,16 +1657,21 @@ function StandaloneStudioContent() {
                   ),
                 }
               : undefined;
+            const primaryScale = nextMinReplicas[0] ?? null;
             saveVisualExercise.mutate({
-              minReplicas: clamped >= 2 ? [{ service, count: clamped }] : [],
+              minReplicas: nextMinReplicas,
               ...(nextStopped.length !== initialStoppedServices.length
                 ? { stoppedServices: nextStopped }
                 : {}),
               ...(isCustomMode ? { targetChangeAction: null } : {}),
-              ...(clamped >= 2 && !isCustomMode
+              ...(!isCustomMode && primaryScale
                 ? {
                     exerciseType: "SCALE_UNDER_LOAD" as const,
-                    targetChangeAction: { action: "SCALE" as const, service, replicas: clamped },
+                    targetChangeAction: {
+                      action: "SCALE" as const,
+                      service: primaryScale.service,
+                      replicas: primaryScale.count,
+                    },
                   }
                 : {}),
               ...(nextTopology ? { nextTopology } : {}),
@@ -1684,6 +1729,7 @@ function StandaloneStudioContent() {
                 maxExtraReplicas: null,
                 rules: [],
                 targetChangeAction: { action: "PAUSE", service: faultTarget },
+                targetChangeActions: [{ action: "PAUSE", service: faultTarget }],
                 stoppedServices: [],
                 stoppedControllers: [],
                 cpuLimits: {},
@@ -1697,6 +1743,7 @@ function StandaloneStudioContent() {
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
                   targetAction: { action: "PAUSE", service: faultTarget },
+                  targetActions: [{ action: "PAUSE", service: faultTarget }],
                   baselinePaths: [smartPath],
                   predictionRequired: true,
                   minImpactF1: 0.7,
@@ -2068,10 +2115,13 @@ function StandaloneStudioContent() {
                   initialStoppedServices.length > 0 ||
                   Object.values(initialCpuLimits).some((p) => p > 0 && p < 100);
                 const stoppedSet = new Set(initialStoppedServices);
-                const minReplicas =
-                  patch.replicaService &&
-                  Number(patch.replicaCount) >= 2 &&
-                  !stoppedSet.has(patch.replicaService)
+                const minReplicas = patch.minReplicas
+                  ? patch.minReplicas.filter(
+                      (item) => item.service && item.count >= 2 && !stoppedSet.has(item.service),
+                    )
+                  : patch.replicaService &&
+                      Number(patch.replicaCount) >= 2 &&
+                      !stoppedSet.has(patch.replicaService)
                     ? [{ service: patch.replicaService, count: Number(patch.replicaCount) }]
                     : [];
                 await saveVisualExercise.mutateAsync({
@@ -2109,7 +2159,14 @@ function StandaloneStudioContent() {
                   ...(patch.requiredTraceEdge !== undefined
                     ? { requiredTraceEdge: patch.requiredTraceEdge }
                     : {}),
-                  ...(isCustomMode ? { targetChangeAction: null } : {}),
+                  ...(isCustomMode
+                    ? { targetChangeAction: null, targetChangeActions: [] }
+                    : patch.targetChangeActions !== undefined
+                      ? {
+                          targetChangeActions: patch.targetChangeActions,
+                          targetChangeAction: patch.targetChangeActions[0] ?? null,
+                        }
+                      : {}),
                   minReplicas,
                 });
               } else {
@@ -2142,10 +2199,13 @@ function StandaloneStudioContent() {
               initialStoppedServices.length > 0 ||
               Object.values(initialCpuLimits).some((p) => p > 0 && p < 100);
             const stoppedSet = new Set(initialStoppedServices);
-            const minReplicas =
-              patch.replicaService &&
-              Number(patch.replicaCount) >= 2 &&
-              !stoppedSet.has(patch.replicaService)
+            const minReplicas = patch.minReplicas
+              ? patch.minReplicas.filter(
+                  (item) => item.service && item.count >= 2 && !stoppedSet.has(item.service),
+                )
+              : patch.replicaService &&
+                  Number(patch.replicaCount) >= 2 &&
+                  !stoppedSet.has(patch.replicaService)
                 ? [{ service: patch.replicaService, count: Number(patch.replicaCount) }]
                 : [];
             saveVisualExercise.mutate({
@@ -2185,7 +2245,14 @@ function StandaloneStudioContent() {
               ...(patch.requiredTraceEdge !== undefined
                 ? { requiredTraceEdge: patch.requiredTraceEdge }
                 : {}),
-              ...(isCustomMode ? { targetChangeAction: null } : {}),
+              ...(isCustomMode
+                ? { targetChangeAction: null, targetChangeActions: [] }
+                : patch.targetChangeActions !== undefined
+                  ? {
+                      targetChangeActions: patch.targetChangeActions,
+                      targetChangeAction: patch.targetChangeActions[0] ?? null,
+                    }
+                  : {}),
               minReplicas,
             });
           },

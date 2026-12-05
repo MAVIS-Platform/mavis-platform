@@ -502,7 +502,7 @@ public class RuntimeSessionResponseDTO {
                     || criteria.path("blindMode").asBoolean(false);
             criteria.remove(java.util.List.of("rules", "minImpactF1", "expectedAffectedServices"));
             if (hideFaultSetup) {
-                criteria.remove(java.util.List.of("targetChangeAction", "requiredTraceEdge", "minReplicas"));
+                criteria.remove(java.util.List.of("targetChangeAction", "targetChangeActions", "requiredTraceEdge", "minReplicas"));
             }
         }
         cfg.remove("initialState");

@@ -1118,9 +1118,12 @@ export type StudioAuthorHighlights = {
   authorStoppedServices?: ReadonlySet<string>;
   authorCpuLimits?: Readonly<Record<string, number>>;
   authorScaleTarget?: { service: string; count: number } | null;
+  authorScaleTargets?: Readonly<Record<string, number>>;
   impactTarget?: string | null;
   impactAction?: "PAUSE" | "STOP" | null;
+  impactTargets?: Readonly<Record<string, "PAUSE" | "STOP">>;
   predictedUpstream?: ReadonlySet<string>;
+  predictedHopByService?: Readonly<Record<string, number>>;
   impactEdgeKeys?: ReadonlySet<string>;
   requiredTraceEdge?: { from: string; to: string } | null;
   scalableServices?: ReadonlySet<string>;
@@ -1616,16 +1619,30 @@ export function StudioObservability({
         authorCpuLimitRaw < 100
           ? authorCpuLimitRaw
           : null;
+      const multiScaleCount = authorHighlights?.authorScaleTargets?.[name];
       const authorScaleCount =
-        isNotLiveSession &&
-        !authorStartsDown &&
-        authorHighlights?.authorScaleTarget?.service === name &&
-        authorHighlights.authorScaleTarget.count >= 2
-          ? authorHighlights.authorScaleTarget.count
+        isNotLiveSession && !authorStartsDown
+          ? typeof multiScaleCount === "number" && multiScaleCount >= 2
+            ? multiScaleCount
+            : authorHighlights?.authorScaleTarget?.service === name &&
+                authorHighlights.authorScaleTarget.count >= 2
+              ? authorHighlights.authorScaleTarget.count
+              : null
           : null;
-      const isAuthorImpactTarget = isNotLiveSession && authorHighlights?.impactTarget === name;
+      const authorImpactActionForNode = isNotLiveSession
+        ? (authorHighlights?.impactTargets?.[name] ??
+          (authorHighlights?.impactTarget === name
+            ? (authorHighlights.impactAction ?? "PAUSE")
+            : null))
+        : null;
+      const isAuthorImpactTarget = authorImpactActionForNode != null;
       const isAuthorPredictedUpstream =
-        isNotLiveSession && Boolean(authorHighlights?.predictedUpstream?.has(name));
+        isNotLiveSession &&
+        !isAuthorImpactTarget &&
+        Boolean(authorHighlights?.predictedUpstream?.has(name));
+      const authorImpactHop = isNotLiveSession
+        ? (authorHighlights?.predictedHopByService?.[name] ?? null)
+        : null;
       const isStopped = (live !== undefined && live.runningReplicas === 0) || authorStartsDown;
       const lastLifecycleAction = [...confirmedActions]
         .reverse()
@@ -1720,11 +1737,15 @@ export function StudioObservability({
         ? authorStartsDown
           ? "0x"
           : isAuthorImpactTarget
-            ? authorHighlights?.impactAction === "STOP"
+            ? authorImpactActionForNode === "STOP"
               ? "→ STOP"
               : "→ PAUSE"
             : isAuthorPredictedUpstream
-              ? "IMPACT"
+              ? authorImpactHop === 1
+                ? "HOP 1"
+                : authorImpactHop != null && authorImpactHop >= 2
+                  ? `HOP ${authorImpactHop}`
+                  : "IMPACT"
               : authorCpuLimit !== null && authorScaleCount !== null
                 ? `CPU ${authorCpuLimit}% · ≥${authorScaleCount}x`
                 : authorCpuLimit !== null

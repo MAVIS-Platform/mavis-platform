@@ -441,6 +441,48 @@ class StudioExerciseEvaluatorTest {
         assertTrue(eval.path("passed").asBoolean());
     }
 
+    @Test
+    void multiTargetChangeImpactEvaluatesCombinedBlastRadiusAcrossAllTargets() {
+        ObjectNode criteria = mapper.createObjectNode()
+                .put("exerciseType", "CHANGE_IMPACT")
+                .put("predictionRequired", true)
+                .put("minImpactF1", 0.70);
+        ArrayNode targets = criteria.putArray("targetChangeActions");
+        targets.addObject().put("action", "STOP").put("service", "catalog-service");
+        targets.addObject().put("action", "PAUSE").put("service", "payment-service");
+
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("prediction").putArray("predictedServices")
+                .add("api-gateway")
+                .add("cart-service")
+                .add("order-service");
+        ArrayNode actions = control.putArray("actions");
+        actions.addObject()
+                .put("action", "STOP").put("service", "catalog-service").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T07:00:10Z").put("completedAt", "2026-12-05T07:00:12Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 0);
+        actions.addObject()
+                .put("action", "PAUSE").put("service", "payment-service").put("status", "CONFIRMED")
+                .put("requestedAt", "2026-12-05T07:00:18Z").put("completedAt", "2026-12-05T07:00:20Z")
+                .putObject("result").put("replicasBefore", 1).put("replicasAfter", 0);
+
+        ObjectNode beforeFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:05Z");
+        ArrayNode bSg = beforeFrame.putArray("serviceGraph");
+        bSg.addObject().put("client", "cart-service").put("server", "catalog-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 15.0);
+        bSg.addObject().put("client", "order-service").put("server", "payment-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 20.0);
+        bSg.addObject().put("client", "api-gateway").put("server", "order-service").put("rps", 5.0).put("errorRatePercent", 0.0).put("p95Ms", 25.0);
+
+        ObjectNode afterFrame = mapper.createObjectNode().put("observedAt", "2026-12-05T07:00:26Z");
+        ArrayNode aSg = afterFrame.putArray("serviceGraph");
+        aSg.addObject().put("client", "cart-service").put("server", "catalog-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 200.0);
+        aSg.addObject().put("client", "order-service").put("server", "payment-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 2000.0);
+        aSg.addObject().put("client", "api-gateway").put("server", "order-service").put("rps", 5.0).put("errorRatePercent", 100.0).put("p95Ms", 2100.0);
+
+        ObjectNode eval = StudioExerciseEvaluator.evaluate(mapper, criteria, control, afterFrame, List.of(beforeFrame, afterFrame));
+        assertEquals(1.0, eval.path("impact").path("f1Score").asDouble(), 0.001);
+        assertTrue(eval.path("passed").asBoolean());
+    }
+
     private ObjectNode frame(String observedAt, int ordersRep, int paymentRep,
                              double probeErr, double probeP95, double edgeErr, double edgeP95) {
         ObjectNode f = mapper.createObjectNode().put("observedAt", observedAt);

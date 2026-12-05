@@ -70,6 +70,7 @@ import {
 import {
   AUTHOR_GOALS,
   buildStudentExerciseInstructions,
+  computeMultiTargetBlastRadius,
   computeStaticBlastRadius,
   computeStudioPanelZoom,
   deriveExerciseFromLiveActions,
@@ -260,11 +261,13 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   predictionRequired?: boolean | undefined;
   exerciseType?: ExerciseTypeKey | null | undefined;
   targetChangeAction?: TargetChangeAction | null | undefined;
+  targetChangeActions?: readonly TargetChangeAction[] | undefined;
   requiredTraceEdge?: { from: string; to: string } | null | undefined;
   allowedActions?: readonly string[] | undefined;
   endpointOptions?: readonly EndpointOption[] | undefined;
   replicaService: string;
   replicaCount: string;
+  minReplicas?: ReadonlyArray<{ service: string; count: number }> | undefined;
   frozen?: boolean | undefined;
   saving?: boolean | undefined;
   saved?: boolean | undefined;
@@ -282,6 +285,7 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
   onUpdateGoalRule?:
     | ((patch: {
         targetChangeAction?: TargetChangeAction | null;
+        targetChangeActions?: TargetChangeAction[];
         requiredTraceEdge?: { from: string; to: string } | null;
         predictionRequired?: boolean;
         predictionMode?: PredictionMode;
@@ -317,6 +321,8 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
         requiredTraceEdge?: { from: string; to: string } | null;
         replicaService: string;
         replicaCount: string;
+        minReplicas?: Array<{ service: string; count: number }>;
+        targetChangeActions?: TargetChangeAction[];
       }) => Promise<void> | void)
     | undefined;
   onSaveMission: (patch: {
@@ -337,6 +343,8 @@ export type LiveStudioAuthoringProps = LiveBlockAuthoringControls & {
     requiredTraceEdge?: { from: string; to: string } | null;
     replicaService: string;
     replicaCount: string;
+    minReplicas?: Array<{ service: string; count: number }>;
+    targetChangeActions?: TargetChangeAction[];
   }) => void;
   onCaptureCanvasState: (captured: {
     stoppedServices: string[];
@@ -1156,6 +1164,8 @@ export function LiveStudioWorkbench({
   );
   const [p95ValidationError, setP95ValidationError] = useState("");
   const [customCpuDraft, setCustomCpuDraft] = useState("");
+  const [customMaxActionsDraft, setCustomMaxActionsDraft] = useState("");
+  const [customQuotaDraft, setCustomQuotaDraft] = useState("");
   useEffect(() => {
     setCustomCpuDraft("");
   }, [studio.service]);
@@ -1173,6 +1183,16 @@ export function LiveStudioWorkbench({
   );
   const [replicaSvcDraft, setReplicaSvcDraft] = useState(authoring?.replicaService ?? "");
   const [replicaCountDraft, setReplicaCountDraft] = useState(authoring?.replicaCount ?? "");
+  const [minReplicasDraft, setMinReplicasDraft] = useState<Array<{ service: string; count: number }>>(() => {
+    if (authoring?.minReplicas?.length) {
+      return authoring.minReplicas
+        .filter((item) => item.service && item.count >= 2)
+        .map((item) => ({ service: item.service, count: item.count }));
+    }
+    return authoring?.replicaService && Number(authoring.replicaCount) >= 2
+      ? [{ service: authoring.replicaService, count: Number(authoring.replicaCount) }]
+      : [];
+  });
   const [selectedAuthorWire, setSelectedAuthorWire] = useState<{ from: string; to: string } | null>(
     null,
   );
@@ -1255,6 +1275,15 @@ export function LiveStudioWorkbench({
   const authoringBaselinePathsKey = authoring?.baselinePaths?.join(",") ?? "";
   const authoringRulesKey = authoring?.declarativeRules ? JSON.stringify(authoring.declarativeRules) : "";
   const authoringAllowedActionsKey = authoring?.allowedActions?.join(",") ?? "";
+  const authoringMinReplicasKey = (
+    authoring?.minReplicas?.length
+      ? authoring.minReplicas.filter((item) => item.service && item.count >= 2)
+      : authoring?.replicaService && Number(authoring.replicaCount) >= 2
+        ? [{ service: authoring.replicaService, count: Number(authoring.replicaCount) }]
+        : []
+  )
+    .map((item) => `${item.service}:${item.count}`)
+    .join(",");
   const hydratedInstructionsRef = useRef<string | null>(null);
   useEffect(() => {
     if (!authoring) return;
@@ -1293,8 +1322,20 @@ export function LiveStudioWorkbench({
     if (authoring.allowedActions?.length) {
       setAllowedActionsDraft([...authoring.allowedActions]);
     }
-    setReplicaSvcDraft(authoring.replicaService);
-    setReplicaCountDraft(authoring.replicaCount);
+    const hydratedReplicas = authoring.minReplicas?.length
+      ? authoring.minReplicas
+          .filter((item) => item.service && item.count >= 2)
+          .map((item) => ({ service: item.service, count: item.count }))
+      : authoring.replicaService && Number(authoring.replicaCount) >= 2
+        ? [{ service: authoring.replicaService, count: Number(authoring.replicaCount) }]
+        : [];
+    setMinReplicasDraft(hydratedReplicas);
+    setReplicaSvcDraft((prev) =>
+      prev && hydratedReplicas.some((item) => item.service === prev)
+        ? prev
+        : (hydratedReplicas[0]?.service ?? authoring.replicaService),
+    );
+    setReplicaCountDraft(hydratedReplicas[0] ? String(hydratedReplicas[0].count) : authoring.replicaCount);
   }, [
     authoring?.instructions,
     authoring?.baselinePath,
@@ -1310,6 +1351,7 @@ export function LiveStudioWorkbench({
     authoring?.minImpactF1,
     authoring?.predictionRequired,
     authoringAllowedActionsKey,
+    authoringMinReplicasKey,
     authoring?.replicaService,
     authoring?.replicaCount,
   ]);
@@ -2032,26 +2074,39 @@ export function LiveStudioWorkbench({
     (pct) => pct > 0 && pct < 100,
   ).length;
   const plantedStoppedCount = authoring?.initialStoppedServices?.length ?? 0;
-  const hasScaleRequirement = Boolean(
-    replicaSvcDraft && !authoring?.initialStoppedServices?.includes(replicaSvcDraft),
+  const activeScaleTargets = useMemo(
+    () =>
+      minReplicasDraft.filter(
+        (item) =>
+          Boolean(item.service) &&
+          item.count >= 2 &&
+          !(authoring?.initialStoppedServices ?? []).includes(item.service),
+      ),
+    [minReplicasDraft, authoring?.initialStoppedServices],
   );
+  const activeScaleSyncKey = activeScaleTargets.map((item) => `${item.service}:${item.count}`).join(",");
   const minRequiredActions =
-    activeGoalId === "change-impact" || activeGoalId === "scale"
+    activeGoalId === "change-impact"
       ? 1
-      : activeGoalId === "recovery"
-        ? Math.max(1, plantedStoppedCount)
-        : activeGoalId === "cpu"
-          ? Math.max(1, plantedCpuCount)
-          : plantedStoppedCount + plantedCpuCount + (hasScaleRequirement ? 1 : 0);
+      : activeGoalId === "scale"
+        ? Math.max(1, activeScaleTargets.length)
+        : activeGoalId === "recovery"
+          ? Math.max(1, plantedStoppedCount)
+          : activeGoalId === "cpu"
+            ? Math.max(1, plantedCpuCount)
+            : plantedStoppedCount + plantedCpuCount + activeScaleTargets.length;
 
-  const minRequiredExtraPods = hasScaleRequirement
-    ? Math.max(0, (Number(replicaCountDraft) || 2) - 1)
-    : 0;
+  const minRequiredExtraPods = activeScaleTargets.reduce(
+    (sum, item) => sum + Math.max(0, item.count - 1),
+    0,
+  );
 
   useEffect(() => {
     if (!authoring || authoring.frozen) return;
     if (maxActionsDraft != null && minRequiredActions > 0 && maxActionsDraft < minRequiredActions) {
-      const nextValidCap = ([2, 3, 4, 6] as const).find((c) => c >= minRequiredActions) ?? null;
+      const nextValidCap =
+        ([2, 3, 4, 6] as const).find((c) => c >= minRequiredActions) ??
+        (minRequiredActions <= 32 ? minRequiredActions : null);
       setMaxActionsDraft(nextValidCap);
     }
   }, [Boolean(authoring), authoring?.frozen, maxActionsDraft, minRequiredActions]);
@@ -2064,14 +2119,31 @@ export function LiveStudioWorkbench({
       maxExtraReplicasDraft < minRequiredExtraPods
     ) {
       const nextValidQuota =
-        ([0, 1, 2, 4] as const).find((c) => c >= minRequiredExtraPods) ?? null;
+        ([0, 1, 2, 4] as const).find((c) => c >= minRequiredExtraPods) ??
+        (minRequiredExtraPods <= 16 ? minRequiredExtraPods : null);
       setMaxExtraReplicasDraft(nextValidQuota);
     }
   }, [Boolean(authoring), authoring?.frozen, maxExtraReplicasDraft, minRequiredExtraPods]);
 
-  const targetActionSyncKey = authoring?.targetChangeAction
-    ? `${authoring.targetChangeAction.action}:${authoring.targetChangeAction.service}:${authoring.targetChangeAction.replicas ?? ""}:${authoring.targetChangeAction.cpuPercent ?? ""}`
-    : "";
+  const authorImpactActions = useMemo<TargetChangeAction[]>(() => {
+    const rawList =
+      authoring?.targetChangeActions && authoring.targetChangeActions.length > 0
+        ? authoring.targetChangeActions
+        : authoring?.targetChangeAction?.service
+          ? [authoring.targetChangeAction]
+          : [];
+    return rawList.filter((item) => item.service && (item.action === "PAUSE" || item.action === "STOP"));
+  }, [authoring?.targetChangeActions, authoring?.targetChangeAction]);
+  const authorImpactTargetServices = useMemo(
+    () => authorImpactActions.map((item) => item.service),
+    [authorImpactActions],
+  );
+  const targetActionSyncKey =
+    activeGoalId === "change-impact" && authorImpactActions.length > 0
+      ? authorImpactActions.map((a) => `${a.action}:${a.service}`).join(",")
+      : authoring?.targetChangeAction
+        ? `${authoring.targetChangeAction.action}:${authoring.targetChangeAction.service}:${authoring.targetChangeAction.replicas ?? ""}:${authoring.targetChangeAction.cpuPercent ?? ""}`
+        : "";
   const stoppedSyncKey = authoring?.initialStoppedServices?.join(",") ?? "";
   const cpuLimitsSyncKey = authoring?.initialCpuLimits ? JSON.stringify(authoring.initialCpuLimits) : "";
   const baselinePathsSyncKey = baselinePathsDraft.join(",");
@@ -2082,8 +2154,7 @@ export function LiveStudioWorkbench({
         targetActionSyncKey,
         stoppedSyncKey,
         cpuLimitsSyncKey,
-        replicaSvcDraft,
-        replicaCountDraft,
+        activeScaleSyncKey,
         baselinePathsSyncKey,
         initialLoadRpsDraft ?? "",
         autoPredictionRequired ? "1" : "0",
@@ -2112,17 +2183,16 @@ export function LiveStudioWorkbench({
               : activeGoalId === "cpu"
                 ? "CONFIG_REGRESSION"
                 : authoring.exerciseType,
-      targetAction: activeGoalId === "change-impact" ? authoring.targetChangeAction : null,
+      targetAction:
+        activeGoalId === "change-impact"
+          ? (authorImpactActions[0] ?? authoring.targetChangeAction)
+          : null,
+      targetActions: activeGoalId === "change-impact" ? authorImpactActions : [],
       stoppedServices: authoring.initialStoppedServices,
       initialCpuLimits: authoring.initialCpuLimits,
       initialLoadRps: initialLoadRpsDraft,
       baselinePaths: baselinePathsDraft,
-      minReplicas:
-        replicaSvcDraft &&
-        Number(replicaCountDraft) >= 2 &&
-        !authoring.initialStoppedServices.includes(replicaSvcDraft)
-          ? [{ service: replicaSvcDraft, count: Number(replicaCountDraft) }]
-          : [],
+      minReplicas: activeScaleTargets,
       predictionRequired: autoPredictionRequired,
       predictionMode: autoPredictionMode,
       blindMode: autoBlindMode,
@@ -2173,6 +2243,18 @@ export function LiveStudioWorkbench({
     () => computeStaticBlastRadius(authoringTargetService, staticEdgesForBlast),
     [authoringTargetService, staticEdgesForBlast],
   );
+  const multiBlastRadius = useMemo(
+    () =>
+      computeMultiTargetBlastRadius(
+        authorImpactTargetServices.length > 0
+          ? authorImpactTargetServices
+          : authoringTargetService
+            ? [authoringTargetService]
+            : [],
+        staticEdgesForBlast,
+      ),
+    [authorImpactTargetServices, authoringTargetService, staticEdgesForBlast],
+  );
 
   const authoringRequiredEdge = authoring?.requiredTraceEdge ?? null;
   const authoringCpuLimitsObj = authoring?.initialCpuLimits;
@@ -2180,14 +2262,22 @@ export function LiveStudioWorkbench({
     if (!authoringStoppedServices || !authoringScalable) return undefined;
     const stoppedSet = new Set(authoringStoppedServices);
     const showImpactBlast = activeGoalId === "change-impact";
-    const effScaleSvc = replicaSvcDraft || authoring?.replicaService || "";
-    const effScaleCnt = Number(replicaCountDraft || authoring?.replicaCount || 0);
-    const authorScaleTarget =
-      effScaleSvc && effScaleCnt >= 2 && !stoppedSet.has(effScaleSvc)
-        ? { service: effScaleSvc, count: effScaleCnt }
-        : null;
+    const authorScaleTargets: Record<string, number> = {};
+    for (const item of activeScaleTargets) {
+      if (!stoppedSet.has(item.service) && item.count >= 2) {
+        authorScaleTargets[item.service] = item.count;
+      }
+    }
+    const firstScale = activeScaleTargets.find((item) => !stoppedSet.has(item.service) && item.count >= 2);
+    const authorScaleTarget = firstScale ? { service: firstScale.service, count: firstScale.count } : null;
+    const impactTargets: Record<string, "PAUSE" | "STOP"> = {};
+    if (showImpactBlast) {
+      for (const act of authorImpactActions) {
+        impactTargets[act.service] = act.action === "STOP" ? "STOP" : "PAUSE";
+      }
+    }
     const impactAction = showImpactBlast
-      ? authoring?.targetChangeAction?.action === "STOP"
+      ? (authorImpactActions[0]?.action ?? authoring?.targetChangeAction?.action) === "STOP"
         ? ("STOP" as const)
         : ("PAUSE" as const)
       : null;
@@ -2195,26 +2285,27 @@ export function LiveStudioWorkbench({
       authorStoppedServices: stoppedSet,
       ...(authoringCpuLimitsObj ? { authorCpuLimits: authoringCpuLimitsObj } : {}),
       authorScaleTarget,
-      impactTarget: showImpactBlast ? authoringTargetService : null,
+      authorScaleTargets,
+      impactTarget: showImpactBlast ? (authorImpactActions[0]?.service ?? authoringTargetService) : null,
       impactAction,
-      predictedUpstream: showImpactBlast ? new Set(staticBlastRadius.upstreamImpacted) : new Set<string>(),
-      impactEdgeKeys: showImpactBlast ? staticBlastRadius.impactedEdgeKeys : new Set<string>(),
+      impactTargets,
+      predictedUpstream: showImpactBlast ? new Set(multiBlastRadius.upstreamImpacted) : new Set<string>(),
+      predictedHopByService: showImpactBlast ? multiBlastRadius.hopByService : {},
+      impactEdgeKeys: showImpactBlast ? multiBlastRadius.impactedEdgeKeys : new Set<string>(),
       requiredTraceEdge: authoringRequiredEdge,
       scalableServices: new Set(authoringScalable),
     };
   }, [
     activeGoalId,
+    authorImpactActions,
     authoring?.targetChangeAction?.action,
-    authoring?.replicaService,
-    authoring?.replicaCount,
     authoringCpuLimitsObj,
-    replicaSvcDraft,
-    replicaCountDraft,
+    activeScaleTargets,
     authoringStoppedServices,
     authoringTargetService,
     authoringRequiredEdge,
     authoringScalable,
-    staticBlastRadius,
+    multiBlastRadius,
   ]);
 
   const authoringWithBlast = useMemo<LiveBlockAuthoringControls | undefined>(() => {
@@ -2222,7 +2313,7 @@ export function LiveStudioWorkbench({
     return {
       ...authoring,
       impactTargetService: authoringTargetService,
-      predictedImpactedServices: staticBlastRadius.upstreamImpacted,
+      predictedImpactedServices: multiBlastRadius.upstreamImpacted,
       onDropAuthorChip: (chipId: string, svc: string) => {
         if (
           /(postgres|mysql|mariadb|mongo|redis|rabbitmq|kafka|zookeeper|nats|memcached|minio|elasticsearch|broker|-db$)/i.test(
@@ -2254,8 +2345,7 @@ export function LiveStudioWorkbench({
         maxErrDraft !== authoring.maxErrorRatePercent ||
         maxP95Draft !== (authoring.maxP95Ms ?? "") ||
         autoPredictionRequired !== (authoring.predictionRequired === true) ||
-        replicaSvcDraft !== authoring.replicaService ||
-        replicaCountDraft !== authoring.replicaCount ||
+        minReplicasDraft.map((item) => `${item.service}:${item.count}`).join(",") !== authoringMinReplicasKey ||
         (authoring.allowedActions &&
           allowedActionsDraft.slice().sort().join(",") !==
             [...authoring.allowedActions].sort().join(","))),
@@ -6634,9 +6724,26 @@ export function LiveStudioWorkbench({
                 ([, pct]) => pct > 0 && pct < 100,
               );
               const stoppedSet = new Set(authoring.initialStoppedServices);
+              const scaleTargetByService = new Map(
+                activeScaleTargets.map((item) => [item.service, item.count] as const),
+              );
               const effScaleSvc =
-                replicaSvcDraft && !stoppedSet.has(replicaSvcDraft) ? replicaSvcDraft : "";
-              const effScaleCnt = Math.max(2, Number(replicaCountDraft || authoring.replicaCount || 2));
+                replicaSvcDraft && !stoppedSet.has(replicaSvcDraft)
+                  ? replicaSvcDraft
+                  : (activeScaleTargets[0]?.service ?? "");
+              const effScaleCnt = effScaleSvc ? (scaleTargetByService.get(effScaleSvc) ?? 0) : 0;
+              const upsertScaleTarget = (service: string, count: number) => {
+                setMinReplicasDraft((prev) =>
+                  count >= 2
+                    ? [...prev.filter((item) => item.service !== service), { service, count }]
+                    : prev.filter((item) => item.service !== service),
+                );
+                if (count >= 2) {
+                  setReplicaSvcDraft(service);
+                  setReplicaCountDraft(String(count));
+                }
+                authoring.onSetReplicaTarget?.(service, count);
+              };
               const regenerateInstructions = () => {
                 const nextText = computeSmartInstructions();
                 missionManuallyEditedRef.current = false;
@@ -6653,8 +6760,10 @@ export function LiveStudioWorkbench({
                       : t("Root-cause diagnosis F1 >= 70%", "Chẩn đoán nguyên nhân gốc F1 >= 70%"),
                   );
                 }
-                if (effScaleSvc) {
-                  parts.push(`${effScaleSvc} >= ${effScaleCnt}x`);
+                if (activeScaleTargets.length > 0) {
+                  parts.push(
+                    activeScaleTargets.map((item) => `${item.service} >= ${item.count}x`).join(", "),
+                  );
                 }
                 if (activeGoalId !== "change-impact" && maxErrDraft.trim()) {
                   parts.push(`${t("Error", "Lỗi")} <= ${maxErrDraft}%`);
@@ -6680,8 +6789,7 @@ export function LiveStudioWorkbench({
                 svcInitialCpuPct != null && svcInitialCpuPct > 0 && svcInitialCpuPct < 100
                   ? svcInitialCpuPct
                   : (authoring.targetChangeAction?.cpuPercent ?? 25);
-              const scaleTargetCount =
-                svc && authoring.replicaService === svc ? Number(authoring.replicaCount) || 0 : 0;
+              const scaleTargetCount = svc ? (scaleTargetByService.get(svc) ?? 0) : 0;
               const isCompoundActive =
                 activeGoalId === null &&
                 (authoring.exerciseType === "CUSTOM" ||
@@ -6967,14 +7075,17 @@ export function LiveStudioWorkbench({
                               if (initialCpuPct != null && initialCpuPct > 0 && initialCpuPct < 100) {
                                 tags.push(`CPU ${initialCpuPct}%`);
                               }
-                              if (
-                                activeGoalId === "change-impact" &&
-                                authoring.targetChangeAction?.service === block.service
-                              ) {
-                                tags.push(impactActionKind);
+                              if (activeGoalId === "change-impact") {
+                                const impactMatch = authorImpactActions.find(
+                                  (item) => item.service === block.service,
+                                );
+                                if (impactMatch) {
+                                  tags.push(impactMatch.action);
+                                }
                               }
-                              if (effScaleSvc === block.service) {
-                                tags.push(`Scale ≥${effScaleCnt}x`);
+                              const blockScaleCnt = scaleTargetByService.get(block.service);
+                              if (blockScaleCnt && blockScaleCnt >= 2) {
+                                tags.push(`Scale ≥${blockScaleCnt}x`);
                               }
                               return (
                                 <SelectItem
@@ -7099,8 +7210,9 @@ export function LiveStudioWorkbench({
                                             : undefined
                                       }
                                       onClick={() => {
-                                        if (!startsDown && replicaSvcDraft === svc) {
-                                          setReplicaSvcDraft("");
+                                        if (!startsDown) {
+                                          setMinReplicasDraft((prev) => prev.filter((item) => item.service !== svc));
+                                          if (replicaSvcDraft === svc) setReplicaSvcDraft("");
                                         }
                                         authoring.onToggleInitialStopped(svc, false);
                                       }}
@@ -7267,7 +7379,7 @@ export function LiveStudioWorkbench({
                             );
                           })()}
 
-                          {/* B. Independent Scale-Out Requirement (explicit own service dropdown; blocks 0x services) */}
+                          {/* B. Independent Multi-Service Scale-Out Requirements (blocks 0x services) */}
                           <div
                             data-testid="hard-scale-setup"
                             className={`space-y-2 p-2.5 ${themeBox}`}
@@ -7279,17 +7391,19 @@ export function LiveStudioWorkbench({
                               >
                                 {t("2. Scale-Out Requirement (Optional)", "2. Yêu cầu SV Scale thêm (tùy chọn)")}
                               </span>
-                              {effScaleSvc && (
+                              {activeScaleTargets.length > 0 && (
                                 <button
                                   type="button"
                                   disabled={authoring.busy || authoring.frozen}
                                   onClick={() => {
+                                    setMinReplicasDraft([]);
                                     setReplicaSvcDraft("");
+                                    setReplicaCountDraft("");
                                     authoring.onUpdateGoalRule?.({ minReplicas: [] });
                                   }}
                                   className={`text-[11px] font-medium underline underline-offset-2 ${themeSubtleText}`}
                                 >
-                                  {t("Clear", "Bỏ yêu cầu")}
+                                  {t("Clear all", "Bỏ tất cả")}
                                 </button>
                               )}
                             </div>
@@ -7301,13 +7415,15 @@ export function LiveStudioWorkbench({
                                 onValueChange={(nextVal) => {
                                   if (nextVal === "__none__") {
                                     setReplicaSvcDraft("");
-                                    authoring.onUpdateGoalRule?.({ minReplicas: [] });
                                     return;
                                   }
-                                  const nextCnt = effScaleCnt >= 2 ? effScaleCnt : 2;
-                                  setReplicaSvcDraft(nextVal);
-                                  setReplicaCountDraft(String(nextCnt));
-                                  authoring.onSetReplicaTarget?.(nextVal, nextCnt);
+                                  const existingCnt = scaleTargetByService.get(nextVal);
+                                  if (existingCnt && existingCnt >= 2) {
+                                    setReplicaSvcDraft(nextVal);
+                                    setReplicaCountDraft(String(existingCnt));
+                                  } else {
+                                    upsertScaleTarget(nextVal, 2);
+                                  }
                                 }}
                               >
                                 <SelectTrigger
@@ -7316,7 +7432,7 @@ export function LiveStudioWorkbench({
                                   style={{ fontSize: 12 }}
                                   className={`h-8 w-full px-2.5 py-0 font-mono shadow-none ${styleCfg.inputClass}`}
                                 >
-                                  <SelectValue placeholder={t("No scale required", "Không yêu cầu Scale")} />
+                                  <SelectValue placeholder={t("Add service to scale…", "Chọn service để thêm Scale…")} />
                                 </SelectTrigger>
                                 <SelectContent
                                   align="start"
@@ -7327,10 +7443,11 @@ export function LiveStudioWorkbench({
                                     style={{ fontSize: 12 }}
                                     className={`min-h-7 py-1 ${themeRadius} ${selectItemFocusClass}`}
                                   >
-                                    {t("No scale required", "Không yêu cầu Scale")}
+                                    {t("Pick a service to add…", "Chọn service để thêm…")}
                                   </SelectItem>
                                   {stageBlocks.map((b) => {
                                     const isDown = stoppedSet.has(b.service);
+                                    const curScale = scaleTargetByService.get(b.service);
                                     return (
                                       <SelectItem
                                         key={b.service}
@@ -7340,7 +7457,11 @@ export function LiveStudioWorkbench({
                                         className={`min-h-7 py-1 font-mono ${themeRadius} ${selectItemFocusClass}`}
                                       >
                                         {b.service}
-                                        {isDown ? ` (${t("Down 0x — cannot scale", "đang Tắt 0x")})` : ""}
+                                        {isDown
+                                          ? ` (${t("Down 0x — cannot scale", "đang Tắt 0x")})`
+                                          : curScale
+                                            ? ` (≥ ${curScale}x)`
+                                            : ""}
                                       </SelectItem>
                                     );
                                   })}
@@ -7349,26 +7470,78 @@ export function LiveStudioWorkbench({
 
                               {effScaleSvc && (
                                 <div className={`inline-flex shrink-0 p-0.5 ${styleCfg.tabTrackClass}`}>
-                                  {([2, 3] as const).map((cnt) => (
-                                    <button
-                                      key={cnt}
-                                      type="button"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      onClick={() => {
-                                        setReplicaCountDraft(String(cnt));
-                                        authoring.onSetReplicaTarget?.(effScaleSvc, cnt);
-                                      }}
-                                      style={{ fontSize: 11 }}
-                                      className={`px-2 py-1 font-mono font-semibold transition disabled:opacity-45 ${
-                                        effScaleCnt === cnt ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
-                                      }`}
-                                    >
-                                      &gt;= {cnt}x
-                                    </button>
-                                  ))}
+                                  {([2, 3] as const).map((cnt) => {
+                                    const active = effScaleCnt === cnt;
+                                    return (
+                                      <button
+                                        key={cnt}
+                                        type="button"
+                                        aria-pressed={active}
+                                        disabled={authoring.busy || authoring.frozen}
+                                        title={
+                                          active
+                                            ? t("Click again to remove scale requirement", "Bấm lại để bỏ yêu cầu Scale")
+                                            : undefined
+                                        }
+                                        onClick={() => upsertScaleTarget(effScaleSvc, active ? 1 : cnt)}
+                                        style={{ fontSize: 11 }}
+                                        className={`px-2 py-1 font-mono font-semibold transition disabled:opacity-45 ${
+                                          active ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                        }`}
+                                      >
+                                        &gt;= {cnt}x
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               )}
                             </div>
+
+                            {activeScaleTargets.length > 0 && (
+                              <div
+                                data-testid="studio-scale-targets-chips"
+                                className="space-y-1 border-t border-border/60 pt-2"
+                              >
+                                <span className={`block text-[10.5px] font-medium ${themeSubtleText}`}>
+                                  {t(
+                                    `Required scale-out services (${activeScaleTargets.length}):`,
+                                    `Yêu cầu Scale đã đặt (${activeScaleTargets.length}):`,
+                                  )}
+                                </span>
+                                <div className="flex flex-wrap gap-1">
+                                  {activeScaleTargets.map((item) => (
+                                    <span
+                                      key={`scale-${item.service}`}
+                                      className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                        isLight
+                                          ? "border-sky-300 bg-sky-50 text-sky-900"
+                                          : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                                      }`}
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReplicaSvcDraft(item.service);
+                                          setReplicaCountDraft(String(item.count));
+                                        }}
+                                        className="hover:underline"
+                                      >
+                                        {item.service} · ≥ {item.count}x
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        aria-label={`Remove ${item.service} scale requirement`}
+                                        onClick={() => upsertScaleTarget(item.service, 1)}
+                                        className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -7378,106 +7551,224 @@ export function LiveStudioWorkbench({
                           data-active-goal={activeGoalId}
                           className={`space-y-2.5 p-2.5 ${themeBox}`}
                         >
-                          {activeGoalId === "change-impact" &&
-                            (svc ? (
+                          {activeGoalId === "change-impact" && (() => {
+                            const selectedImpactEntry = svc
+                              ? authorImpactActions.find((item) => item.service === svc) ?? null
+                              : null;
+                            const upsertImpactTarget = (targetSvc: string, nextAct: "PAUSE" | "STOP" | null) => {
+                              const nextList =
+                                nextAct == null
+                                  ? authorImpactActions.filter((item) => item.service !== targetSvc)
+                                  : [
+                                      ...authorImpactActions.filter((item) => item.service !== targetSvc),
+                                      { action: nextAct, service: targetSvc } as TargetChangeAction,
+                                    ].slice(0, 6);
+                              authoring.onUpdateGoalRule?.({
+                                targetChangeActions: nextList,
+                                targetChangeAction: nextList[0] ?? null,
+                              });
+                            };
+                            return (
                               <div className="space-y-2">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                    {t("Student must run", "Hành động SV sẽ thực hiện")}
-                                  </span>
-                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                    {(["PAUSE", "STOP"] as const).map((act) => (
-                                      <button
-                                        key={act}
-                                        type="button"
-                                        disabled={authoring.busy || authoring.frozen}
-                                        onClick={() =>
-                                          authoring.onUpdateGoalRule?.({
-                                            targetChangeAction: { action: act, service: svc },
-                                          })
-                                        }
-                                        style={{ fontSize: 11 }}
-                                        className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                          impactActionKind === act
-                                            ? styleCfg.tabActiveClass
-                                            : styleCfg.tabIdleClass
-                                        }`}
-                                      >
-                                        {act}
-                                      </button>
-                                    ))}
+                                {svc ? (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span style={{ fontSize: 12 }} className={`truncate ${themeSubtleText}`}>
+                                      {t("Fault action for", "Sự cố sẽ chạy trên")}{" "}
+                                      <code className="font-mono font-semibold text-foreground">{svc}</code>
+                                    </span>
+                                    <div className={`inline-flex shrink-0 p-0.5 ${styleCfg.tabTrackClass}`}>
+                                      {(["PAUSE", "STOP"] as const).map((act) => {
+                                        const active = selectedImpactEntry?.action === act;
+                                        return (
+                                          <button
+                                            key={act}
+                                            type="button"
+                                            aria-pressed={active}
+                                            disabled={authoring.busy || authoring.frozen}
+                                            title={
+                                              active
+                                                ? t("Click again to remove target", "Bấm lại để gỡ khỏi danh sách mục tiêu")
+                                                : undefined
+                                            }
+                                            onClick={() => upsertImpactTarget(svc, active ? null : act)}
+                                            style={{ fontSize: 11 }}
+                                            className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                              active ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                            }`}
+                                          >
+                                            {act}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
                                   </div>
-                                </div>
+                                ) : (
+                                  <p style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t(
+                                      "Select services above or click 3D blocks to add 1 or more impact targets.",
+                                      "Chọn service phía trên hoặc bấm khối 3D để thêm 1 hoặc nhiều service mục tiêu.",
+                                    )}
+                                  </p>
+                                )}
                                 <p
                                   data-testid="impact-fault-action-hint"
                                   style={{ fontSize: 11, lineHeight: "1.4" }}
                                   className={themeSubtleText}
                                 >
                                   {t(
-                                    "All services start healthy. PAUSE = freeze (timeout) · STOP = kill to 0x (connection refused).",
-                                    "Hệ thống mở bài khỏe 100%. PAUSE = đóng băng (treo timeout) · STOP = tắt hẳn 0x (mất kết nối ngay).",
+                                    "All services start healthy. Add 1–6 targets (PAUSE = freeze timeout · STOP = kill 0x) — students inspect live Traces, lock Hop 1/2+ predictions, then run them.",
+                                    "Hệ thống mở bài khỏe 100%. Chọn 1–6 mục tiêu (PAUSE = treo timeout · STOP = tắt 0x) — SV xem Trace sống, khóa dự đoán Tầng 1/2+ rồi mới bấm chạy kiểm chứng.",
                                   )}
                                 </p>
-                                {staticBlastRadius.target && (
-                                  <div className="border-t border-border/60 pt-2 text-[11.5px]">
-                                    <span className={themeSubtleText}>
-                                      {t("Expected impacted upstream (Reverse BFS):", "Nhánh upstream dự kiến bị ảnh hưởng (Reverse BFS):")}
-                                    </span>{" "}
-                                    <code className="font-mono font-semibold text-foreground">
-                                      {staticBlastRadius.upstreamImpacted.length > 0
-                                        ? staticBlastRadius.upstreamImpacted.join(", ")
-                                        : t("None detected in static graph", "Chưa có nhánh gọi ngược")}
-                                    </code>
+                                {authorImpactActions.length > 0 && (
+                                  <div
+                                    data-testid="studio-impact-targets-chips"
+                                    className="space-y-1 border-t border-border/60 pt-2"
+                                  >
+                                    <span className={`block text-[10.5px] font-medium ${themeSubtleText}`}>
+                                      {t(
+                                        `Target fault actions (${authorImpactActions.length}):`,
+                                        `Thao tác sự cố mục tiêu (${authorImpactActions.length}):`,
+                                      )}
+                                    </span>
+                                    <div className="flex flex-wrap gap-1">
+                                      {authorImpactActions.map((item) => (
+                                        <span
+                                          key={`impact-${item.service}`}
+                                          className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                            item.action === "STOP"
+                                              ? isLight
+                                                ? "border-rose-300 bg-rose-50 text-rose-800"
+                                                : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                              : isLight
+                                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                                : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                          }`}
+                                        >
+                                          <button
+                                            type="button"
+                                            onClick={() => studio.setService(item.service)}
+                                            className="hover:underline"
+                                          >
+                                            {item.service} · {item.action}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            disabled={authoring.busy || authoring.frozen}
+                                            aria-label={`Remove ${item.service} impact target`}
+                                            onClick={() => upsertImpactTarget(item.service, null)}
+                                            className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                          >
+                                            ×
+                                          </button>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                {multiBlastRadius.targets.length > 0 && (
+                                  <div
+                                    data-testid="studio-impact-hop-preview"
+                                    className="space-y-1 border-t border-border/60 pt-2 text-[11px]"
+                                  >
+                                    <div>
+                                      <span className={themeSubtleText}>
+                                        {t("Direct · Hop 1 (Reverse BFS):", "Trực tiếp · Tầng 1 (Reverse BFS):")}
+                                      </span>{" "}
+                                      <code className={`font-mono font-semibold ${isLight ? "text-amber-800" : "text-amber-300"}`}>
+                                        {multiBlastRadius.directImpacted.length > 0
+                                          ? multiBlastRadius.directImpacted.join(", ")
+                                          : t("None", "Không có")}
+                                      </code>
+                                    </div>
+                                    <div>
+                                      <span className={themeSubtleText}>
+                                        {t("Cascading · Hop 2+:", "Lan truyền · Tầng 2+:")}
+                                      </span>{" "}
+                                      <code className={`font-mono font-semibold ${isLight ? "text-indigo-700" : "text-indigo-300"}`}>
+                                        {multiBlastRadius.indirectImpacted.length > 0
+                                          ? multiBlastRadius.indirectImpacted.join(", ")
+                                          : t("None", "Không có")}
+                                      </code>
+                                    </div>
                                   </div>
                                 )}
                               </div>
-                            ) : (
-                              <p style={{ fontSize: 12 }} className={themeSubtleText}>
-                                {t(
-                                  "Select a service above or click a 3D block to set the impact target.",
-                                  "Chọn service phía trên hoặc bấm khối 3D để đặt mục tiêu.",
-                                )}
-                              </p>
-                            ))}
+                            );
+                          })()}
 
-                          {activeGoalId === "scale" &&
-                            (svc ? (
-                              <div className="flex items-center justify-between gap-2">
-                                <span style={{ fontSize: 12 }} className={themeSubtleText}>
-                                  {t("Minimum replicas for", "Số replica tối thiểu cho")}{" "}
-                                  <code className="font-mono font-semibold text-foreground">{svc}</code>
-                                </span>
-                                <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
-                                  {([2, 3] as const).map((cnt) => (
-                                    <button
-                                      key={cnt}
-                                      type="button"
-                                      disabled={authoring.busy || authoring.frozen}
-                                      onClick={() => {
-                                        setReplicaSvcDraft(svc);
-                                        setReplicaCountDraft(String(cnt));
-                                        authoring.onSetReplicaTarget?.(svc, cnt);
-                                      }}
-                                      style={{ fontSize: 11 }}
-                                      className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
-                                        scaleTargetCount === cnt
-                                          ? styleCfg.tabActiveClass
-                                          : styleCfg.tabIdleClass
+                          {activeGoalId === "scale" && (
+                            <div className="space-y-2">
+                              {svc ? (
+                                <div className="flex items-center justify-between gap-2">
+                                  <span style={{ fontSize: 12 }} className={themeSubtleText}>
+                                    {t("Minimum replicas for", "Số replica tối thiểu cho")}{" "}
+                                    <code className="font-mono font-semibold text-foreground">{svc}</code>
+                                  </span>
+                                  <div className={`inline-flex p-0.5 ${styleCfg.tabTrackClass}`}>
+                                    {([2, 3] as const).map((cnt) => {
+                                      const active = scaleTargetCount === cnt;
+                                      return (
+                                        <button
+                                          key={cnt}
+                                          type="button"
+                                          aria-pressed={active}
+                                          disabled={authoring.busy || authoring.frozen}
+                                          title={
+                                            active
+                                              ? t("Click again to remove scale requirement", "Bấm lại để bỏ yêu cầu Scale")
+                                              : undefined
+                                          }
+                                          onClick={() => upsertScaleTarget(svc, active ? 1 : cnt)}
+                                          style={{ fontSize: 11 }}
+                                          className={`px-2.5 py-0.5 font-mono font-semibold transition disabled:opacity-45 ${
+                                            active ? styleCfg.tabActiveClass : styleCfg.tabIdleClass
+                                          }`}
+                                        >
+                                          &gt;= {cnt}x
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ) : (
+                                <p style={{ fontSize: 12 }} className={themeSubtleText}>
+                                  {t(
+                                    "Select a service above or click a 3D block to require scaling.",
+                                    "Chọn service phía trên hoặc bấm khối 3D để đặt yêu cầu Scale.",
+                                  )}
+                                </p>
+                              )}
+                              {activeScaleTargets.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
+                                  <span className={`text-[10.5px] font-medium ${themeSubtleText}`}>
+                                    {t("Scale targets:", "Mục tiêu Scale:")}
+                                  </span>
+                                  {activeScaleTargets.map((item) => (
+                                    <span
+                                      key={`goal-scale-${item.service}`}
+                                      className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
+                                        isLight
+                                          ? "border-sky-300 bg-sky-50 text-sky-900"
+                                          : "border-sky-500/40 bg-sky-500/15 text-sky-200"
                                       }`}
                                     >
-                                      &gt;= {cnt}x
-                                    </button>
+                                      {item.service} · ≥ {item.count}x
+                                      <button
+                                        type="button"
+                                        disabled={authoring.busy || authoring.frozen}
+                                        aria-label={`Remove ${item.service} scale requirement`}
+                                        onClick={() => upsertScaleTarget(item.service, 1)}
+                                        className="opacity-70 hover:opacity-100 disabled:opacity-35"
+                                      >
+                                        ×
+                                      </button>
+                                    </span>
                                   ))}
                                 </div>
-                              </div>
-                            ) : (
-                              <p style={{ fontSize: 12 }} className={themeSubtleText}>
-                                {t(
-                                  "Select a service above or click a 3D block to require scaling.",
-                                  "Chọn service phía trên hoặc bấm khối 3D để đặt yêu cầu Scale.",
-                                )}
-                              </p>
-                            ))}
+                              )}
+                            </div>
+                          )}
 
                           {activeGoalId === "recovery" && (
                             <div className="space-y-2">
@@ -7846,7 +8137,7 @@ export function LiveStudioWorkbench({
                                   "Planted faults are hidden on 3D — students read Logs & Traces to diagnose the culprit before fixing.",
                                   "Mặc định: 3D ẩn service lỗi — SV đọc Log & Trace chẩn đoán đúng thủ phạm trước rồi mới sửa.",
                                 )
-                              : activeGoalId === null && !effScaleSvc
+                              : activeGoalId === null && activeScaleTargets.length === 0
                                 ? t(
                                     "No fault or Scale target set yet — click a 3D block above or pick a Scale target.",
                                     "Chưa cài sự cố hoặc yêu cầu Scale — hãy bấm khối 3D hoặc chọn Scale ở trên.",
@@ -7857,8 +8148,9 @@ export function LiveStudioWorkbench({
                                   )}
                         </p>
 
-                        {/* Change Budget (SET_LOAD is free; disables caps below minimum required actions so exams stay solvable) */}
-                        <div data-testid="studio-max-actions" className="space-y-1">
+                        {/* Change Budget (hidden on Change Impact where prescribed fault actions are fixed, not trial-and-error) */}
+                        {activeGoalId !== "change-impact" && (
+                        <div data-testid="studio-max-actions" className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className={`text-[11px] font-medium ${themeSubtleText}`}>
                               {t("Change Budget (RPS free)", "Ngân sách can thiệp (miễn phí RPS)")}
@@ -7888,7 +8180,10 @@ export function LiveStudioWorkbench({
                                         )
                                       : undefined
                                   }
-                                  onClick={() => setMaxActionsDraft(cap)}
+                                  onClick={() => {
+                                    setMaxActionsDraft(cap);
+                                    setCustomMaxActionsDraft("");
+                                  }}
                                   className={presetBtn(maxActionsDraft === cap)}
                                 >
                                   {cap ?? "∞"}
@@ -7896,11 +8191,68 @@ export function LiveStudioWorkbench({
                               );
                             })}
                           </div>
+                          {(() => {
+                            const minCap = Math.max(1, minRequiredActions);
+                            const isCustomActionCap =
+                              maxActionsDraft != null && ![2, 3, 4, 6].includes(maxActionsDraft);
+                            const applyCustomActions = () => {
+                              const n = Number(customMaxActionsDraft);
+                              if (!Number.isFinite(n)) return;
+                              const clamped = Math.max(minCap, Math.min(32, Math.round(n)));
+                              setMaxActionsDraft(clamped);
+                              setCustomMaxActionsDraft(String(clamped));
+                            };
+                            return (
+                              <div className="flex items-center gap-1.5">
+                                <div className="relative flex-1">
+                                  <input
+                                    type="number"
+                                    min={minCap}
+                                    max={32}
+                                    step={1}
+                                    disabled={Boolean(authoring.frozen)}
+                                    data-testid="studio-custom-max-actions-input"
+                                    aria-label={t(
+                                      `Custom change budget (${minCap}–32)`,
+                                      `Nhập ngân sách lệnh tùy chọn (${minCap}–32)`,
+                                    )}
+                                    value={customMaxActionsDraft}
+                                    onChange={(e) => setCustomMaxActionsDraft(e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.key !== "Enter") return;
+                                      e.preventDefault();
+                                      applyCustomActions();
+                                    }}
+                                    placeholder={
+                                      isCustomActionCap
+                                        ? `${maxActionsDraft}`
+                                        : t(`Custom ${minCap}–32`, `Tự nhập ${minCap}–32`)
+                                    }
+                                    className={`h-7 w-full border px-2 font-mono text-[11px] shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
+                                  />
+                                </div>
+                                <button
+                                  type="button"
+                                  data-testid="studio-custom-max-actions-apply-btn"
+                                  disabled={
+                                    Boolean(authoring.frozen) ||
+                                    !customMaxActionsDraft.trim() ||
+                                    !Number.isFinite(Number(customMaxActionsDraft))
+                                  }
+                                  onClick={applyCustomActions}
+                                  className={`${presetBtn(isCustomActionCap)} shrink-0 px-2.5`}
+                                >
+                                  {t("Apply", "Áp dụng")}
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </div>
+                        )}
 
                         {/* Cluster Scale Quota (reserve pool of extra scale pods across all services) */}
                         {(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && (
-                          <div data-testid="studio-max-extra-replicas" className="space-y-1">
+                          <div data-testid="studio-max-extra-replicas" className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className={`text-[11px] font-medium ${themeSubtleText}`}>
                                 {t("Cluster Scale Quota (extra pods)", "Kho mở rộng (pod dự phòng)")}
@@ -7937,7 +8289,10 @@ export function LiveStudioWorkbench({
                                             )
                                           : undefined
                                     }
-                                    onClick={() => setMaxExtraReplicasDraft(cap)}
+                                    onClick={() => {
+                                      setMaxExtraReplicasDraft(cap);
+                                      setCustomQuotaDraft("");
+                                    }}
                                     className={presetBtn(maxExtraReplicasDraft === cap)}
                                   >
                                     {cap === null ? "∞" : `+${cap}`}
@@ -7945,6 +8300,66 @@ export function LiveStudioWorkbench({
                                 );
                               })}
                             </div>
+                            {(() => {
+                              const minPod = Math.max(0, minRequiredExtraPods);
+                              const isCustomQuota =
+                                maxExtraReplicasDraft != null &&
+                                ![0, 1, 2, 4].includes(maxExtraReplicasDraft);
+                              const applyCustomQuota = () => {
+                                const n = Number(customQuotaDraft);
+                                if (!Number.isFinite(n)) return;
+                                const clamped = Math.max(minPod, Math.min(16, Math.round(n)));
+                                setMaxExtraReplicasDraft(clamped);
+                                setCustomQuotaDraft(String(clamped));
+                              };
+                              return (
+                                <div className="flex items-center gap-1.5">
+                                  <div className="relative flex-1">
+                                    <input
+                                      type="number"
+                                      min={minPod}
+                                      max={16}
+                                      step={1}
+                                      disabled={Boolean(authoring.frozen)}
+                                      data-testid="studio-custom-quota-input"
+                                      aria-label={t(
+                                        `Custom cluster scale quota (+${minPod} to +16 extra pods)`,
+                                        `Nhập kho mở rộng tùy chọn (+${minPod}–+16 pod)`,
+                                      )}
+                                      value={customQuotaDraft}
+                                      onChange={(e) => setCustomQuotaDraft(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key !== "Enter") return;
+                                        e.preventDefault();
+                                        applyCustomQuota();
+                                      }}
+                                      placeholder={
+                                        isCustomQuota
+                                          ? `+${maxExtraReplicasDraft} pod`
+                                          : t(`Custom +${minPod}–16 pod`, `Tự nhập +${minPod}–16 pod`)
+                                      }
+                                      className={`h-7 w-full border px-2 pr-9 font-mono text-[11px] shadow-none focus:outline-none focus:ring-1 disabled:opacity-45 ${themeRadius} ${styleCfg.inputClass}`}
+                                    />
+                                    <span className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 font-mono text-[10.5px] ${themeSubtleText}`}>
+                                      pod
+                                    </span>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    data-testid="studio-custom-quota-apply-btn"
+                                    disabled={
+                                      Boolean(authoring.frozen) ||
+                                      !customQuotaDraft.trim() ||
+                                      !Number.isFinite(Number(customQuotaDraft))
+                                    }
+                                    onClick={applyCustomQuota}
+                                    className={`${presetBtn(isCustomQuota)} shrink-0 px-2.5`}
+                                  >
+                                    {t("Apply", "Áp dụng")}
+                                  </button>
+                                </div>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>
@@ -7954,7 +8369,7 @@ export function LiveStudioWorkbench({
                   {/* STEP 3: Review Mission, Clean SLA Pass Thresholds, Summary & Playtest */}
                   {builderStep === "review" && (
                     <div data-testid="studio-step-panel-review" className="space-y-3 text-xs">
-                      {activeGoalId === null && !hasPlantedFault && !effScaleSvc && (
+                      {activeGoalId === null && !hasPlantedFault && activeScaleTargets.length === 0 && (
                         <div
                           role="alert"
                           data-testid="studio-empty-exam-warning"
@@ -8168,15 +8583,15 @@ export function LiveStudioWorkbench({
                                   .join(" · ")}
                           </code>
                         </p>
-                        {activeGoalId === "change-impact" && authoring.targetChangeAction?.service && (
+                        {activeGoalId === "change-impact" && authorImpactActions.length > 0 && (
                           <p className={isLight ? "text-slate-700" : "text-slate-300"}>
-                            {t("Target Action:", "Thao tác mục tiêu:")}{" "}
+                            {t("Target Actions:", "Thao tác mục tiêu:")}{" "}
                             <code className={`font-mono font-semibold ${isLight ? "text-amber-700" : "text-amber-300"}`}>
-                              {impactActionKind} {authoring.targetChangeAction.service}
+                              {authorImpactActions.map((a) => `${a.action} ${a.service}`).join(" · ")}
                             </code>
                           </p>
                         )}
-                        {(autoBlindMode || maxActionsDraft != null || maxExtraReplicasDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
+                        {(autoBlindMode || (activeGoalId !== "change-impact" && maxActionsDraft != null) || maxExtraReplicasDraft != null || (initialLoadRpsDraft ?? 1) > 1) && (
                           <p className={isLight ? "text-slate-700" : "text-slate-300"}>
                             {t("Rules:", "Luật chơi:")}{" "}
                             <span className="font-semibold text-foreground">
@@ -8184,7 +8599,7 @@ export function LiveStudioWorkbench({
                                 autoBlindMode
                                   ? t("Faults hidden on 3D until diagnosed", "Ẩn lỗi 3D đến khi chẩn đoán")
                                   : null,
-                                maxActionsDraft != null
+                                activeGoalId !== "change-impact" && maxActionsDraft != null
                                   ? t(`Max ${maxActionsDraft} changes`, `Tối đa ${maxActionsDraft} lệnh`)
                                   : null,
                                 maxExtraReplicasDraft != null
@@ -8289,10 +8704,7 @@ export function LiveStudioWorkbench({
                         : activeGoalId === "cpu"
                           ? ["THROTTLE_CPU", "SCALE", "SET_LOAD"]
                           : ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"];
-                const safeScaleSvc =
-                  replicaSvcDraft && !authoring.initialStoppedServices.includes(replicaSvcDraft)
-                    ? replicaSvcDraft
-                    : "";
+                const safeScaleSvc = activeScaleTargets[0]?.service ?? "";
                 return {
                   instructions: missionDraft,
                   baselinePath: baselineDraft,
@@ -8304,13 +8716,15 @@ export function LiveStudioWorkbench({
                   predictionRequired: autoPredictionRequired,
                   predictionMode: autoPredictionMode,
                   blindMode: autoBlindMode,
-                  maxActions: maxActionsDraft,
-                  maxExtraReplicas: maxExtraReplicasDraft,
+                  maxActions: isImpact ? null : maxActionsDraft,
+                  maxExtraReplicas: isImpact ? null : maxExtraReplicasDraft,
                   rules: [],
                   allowedActions: resolvedAllowed,
                   requiredTraceEdge: null,
                   replicaService: safeScaleSvc,
-                  replicaCount: safeScaleSvc ? replicaCountDraft || "2" : "",
+                  replicaCount: activeScaleTargets[0] ? String(activeScaleTargets[0].count) : "",
+                  minReplicas: activeScaleTargets,
+                  ...(isImpact ? { targetChangeActions: authorImpactActions } : {}),
                 };
               };
               return (

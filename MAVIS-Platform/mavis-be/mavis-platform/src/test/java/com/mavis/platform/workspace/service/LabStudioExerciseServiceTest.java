@@ -305,6 +305,19 @@ class LabStudioExerciseServiceTest {
                 0, 500, null, List.of(), "CUSTOM", false, null, null, List.of(), false, null, 4, 17);
         assertThrows(BusinessException.class, () -> service.save(workspaceId, labId,
                 new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, hugeExtraPods, "bad")));
+
+        // Multi-target Change Impact actions deduplicate by service and backfill primary targetChangeAction
+        var multiImpact = new LabStudioExerciseService.SuccessCriteria(
+                null, null, null, List.of(), "CHANGE_IMPACT", true, 0.7, null, List.of(), false, "BLAST_RADIUS", null, null,
+                List.of(
+                        new LabStudioExerciseService.ChangeAction("STOP", "catalog-service", null, null, null),
+                        new LabStudioExerciseService.ChangeAction("PAUSE", "payment-service", null, null, null),
+                        new LabStudioExerciseService.ChangeAction("PAUSE", "catalog-service", null, null, null)));
+        var multiView = service.save(workspaceId, labId,
+                new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null, null, multiImpact, "multi"));
+        assertEquals(2, multiView.successCriteria().targetChangeActions().size());
+        assertEquals("catalog-service", multiView.successCriteria().targetChangeAction().service());
+        assertEquals("PAUSE", multiView.successCriteria().targetChangeAction().action());
     }
 
     @Test

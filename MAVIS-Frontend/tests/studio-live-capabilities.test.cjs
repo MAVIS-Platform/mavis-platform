@@ -1401,7 +1401,7 @@ test("Studio 3D WYSIWYG authoring: Reverse BFS blast radius (incl. cycles), repo
   assert.doesNotMatch(labStudioSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.doesNotMatch(standaloneSrc, /StudioExerciseEditor|PreparedTopologyEditor/);
   assert.match(workbenchSrc, /Visual Studio Builder/);
-  assert.match(workbenchSrc, /Expected impacted upstream \(Reverse BFS\)/);
+  assert.match(workbenchSrc, /Direct · Hop 1 \(Reverse BFS\)/);
   assert.match(workbenchSrc, /author-design-docker-off-pill/);
   assert.match(workbenchSrc, /Probe APIs \(auto-run during lab\)/);
   assert.match(workbenchSrc, /relative z-40 flex h-12 shrink-0/);
@@ -3041,7 +3041,7 @@ test("Accreditation Studio guards: gates pre-prediction Docker actions, omits ph
     "utf8",
   );
   assert.ok(workbenchSrc.includes('disabled={!canLiveAct || busy || needsPrediction || selPhase !== "running" || !isAllowed("PAUSE")}'));
-  assert.ok(panelSrc.includes(".filter((svc) => !prescribed?.service || svc !== prescribed.service)"));
+  assert.ok(panelSrc.includes(".filter((svc) => !prescribedTargetSet.has(svc))"));
   assert.ok(!stepsSrc.includes("lab-quiz:"));
 });
 
@@ -3637,6 +3637,8 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.equal(parsedQuotaState.extraPodsUsed, 1);
   assert.equal(parsedQuotaState.maxExtraReplicas, 2);
   assert.ok(workbenchSrc.includes('data-testid="studio-max-extra-replicas"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-custom-max-actions-input"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-custom-quota-input"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-resource-quota-pill"'));
   assert.ok(workbenchSrc.includes('a.action !== "SET_LOAD"'));
   assert.ok(workbenchSrc.includes('disabled={!sessionLiveActive || busy || needsPrediction || !isAllowed("SET_LOAD")'));
@@ -3660,6 +3662,55 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-input"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-apply-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-fault-service-status"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-scale-targets-chips"'));
+  assert.ok(workbenchSrc.includes("authorScaleTargets"));
+  const multiScaleVi = buildStudentExerciseInstructions({
+    exerciseType: "SCALE_UNDER_LOAD",
+    minReplicas: [
+      { service: "auth-service", count: 2 },
+      { service: "catalog-service", count: 3 },
+    ],
+    initialLoadRps: 30,
+    maxExtraReplicas: 4,
+    maxErrorRatePercent: 5,
+    locale: "vi",
+  });
+  assert.match(multiScaleVi, /2 service: auth-service \(>= 2x\), catalog-service \(>= 3x\)/);
+  // Multi-target Change Impact: Hop 1 Direct vs Hop 2+ Cascading Reverse BFS + hides Change Budget
+  const { computeMultiTargetBlastRadius } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const multiBlast = computeMultiTargetBlastRadius(
+    ["catalog-service", "payment-service"],
+    [
+      { from: "api-gateway", to: "order-service" },
+      { from: "order-service", to: "cart-service" },
+      { from: "order-service", to: "payment-service" },
+      { from: "cart-service", to: "catalog-service" },
+    ],
+  );
+  assert.deepEqual(multiBlast.directImpacted, ["cart-service", "order-service"]);
+  assert.deepEqual(multiBlast.indirectImpacted, ["api-gateway"]);
+  assert.equal(multiBlast.hopByService["order-service"], 1);
+  assert.equal(multiBlast.hopByService["api-gateway"], 2);
+  const multiImpactVi = buildStudentExerciseInstructions({
+    exerciseType: "CHANGE_IMPACT",
+    targetActions: [
+      { action: "STOP", service: "catalog-service" },
+      { action: "PAUSE", service: "payment-service" },
+    ],
+    baselinePaths: ["/api/v1/checkout/live-flow"],
+    predictionRequired: true,
+    locale: "vi",
+  });
+  assert.match(multiImpactVi, /dừng \(STOP\) catalog-service và tạm dừng \(PAUSE\) payment-service/);
+  assert.match(multiImpactVi, /Tầng 1.*Tầng 2\+/);
+  assert.ok(workbenchSrc.includes('data-testid="studio-impact-targets-chips"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-impact-hop-preview"'));
+  assert.ok(workbenchSrc.includes('activeGoalId !== "change-impact"'));
+  const panelSrcCheck = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  assert.ok(panelSrcCheck.includes('data-testid="studio-prediction-tier-toggle"'));
   assert.ok(workbenchSrc.includes("[10, 25, 50, 100].map((pct) => {"));
 
   // RPS-proportional traffic packet density & speed (1 RPS vs 5 vs 15 vs 30 vs 50 must differ visibly)
