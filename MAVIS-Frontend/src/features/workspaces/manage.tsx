@@ -546,7 +546,10 @@ export function WorkspaceControls({
                       "e.g. Updating the Studio Lab instructions",
                       "Ví dụ: Đang cập nhật hướng dẫn Studio Lab",
                     )}
-                    onChange={(event) => setPauseReason(event.target.value)}
+                    onChange={(event) => {
+                      setPauseReason(event.target.value);
+                      setPauseIssue(null);
+                    }}
                   />
                 )}
               </FormField>
@@ -641,16 +644,21 @@ export function WorkspaceControls({
                 }
                 if (lifecycleAction === "deactivate") {
                   const expectedResume = pauseResumeAt ? new Date(pauseResumeAt) : null;
-                  if (
-                    !pauseReason.trim() ||
-                    !expectedResume ||
-                    Number.isNaN(expectedResume.getTime()) ||
-                    expectedResume <= new Date()
-                  ) {
+                  if (!pauseReason.trim()) {
+                    setPauseIssue(
+                      t("Inactivation Reason is required.", "Cần nhập lý do tạm ngưng."),
+                    );
+                    return;
+                  }
+                  if (!expectedResume || Number.isNaN(expectedResume.getTime())) {
+                    setPauseIssue(t("Expected Time is required.", "Cần chọn thời điểm dự kiến."));
+                    return;
+                  }
+                  if (expectedResume <= new Date()) {
                     setPauseIssue(
                       t(
-                        "Enter a reason and a future expected resume time.",
-                        "Hãy nhập lý do và thời điểm dự kiến mở lại trong tương lai.",
+                        "Expected Time must be later than the current time.",
+                        "Thời điểm dự kiến phải sau thời điểm hiện tại.",
                       ),
                     );
                     return;
