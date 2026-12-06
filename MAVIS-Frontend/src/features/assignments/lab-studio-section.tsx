@@ -585,372 +585,54 @@ export function LabStudioSection({
         ) : (
           <div
             data-testid="lab-studio-launchpad"
-            className="grid gap-5 rounded-xl border border-border/80 bg-muted/25 p-5 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)]"
+            className="flex flex-col justify-between gap-4 rounded-xl border border-border/80 bg-muted/20 p-5 sm:flex-row sm:items-center"
           >
-            {/* Left column: Exercise spec summary + 3-step readiness checklist + primary CTA */}
-            <div className="flex min-w-0 flex-col justify-between gap-4">
-              <div className="space-y-3.5">
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  <div className="rounded-lg border border-border/70 bg-background/80 px-3 py-2.5">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {t("Exercise Goal", "Dạng bài")}
-                    </p>
-                    <p className="mt-1 text-sm font-semibold text-foreground">
-                      {goalSummary ?? (
-                        <span className="font-normal text-muted-foreground">
-                          {t("Not configured yet", "Chưa thiết lập kịch bản")}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-
-                  <div className="rounded-lg border border-border/70 bg-background/80 px-3 py-2.5">
-                    <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {t("Baseline Endpoint", "Endpoint kiểm thử")}
-                    </p>
-                    <p className="mt-1 truncate font-mono text-xs font-medium text-foreground">
-                      {baselineRequest?.path &&
-                      (hasConfiguredExercise || baselineRequest.path !== "/api/gateway/orders") ? (
-                        `${baselineRequest.method} ${baselineRequest.path}`
-                      ) : (
-                        <span className="font-sans font-normal text-muted-foreground">
-                          {t("Auto-detected in Studio", "Tự nhận diện trong Studio")}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-border/70 bg-background/80 px-3.5 py-2.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {t("Target & Auto-Check Criteria", "Mục tiêu & Tiêu chí tự kiểm tra")}
-                  </p>
-                  {criteriaItems.length > 0 ? (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                      {criteriaItems.map((item) => (
-                        <span
-                          key={item}
-                          className="rounded-md border border-border/80 bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-foreground"
-                        >
-                          {item}
-                        </span>
-                      ))}
-                      {blastRadius && blastRadius.upstreamImpacted.length > 0 && (
-                        <span className="rounded-md border border-amber-500/35 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                          {t(
-                            `Blast radius: ${blastRadius.upstreamImpacted.length} upstream`,
-                            `Lan truyền: ${blastRadius.upstreamImpacted.length} nhánh upstream`,
-                          )}
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {t(
-                        "No fault or target assigned yet. Open 3D Studio to drop a goal onto any service block.",
-                        "Chưa gắn sự cố hoặc mục tiêu. Mở Studio 3D để chọn dạng bài và gắn lên khối service.",
-                      )}
-                    </p>
-                  )}
-                  <p className="mt-2 line-clamp-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
-                    {exercise.data?.instructions?.trim()
-                      ? exercise.data.instructions
-                      : t(
-                          "Open the 3D Studio to pick a goal, drop faults or targets directly onto service blocks, and run a live test.",
-                          "Mở Studio 3D để chọn dạng bài, gắn sự cố hoặc mục tiêu trực tiếp lên từng khối service và chạy thử Docker.",
-                        )}
-                  </p>
-                </div>
-
-                <ol
-                  aria-label={t("Studio readiness checklist", "Tiến độ chuẩn bị Studio")}
-                  className="grid gap-1.5 sm:grid-cols-3"
-                >
-                  {checklist.map((step, index) => (
-                    <li
-                      key={step.id}
-                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs ${
-                        step.done
-                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-                          : "border-border/70 bg-background/60 text-muted-foreground"
-                      }`}
-                    >
-                      {step.done ? (
-                        <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-                      ) : (
-                        <Circle className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
-                      )}
-                      <span className="truncate font-medium">
-                        {index + 1}. {step.label}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3 pt-1">
-                <Button
-                  asChild
-                  size="lg"
-                  className="shrink-0 bg-emerald-600 px-5 text-white hover:bg-emerald-500"
-                >
-                  <Link href={studioLiveHref}>
-                    {t("Open Visual Studio Builder", "Mở Studio 3D soạn bài")}
-                    <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
-                  </Link>
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  {!hasConfiguredExercise
-                    ? t(
-                        "Pick a goal & configure on the 3D stage",
-                        "Chọn dạng bài và cấu hình trực tiếp trên sân khấu 3D",
-                      )
-                    : !verifiedSession
-                      ? t(
-                          "Run 1 live Docker playtest to verify",
-                          "Chạy thử 1 phiên Docker để xác minh trước khi mở lớp",
-                        )
-                      : t(
-                          "Ready for students — reopen anytime to adjust",
-                          "Đã sẵn sàng cho sinh viên — có thể mở lại để tinh chỉnh",
-                        )}
-                </span>
-              </div>
-            </div>
-
-            {/* Right column: Mini Topology SVG Preview */}
-            <div
-              data-testid="lab-studio-mini-topology"
-              className="flex min-w-0 flex-col justify-between rounded-xl border border-border/75 bg-card/90 p-3.5 shadow-2xs"
-            >
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-foreground">
-                    {t("Architecture Preview", "Sơ đồ kiến trúc")}
+            <div className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-foreground">
+                  {goalSummary ??
+                    t("Studio 3D ready — pick a goal to start", "Studio 3D sẵn sàng — chọn dạng bài để bắt đầu")}
+                </p>
+                {verifiedSession && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="size-3" aria-hidden="true" />
+                    {t("Verified", "Đã chạy thử")}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                    <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                    {displayServices.length} {displayServices.length === 1 ? "service" : "services"}
-                  </span>
-                  {miniLayout.edges.length > 0 && (
-                    <span className="rounded-full border border-border/80 bg-muted/50 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-                      {miniLayout.edges.length} {t("links", "kết nối")}
-                    </span>
-                  )}
-                </div>
-                {(hasLegendDown || hasLegendCpu || hasLegendTarget || hasLegendImpacted || hasLegendScale) && (
-                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground">
-                    {hasLegendDown && (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="size-1.5 rounded-full bg-rose-500" aria-hidden="true" />
-                        Down
-                      </span>
-                    )}
-                    {hasLegendCpu && (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="size-1.5 rounded-full bg-violet-500" aria-hidden="true" />
-                        CPU Cap
-                      </span>
-                    )}
-                    {hasLegendTarget && (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                        Target
-                      </span>
-                    )}
-                    {hasLegendImpacted && (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="size-1.5 rounded-full bg-amber-400/70" aria-hidden="true" />
-                        {t("Impacted", "Ảnh hưởng")}
-                      </span>
-                    )}
-                    {hasLegendScale && (
-                      <span className="inline-flex items-center gap-1">
-                        <span className="size-1.5 rounded-full bg-sky-500" aria-hidden="true" />
-                        Scale
-                      </span>
-                    )}
-                  </div>
                 )}
               </div>
 
-              {miniLayout.nodes.length > 0 ? (
-                <div
-                  className="flex flex-1 items-center justify-center overflow-x-auto rounded-lg border border-border/60 bg-muted/20 p-2"
-                  style={{
-                    backgroundImage:
-                      "radial-gradient(circle, color-mix(in oklab, var(--border) 70%, transparent) 1px, transparent 1px)",
-                    backgroundSize: "14px 14px",
-                  }}
-                >
-                  <svg
-                    viewBox={`0 0 ${miniLayout.width} ${miniLayout.height}`}
-                    role="img"
-                    aria-label={t(
-                      `Mini architecture graph of ${displayServices.length} services`,
-                      `Sơ đồ kiến trúc thu gọn của ${displayServices.length} service`,
-                    )}
-                    className="h-auto max-h-[210px] w-full min-w-[280px]"
-                  >
-                    <defs>
-                      <marker
-                        id={`${svgPrefix}-arrow`}
-                        viewBox="0 0 8 8"
-                        refX="7"
-                        refY="4"
-                        markerWidth="5.5"
-                        markerHeight="5.5"
-                        orient="auto-start-reverse"
-                      >
-                        <path
-                          d="M 0 1 L 7 4 L 0 7 z"
-                          className="fill-muted-foreground/60"
-                        />
-                      </marker>
-                      <marker
-                        id={`${svgPrefix}-arrow-impact`}
-                        viewBox="0 0 8 8"
-                        refX="7"
-                        refY="4"
-                        markerWidth="5.5"
-                        markerHeight="5.5"
-                        orient="auto-start-reverse"
-                      >
-                        <path d="M 0 1 L 7 4 L 0 7 z" className="fill-amber-500" />
-                      </marker>
-                    </defs>
-
-                    {miniLayout.edges.map((edge) => {
-                      const isImpacted = Boolean(blastRadius?.impactedEdgeKeys.has(edge.key));
-                      return (
-                        <path
-                          key={edge.key}
-                          d={edge.path}
-                          fill="none"
-                          strokeWidth={isImpacted ? 1.8 : 1.35}
-                          markerEnd={`url(#${svgPrefix}-${isImpacted ? "arrow-impact" : "arrow"})`}
-                          className={
-                            isImpacted
-                              ? "stroke-amber-500/90"
-                              : "stroke-muted-foreground/45"
-                          }
-                        />
-                      );
-                    })}
-
-                    {miniLayout.nodes.map((node) => {
-                      const startsDown = stoppedSet.has(node.service);
-                      const cpuCapPct = initialCpuMap.get(node.service);
-                      const isCpuTarget = !startsDown && cpuCapPct != null;
-                      const isTarget = impactTargetSet.has(node.service);
-                      const isImpacted = impactedUpstreamSet.has(node.service);
-                      const minRep = minReplicaMap.get(node.service);
-                      const hasScaleReq = !startsDown && Boolean(minRep && minRep > 1);
-                      const isScaleTarget = !startsDown && !isCpuTarget && !isTarget && hasScaleReq;
-                      const tagText = startsDown
-                        ? "0x"
-                        : isCpuTarget && hasScaleReq
-                          ? `${cpuCapPct}%·≥${minRep}x`
-                          : isCpuTarget
-                            ? `${cpuCapPct}%`
-                            : isTarget
-                              ? "Target"
-                              : isScaleTarget
-                                ? `>=${minRep}x`
-                                : null;
-                      const maxChars = tagText ? 11 : 16;
-                      const label =
-                        node.service.length > maxChars
-                          ? `${node.service.slice(0, maxChars - 1)}…`
-                          : node.service;
-
-                      const boxClass = startsDown
-                        ? "fill-rose-500/10 stroke-rose-500/65"
-                        : isCpuTarget
-                          ? "fill-violet-500/12 stroke-violet-500/75"
-                          : isTarget
-                            ? "fill-amber-500/12 stroke-amber-500/75"
-                            : isScaleTarget
-                              ? "fill-sky-500/12 stroke-sky-500/75"
-                              : isImpacted
-                                ? "fill-amber-500/6 stroke-amber-500/45"
-                                : "fill-background stroke-border";
-                      const dotClass = startsDown
-                        ? "fill-rose-500"
-                        : isCpuTarget
-                          ? "fill-violet-500"
-                          : isTarget
-                            ? "fill-amber-500"
-                            : isScaleTarget
-                              ? "fill-sky-500"
-                              : isImpacted
-                                ? "fill-amber-400"
-                                : "fill-emerald-500";
-                      const tagClass = startsDown
-                        ? "fill-rose-600 dark:fill-rose-400"
-                        : isCpuTarget
-                          ? "fill-violet-700 dark:fill-violet-300"
-                          : isTarget
-                            ? "fill-amber-700 dark:fill-amber-300"
-                            : "fill-sky-600 dark:fill-sky-400";
-
-                      return (
-                        <g key={node.service}>
-                          <title>{node.service}</title>
-                          <rect
-                            x={node.x}
-                            y={node.y}
-                            width={node.w}
-                            height={node.h}
-                            rx={8}
-                            strokeWidth={startsDown || isCpuTarget || isTarget || isScaleTarget ? 1.5 : 1.15}
-                            className={boxClass}
-                          />
-                          <circle
-                            cx={node.x + 12}
-                            cy={node.y + node.h / 2}
-                            r={3.2}
-                            className={dotClass}
-                          />
-                          <text
-                            x={node.x + 21}
-                            y={node.y + node.h / 2 + 3.8}
-                            fontSize={10.5}
-                            className="fill-foreground font-mono font-medium"
-                          >
-                            {label}
-                          </text>
-                          {tagText && (
-                            <text
-                              x={node.x + node.w - 8}
-                              y={node.y + node.h / 2 + 3.5}
-                              textAnchor="end"
-                              fontSize={9.5}
-                              className={`font-mono font-semibold ${tagClass}`}
-                            >
-                              {tagText}
-                            </text>
-                          )}
-                        </g>
-                      );
-                    })}
-                  </svg>
-                </div>
-              ) : (
-                <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border/70 py-8 text-xs text-muted-foreground">
-                  {t("No services detected yet.", "Chưa phát hiện service nào.")}
+              {criteriaItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {criteriaItems.map((item) => (
+                    <span
+                      key={item}
+                      className="whitespace-nowrap rounded-md border border-border/80 bg-background/80 px-2 py-0.5 font-mono text-[11px] font-medium text-foreground"
+                    >
+                      {item}
+                    </span>
+                  ))}
                 </div>
               )}
 
-              {miniLayout.hiddenCount > 0 && (
-                <p className="mt-2 text-right text-[11px] text-muted-foreground">
-                  {t(
-                    `+${miniLayout.hiddenCount} more services visible in 3D Studio`,
-                    `+${miniLayout.hiddenCount} service khác hiển thị đầy đủ trong Studio 3D`,
-                  )}
+              {exercise.data?.instructions?.trim() && (
+                <p className="line-clamp-2 max-w-2xl text-xs text-muted-foreground">
+                  {exercise.data.instructions}
                 </p>
               )}
             </div>
+
+            <Button
+              asChild
+              size="lg"
+              className="shrink-0 bg-emerald-600 px-5 text-white hover:bg-emerald-500"
+            >
+              <Link href={studioLiveHref}>
+                {hasConfiguredExercise
+                  ? t("Continue in Studio 3D", "Tiếp tục soạn trong Studio 3D")
+                  : t("Open Visual Studio Builder", "Mở Studio 3D soạn bài")}
+                <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
+              </Link>
+            </Button>
           </div>
         )}
       </section>

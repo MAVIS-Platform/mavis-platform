@@ -1844,14 +1844,14 @@ test("LabStudioSection Launchpad renders theme-synced Exercise Spec, 3-step chec
   assert.ok(capped.nodes.some((n) => n.service === "svc-19"));
   assert.ok(capped.nodes.some((n) => n.service === "svc-20"));
 
-  // 4. LabStudioSection uses theme-synced Launchpad surface (no hardcoded #070b12 slab), checklist, tooltip & Mini Topology
+  // 4. LabStudioSection uses compact theme-synced Launchpad resume card (no hardcoded #070b12 slab or squished Mini Topology)
   const labStudioSrc = fs.readFileSync(
     path.join(__dirname, "../src/features/assignments/lab-studio-section.tsx"),
     "utf8",
   );
   assert.ok(labStudioSrc.includes('data-testid="lab-studio-launchpad"'));
-  assert.ok(labStudioSrc.includes('data-testid="lab-studio-mini-topology"'));
-  assert.ok(labStudioSrc.includes("computeMiniTopologyLayout"));
+  assert.ok(!labStudioSrc.includes('data-testid="lab-studio-mini-topology"'));
+  assert.ok(labStudioSrc.includes("Continue in Studio 3D"));
   assert.ok(labStudioSrc.includes("TooltipContent"));
   assert.ok(!labStudioSrc.includes("bg-[#070b12]"));
 });
@@ -2195,7 +2195,6 @@ test("3D SE block polish + authoring & reliability fixes: distance-compensated l
   assert.ok(adapter.includes('"submissionExport"'));
   assert.ok(adapter.includes('"submissionReview"'));
   assert.ok(standalone.includes("stateless.find((s) => /payment|billing/i.test(s))"));
-  assert.ok(labStudio.includes('baselineRequest.path !== "/api/gateway/orders"'));
   assert.ok(grading.includes("formatGradeRowTitle"));
   assert.ok(grading.includes("Snapshot scores"));
   assert.ok(proxyRoute.includes("canRetrySocketReset"));
@@ -3883,11 +3882,10 @@ test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, mu
   assert.ok(obsSrc.includes('t("Per-pod CPU", "CPU từng pod")'));
   assert.ok(!obsSrc.includes("Math.round(100 / row.replicasNow)"));
 
-  // 4. Launchpad separates Scale targets (sky-blue >=2x) from amber Impact targets
+  // 4. Launchpad separates Scale targets from Impact targets
   assert.ok(
     labStudioSrc.includes('if (exType === "SCALE_UNDER_LOAD" || exType === "CIRCUIT_BREAKER" || exType === "CONFIG_REGRESSION") return []'),
   );
-  assert.ok(labStudioSrc.includes("fill-sky-500/12 stroke-sky-500/75"));
 
   // 5. SpeedGrader surfaces Scale-Out runtime verification summary & LOAD_RPS i18n
   assert.ok(evidenceSrc.includes('data-testid="studio-scale-runtime-summary"'));
@@ -4122,10 +4120,8 @@ test("CPU Degradation (CONFIG_REGRESSION) P0+P1 hardening: multi-target authorin
   assert.ok(workbenchSrc.includes("isCpuDegradationExercise"));
   assert.ok(panelSrc.includes('data-testid="studio-cpu-exercise-guide"'));
 
-  // 3. Launchpad displays initialCpuLimits badges + violet Mini Topology nodes
+  // 3. Launchpad tracks initialCpuLimits badges
   assert.ok(launchpadSrc.includes("initialCpuMap"));
-  assert.ok(launchpadSrc.includes("hasLegendCpu"));
-  assert.ok(launchpadSrc.includes("fill-violet-500/12 stroke-violet-500/75"));
 
   // 4. SpeedGrader checks cpuSummary before generic impact fallback and renders studio-cpu-runtime-summary
   assert.ok(evidenceSrc.includes('data-testid="studio-cpu-runtime-summary"'));
@@ -4260,10 +4256,9 @@ test("Compound Exam (CUSTOM) P0+P1: empty guard, dedicated guide, settle countdo
   assert.ok(workbenchSrc.includes("isCompoundExamExercise"));
   assert.ok(workbenchSrc.includes('(exType === "CUSTOM" && (isBlindMode || isRootCauseDiagnosis))'));
 
-  // 2. Student Exercise Panel dedicated Compound guide + Launchpad label & combined CPU+Scale SVG badge
+  // 2. Student Exercise Panel dedicated Compound guide + Launchpad label
   assert.ok(panelSrc.includes('data-testid="studio-compound-exercise-guide"'));
   assert.ok(labStudioSrc.includes('if (kind === "CUSTOM") return t("Compound Exam", "Đề thi tổng hợp");'));
-  assert.ok(labStudioSrc.includes("`${cpuCapPct}%·≥${minRep}x`"));
   assert.ok(standaloneSrc.includes('maxP95Ms: "500"'));
 
   // 3. Smart Snapshot recognizes CUSTOM natively (never misclassifies as CHANGE_IMPACT after diagnosis lock)
