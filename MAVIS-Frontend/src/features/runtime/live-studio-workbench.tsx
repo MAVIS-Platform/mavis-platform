@@ -6963,12 +6963,9 @@ export function LiveStudioWorkbench({
                                         ? "0"
                                         : "",
                                   );
-                                  authoring.onSelectGoal?.(
-                                    goal.id,
-                                    (canvasSelected && !isInfraService(canvasSelected)
-                                      ? canvasSelected
-                                      : goalTargetSvc) || undefined,
-                                  );
+                                  studio.setService("");
+                                  setSelectedAuthorWire(null);
+                                  authoring.onSelectGoal?.(goal.id);
                                 }
                                 setBuilderStep("canvas");
                               }}
@@ -7004,6 +7001,8 @@ export function LiveStudioWorkbench({
                           disabled={authoring.busy || authoring.frozen}
                           onClick={() => {
                             if (!isCompoundActive) {
+                              studio.setService("");
+                              setSelectedAuthorWire(null);
                               authoring.onApplyExamPreset?.();
                             }
                             setBuilderStep("canvas");
@@ -7885,7 +7884,7 @@ export function LiveStudioWorkbench({
 
                           {activeGoalId === "recovery" && (
                             <div className="space-y-2">
-                              {svc && !isSelectedInfra && (
+                              {svc && !isSelectedInfra ? (
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="flex min-w-0 items-center gap-1.5">
                                     <code className="truncate font-mono text-xs font-semibold text-foreground">
@@ -7935,6 +7934,13 @@ export function LiveStudioWorkbench({
                                     {t("Down 0x", "Tắt sẵn 0x")}
                                   </button>
                                 </div>
+                              ) : (
+                                <p style={{ fontSize: 12 }} className={themeSubtleText}>
+                                  {t(
+                                    "Select a service above or click a 3D block to mark it Down (0x).",
+                                    "Chọn service phía trên hoặc bấm khối 3D để tắt sẵn (0x).",
+                                  )}
+                                </p>
                               )}
                               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                 <span className={themeSubtleText}>

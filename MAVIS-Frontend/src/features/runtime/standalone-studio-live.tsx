@@ -1712,32 +1712,13 @@ function StandaloneStudioContent() {
               ...(nextTopology ? { nextTopology } : {}),
             });
           },
-          onSelectGoal: (goalId: StudioGoalId, preferredService?: string) => {
+          onSelectGoal: (goalId: StudioGoalId) => {
             const currentBlocks = previewTopology?.blocks ?? [];
             const serviceNames =
               currentBlocks.length > 0
                 ? currentBlocks.map((b) => b.service)
                 : availableApplications;
             if (serviceNames.length === 0) return;
-            const stateless = serviceNames.filter(
-              (svc) => !isStatefulService(svc) && !/gateway|edge|proxy/i.test(svc),
-            );
-            const nonGateway = serviceNames.filter((svc) => !/gateway|edge|proxy/i.test(svc));
-            const primaryScale =
-              (preferredService && !isStatefulService(preferredService) ? preferredService : null) ??
-              stateless.find((s) => /order|catalog|product|api/i.test(s)) ??
-              stateless[0] ??
-              serviceNames[0]!;
-            const faultTarget =
-              (preferredService && !/gateway|edge|proxy/i.test(preferredService)
-                ? preferredService
-                : null) ??
-              stateless.find((s) => /payment|billing/i.test(s)) ??
-              stateless.find((s) => /inventory|order|cart/i.test(s)) ??
-              stateless[1] ??
-              stateless[0] ??
-              nonGateway[0] ??
-              serviceNames[serviceNames.length - 1]!;
 
             const baseTopology = (patchBlock: (svc: string, cur: StudioTopology["blocks"][number]) => StudioTopology["blocks"][number]) =>
               previewTopology
@@ -1751,9 +1732,10 @@ function StandaloneStudioContent() {
                   }
                 : undefined;
 
+            const smartPath = pickSmartPath(null);
+
             if (goalId === "change-impact") {
               const nextTopology = baseTopology((_svc, b) => ({ ...b, initiallyStopped: false }));
-              const smartPath = pickSmartPath(faultTarget);
               saveVisualExercise.mutate({
                 exerciseType: "CHANGE_IMPACT",
                 blindMode: false,
@@ -1763,8 +1745,8 @@ function StandaloneStudioContent() {
                 maxActions: null,
                 maxExtraReplicas: null,
                 rules: [],
-                targetChangeAction: { action: "PAUSE", service: faultTarget },
-                targetChangeActions: [{ action: "PAUSE", service: faultTarget }],
+                targetChangeAction: null,
+                targetChangeActions: [],
                 stoppedServices: [],
                 stoppedControllers: [],
                 cpuLimits: {},
@@ -1777,8 +1759,8 @@ function StandaloneStudioContent() {
                 allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
-                  targetAction: { action: "PAUSE", service: faultTarget },
-                  targetActions: [{ action: "PAUSE", service: faultTarget }],
+                  targetAction: null,
+                  targetActions: [],
                   baselinePaths: [smartPath],
                   predictionRequired: true,
                   minImpactF1: 0.7,
@@ -1793,9 +1775,8 @@ function StandaloneStudioContent() {
               const nextTopology = baseTopology((svc, b) => ({
                 ...b,
                 initiallyStopped: false,
-                canScale: svc === primaryScale ? true : b.canScale,
+                canScale: !isStatefulService(svc) ? true : b.canScale,
               }));
-              const smartPath = pickSmartPath(primaryScale);
               saveVisualExercise.mutate({
                 exerciseType: "SCALE_UNDER_LOAD",
                 blindMode: false,
@@ -1810,7 +1791,7 @@ function StandaloneStudioContent() {
                 stoppedControllers: [],
                 cpuLimits: {},
                 initialLoadRps: 30,
-                minReplicas: [{ service: primaryScale, count: 2 }],
+                minReplicas: [],
                 maxErrorRatePercent: "5",
                 maxP95Ms: "",
                 baselinePath: smartPath,
@@ -1820,7 +1801,7 @@ function StandaloneStudioContent() {
                   exerciseType: "SCALE_UNDER_LOAD",
                   initialLoadRps: 30,
                   baselinePaths: [smartPath],
-                  minReplicas: [{ service: primaryScale, count: 2 }],
+                  minReplicas: [],
                   maxErrorRatePercent: 5,
                   locale,
                 }),
@@ -1830,11 +1811,10 @@ function StandaloneStudioContent() {
             }
 
             if (goalId === "recovery") {
-              const nextTopology = baseTopology((svc, b) => ({
+              const nextTopology = baseTopology((_svc, b) => ({
                 ...b,
-                initiallyStopped: svc === faultTarget,
+                initiallyStopped: false,
               }));
-              const smartPath = pickSmartPath(faultTarget);
               saveVisualExercise.mutate({
                 exerciseType: "CIRCUIT_BREAKER",
                 blindMode: true,
@@ -1845,7 +1825,7 @@ function StandaloneStudioContent() {
                 maxExtraReplicas: null,
                 rules: [],
                 targetChangeAction: null,
-                stoppedServices: [faultTarget],
+                stoppedServices: [],
                 stoppedControllers: [],
                 cpuLimits: {},
                 initialLoadRps: null,
@@ -1857,7 +1837,7 @@ function StandaloneStudioContent() {
                 allowedActions: ["START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CIRCUIT_BREAKER",
-                  stoppedServices: [faultTarget],
+                  stoppedServices: [],
                   baselinePaths: [smartPath],
                   predictionRequired: true,
                   predictionMode: "ROOT_CAUSE",
@@ -1870,13 +1850,11 @@ function StandaloneStudioContent() {
               return;
             }
 
-            // cpu degradation: pre-inject a hidden 10% CPU bottleneck under 15 RPS so students diagnose via p95/Traces & restore 100%
+            // cpu degradation: start clean so the lecturer picks which service(s) to throttle under 15 RPS
             const nextTopology = baseTopology((_svc, b) => ({
               ...b,
               initiallyStopped: false,
             }));
-            const smartCpuPath = pickSmartPath(faultTarget);
-            const nextCpuLimits: Record<string, number> = { [faultTarget]: 10 };
             saveVisualExercise.mutate({
               exerciseType: "CONFIG_REGRESSION",
               blindMode: true,
@@ -1889,19 +1867,19 @@ function StandaloneStudioContent() {
               targetChangeAction: null,
               stoppedServices: [],
               stoppedControllers: [],
-              cpuLimits: nextCpuLimits,
+              cpuLimits: {},
               initialLoadRps: 15,
               minReplicas: [],
               maxErrorRatePercent: "0",
               maxP95Ms: "500",
-              baselinePath: smartCpuPath,
-              baselinePaths: [smartCpuPath],
+              baselinePath: smartPath,
+              baselinePaths: [smartPath],
               allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CONFIG_REGRESSION",
-                initialCpuLimits: nextCpuLimits,
+                initialCpuLimits: {},
                 initialLoadRps: 15,
-                baselinePaths: [smartCpuPath],
+                baselinePaths: [smartPath],
                 predictionRequired: true,
                 predictionMode: "ROOT_CAUSE",
                 blindMode: true,

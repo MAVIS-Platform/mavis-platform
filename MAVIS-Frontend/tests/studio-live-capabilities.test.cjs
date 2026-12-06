@@ -2194,7 +2194,7 @@ test("3D SE block polish + authoring & reliability fixes: distance-compensated l
   assert.ok(adapter.includes('"gradeSubmission"'));
   assert.ok(adapter.includes('"submissionExport"'));
   assert.ok(adapter.includes('"submissionReview"'));
-  assert.ok(standalone.includes("stateless.find((s) => /payment|billing/i.test(s))"));
+  assert.ok(standalone.includes("onSelectGoal: (goalId: StudioGoalId) => {"));
   assert.ok(grading.includes("formatGradeRowTitle"));
   assert.ok(grading.includes("Snapshot scores"));
   assert.ok(proxyRoute.includes("canRetrySocketReset"));
@@ -3335,7 +3335,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('data-testid="studio-auto-rule-notice"'));
   assert.ok(workbenchSrc.includes("const autoBlindMode ="));
   assert.ok(workbenchSrc.includes("const isGatewayService ="));
-  assert.ok(standaloneSrc.includes("const nextCpuLimits: Record<string, number> = { [faultTarget]: 10 };"));
+  assert.ok(standaloneSrc.includes("exerciseType: \"CONFIG_REGRESSION\""));
 
   // Strict Docker-OFF Authoring + Zero-Contradiction State Machine + 3D Blueprint Visual Cues
   assert.ok(standaloneSrc.includes('if (isAuthorMode) return "";'), "Author mode must stay strictly Docker-OFF (never bind live session)");
@@ -3684,6 +3684,17 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
       examPresetSlice.includes("minReplicas: []") &&
       examPresetSlice.includes("maxActions: null"),
     "Compound Exam (Custom) must start clean with zero pre-planted faults or forced scale/budget",
+  );
+  // All 4 single-goal modes in onSelectGoal must also start clean with zero auto-selected services
+  const selectGoalStart = standaloneSrc.indexOf("onSelectGoal: (goalId: StudioGoalId) => {");
+  const selectGoalEnd = standaloneSrc.indexOf("onApplyBlockChip:", selectGoalStart);
+  assert.ok(selectGoalStart > 0 && selectGoalEnd > selectGoalStart, "onSelectGoal block must exist");
+  const selectGoalSlice = standaloneSrc.slice(selectGoalStart, selectGoalEnd);
+  assert.ok(
+    selectGoalSlice.includes("targetChangeActions: []") &&
+      !selectGoalSlice.includes("faultTarget") &&
+      !selectGoalSlice.includes("primaryScale"),
+    "onSelectGoal must not auto-select default services for any goal mode",
   );
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-input"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-cpu-apply-btn"'));
