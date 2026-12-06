@@ -460,4 +460,52 @@ class ArchitectureEvaluationServiceImplTest {
         assertThat(passFinding.getStatus()).isEqualTo("PASS");
         assertThat(passFinding.getSeverity()).isEqualTo("INFO");
     }
+
+    @Test
+    @DisplayName("UT-MT-09 [UTCID01_A & UTCID02_A]: Missing modelVersionId throws NOT_FOUND (404); denied access throws FORBIDDEN (403)")
+    void utMt09_abnormalMissingModelAndForbiddenAccess() {
+        UUID missingId = UUID.randomUUID();
+        when(modelVersionRepository.findById(missingId)).thenReturn(Optional.empty());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> evaluationService.evaluateModel(missingId, "3e-3"))
+                .isInstanceOfSatisfying(com.mavis.common.exception.BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(com.mavis.common.exception.ErrorCode.NOT_FOUND));
+
+        doThrow(new com.mavis.common.exception.BusinessException(com.mavis.common.exception.ErrorCode.FORBIDDEN, "Denied"))
+                .when(accessPolicy).requireProjectReadAccess(any());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> evaluationService.evaluateModel(modelVersionId, "3e-3"))
+                .isInstanceOfSatisfying(com.mavis.common.exception.BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(com.mavis.common.exception.ErrorCode.FORBIDDEN));
+        verify(evaluationRunRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("UT-MT-09 [UTCID03_B & UTCID04_B]: Null ruleSetVersion, self-loop ignored (PASS), and score clamps at 0.0 floor")
+    void utMt09_boundarySelfLoopNullRuleSetAndZeroScoreFloor() {
+        ModelElement svc = ModelElement.builder().id(UUID.randomUUID()).name("orders").elementType("SERVICE_CONTAINER").status("CONFIRMED").build();
+        ModelRelationship selfLoop = ModelRelationship.builder().id(UUID.randomUUID()).sourceElement(svc).targetElement(svc)
+                .relationType("SERVICE_HTTP_CALL").originLayer("STATIC").build();
+        when(modelElementRepository.findByModelVersionId(modelVersionId)).thenReturn(List.of(svc));
+        when(modelRelationshipRepository.findByModelVersionId(modelVersionId)).thenReturn(List.of(selfLoop));
+        when(evidenceRepository.findByModelVersionId(modelVersionId)).thenReturn(List.of());
+
+        EvaluationRunResponseDTO selfRun = evaluationService.evaluateModel(modelVersionId, null);
+        assertThat(selfRun.getFindings()).filteredOn(f -> "RULE-01".equals(f.getRuleId()))
+                .allMatch(f -> "PASS".equals(f.getStatus()));
+
+        // Trigger >= 5 ERROR findings via 6 ungrounded edges + 2-node cycle -> score must clamp to >= 0.0
+        List<ModelElement> svcs = new ArrayList<>();
+        List<ModelRelationship> edges = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            svcs.add(ModelElement.builder().id(UUID.randomUUID()).name("svc-" + i).elementType("SERVICE_CONTAINER").status("CONFIRMED").build());
+        }
+        for (int i = 0; i < 6; i++) {
+            edges.add(ModelRelationship.builder().id(UUID.randomUUID())
+                    .sourceElement(svcs.get(i)).targetElement(svcs.get((i + 1) % 6))
+                    .relationType("SERVICE_HTTP_CALL").originLayer("STATIC").build());
+        }
+        when(modelElementRepository.findByModelVersionId(modelVersionId)).thenReturn(svcs);
+        when(modelRelationshipRepository.findByModelVersionId(modelVersionId)).thenReturn(edges);
+        EvaluationRunResponseDTO floorRun = evaluationService.evaluateModel(modelVersionId, "3e-3");
+        assertThat(floorRun.getComplianceScore()).isGreaterThanOrEqualTo(0.0);
+    }
 }

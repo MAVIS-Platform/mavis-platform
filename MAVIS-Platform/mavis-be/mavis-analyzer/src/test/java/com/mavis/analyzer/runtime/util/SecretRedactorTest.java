@@ -39,4 +39,64 @@ class SecretRedactorTest {
         String safe = "return orderRepository.findById(orderId); String placeholder = \"{{AUTH_TOKEN}}\";";
         assertThat(SecretRedactor.redactString(safe)).isEqualTo(safe);
     }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-12 [{0}]")
+    @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
+            "UTCID01_B_NullString, NULL, NULL",
+            "UTCID02_B_EmptyString, '', ''",
+            "UTCID03_B_ShortSk15Untouched, 'sk-123456789012345', 'sk-123456789012345'",
+            "UTCID04_B_ShortAkia15Untouched, 'AKIA123456789012345', 'AKIA123456789012345'"
+    })
+    @org.junit.jupiter.api.DisplayName("UT-MT-12: redactString handles null/empty and preserves below-threshold prefixes (B)")
+    void utMt12_redactStringBoundaries(String caseId, String input, String expected) {
+        assertThat(SecretRedactor.redactString(input)).isEqualTo(expected);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID05_B]: Query param redaction preserves trailing params and Bearer placeholder stays intact")
+    void utMt12_queryParamAndBearerPlaceholder() {
+        String url = "https://api.example.com/hook?token=secretToken99&keep=1";
+        String redactedUrl = SecretRedactor.redactString(url);
+        assertThat(redactedUrl).doesNotContain("secretToken99").contains("keep=1");
+        assertThat(SecretRedactor.redactString("Authorization: Bearer {{AUTH_TOKEN}}"))
+                .isEqualTo("Authorization: Bearer {{AUTH_TOKEN}}");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID06_N..09_B]: redactJson redacts nested sensitive keys, preserves template headers/extract, leaves input immutable, handles null/empty")
+    void utMt12_redactJsonNormalBoundaryAndImmutability() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        assertThat(SecretRedactor.redactJson(null)).isNull();
+        assertThat(SecretRedactor.redactJson(mapper.nullNode()).isNull()).isTrue();
+        assertThat(SecretRedactor.redactJson(mapper.createObjectNode())).isEmpty();
+        assertThat(SecretRedactor.redactJson(mapper.createArrayNode())).isEmpty();
+
+        var input = mapper.readTree("""
+                {
+                  "db": { "password": "pgSecret123", "host": "aiven.cloud" },
+                  "tokens": ["ghp_1234567890abcdefghijklmnop", "safe-item"],
+                  "api_key": "rawApiKeyVal",
+                  "headers": {
+                    "Authorization": "Bearer real_secret_jwt_val",
+                    "X-Template": "Bearer {{AUTH_TOKEN}}",
+                    "Accept": "application/json"
+                  },
+                  "extract": { "token": "$.accessToken" },
+                  "retries": 3
+                }
+                """);
+
+        var redacted = SecretRedactor.redactJson(input);
+        assertThat(redacted.path("db").path("password").asText()).isEqualTo("[REDACTED]");
+        assertThat(redacted.path("db").path("host").asText()).isEqualTo("aiven.cloud");
+        assertThat(redacted.path("api_key").asText()).isEqualTo("[REDACTED]");
+        assertThat(redacted.path("tokens").get(0).asText()).isEqualTo("[REDACTED]");
+        assertThat(redacted.path("tokens").get(1).asText()).isEqualTo("safe-item");
+        assertThat(redacted.path("headers").path("Authorization").asText()).isEqualTo("[REDACTED]");
+        assertThat(redacted.path("headers").path("X-Template").asText()).isEqualTo("Bearer {{AUTH_TOKEN}}");
+        assertThat(redacted.path("extract").path("token").asText()).isEqualTo("$.accessToken");
+        assertThat(redacted.path("retries").asInt()).isEqualTo(3);
+        // Input JsonNode must remain immutable
+        assertThat(input.path("db").path("password").asText()).isEqualTo("pgSecret123");
+    }
 }

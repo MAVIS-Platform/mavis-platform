@@ -2824,8 +2824,8 @@ function StandaloneStudioContent() {
             <p className="text-xs leading-5 text-muted-foreground">
               {quizGateTarget
                 ? t(
-                    "Pass the Module Quiz (> 70%) before starting your MAVIS Runtime Studio session.",
-                    "Đạt trên 70% bài Quiz của Module trước khi mở phòng thực hành MAVIS Runtime Studio.",
+                    "Pass the Module Quiz (>= 70%) before starting your MAVIS Runtime Studio session.",
+                    "Đạt từ 70% trở lên bài Quiz của Module trước khi mở phòng thực hành MAVIS Runtime Studio.",
                   )
                 : t(
                     "Complete the required course work before starting your MAVIS Runtime Studio session.",

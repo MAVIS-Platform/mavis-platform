@@ -1,0 +1,446 @@
+{
+  "info": {
+    "name": "MAVIS WF-02 API Integration Collection (Lê Minh Triết - SE181979)",
+    "_postman_id": "a7b4f102-9d4e-4c1b-8f6a-2026wf02mavis",
+    "description": "Verified WF-02 REST API collection (F-02, F-03, F-06; BR-04..BR-06; N3, N4) matching live Spring Boot 3.5 controllers in mavis-platform @ commit 4f53e828. Covers Happy Path (200/202), Rejected Input (400), Missing Permission (401/403), and State/Revision Conflict (409).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "https://maviss.site" },
+    { "key": "lecturerToken", "value": "" },
+    { "key": "studentToken", "value": "" },
+    { "key": "workspaceId", "value": "00000000-0000-0000-0000-000000000001" },
+    { "key": "assignmentId", "value": "00000000-0000-0000-0000-000000000002" },
+    { "key": "projectId", "value": "00000000-0000-0000-0000-000000000003" },
+    { "key": "snapshotId", "value": "00000000-0000-0000-0000-000000000004" },
+    { "key": "jobId", "value": "00000000-0000-0000-0000-000000000005" },
+    { "key": "modelVersionId", "value": "00000000-0000-0000-0000-000000000006" },
+    { "key": "diagramId", "value": "00000000-0000-0000-0000-000000000007" },
+    { "key": "elementId", "value": "00000000-0000-0000-0000-000000000008" },
+    { "key": "relationshipId", "value": "00000000-0000-0000-0000-000000000009" },
+    { "key": "evaluationRunId", "value": "00000000-0000-0000-0000-000000000010" },
+    { "key": "idempotencyKey", "value": "wf02-analyze-run-001" },
+    { "key": "quizVersion", "value": "1" }
+  ],
+  "item": [
+    {
+      "name": "F-02 Curated Snapshot & Static Analysis Jobs",
+      "item": [
+        {
+          "name": "01. [200] List Project Snapshots",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{lecturerToken}}" }],
+            "url": "{{baseUrl}}/api/v1/projects/{{projectId}}/snapshots"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const data = pm.response.json().data;",
+                "if (Array.isArray(data) && data.length > 0 && data[0].id) { pm.collectionVariables.set('snapshotId', data[0].id); }"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "02. [202] Trigger Static Analysis (Idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{lecturerToken}}" },
+              { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" }
+            ],
+            "url": "{{baseUrl}}/api/v1/analyzer/snapshots/{{snapshotId}}/analyze"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 202 Accepted or 409 Active Job', () => pm.expect([202, 409]).to.include(pm.response.code));",
+                "const body = pm.response.json();",
+                "if (pm.response.code === 202 && body.data && body.data.jobId) { pm.collectionVariables.set('jobId', body.data.jobId); }"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "03. [400] Trigger Analysis Missing Idempotency-Key",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{lecturerToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/snapshots/{{snapshotId}}/analyze"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 400 Bad Request when Idempotency-Key missing', () => pm.response.to.have.status(400));"]
+            }
+          }]
+        },
+        {
+          "name": "04. [401] Trigger Analysis Unauthenticated",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Idempotency-Key", "value": "unauth-key-001" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/snapshots/{{snapshotId}}/analyze"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 401 Unauthorized without JWT', () => pm.response.to.have.status(401));"]
+            }
+          }]
+        },
+        {
+          "name": "05. [200] Get Analysis Job Status",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{lecturerToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/jobs/{{jobId}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "pm.test('Valid Job lifecycle status', () => pm.expect(['PENDING','RUNNING','CANCELLING','COMPLETED','FAILED','CANCELLED']).to.include(pm.response.json().data.status));"
+              ]
+            }
+          }]
+        }
+      ]
+    },
+    {
+      "name": "F-03 C1-C3 Diagrams, Documents & Provenance Evidence",
+      "item": [
+        {
+          "name": "06. [200] List Diagrams for Model Version",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/models/{{modelVersionId}}/diagrams"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const data = pm.response.json().data;",
+                "if (Array.isArray(data) && data.length > 0 && data[0].id) { pm.collectionVariables.set('diagramId', data[0].id); }"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "07. [200] Export Diagram (MERMAID)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/diagrams/{{diagramId}}/export?format=MERMAID"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "pm.test('Format is MERMAID', () => pm.expect(pm.response.json().data.format).to.eql('MERMAID'));"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "08. [400] Export Diagram Unsupported Format",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/diagrams/{{diagramId}}/export?format=INVALID_FMT"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 400 Bad Request for unsupported format', () => pm.response.to.have.status(400));"]
+            }
+          }]
+        },
+        {
+          "name": "09. [200] List Architecture Documents",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/models/{{modelVersionId}}/documents"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));"]
+            }
+          }]
+        },
+        {
+          "name": "10. [400] Block Guided Student Static Behavioral UML Document (uml-sequence:all)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedRevision\": 0,\n  \"xml\": \"<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/analyzer/models/{{modelVersionId}}/documents/uml-sequence:all"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 400 Bad Request blocks static behavioral UML (BR-05)', () => pm.response.to.have.status(400));"]
+            }
+          }]
+        },
+        {
+          "name": "11. [409] Save Architecture Document Stale Revision Conflict",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{lecturerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedRevision\": 99999,\n  \"xml\": \"<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/analyzer/models/{{modelVersionId}}/documents/context"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 409 Conflict on stale expectedRevision (N4)', () => pm.response.to.have.status(409));"]
+            }
+          }]
+        },
+        {
+          "name": "12. [200] Get Element Provenance Evidences",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/evidences/element/{{elementId}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));"]
+            }
+          }]
+        },
+        {
+          "name": "13. [200] Get Relationship Provenance Evidences",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/evidences/relationship/{{relationshipId}}"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));"]
+            }
+          }]
+        }
+      ]
+    },
+    {
+      "name": "F-06 3E Evaluation, Evidence-Grounded AI & Quiz Gate",
+      "item": [
+        {
+          "name": "14. [200] Run 3E Architecture Evaluation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/models/{{modelVersionId}}/evaluate?ruleSetVersion=1.0"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const d = pm.response.json().data;",
+                "if (d && d.id) { pm.collectionVariables.set('evaluationRunId', d.id); }",
+                "pm.test('Compliance score in [0, 100]', () => pm.expect(d.complianceScore).to.be.within(0, 100));"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "15. [200] Get 3E Evaluation Findings",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/analyzer/evaluations/{{evaluationRunId}}/findings"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "pm.test('Returns findings array', () => pm.expect(pm.response.json().data).to.be.an('array'));"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "16. [200] Request Evidence-Grounded AI Explanation",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"modelVersionId\": \"{{modelVersionId}}\",\n  \"explanationScope\": \"ELEMENT\",\n  \"elementId\": \"{{elementId}}\",\n  \"locale\": \"en\",\n  \"forceRefresh\": false\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/analyzer/ai/explain"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const d = pm.response.json().data;",
+                "pm.test('Secret redaction enforced (N3)', () => pm.expect(d.secretRedacted).to.eql(true));"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "17. [400] AI Explain Invalid Scope",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"modelVersionId\": \"{{modelVersionId}}\",\n  \"explanationScope\": \"INVALID_SCOPE\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/analyzer/ai/explain"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 400 Bad Request for invalid explanationScope', () => pm.response.to.have.status(400));"]
+            }
+          }]
+        },
+        {
+          "name": "18. [200] Get Lab Module Quiz",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{studentToken}}" }],
+            "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/course-labs/{{assignmentId}}/quiz"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK', () => pm.response.to.have.status(200));",
+                "const d = pm.response.json().data;",
+                "if (d && d.version) { pm.collectionVariables.set('quizVersion', String(d.version)); }"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "19. [200] Submit Module Quiz Attempt (Student)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attemptId\": \"{{$guid}}\",\n  \"version\": {{quizVersion}},\n  \"answers\": [0, 0, 0, 0, 0]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/course-labs/{{assignmentId}}/quiz/attempts"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": [
+                "pm.test('HTTP 200 OK or 400 if answer count differs from seeded quiz', () => pm.expect([200, 400]).to.include(pm.response.code));",
+                "if (pm.response.code === 200) { pm.test('Status is PASSED or NEEDS_RETRY', () => pm.expect(['PASSED','NEEDS_RETRY']).to.include(pm.response.json().data.status)); }"
+              ]
+            }
+          }]
+        },
+        {
+          "name": "20. [409] Submit Quiz Attempt Stale Version Conflict",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{studentToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attemptId\": \"{{$guid}}\",\n  \"version\": 99999,\n  \"answers\": [0]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/course-labs/{{assignmentId}}/quiz/attempts"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 409 Conflict (QUIZ_STALE_VERSION)', () => pm.response.to.have.status(409));"]
+            }
+          }]
+        },
+        {
+          "name": "21. [403] Submit Quiz Attempt Forbidden for Lecturer Role",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{lecturerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"attemptId\": \"{{$guid}}\",\n  \"version\": {{quizVersion}},\n  \"answers\": [0]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/workspaces/{{workspaceId}}/course-labs/{{assignmentId}}/quiz/attempts"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 403 Forbidden (QUIZ_REQUIRES_STUDENT)', () => pm.response.to.have.status(403));"]
+            }
+          }]
+        }
+      ]
+    }
+  ]
+}

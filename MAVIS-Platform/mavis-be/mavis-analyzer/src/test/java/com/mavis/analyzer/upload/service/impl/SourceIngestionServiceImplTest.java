@@ -391,4 +391,100 @@ class SourceIngestionServiceImplTest {
                 "1111111111111111111111111111111111111111",
                 "2222222222222222222222222222222222222222");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-02 [{0}] badSha={1} -> BAD_REQUEST")
+    @org.junit.jupiter.params.provider.CsvSource({
+            "UTCID06_B_Sha39Chars, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "UTCID07_B_Sha41Chars, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "UTCID08_A_ShaNonHex,  zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+    })
+    @DisplayName("UT-MT-02: ingestFromGitHub rejects non-40-hex commit SHA boundaries (B/A)")
+    void utMt02_rejectsInvalidCommitShaBoundaries(String caseId, String badSha) {
+        when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
+        GitHubImportRequest req = GitHubImportRequest.builder()
+                .projectId(sampleProject.getId())
+                .repositoryUrl("https://github.com/example/curated")
+                .commitSha(badSha)
+                .build();
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(req))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+        verifyNoInteractions(httpClient, storageService);
+    }
+
+    @Test
+    @DisplayName("UT-MT-02 [UTCID09_B]: Blank branch falls back to URL-encoded project defaultBranch and accepts uppercase 40-hex SHA")
+    void utMt02_utcid09_blankBranchUsesProjectDefaultAndUppercaseShaAccepted() throws Exception {
+        sampleProject.setDefaultBranch("release/v1");
+        when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
+        when(httpResponse.statusCode()).thenReturn(200);
+        when(httpResponse.body()).thenReturn(
+                new ByteArrayInputStream("zip-branch".getBytes()),
+                new ByteArrayInputStream("zip-sha".getBytes()));
+        ArgumentCaptor<HttpRequest> reqCap = ArgumentCaptor.forClass(HttpRequest.class);
+        doReturn(httpResponse).when(httpClient).send(reqCap.capture(), any());
+        when(storageService.store(any(InputStream.class), anyString())).thenReturn(sampleZipFile.toString());
+        when(sourceSnapshotRepository.save(any(SourceSnapshot.class))).thenAnswer(inv -> {
+            SourceSnapshot snap = inv.getArgument(0);
+            snap.setId(UUID.randomUUID());
+            return snap;
+        });
+
+        // Blank branch & null commitSha falls back to project.defaultBranch ("release/v1") in download URL
+        sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId())
+                .repositoryUrl("https://github.com/example/curated")
+                .branchName("   ")
+                .build());
+        assertThat(reqCap.getValue().uri().toString()).endsWith("/archive/release/v1.zip");
+
+        // Explicit uppercase 40-hex commit SHA is accepted
+        String upperSha = "ABCDEF0123456789ABCDEF0123456789ABCDEF01";
+        IngestionResponseDTO res = sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId())
+                .repositoryUrl("https://github.com/example/curated")
+                .branchName("main")
+                .commitSha(upperSha)
+                .build());
+
+        assertThat(res.getSnapshotId()).isNotNull();
+        ArgumentCaptor<SourceSnapshot> snapCap = ArgumentCaptor.forClass(SourceSnapshot.class);
+        verify(sourceSnapshotRepository, times(2)).save(snapCap.capture());
+        assertThat(snapCap.getAllValues().get(1).getCommitSha()).isEqualTo(upperSha);
+    }
+
+    @Test
+    @DisplayName("UT-MT-02 [UTCID10_A..13_A]: Null request/projectId (400), missing/DELETED project (404), non-owner (403), IOException (400)")
+    void utMt02_abnormalRequestMissingDeletedOwnerAndNetworkFailure() throws Exception {
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(null))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .repositoryUrl("https://github.com/example/curated").build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+
+        UUID missingId = UUID.randomUUID();
+        when(projectRepository.findLockedById(missingId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(missingId).repositoryUrl("https://github.com/example/curated").build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+
+        sampleProject.setStatus("DELETED");
+        when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId()).repositoryUrl("https://github.com/example/curated").build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+
+        sampleProject.setStatus("ACTIVE");
+        sampleProject.setOwner(User.builder().id(UUID.randomUUID()).build());
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId()).repositoryUrl("https://github.com/example/curated").build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN));
+
+        sampleProject.setOwner(owner);
+        doThrow(new IOException("Connection reset")).when(httpClient).send(any(HttpRequest.class), any());
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId()).repositoryUrl("https://github.com/example/curated").build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+    }
 }

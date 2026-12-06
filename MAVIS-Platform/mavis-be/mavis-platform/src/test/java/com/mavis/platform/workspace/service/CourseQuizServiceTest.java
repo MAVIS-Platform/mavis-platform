@@ -87,10 +87,12 @@ class CourseQuizServiceTest {
         verify(assignments, never()).findLockedById(any());
     }
 
-    @Test void requiresAScoreStrictlyAboveTheThresholdWithoutRoundingUp() {
-        assertFalse(CourseQuizService.passes(7, 10, 70));
+    @Test void requiresAtLeastThresholdWithoutRoundingUp() {
+        assertTrue(CourseQuizService.passes(7, 10, 70));
         assertFalse(CourseQuizService.passes(16, 23, 70));
         assertTrue(CourseQuizService.passes(17, 23, 70));
+        assertFalse(CourseQuizService.passes(699, 1000, 70));
+        assertTrue(CourseQuizService.passes(700, 1000, 70));
     }
 
     @Test void gradesOnlyCompleteAndValidSelections() {
@@ -504,7 +506,8 @@ class CourseQuizServiceTest {
     void supports100PercentPassThresholdAndNullIdempotentRetryAnswers() throws Exception {
         assertTrue(CourseQuizService.passes(10, 10, 100));
         assertFalse(CourseQuizService.passes(9, 10, 100));
-        assertFalse(CourseQuizService.passes(7, 10, 70));
+        assertTrue(CourseQuizService.passes(7, 10, 70));
+        assertFalse(CourseQuizService.passes(6, 10, 70));
 
         UUID workspaceId = UUID.randomUUID();
         UUID labId = UUID.randomUUID();
@@ -539,6 +542,84 @@ class CourseQuizServiceTest {
         var retry = service.submit(workspaceId, labId, new CourseQuizService.Submit(attemptId, 1, retryAnswers, null));
         assertEquals(1, retry.correctCount());
         assertEquals("NEEDS_RETRY", retry.status());
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-10 [{0}] {1}/{2} @ threshold {3}% -> passed={4}")
+    @org.junit.jupiter.params.provider.CsvSource({
+            "UTCID01_B_Below70_699of1000, 699, 1000, 70, false",
+            "UTCID02_B_Exact70_700of1000, 700, 1000, 70, true",
+            "UTCID03_B_Above70_701of1000, 701, 1000, 70, true",
+            "UTCID04_B_Exact7of10,          7,   10, 70, true",
+            "UTCID04b_B_Below7of10,         6,   10, 70, false",
+            "UTCID05_N_Pass8of10,           8,   10, 70, true",
+            "UTCID06_B_ZeroTotal,           0,    0, 70, false",
+            "UTCID07_B_Exact100Pct,        10,   10,100, true",
+            "UTCID08_B_Under100Pct,         9,   10,100, false"
+    })
+    void utMt10_passesInclusiveThresholdBoundaries(String caseId, int correct, int total, int threshold, boolean expected) {
+        assertEquals(expected, CourseQuizService.passes(correct, total, threshold));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void utMt10_submitFreshPassedAt7of10BoundaryAnd6of10NeedsRetryAndAbnormalGuards() throws Exception {
+        UUID workspaceId = UUID.randomUUID();
+        UUID labId = UUID.randomUUID();
+        UUID modelId = UUID.randomUUID();
+        var ws = Workspace.builder().id(workspaceId).courseMode(true).status("ACTIVE").build();
+        var lab = Assignment.builder().id(labId).workspace(ws).labOrder(1)
+                .referenceModel(ModelVersion.builder().id(modelId).build()).build();
+        var student = User.builder().id(UUID.randomUUID()).role(Role.builder().code("STUDENT").build()).build();
+
+        var assignments = mock(AssignmentRepository.class);
+        var access = mock(AccessPolicyService.class);
+        var policy = mock(CourseLabPolicy.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var json = new ObjectMapper();
+        var service = new CourseQuizService(assignments, access, policy, jdbc, json);
+        when(assignments.findLockedById(labId)).thenReturn(Optional.of(lab));
+        when(access.requireCurrentActiveUser()).thenReturn(student);
+
+        List<CourseQuizService.Question> tenQuestions = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            tenQuestions.add(new CourseQuizService.Question("q" + (i + 1), "Q" + (i + 1),
+                    "SINGLE_CHOICE", List.of("A", "B", "C", "D"), 1, null, "Exp", 1));
+        }
+        var quizRow = mock(java.sql.ResultSet.class);
+        when(quizRow.getInt(1)).thenReturn(1);
+        when(quizRow.getString(2)).thenReturn("Boundary Quiz");
+        when(quizRow.getInt(3)).thenReturn(70);
+        when(quizRow.getString(4)).thenReturn(json.writeValueAsString(tenQuestions));
+        when(jdbc.query(contains("FROM course_quizzes"), any(RowMapper.class), eq(labId), eq(modelId)))
+                .thenAnswer(call -> List.of(call.<RowMapper<?>>getArgument(1).mapRow(quizRow, 0)));
+
+        // UTCID09_B: 6/10 (60.0% < 70%) -> NEEDS_RETRY under BR-06 >= 70% rule
+        var res6 = service.submit(workspaceId, labId, new CourseQuizService.Submit(
+                UUID.randomUUID(), 1, List.of(1, 1, 1, 1, 1, 1, 0, 0, 0, 0), null));
+        assertEquals(6, res6.correctCount());
+        assertEquals("NEEDS_RETRY", res6.status());
+
+        // UTCID10_B: 7/10 (70.0% >= 70%) -> PASSED and writes INSERT passed=true
+        var res7 = service.submit(workspaceId, labId, new CourseQuizService.Submit(
+                UUID.randomUUID(), 1, List.of(1, 1, 1, 1, 1, 1, 1, 0, 0, 0), null));
+        assertEquals(7, res7.correctCount());
+        assertEquals("PASSED", res7.status());
+
+        // UTCID11_A: Null attemptId / version < 1 / wrong answer count -> BAD_REQUEST
+        var errNullId = assertThrows(BusinessException.class, () ->
+                service.submit(workspaceId, labId, new CourseQuizService.Submit(null, 1, List.of(1), null)));
+        assertEquals(ErrorCode.BAD_REQUEST, errNullId.getErrorCode());
+
+        var errWrongLen = assertThrows(BusinessException.class, () ->
+                service.submit(workspaceId, labId, new CourseQuizService.Submit(UUID.randomUUID(), 1, List.of(1, 1), null)));
+        assertEquals(ErrorCode.BAD_REQUEST, errWrongLen.getErrorCode());
+
+        // UTCID12_A: Lecturer role blocked -> FORBIDDEN (QUIZ_REQUIRES_STUDENT)
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID())
+                .role(Role.builder().code("LECTURER").build()).build());
+        var errRole = assertThrows(BusinessException.class, () ->
+                service.submit(workspaceId, labId, new CourseQuizService.Submit(UUID.randomUUID(), 1, List.of(1,1,1,1,1,1,1,1,1,1), null)));
+        assertEquals(ErrorCode.FORBIDDEN, errRole.getErrorCode());
     }
 
 }

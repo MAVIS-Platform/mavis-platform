@@ -64,4 +64,52 @@ class ModelVersionServiceImplTest {
   verify(elements).saveAll(argThat(values->{for(var value:values)if("PERSON".equals(value.getElementType()))return "USER_CONFIRMED".equals(value.getProperties().path("contextFactOrigin").asText());return false;}));
   verify(evidence).saveAll(argThat(values->!values.iterator().hasNext()));
  }
+
+ @Test
+ @DisplayName("UT-MT-08 [UTCID01_B & UTCID02_B]: Empty edits & 255-char element name succeed; 256-char name fails BAD_REQUEST")
+ void utMt08_emptyEditsAndNameLengthBoundaries() {
+  var emptyResp = service.createControlledRevision(base.getId(), ModelRevisionRequestDTO.builder().build());
+  assertEquals(2, emptyResp.getRevision());
+
+  when(models.findFirstByProjectIdAndIsLatestValidTrueOrderByRevisionDesc(project.getId())).thenReturn(Optional.of(base));
+  var max255 = ModelRevisionRequestDTO.builder()
+          .addedElements(List.of(ModelRevisionRequestDTO.ElementCreateDTO.builder().name("S".repeat(255)).build()))
+          .build();
+  assertEquals(2, service.createControlledRevision(base.getId(), max255).getRevision());
+
+  var over256 = ModelRevisionRequestDTO.builder()
+          .addedElements(List.of(ModelRevisionRequestDTO.ElementCreateDTO.builder().name("S".repeat(256)).build()))
+          .build();
+  var err = assertThrows(BusinessException.class, () -> service.createControlledRevision(base.getId(), over256));
+  assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST, err.getErrorCode());
+ }
+
+ @Test
+ @DisplayName("UT-MT-08 [UTCID03_A..06_A]: Rejects null request, reserved metadata key, non-STATIC/non-DIRECTED edge, and >2000 edits")
+ void utMt08_abnormalPayloadGuards() {
+  var errNull = assertThrows(BusinessException.class, () -> service.createControlledRevision(base.getId(), null));
+  assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST, errNull.getErrorCode());
+
+  var reservedMeta = ModelRevisionRequestDTO.builder()
+          .addedElements(List.of(ModelRevisionRequestDTO.ElementCreateDTO.builder()
+                  .name("Gateway").properties(json.createObjectNode().put("logicalKey", "forged")).build()))
+          .build();
+  assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST,
+          assertThrows(BusinessException.class, () -> service.createControlledRevision(base.getId(), reservedMeta)).getErrorCode());
+
+  var badEdge = ModelRevisionRequestDTO.builder()
+          .addedRelationships(List.of(ModelRevisionRequestDTO.RelationshipCreateDTO.builder()
+                  .sourceElementId(node.getId()).targetElementId(node.getId()).originLayer("RUNTIME").build()))
+          .build();
+  assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST,
+          assertThrows(BusinessException.class, () -> service.createControlledRevision(base.getId(), badEdge)).getErrorCode());
+
+  List<ModelRevisionRequestDTO.ElementCreateDTO> tooMany = new ArrayList<>();
+  for (int i = 0; i < 2001; i++) {
+   tooMany.add(ModelRevisionRequestDTO.ElementCreateDTO.builder().name("Node-" + i).build());
+  }
+  var overLimit = ModelRevisionRequestDTO.builder().addedElements(tooMany).build();
+  assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST,
+          assertThrows(BusinessException.class, () -> service.createControlledRevision(base.getId(), overLimit)).getErrorCode());
+ }
 }

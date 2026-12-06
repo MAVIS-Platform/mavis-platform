@@ -116,8 +116,8 @@ function formatSyllabusItemDescription(
   if (!description) return description;
   if (/Vượt qua\s+Quiz\s*Gate\s*\(\s*>=\s*70%\s*\)/i.test(description)) {
     return t(
-      "Complete the quiz (> 70%) to unlock the next hands-on lab.",
-      "Đạt trên 70% bài trắc nghiệm để mở khóa bài thực hành tiếp theo.",
+      "Complete the quiz (>= 70%) to unlock the next hands-on lab.",
+      "Đạt từ 70% trở lên bài trắc nghiệm để mở khóa bài thực hành tiếp theo.",
     );
   }
   return description.replace(/Quiz\s*Gate/gi, t("Quiz", "bài kiểm tra"));

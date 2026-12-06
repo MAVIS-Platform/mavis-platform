@@ -9,7 +9,7 @@ import java.util.List;
  * Standardized 5-Module / 12-Chapter Coursera C# 12 / .NET 8 Microservices V2 Curriculum Catalog ({@code CSHARP-MS-2026}):
  * - 5 Modules aligned with {@code docs/curriculum/Giao_Trinh_Csharp_Microservices.md} & Project Trai Cay
  * - 12 in-depth V2 Chapters ({@code csharp-v2-ch01}..{@code csharp-v2-ch12})
- * - 48 validated Quiz Gate questions (4 per chapter, pass threshold > 70%)
+ * - 48 validated Quiz Gate questions (4 per chapter, pass threshold >= 70%)
  * - 5 architectural Essay assignments with 100-point Rubrics
  * - 5 Visual Architecture / Runtime Studio labs linked to {@code fruit-shop-dotnet-microservices}
  */

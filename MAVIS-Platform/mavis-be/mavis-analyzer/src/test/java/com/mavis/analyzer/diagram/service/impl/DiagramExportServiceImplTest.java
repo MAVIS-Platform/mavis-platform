@@ -357,4 +357,48 @@ class DiagramExportServiceImplTest {
                 .isInstanceOfSatisfying(BusinessException.class,
                         err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
     }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-07 [{0}] format={1} -> resolved={2}")
+    @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
+            "UTCID01_B_NullDefaultsMermaid, NULL, MERMAID",
+            "UTCID02_B_BlankDefaultsMermaid, '   ', MERMAID",
+            "UTCID03_N_LowercaseMermaid, mermaid, MERMAID",
+            "UTCID04_N_LowercasePlantUml, plantuml, PLANTUML",
+            "UTCID05_N_LowercaseDrawioXml, drawio_xml, DRAWIO_XML",
+            "UTCID06_N_LowercaseJson, json, JSON"
+    })
+    @DisplayName("UT-MT-07: exportDiagramById handles null/blank default and case-insensitive formats (N/B)")
+    void utMt07_formatDefaultAndCaseInsensitiveExport(String caseId, String rawFormat, String expectedFormat) {
+        when(diagramVersionRepository.findById(diagramId)).thenReturn(Optional.of(diagramVersion));
+        DiagramExportResponseDTO response = diagramExportService.exportDiagramById(diagramId, rawFormat);
+        assertThat(response.getFormat()).isEqualTo(expectedFormat);
+        assertThat(response.getContent()).isNotBlank();
+    }
+
+    @Test
+    @DisplayName("UT-MT-07 [UTCID07_N & UTCID08_B & UTCID09_A]: Guided student allowed on C1-C3/Dependency, empty layout safe, exact ErrorCodes")
+    void utMt07_guidedAllowedStaticViewsNullLayoutAndExactErrorCodes() {
+        project.setWorkspace(Workspace.builder().id(UUID.randomUUID()).courseMode(true).build());
+        project.setProjectType("STUDENT_WORKING");
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(User.builder()
+                .role(Role.builder().code("STUDENT").build()).build());
+
+        for (String level : List.of("CONTEXT", "CONTAINER", "COMPONENT")) {
+            UUID allowedId = UUID.randomUUID();
+            DiagramVersion allowed = DiagramVersion.builder().id(allowedId).modelVersion(modelVersion)
+                    .notation("C4").level(level).layoutJson(null).build();
+            when(diagramVersionRepository.findById(allowedId)).thenReturn(Optional.of(allowed));
+            DiagramExportResponseDTO dto = diagramExportService.exportDiagramById(allowedId, "MERMAID");
+            assertThat(dto.getFormat()).isEqualTo("MERMAID");
+        }
+
+        UUID missingId = UUID.randomUUID();
+        when(diagramVersionRepository.findById(missingId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> diagramExportService.exportDiagramById(missingId, "MERMAID"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+
+        when(diagramVersionRepository.findById(diagramId)).thenReturn(Optional.of(diagramVersion));
+        assertThatThrownBy(() -> diagramExportService.exportDiagramById(diagramId, "SVG_UNSUPPORTED"))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+    }
 }
