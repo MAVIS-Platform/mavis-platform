@@ -6473,7 +6473,8 @@ export function LiveStudioWorkbench({
                         </dl>
                       </div>
 
-                      {/* Real Docker Lifecycle & Fault Injection Actions (Unified Light + Dark, enforces allowedActions & maxActions) */}
+                      {/* Real Docker Lifecycle & Fault Injection Actions (Hidden on Change Impact where prescribed target buttons above replace manual Stop/Pause) */}
+                      {!isChangeImpactExercise && (
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <p className={`text-[11px] font-bold uppercase tracking-wider ${styleCfg.subtleTextClass}`}>
@@ -6819,49 +6820,6 @@ export function LiveStudioWorkbench({
                           );
                         })()}
                       </div>
-
-                      {/* Quick Service Switcher Chips */}
-                      {services.length > 1 && (
-                        <div className={`space-y-1.5 border-t pt-2.5 ${isLight ? "border-slate-200" : "border-slate-800"}`}>
-                          <p className={`text-[11px] font-bold uppercase tracking-wider ${styleCfg.subtleTextClass}`}>
-                            {t("All Services", "Tất cả Service")} ({services.length})
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {services.map((svc) => {
-                              const rep = isBlindDiagnosisActive ? 1 : runningFor(data, svc);
-                              const phase = isBlindDiagnosisActive ? "running" : servicePhase(data, svc);
-                              const active = svc === selSvc;
-                              return (
-                                <button
-                                  key={svc}
-                                  type="button"
-                                  onClick={() => studio.setService(svc)}
-                                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11.5px] font-semibold transition ${
-                                    active
-                                      ? "border-primary bg-primary/15 text-primary"
-                                      : isLight
-                                        ? "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
-                                        : "border-slate-700 bg-slate-900 text-slate-200 hover:border-slate-600 hover:bg-slate-800"
-                                  }`}
-                                >
-                                  <span
-                                    className={`size-1.5 rounded-full ${
-                                      phase === "paused"
-                                        ? "bg-amber-500"
-                                        : rep === 0
-                                          ? "bg-rose-500"
-                                          : rep && rep > 0
-                                            ? "bg-emerald-500"
-                                            : "bg-slate-400"
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                  {svc}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
                       )}
 
                       {/* Exercise Panel (when not pinned at top, e.g. post-lock recovery or completed evaluation) */}
@@ -6881,23 +6839,6 @@ export function LiveStudioWorkbench({
                             onRunPrescribedChange={handleRunPrescribedChange}
                           />
                         )}
-
-                      {/* Bottom Quick Shortcuts */}
-                      <div className={`flex gap-2 border-t pt-2.5 ${isLight ? "border-slate-200" : "border-slate-800"}`}>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="flex-1 text-xs"
-                          onClick={() => {
-                            setTab("logs");
-                            setBottomCollapsed(false);
-                          }}
-                        >
-                          <Terminal className="mr-1.5 size-3.5" aria-hidden="true" />
-                          {t("Logs & Traces", "Log & Trace")}
-                        </Button>
-                      </div>
                     </section>
                   );
                 })()

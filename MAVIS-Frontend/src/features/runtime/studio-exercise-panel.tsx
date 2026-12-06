@@ -538,7 +538,7 @@ export function StudioExercisePanel({
                   variant="outline"
                   disabled={done || busy || (predictionRequired && !predictionLocked)}
                   onClick={() => runPrescribedItem(item)}
-                  className={`h-auto min-h-8 w-full whitespace-normal px-2.5 py-1.5 text-center font-mono text-[11px] leading-snug ${
+                  className={`h-8 w-full whitespace-nowrap px-2.5 font-mono text-[11px] ${
                     done
                       ? isLight
                         ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
@@ -553,9 +553,8 @@ export function StudioExercisePanel({
                   ) : (
                     <Play className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
                   )}
-                  <span>
-                    {done ? t("Applied:", "Đã chạy:") : t("Apply", "Chạy")}{" "}
-                    {item.action} {t("on", "trên")} {item.service}
+                  <span className="truncate">
+                    {item.action} {item.service}
                     {item.cpuPercent ? ` (${item.cpuPercent}%)` : ""}
                     {item.targetRps ? ` (${item.targetRps} RPS)` : ""}
                     {item.replicas ? ` (×${item.replicas})` : ""}

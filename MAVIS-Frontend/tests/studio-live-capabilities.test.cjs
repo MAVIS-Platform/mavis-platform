@@ -2523,7 +2523,7 @@ test("End-to-end Studio -> Lab Review & Submit -> Simplified Lecturer Grading re
   assert.match(subEvidence, /event\.key === "Escape"/);
   assert.match(subEvidence, /<video/);
   assert.match(subEvidence, /data:video\/webm/);
-  assert.match(exercisePanel, /whitespace-normal/);
+  assert.match(exercisePanel, /whitespace-nowrap/);
   assert.match(grading, /Snapshot scores/);
   assert.match(grading, /buildInitialSnapshotGrades/);
 });
@@ -3364,7 +3364,6 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('{isAllowed("SCALE") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("THROTTLE_CPU") && ('));
   assert.ok(workbenchSrc.includes('{isAllowed("SET_LOAD") && ('));
-  assert.ok(workbenchSrc.includes('const rep = isBlindDiagnosisActive ? 1 : runningFor(data, svc);'));
   assert.ok(standaloneSrc.includes('allowedActions: ["START"],'));
 
   // Fault/failure routes like /failed-order must be excluded so healthy endpoints (/orders) are auto-picked
@@ -4385,4 +4384,9 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
   // 5. Top bar omits duplicate "Playtest as Student" button & BOOTING status pill spins visibly
   assert.ok(!standaloneSrc.includes('t("Playtest as Student"'));
   assert.match(workbenchSrc, /isBooting \|\| isQueued \|\| isCancelling \?\s*\(\s*<RefreshCw[^>]*animate-spin/);
+
+  // 6. Student Inspector hides redundant Live Docker Actions on Change Impact, omits All Services grid & duplicate Logs button
+  assert.match(workbenchSrc, /\{!isChangeImpactExercise && \(\s*<div className="space-y-2\.5">/);
+  assert.ok(!workbenchSrc.includes('{t("All Services", "Tất cả Service")}'));
+  assert.ok(!workbenchSrc.includes("/* Bottom Quick Shortcuts */"));
 });
