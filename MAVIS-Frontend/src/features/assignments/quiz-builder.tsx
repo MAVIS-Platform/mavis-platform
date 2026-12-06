@@ -110,7 +110,7 @@ export function QuizBuilder({
   });
 
   const [lesson, setLesson] = useState(defaultTitle ?? "");
-  const [passPercent, setPassPercent] = useState(DEFAULT_PASS_PERCENT);
+  const passPercent = DEFAULT_PASS_PERCENT;
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [selected, setSelected] = useState(0);
   const [tab, setTab] = useState<Tab>("questions");
@@ -131,12 +131,10 @@ export function QuizBuilder({
     if (hydrated.current) return;
     if (assetMode && asset) {
       setLesson(asset.title);
-      setPassPercent(asset.passPercent ?? DEFAULT_PASS_PERCENT);
       setQuestions(asset.questions?.length ? asset.questions : [emptyQuestion()]);
       hydrated.current = true;
     } else if (draft.data) {
       setLesson(draft.data.lesson || defaultTitle || "");
-      setPassPercent(draft.data.passPercent ?? DEFAULT_PASS_PERCENT);
       setQuestions(draft.data.questions ?? []);
       hydrated.current = true;
     } else if (draft.isError && draft.error instanceof ApiError && draft.error.status === 404) {
@@ -432,8 +430,8 @@ export function QuizBuilder({
         </p>
       )}
 
-      <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_auto]">
-        <label className="space-y-1 text-xs font-medium">
+      <div className="min-w-0">
+        <label className="block space-y-1 text-xs font-medium">
           <span>{t("Quiz title", "Tiêu đề Quiz")}</span>
           <Input
             value={lesson}
@@ -441,19 +439,6 @@ export function QuizBuilder({
               setLesson(event.target.value);
               setMessage("");
             }}
-          />
-        </label>
-        <label className="space-y-1 text-xs font-medium">
-          <span>{t("Pass (%)", "Đạt (%)")}</span>
-          <Input
-            className="w-24"
-            type="number"
-            min={1}
-            max={100}
-            value={passPercent}
-            onChange={(event) =>
-              setPassPercent(Math.min(100, Math.max(1, Math.round(Number(event.target.value) || 1))))
-            }
           />
         </label>
       </div>
