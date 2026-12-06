@@ -390,7 +390,7 @@ function SvgSeriesCard({
           ) : null}
         </span>
       </div>
-      <svg viewBox={`0 0 ${width} ${height}`} className="h-16 w-full overflow-visible">
+      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-16 w-full overflow-visible">
         <line
           x1={padX}
           y1={height - padY}
@@ -433,6 +433,7 @@ function SvgSeriesCard({
               fill="none"
               stroke={s.color}
               strokeWidth="1.9"
+              vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"
               strokeLinecap="round"
               points={coords.join(" ")}

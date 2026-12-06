@@ -4702,7 +4702,7 @@ export function LiveStudioWorkbench({
 
             return (
               <section
-                className="mavis-tabular mx-auto max-w-7xl space-y-2.5 px-1 py-0.5"
+                className="mavis-tabular w-full space-y-3 px-3 pt-2 pb-10"
                 aria-labelledby="live-cluster-overview"
               >
                 {/* Row 1: Compact Single-Line Header */}
@@ -4756,7 +4756,7 @@ export function LiveStudioWorkbench({
 
                 {/* Row 3: Resource Capacity (and compact Traffic KPI fallback only before RED charts populate) */}
                 <div
-                  className={`grid gap-2.5 rounded-xl border px-3 py-2 ${
+                  className={`grid gap-3 border px-3.5 py-2.5 ${styleCfg.controlRadiusClass} ${
                     !hasLiveRedHistory ? "lg:grid-cols-[minmax(0,1.45fr)_minmax(260px,1fr)] lg:items-center" : ""
                   } ${
                     isLight
