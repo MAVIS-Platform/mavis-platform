@@ -390,7 +390,15 @@ export function WorkspaceControls({
                 <h2 className="text-base font-semibold">
                   {t("Class Status", "Trạng thái lớp học")}
                 </h2>
-                <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-0.5 text-xs font-medium">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                    activeClass
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-300"
+                      : inactiveClass
+                        ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-300"
+                        : "bg-muted/50 text-muted-foreground"
+                  }`}
+                >
                   {activeClass ? (
                     <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
                   ) : inactiveClass ? (
@@ -437,7 +445,7 @@ export function WorkspaceControls({
                 <DropdownMenuTrigger asChild>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="default"
                     disabled={archive.isPending || update.isPending}
                   >
                     {t("Available Actions", "Các thao tác khả dụng")}

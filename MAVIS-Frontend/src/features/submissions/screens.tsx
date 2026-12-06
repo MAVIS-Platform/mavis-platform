@@ -611,12 +611,32 @@ function ClassGradebookMatrix({
 }) {
   const { t } = useLocale();
   const gradebook = useWorkspaceGradebook(workspaceId);
-  const gradebookColumns = (gradebook.data?.labs ?? []).flatMap((lab) => [
-    ...(lab.quizPassScore !== null && lab.quizPassScore !== undefined
-      ? [{ kind: "quiz" as const, lab }]
-      : []),
-    { kind: "lab" as const, lab },
-  ]);
+  const gradebookColumns = [
+    ...(gradebook.data?.quizzes ?? []).map((quiz) => ({
+      kind: "courseQuiz" as const,
+      key: `course-quiz-${quiz.itemId}`,
+      itemId: quiz.itemId,
+      title: quiz.title,
+    })),
+    ...(gradebook.data?.labs ?? []).flatMap((lab) => [
+      ...(lab.quizPassScore !== null && lab.quizPassScore !== undefined
+        ? [
+            {
+              kind: "labQuiz" as const,
+              key: `lab-quiz-${lab.assignmentId}`,
+              assignmentId: lab.assignmentId,
+              title: formatCourseLabTitle(lab.title, lab.labOrder, lab.assignmentId),
+            },
+          ]
+        : []),
+      {
+        kind: "lab" as const,
+        key: `lab-${lab.assignmentId}`,
+        assignmentId: lab.assignmentId,
+        title: formatCourseLabTitle(lab.title, lab.labOrder, lab.assignmentId),
+      },
+    ]),
+  ];
 
   const exportCsv = () => {
     const data = gradebook.data;
@@ -625,12 +645,8 @@ function ClassGradebookMatrix({
       "Student",
       "Email",
       "Progress",
-      ...gradebookColumns.map(({ kind, lab }) =>
-        `${kind === "quiz" ? "Quiz" : "Lab"} · ${formatCourseLabTitle(
-          lab.title,
-          lab.labOrder,
-          lab.assignmentId,
-        )}`,
+      ...gradebookColumns.map(
+        (column) => `${column.kind === "lab" ? "Lab" : "Quiz"} · ${column.title}`,
       ),
     ];
     const lines = [
@@ -643,10 +659,16 @@ function ClassGradebookMatrix({
           `${student.completedItemsCount ?? student.passedLabs ?? 0}/${
             student.totalItemsCount ?? gradebookColumns.length
           }`,
-          ...gradebookColumns.map(({ kind, lab }) => {
-            const cell = cellMap.get(lab.assignmentId);
+          ...gradebookColumns.map((column) => {
+            if (column.kind === "courseQuiz") {
+              const quizCell = student.quizCells.find((cell) => cell.itemId === column.itemId);
+              return quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
+                ? `${quizCell.bestScore}% (${quizCell.passed ? "Passed" : "Not passed"})`
+                : "Not attempted";
+            }
+            const cell = cellMap.get(column.assignmentId);
             if (!cell) return "";
-            if (kind === "quiz") {
+            if (column.kind === "labQuiz") {
               return cell.quizBestScore !== null
                 ? `${cell.quizBestScore}% (${cell.quizPassed ? "Passed" : "Not passed"})`
                 : "Not attempted";
@@ -693,9 +715,9 @@ function ClassGradebookMatrix({
                 ? t("student", "sinh viên")
                 : t("students", "sinh viên")}{" "}
               · {gradebook.data.labs.length} {t("Labs", "Lab")}
-              {gradebookColumns.filter((column) => column.kind === "quiz").length > 0 && (
+              {gradebookColumns.filter((column) => column.kind !== "lab").length > 0 && (
                 <>
-                  {" "}· {gradebookColumns.filter((column) => column.kind === "quiz").length}{" "}
+                  {" "}· {gradebookColumns.filter((column) => column.kind !== "lab").length}{" "}
                   {t("Quizzes", "Quiz")}
                 </>
               )}
@@ -715,15 +737,15 @@ function ClassGradebookMatrix({
                   <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
                     {t("Progress", "Tiến độ")}
                   </th>
-                  {gradebookColumns.map(({ kind, lab }) => (
+                  {gradebookColumns.map((column) => (
                     <th
-                      key={`${kind}-${lab.assignmentId}`}
+                      key={column.key}
                       className="min-w-28 px-2.5 py-2.5 font-semibold"
                     >
                       <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                        {kind === "quiz" ? t("Quiz", "Quiz") : t("Lab", "Lab")}
+                        {column.kind === "lab" ? t("Lab", "Lab") : t("Quiz", "Quiz")}
                       </span>
-                      {formatCourseLabTitle(lab.title, lab.labOrder, lab.assignmentId)}
+                      {column.title}
                     </th>
                   ))}
                 </tr>
@@ -731,6 +753,9 @@ function ClassGradebookMatrix({
               <tbody className="divide-y">
                 {gradebook.data.students.map((student) => {
                   const cellMap = new Map(student.cells.map((c) => [c.assignmentId, c]));
+                  const inlineQuizCellMap = new Map(
+                    student.quizCells.map((cell) => [cell.itemId, cell]),
+                  );
                   return (
                     <tr key={student.studentId} className="hover:bg-muted/20">
                       <td className="sticky left-0 max-w-44 bg-card px-3 py-2.5">
@@ -743,17 +768,38 @@ function ClassGradebookMatrix({
                         {student.completedItemsCount ?? student.passedLabs ?? 0}/
                         {student.totalItemsCount ?? gradebookColumns.length}
                       </td>
-                      {gradebookColumns.map(({ kind, lab }) => {
-                        const cell = cellMap.get(lab.assignmentId);
+                      {gradebookColumns.map((column) => {
+                        if (column.kind === "courseQuiz") {
+                          const quizCell = inlineQuizCellMap.get(column.itemId);
+                          return (
+                            <td key={column.key} className="px-2.5 py-2.5 align-top">
+                              {quizCell?.bestScore !== null && quizCell?.bestScore !== undefined ? (
+                                <div className="flex flex-col gap-1">
+                                  <Badge variant={quizCell.passed ? "success" : "warning"}>
+                                    {quizCell.bestScore}%
+                                  </Badge>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {quizCell.passed ? t("Passed", "Đạt") : t("Not passed", "Chưa đạt")}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground">
+                                  {t("Not attempted", "Chưa làm")}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        }
+                        const cell = cellMap.get(column.assignmentId);
                         if (!cell)
                           return (
-                            <td key={`${kind}-${lab.assignmentId}`} className="px-2.5 py-2.5">
+                            <td key={column.key} className="px-2.5 py-2.5">
                               —
                             </td>
                           );
-                        if (kind === "quiz") {
+                        if (column.kind === "labQuiz") {
                           return (
-                            <td key={`${kind}-${lab.assignmentId}`} className="px-2.5 py-2.5 align-top">
+                            <td key={column.key} className="px-2.5 py-2.5 align-top">
                               {cell.quizBestScore !== null ? (
                                 <div className="flex flex-col gap-1">
                                   <Badge variant={cell.quizPassed ? "success" : "warning"}>
@@ -778,7 +824,7 @@ function ClassGradebookMatrix({
                               ? "warning"
                               : "secondary";
                         return (
-                          <td key={`${kind}-${lab.assignmentId}`} className="px-2.5 py-2.5 align-top">
+                          <td key={column.key} className="px-2.5 py-2.5 align-top">
                             {cell.submissionId ? (
                               <Link
                                 href={`/submissions/${encodeURIComponent(cell.submissionId)}`}

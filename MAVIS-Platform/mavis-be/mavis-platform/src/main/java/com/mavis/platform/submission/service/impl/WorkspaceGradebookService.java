@@ -1,6 +1,9 @@
 package com.mavis.platform.submission.service.impl;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.mavis.common.entity.Assignment;
+import com.mavis.common.entity.CourseDefinition;
+import com.mavis.common.entity.CourseVersion;
 import com.mavis.common.entity.SubmissionReview;
 import com.mavis.common.entity.SubmissionSnapshot;
 import com.mavis.common.entity.User;
@@ -9,6 +12,8 @@ import com.mavis.common.entity.WorkspaceMember;
 import com.mavis.common.exception.BusinessException;
 import com.mavis.common.exception.ErrorCode;
 import com.mavis.common.repository.AssignmentRepository;
+import com.mavis.common.repository.CourseDefinitionRepository;
+import com.mavis.common.repository.CourseVersionRepository;
 import com.mavis.common.repository.SubmissionReviewRepository;
 import com.mavis.common.repository.SubmissionSnapshotRepository;
 import com.mavis.common.repository.WorkspaceMemberRepository;
@@ -38,6 +43,12 @@ public class WorkspaceGradebookService {
             boolean published,
             Integer quizPassScore) {}
 
+    public record GradebookInlineQuizColumnDTO(
+            UUID itemId,
+            String title,
+            String moduleTitle,
+            Integer passPercent) {}
+
     public record GradebookCellDTO(
             UUID assignmentId,
             Integer quizBestScore,
@@ -51,6 +62,12 @@ public class WorkspaceGradebookService {
             OffsetDateTime submittedAt,
             OffsetDateTime gradedAt) {}
 
+    public record GradebookInlineQuizCellDTO(
+            UUID itemId,
+            Integer bestScore,
+            boolean passed,
+            int attemptCount) {}
+
     public record GradebookStudentRowDTO(
             UUID userId,
             String fullName,
@@ -59,6 +76,7 @@ public class WorkspaceGradebookService {
             int totalLabsCount,
             int completedItemsCount,
             int totalItemsCount,
+            List<GradebookInlineQuizCellDTO> quizCells,
             Double averageScore,
             Double averageScoreTenScale,
             List<GradebookCellDTO> cells) {}
@@ -67,16 +85,21 @@ public class WorkspaceGradebookService {
             UUID workspaceId,
             String workspaceName,
             List<GradebookLabColumnDTO> labs,
+            List<GradebookInlineQuizColumnDTO> quizzes,
             List<GradebookStudentRowDTO> students) {}
 
     private record QuizSummary(int passPercent, int totalQuestions) {}
 
     private record AttemptSummary(int bestCorrect, boolean passed) {}
 
+    private record InlineQuizAttemptSummary(int bestCorrect, int totalQuestions, boolean passed, int attemptCount) {}
+
     private final AccessPolicyService accessPolicyService;
     private final WorkspaceRepository workspaceRepository;
     private final WorkspaceMemberRepository workspaceMemberRepository;
     private final AssignmentRepository assignmentRepository;
+    private final CourseDefinitionRepository courseDefinitionRepository;
+    private final CourseVersionRepository courseVersionRepository;
     private final SubmissionSnapshotRepository submissionSnapshotRepository;
     private final SubmissionReviewRepository submissionReviewRepository;
     private final JdbcTemplate jdbcTemplate;
@@ -86,6 +109,8 @@ public class WorkspaceGradebookService {
             WorkspaceRepository workspaceRepository,
             WorkspaceMemberRepository workspaceMemberRepository,
             AssignmentRepository assignmentRepository,
+            CourseDefinitionRepository courseDefinitionRepository,
+            CourseVersionRepository courseVersionRepository,
             SubmissionSnapshotRepository submissionSnapshotRepository,
             SubmissionReviewRepository submissionReviewRepository,
             JdbcTemplate jdbcTemplate) {
@@ -93,6 +118,8 @@ public class WorkspaceGradebookService {
         this.workspaceRepository = workspaceRepository;
         this.workspaceMemberRepository = workspaceMemberRepository;
         this.assignmentRepository = assignmentRepository;
+        this.courseDefinitionRepository = courseDefinitionRepository;
+        this.courseVersionRepository = courseVersionRepository;
         this.submissionSnapshotRepository = submissionSnapshotRepository;
         this.submissionReviewRepository = submissionReviewRepository;
         this.jdbcTemplate = jdbcTemplate;
@@ -116,6 +143,7 @@ public class WorkspaceGradebookService {
         List<UUID> assignmentIds = orderedLabs.stream().map(Assignment::getId).toList();
         Map<UUID, QuizSummary> quizMetaByLab = loadQuizMeta(assignmentIds);
         Map<String, AttemptSummary> attemptByStudentLab = loadAttemptSummaries(assignmentIds);
+        InlineQuizGradebook inlineQuizGradebook = loadInlineQuizGradebook(workspaceId);
 
         List<GradebookLabColumnDTO> columns = orderedLabs.stream()
                 .map(lab -> {
@@ -161,7 +189,7 @@ public class WorkspaceGradebookService {
         List<WorkspaceMember> members = workspaceMemberRepository.findByWorkspaceIdOrderByJoinedAtAsc(workspaceId);
         List<GradebookStudentRowDTO> rows = new ArrayList<>();
         int totalLabs = orderedLabs.size();
-        int totalItems = totalLabs + quizMetaByLab.size();
+        int totalItems = totalLabs + quizMetaByLab.size() + inlineQuizGradebook.columns().size();
 
         for (WorkspaceMember member : members) {
             if (!"STUDENT".equalsIgnoreCase(member.getMemberRole()) || member.getUser() == null) {
@@ -169,6 +197,7 @@ public class WorkspaceGradebookService {
             }
             User student = member.getUser();
             List<GradebookCellDTO> cells = new ArrayList<>(totalLabs);
+            List<GradebookInlineQuizCellDTO> quizCells = new ArrayList<>(inlineQuizGradebook.columns().size());
             int completedLabsCount = 0;
             int completedItemsCount = 0;
             double scoreSum = 0.0;
@@ -225,6 +254,22 @@ public class WorkspaceGradebookService {
                         review != null ? review.getUpdatedAt() : null));
             }
 
+            for (GradebookInlineQuizColumnDTO quiz : inlineQuizGradebook.columns()) {
+                InlineQuizAttemptSummary attempt = inlineQuizGradebook.attempts()
+                        .get(cellKey(student.getId(), quiz.itemId()));
+                Integer bestScore = attempt == null || attempt.totalQuestions() <= 0
+                        ? null
+                        : (int) Math.round((attempt.bestCorrect() * 100.0) / attempt.totalQuestions());
+                if (attempt != null) {
+                    completedItemsCount++;
+                }
+                quizCells.add(new GradebookInlineQuizCellDTO(
+                        quiz.itemId(),
+                        bestScore,
+                        attempt != null && attempt.passed(),
+                        attempt != null ? attempt.attemptCount() : 0));
+            }
+
             Double averageScore = scoredCount > 0 ? Math.round((scoreSum / scoredCount) * 100.0) / 100.0 : null;
             Double averageScoreTenScale = toTenScale(averageScore);
             rows.add(new GradebookStudentRowDTO(
@@ -235,12 +280,92 @@ public class WorkspaceGradebookService {
                     totalLabs,
                     completedItemsCount,
                     totalItems,
+                    quizCells,
                     averageScore,
                     averageScoreTenScale,
                     cells));
         }
 
-        return new WorkspaceGradebookDTO(workspace.getId(), workspace.getName(), columns, rows);
+        return new WorkspaceGradebookDTO(
+                workspace.getId(), workspace.getName(), columns, inlineQuizGradebook.columns(), rows);
+    }
+
+    private record InlineQuizGradebook(
+            List<GradebookInlineQuizColumnDTO> columns,
+            Map<String, InlineQuizAttemptSummary> attempts) {}
+
+    private InlineQuizGradebook loadInlineQuizGradebook(UUID workspaceId) {
+        CourseDefinition course = courseDefinitionRepository.findByWorkspaceId(workspaceId).orElse(null);
+        if (course == null || course.getPublishedVersion() < 1) {
+            return new InlineQuizGradebook(List.of(), Map.of());
+        }
+        CourseVersion version = courseVersionRepository
+                .findByCourseIdAndVersion(course.getId(), course.getPublishedVersion())
+                .orElse(null);
+        if (version == null || version.getSnapshot() == null) {
+            return new InlineQuizGradebook(List.of(), Map.of());
+        }
+
+        List<GradebookInlineQuizColumnDTO> columns = new ArrayList<>();
+        JsonNode modules = version.getSnapshot().path("modules");
+        if (modules.isArray()) {
+            for (JsonNode module : modules) {
+                String moduleTitle = module.path("title").asText("");
+                JsonNode items = module.path("items");
+                if (!items.isArray()) continue;
+                for (JsonNode item : items) {
+                    if (!"QUIZ".equalsIgnoreCase(item.path("type").asText())) continue;
+                    if (!item.path("assignmentId").asText("").isBlank()) continue;
+                    UUID itemId = parseUuid(item.path("id").asText());
+                    if (itemId == null) continue;
+                    JsonNode content = item.path("content");
+                    int passPercent = content.path("passPercent").isNumber()
+                            ? Math.max(1, Math.min(100, content.path("passPercent").asInt(70)))
+                            : 70;
+                    columns.add(new GradebookInlineQuizColumnDTO(
+                            itemId,
+                            item.path("title").asText("Quiz"),
+                            moduleTitle,
+                            passPercent));
+                }
+            }
+        }
+        if (columns.isEmpty()) {
+            return new InlineQuizGradebook(List.of(), Map.of());
+        }
+
+        Map<String, InlineQuizAttemptSummary> attempts = new HashMap<>();
+        try {
+            String placeholders = String.join(",", columns.stream().map(column -> "?").toList());
+            List<Object> args = new ArrayList<>();
+            args.add(workspaceId);
+            args.add(version.getVersion());
+            columns.forEach(column -> args.add(column.itemId()));
+            jdbcTemplate.query("""
+                    SELECT user_id, item_id, best_correct_count, total_questions, passed, attempt_count
+                    FROM course_inline_quiz_progress
+                    WHERE workspace_id = ? AND course_version = ? AND item_id IN (""" + placeholders + ")",
+                    (rs) -> {
+                        UUID userId = rs.getObject(1, UUID.class);
+                        UUID itemId = rs.getObject(2, UUID.class);
+                        if (userId != null && itemId != null) {
+                            attempts.put(cellKey(userId, itemId), new InlineQuizAttemptSummary(
+                                    rs.getInt(3), rs.getInt(4), rs.getBoolean(5), rs.getInt(6)));
+                        }
+                    },
+                    args.toArray());
+        } catch (Exception ignored) {
+            // The gradebook remains available when the optional progress table is absent in isolated tests.
+        }
+        return new InlineQuizGradebook(List.copyOf(columns), attempts);
+    }
+
+    private static UUID parseUuid(String raw) {
+        try {
+            return raw == null || raw.isBlank() ? null : UUID.fromString(raw);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     private static Double toTenScale(Double scoreOutOf100) {

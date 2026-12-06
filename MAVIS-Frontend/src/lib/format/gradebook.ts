@@ -8,6 +8,13 @@ export type GradebookLab = {
   labMode?: string | undefined;
 };
 
+export type GradebookInlineQuiz = {
+  itemId: string;
+  title: string;
+  moduleTitle: string;
+  passPercent: number | null;
+};
+
 export type GradebookCell = {
   assignmentId: string;
   quizBestScore: number | null;
@@ -20,6 +27,13 @@ export type GradebookCell = {
   labOutcome: string | null;
 };
 
+export type GradebookInlineQuizCell = {
+  itemId: string;
+  bestScore: number | null;
+  passed: boolean;
+  attemptCount: number;
+};
+
 export type GradebookStudent = {
   studentId: string;
   userId?: string | undefined;
@@ -30,6 +44,7 @@ export type GradebookStudent = {
   totalLabsCount?: number | undefined;
   completedItemsCount?: number | undefined;
   totalItemsCount?: number | undefined;
+  quizCells: GradebookInlineQuizCell[];
   averageScore: number | null;
   averageScoreTenScale?: number | null;
   cells: GradebookCell[];
@@ -39,6 +54,7 @@ export type WorkspaceGradebook = {
   workspaceId: string;
   workspaceName: string;
   labs: GradebookLab[];
+  quizzes: GradebookInlineQuiz[];
   students: GradebookStudent[];
 };
 
@@ -54,6 +70,7 @@ type RawWorkspaceGradebook = {
   workspaceId?: string;
   workspaceName?: string;
   labs?: RawGradebookLab[];
+  quizzes?: Partial<GradebookInlineQuiz>[];
   students?: RawGradebookStudent[];
 };
 
@@ -70,6 +87,16 @@ export function normalizeWorkspaceGradebook(raw: unknown): WorkspaceGradebook {
     quizPassScore: lab.quizPassScore ?? null,
     labMode: lab.labMode ?? "GUIDED",
   }));
+  const quizzes: GradebookInlineQuiz[] = Array.isArray(payload.quizzes)
+    ? payload.quizzes
+        .map((quiz) => ({
+          itemId: String(quiz.itemId ?? ""),
+          title: String(quiz.title ?? "Quiz"),
+          moduleTitle: String(quiz.moduleTitle ?? ""),
+          passPercent: quiz.passPercent ?? null,
+        }))
+        .filter((quiz) => Boolean(quiz.itemId))
+    : [];
   const rawStudents = Array.isArray(payload.students) ? payload.students : [];
   const students: GradebookStudent[] = rawStudents.map((student) => {
     const passed = student.passedLabs ?? student.completedLabsCount ?? 0;
@@ -87,7 +114,8 @@ export function normalizeWorkspaceGradebook(raw: unknown): WorkspaceGradebook {
         : Number.isFinite(passed)
           ? passed
           : 0,
-      totalItemsCount: student.totalItemsCount ?? labs.length,
+      totalItemsCount: student.totalItemsCount ?? labs.length + quizzes.length,
+      quizCells: Array.isArray(student.quizCells) ? student.quizCells : [],
       averageScore: student.averageScore ?? null,
       averageScoreTenScale: student.averageScoreTenScale ?? null,
       cells: Array.isArray(student.cells) ? student.cells : [],
@@ -97,6 +125,7 @@ export function normalizeWorkspaceGradebook(raw: unknown): WorkspaceGradebook {
     workspaceId: String(payload.workspaceId ?? ""),
     workspaceName: String(payload.workspaceName ?? ""),
     labs,
+    quizzes,
     students,
   };
 }
