@@ -2770,7 +2770,7 @@ test("Wave-2 audit fixes: timeout waterfall fallback, root-cause diagnostics tre
   assert.ok(workbench.includes("faultedServices={isBlindDiagnosisActive ? [] : faultedServices}"));
   assert.ok(parity.includes("Boolean(authoring) &&"));
   assert.ok(terminal.includes('entry.level !== "WARN"'));
-  assert.ok(terminal.includes("Cảnh báo"));
+  assert.ok(terminal.includes('t("Errors", "Lỗi")'));
   assert.ok(panel.includes('data-testid="studio-scale-exercise-guide"'));
   assert.ok(standalone.includes("labSessions.refetch"));
 
@@ -3774,6 +3774,17 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     threeStageSrc.includes("const prevPhaseByEdge = new Map<string, number>();") &&
       threeStageSrc.includes("prevPhaseByEdge.get(edgeKey)"),
     "3D traffic orbs must preserve live phase per edge across genuine scene rebuilds",
+  );
+  const terminalConsoleSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-terminal-console.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    terminalConsoleSrc.includes('data-testid="studio-logs-bottom-guard"') &&
+      terminalConsoleSrc.includes('data-testid="studio-logs-jump-latest"') &&
+      !terminalConsoleSrc.includes('data-testid="studio-logs-noise-toggle"') &&
+      !terminalConsoleSrc.includes("copyVisibleOutput"),
+    "Logs console must omit cluttered wrap/copy/noise buttons and render a fixed bottom guard bar with live-tail",
   );
 
   // Change Impact live-E2E bug fixes:

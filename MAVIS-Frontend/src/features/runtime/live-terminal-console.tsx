@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Check, Copy, Filter, Search, Terminal } from "lucide-react";
+import { Activity, ArrowDown, Search, Terminal } from "lucide-react";
 import {
   Select,
   SelectContent,
@@ -422,8 +422,7 @@ export function LiveTerminalConsole({
   const [levelFilter, setLevelFilter] = useState<"ALL" | "ACT" | "WARN" | "ERROR">("ALL");
   const [hideNoise, setHideNoise] = useState(true);
   const [query, setQuery] = useState("");
-  const [wrap, setWrap] = useState(true);
-  const [copied, setCopied] = useState(false);
+  const [followLatest, setFollowLatest] = useState(true);
   const [runnerEvents, setRunnerEvents] = useState<TerminalLogEntry[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tracesScrollRef = useRef<HTMLDivElement>(null);
@@ -566,14 +565,6 @@ export function LiveTerminalConsole({
     () => visibleBaseEntries.filter((entry) => entry.level === "ERROR").length,
     [visibleBaseEntries],
   );
-  const warnCount = useMemo(
-    () => visibleBaseEntries.filter((entry) => entry.level === "WARN").length,
-    [visibleBaseEntries],
-  );
-  const actionCount = useMemo(
-    () => visibleBaseEntries.filter((entry) => entry.isAction).length,
-    [visibleBaseEntries],
-  );
 
   const normalizedQuery = query.trim().toLowerCase();
   const activeServiceFilter =
@@ -622,12 +613,22 @@ export function LiveTerminalConsole({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || view !== "console") return;
+    if (!el || view !== "console" || !followLatest) return;
+    el.scrollTop = el.scrollHeight;
+  }, [filteredEntries.length, view, followLatest]);
+
+  const handleConsoleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    if (distanceFromBottom < 80) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [filteredEntries.length, view]);
+    setFollowLatest(distanceFromBottom < 48);
+  };
+
+  const jumpToLatest = () => {
+    setFollowLatest(true);
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
 
   const projectSlug = useMemo(() => {
     if (projectName?.trim()) {
@@ -652,32 +653,6 @@ export function LiveTerminalConsole({
     () => filteredEntries.some((entry) => entry.timestampLabel.length > 0),
     [filteredEntries],
   );
-
-  async function copyVisibleOutput() {
-    const text =
-      view === "console"
-        ? filteredEntries
-            .map((entry) =>
-              [entry.timestampLabel, `${entry.sourceLabel} |`, entry.message]
-                .filter(Boolean)
-                .join(" "),
-            )
-            .join("\n")
-        : filteredSpans
-            .map(
-              (span) =>
-                `${span.traceId.slice(0, 8)} ${span.runtimeService} ${span.operationName ?? "span"} HTTP=${span.httpStatusCode ?? "-"} ${span.spanStatus ?? "OK"}`,
-            )
-            .join("\n");
-    if (!text) return;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // Clipboard API may be unavailable in restricted contexts.
-    }
-  }
 
   return (
     <section
@@ -792,27 +767,21 @@ export function LiveTerminalConsole({
             >
               {(
                 [
-                  ["ALL", t("ALL", "Tất cả")],
-                  ["ACT", actionCount > 0 ? `${t("ACT", "Thao tác")} (${actionCount})` : t("ACT", "Thao tác")],
-                  ["WARN", warnCount > 0 ? `${t("WARN", "Cảnh báo")} (${warnCount})` : t("WARN", "Cảnh báo")],
-                  ["ERROR", errorCount > 0 ? `${t("ERR", "Lỗi")} (${errorCount})` : t("ERR", "Lỗi")],
+                  ["ALL", t("All", "Tất cả")],
+                  ["ERROR", errorCount > 0 ? `${t("Errors", "Lỗi")} (${errorCount})` : t("Errors", "Lỗi")],
                 ] as const
               ).map(([lvl, label]) => (
                 <button
                   key={lvl}
                   type="button"
                   onClick={() => setLevelFilter(lvl)}
-                  className={`border px-1.5 py-0.5 font-medium transition ${
+                  className={`border px-2 py-0.5 font-medium transition ${
                     levelFilter === lvl
                       ? lvl === "ERROR"
                         ? isLightTheme
                           ? "rounded-sm border-rose-300 bg-rose-100 text-rose-700"
                           : "rounded-sm border-rose-500/40 bg-rose-500/20 text-rose-200"
-                        : lvl === "WARN"
-                          ? isLightTheme
-                            ? "rounded-sm border-amber-300 bg-amber-100 text-amber-800"
-                            : "rounded-sm border-amber-500/40 bg-amber-500/20 text-amber-200"
-                          : `${styleCfg.controlRadiusClass} ${styleCfg.controlActiveClass}`
+                        : `${styleCfg.controlRadiusClass} ${styleCfg.controlActiveClass}`
                       : `border-transparent ${styleCfg.tabIdleClass}`
                   }`}
                 >
@@ -820,28 +789,6 @@ export function LiveTerminalConsole({
                 </button>
               ))}
             </div>
-          )}
-
-          {view === "console" && hiddenNoiseCount > 0 && (
-            <button
-              type="button"
-              data-testid="studio-logs-noise-toggle"
-              aria-pressed={!hideNoise}
-              onClick={() => setHideNoise((prev) => !prev)}
-              className={`inline-flex h-6 items-center gap-1 border px-1.5 font-mono text-[10.5px] transition ${styleCfg.controlRadiusClass} ${
-                !hideNoise ? styleCfg.controlActiveClass : styleCfg.controlIdleClass
-              }`}
-              title={
-                hideNoise
-                  ? "Show hidden JVM/OTel startup boilerplate lines"
-                  : "Hide repetitive JVM/OTel startup boilerplate lines"
-              }
-            >
-              <Filter aria-hidden="true" className="size-3" />
-              {hideNoise
-                ? `${t("Clean", "Gọn")} (+${hiddenNoiseCount} boot)`
-                : t("Raw logs", "Log gốc")}
-            </button>
           )}
 
           <label className="relative flex items-center">
@@ -857,59 +804,25 @@ export function LiveTerminalConsole({
               placeholder={
                 view === "traces"
                   ? t("filter traces…", "lọc trace…")
-                  : t("grep…", "lọc log…")
+                  : t("filter logs…", "lọc log…")
               }
-              className={`h-6 w-28 pl-6 pr-2 font-mono text-[11px] focus:outline-none sm:w-36 ${styleCfg.inputClass}`}
+              className={`h-6 w-28 pl-6 pr-2 font-mono text-[11px] focus:outline-none sm:w-40 ${styleCfg.inputClass}`}
             />
           </label>
-
-          {view === "console" && (
-            <button
-              type="button"
-              aria-pressed={wrap}
-              onClick={() => setWrap((prev) => !prev)}
-              className={`h-6 border px-1.5 font-mono text-[10.5px] transition ${styleCfg.controlRadiusClass} ${
-                wrap ? styleCfg.controlActiveClass : styleCfg.controlIdleClass
-              }`}
-              title={t("Toggle line wrap", "Bật/tắt xuống dòng")}
-            >
-              {t("wrap", "xuống dòng")}
-            </button>
-          )}
-
-          <button
-            type="button"
-            disabled={
-              view === "console" ? filteredEntries.length === 0 : filteredSpans.length === 0
-            }
-            onClick={() => void copyVisibleOutput()}
-            className={`inline-flex h-6 items-center gap-1 border px-1.5 font-mono text-[10.5px] transition disabled:opacity-40 ${styleCfg.controlRadiusClass} ${styleCfg.controlIdleClass}`}
-            title={t("Copy visible terminal output", "Sao chép log đang hiển thị")}
-          >
-            {copied ? (
-              <>
-                <Check aria-hidden="true" className="size-3 text-emerald-500" />
-                {t("copied", "đã chép")}
-              </>
-            ) : (
-              <>
-                <Copy aria-hidden="true" className="size-3" />
-                {t("copy", "chép")}
-              </>
-            )}
-          </button>
         </div>
       </div>
 
       {/* Terminal Body */}
       {view === "console" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
+          onScroll={handleConsoleScroll}
           style={{
             scrollbarWidth: "thin",
             scrollbarColor: isLight ? "#cbd5e1 #ffffff" : "#334155 #05080f",
           }}
-          className={`min-h-0 flex-1 overflow-auto px-2.5 py-2 font-mono text-[11.5px] leading-[1.55] ${
+          className={`min-h-0 flex-1 overflow-auto px-2.5 pt-2 pb-4 font-mono text-[11.5px] leading-[1.55] ${
             isLight ? "bg-[#F8FAFC] text-slate-800" : ""
           }`}
         >
@@ -998,11 +911,7 @@ export function LiveTerminalConsole({
                         {shortSource}
                       </span>
                     )}
-                    <span
-                      className={`min-w-0 flex-1 pl-1 ${
-                        wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"
-                      }`}
-                    >
+                    <span className="min-w-0 flex-1 whitespace-pre-wrap break-words pl-1">
                       {entry.friendlyMessage ? (
                         <>
                           <span className="font-sans font-medium">{entry.friendlyMessage}</span>
@@ -1121,6 +1030,39 @@ export function LiveTerminalConsole({
               </div>
             </div>
           )}
+        </div>
+        {/* Fixed bottom guard bar keeps the newest log line lifted clear of viewport bottom / OS taskbar */}
+        <div
+          data-testid="studio-logs-bottom-guard"
+          className={`flex h-9 shrink-0 items-center justify-between gap-2 border-t px-3 font-mono text-[10.5px] ${styleCfg.drawerTabBarClass} ${
+            isLightTheme ? "text-slate-600" : "text-slate-400"
+          }`}
+        >
+          <span className="tabular-nums">
+            {filteredEntries.length === visibleBaseEntries.length
+              ? t(`${filteredEntries.length} lines`, `${filteredEntries.length} dòng`)
+              : t(
+                  `${filteredEntries.length} / ${visibleBaseEntries.length} lines`,
+                  `${filteredEntries.length} / ${visibleBaseEntries.length} dòng`,
+                )}
+          </span>
+          {followLatest ? (
+            <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+              {t("Showing latest", "Đang hiện mới nhất")}
+            </span>
+          ) : (
+            <button
+              type="button"
+              data-testid="studio-logs-jump-latest"
+              onClick={jumpToLatest}
+              className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10.5px] font-semibold transition ${styleCfg.controlRadiusClass} ${styleCfg.controlActiveClass}`}
+            >
+              <ArrowDown aria-hidden="true" className="size-3" />
+              {t("Jump to latest", "Xuống mới nhất")}
+            </button>
+          )}
+        </div>
         </div>
       ) : (
         <div
