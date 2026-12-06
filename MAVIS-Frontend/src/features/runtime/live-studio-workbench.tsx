@@ -5405,109 +5405,24 @@ export function LiveStudioWorkbench({
 
           {tab === "snapshots" && (
             <section aria-label="Snapshots and runtime recording" className="space-y-3">
-              {/* Smart Exercise-Aware Snapshot Banner */}
-              <div
-                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
-                  isLight
-                    ? "border-sky-200 bg-sky-50/70 text-slate-800"
-                    : "border-sky-500/30 bg-slate-900/75 text-slate-200"
-                }`}
-              >
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] font-bold text-slate-950"
-                    style={{ backgroundColor: smartSnapshotPlan.accentColor }}
-                  >
-                    <Target aria-hidden="true" className="size-3" />
-                    {smartSnapshotPlan.badge}
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold">
-                    {smartSnapshotPlan.focusSummary}
-                  </span>
-                  {smartIncludeStats && smartSnapshotPlan.stats.length > 0 && (
-                    <span className="hidden text-[11px] text-muted-foreground md:inline">
-                      · {t("Auto stats", "Tự kèm chỉ số")}:{" "}
-                      {smartSnapshotPlan.stats.map((s) => s.label).join(", ")}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-pressed={smartAutoFocus}
-                    onClick={() => setSmartAutoFocus((prev) => !prev)}
-                    className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition ${
-                      smartAutoFocus
-                        ? isLight
-                          ? "border-sky-400 bg-sky-600 text-white"
-                          : "border-sky-400/70 bg-sky-500/25 text-sky-200"
-                        : isLight
-                          ? "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
-                          : "border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Target aria-hidden="true" className="size-3" />
-                    {smartAutoFocus
-                      ? t("Auto-focus: ON", "Tự focus: BẬT")
-                      : t("Auto-focus: OFF", "Tự focus: TẮT")}
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={smartIncludeStats}
-                    onClick={() => setSmartIncludeStats((prev) => !prev)}
-                    className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition ${
-                      smartIncludeStats
-                        ? isLight
-                          ? "border-emerald-400 bg-emerald-600 text-white"
-                          : "border-emerald-400/70 bg-emerald-500/25 text-emerald-200"
-                        : isLight
-                          ? "border-slate-300 bg-white text-slate-600 hover:bg-slate-100"
-                          : "border-slate-700 bg-slate-900 text-slate-400 hover:bg-slate-800"
-                    }`}
-                  >
-                    <Sparkles aria-hidden="true" className="size-3" />
-                    {smartIncludeStats
-                      ? t("Stats HUD: ON", "Kèm stats: BẬT")
-                      : t("Stats HUD: OFF", "Kèm stats: TẮT")}
-                  </button>
-                </div>
-              </div>
-
-              {/* Primary Capture Bar + Compact Secondary Tools */}
+              {/* Minimalist Capture Bar: description input + Capture Snapshot + Record Video (auto-focus & stats HUD stay ON by default) */}
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative flex min-w-[240px] flex-1 items-center">
-                  <Input
-                    ref={snapshotNoteRef}
-                    aria-label="Explain the observed behavior"
-                    placeholder={t(
-                      "Write a short observation note…",
-                      "Nhập ghi chú ngắn về hành vi quan sát được…",
-                    )}
-                    value={explanation}
-                    maxLength={4000}
-                    onChange={(event) => setExplanation(event.target.value)}
-                    className={`h-9 w-full text-xs ${!isPreviewMode && data.telemetry ? "pr-32" : ""} ${
-                      isLight
-                        ? "border-slate-300 bg-white text-slate-900 placeholder:text-slate-400"
-                        : "border-slate-700 bg-slate-900 text-slate-100 placeholder:text-slate-500"
-                    }`}
-                  />
-                  {!isPreviewMode && data.telemetry && (
-                    <button
-                      type="button"
-                      onClick={buildAutoObservationNote}
-                      title={t("Auto-fill suggested note", "Tự điền ghi chú gợi ý")}
-                      className={`absolute right-1.5 inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition ${
-                        isLight
-                          ? "bg-slate-100 text-slate-700 hover:bg-sky-50 hover:text-sky-700"
-                          : "bg-slate-800 text-slate-200 hover:bg-slate-700 hover:text-white"
-                      }`}
-                    >
-                      <Sparkles aria-hidden="true" className="size-3 text-sky-500" />
-                      {t("Suggest note", "Gợi ý ghi chú")}
-                    </button>
+                <Input
+                  ref={snapshotNoteRef}
+                  aria-label="Explain the observed behavior"
+                  placeholder={t(
+                    "Write a short observation note…",
+                    "Nhập ghi chú ngắn về hành vi quan sát được…",
                   )}
-                </div>
+                  value={explanation}
+                  maxLength={4000}
+                  onChange={(event) => setExplanation(event.target.value)}
+                  className={`h-9 min-w-[220px] flex-1 text-xs ${
+                    isLight
+                      ? "border-slate-300 bg-white text-slate-900 placeholder:text-slate-400"
+                      : "border-slate-700 bg-slate-900 text-slate-100 placeholder:text-slate-500"
+                  }`}
+                />
 
                 {/* Primary 1-click verified snapshot capture (blocks explicit whitespace-only input; auto-fills when completely empty) */}
                 <Button
@@ -5641,120 +5556,6 @@ export function LiveStudioWorkbench({
                 <p role="alert" className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${isLight ? "border-rose-200 bg-rose-50 text-rose-700" : "border-rose-500/35 bg-rose-500/10 text-rose-200"}`}>
                   {downloadError?.message ?? replayError}
                 </p>
-              )}
-
-              {/* Slim Collapsible Metrics & Traffic Context (pairs replica delta on the same service to avoid cross-service mismatch) */}
-              {(runtimeFlows.length > 0 || (firstConfirmed?.result && lastConfirmed?.result)) && (
-                <details
-                  className={`rounded-lg border text-xs ${
-                    isLight
-                      ? "border-slate-200 bg-slate-50/75 text-slate-700"
-                      : "border-slate-800 bg-slate-900/60 text-slate-300"
-                  }`}
-                >
-                  <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2 font-medium select-none">
-                    <span className="inline-flex flex-wrap items-center gap-2 font-mono text-[11.5px]">
-                      {firstConfirmed?.result && lastConfirmed?.result ? (
-                        <>
-                          <span className={isLight ? "font-sans font-semibold text-slate-800" : "font-sans font-semibold text-slate-100"}>
-                            {t("Before → After:", "Trước → Sau:")}
-                          </span>
-                          <span>
-                            p95 {metric(firstConfirmed.result.metricsBefore["p95LatencyMs"])}→
-                            {metric(lastConfirmed.result.metricsAfter["p95LatencyMs"])} ms
-                          </span>
-                          <span aria-hidden="true" className="opacity-40">·</span>
-                          <span>
-                            {t("err", "lỗi")} {metric(firstConfirmed.result.metricsBefore["errorRatePercent"])}%→
-                            {metric(lastConfirmed.result.metricsAfter["errorRatePercent"])}%
-                          </span>
-                          <span aria-hidden="true" className="opacity-40">·</span>
-                          <span>
-                            {lastConfirmed.result.service} {lastConfirmed.result.replicasBefore}→
-                            {lastConfirmed.result.replicasAfter}×
-                          </span>
-                        </>
-                      ) : (
-                        <span className={isLight ? "font-sans font-semibold text-slate-800" : "font-sans font-semibold text-slate-100"}>
-                          {t("Captured traffic context", "Ngữ cảnh luồng dịch vụ")}
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {runtimeFlows.length} {t(runtimeFlows.length === 1 ? "flow" : "flows", "luồng")} ▾
-                    </span>
-                  </summary>
-
-                  <div
-                    className={`space-y-2.5 border-t px-3 py-2.5 ${
-                      isLight ? "border-slate-200 bg-white/80" : "border-slate-800 bg-slate-950/50"
-                    }`}
-                  >
-                    {firstConfirmed?.result && lastConfirmed?.result && (
-                      <div className="mavis-tabular grid grid-cols-2 gap-2 font-mono text-[11px] sm:grid-cols-4">
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">Requests</span>
-                          <span>
-                            {metric(firstConfirmed.result.metricsBefore["requestCount"])} →{" "}
-                            {metric(lastConfirmed.result.metricsAfter["requestCount"])}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">{t("p95 latency", "Độ trễ p95")}</span>
-                          <span>
-                            {metric(firstConfirmed.result.metricsBefore["p95LatencyMs"])} ms →{" "}
-                            {metric(lastConfirmed.result.metricsAfter["p95LatencyMs"])} ms
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">{t("Error rate", "Tỉ lệ lỗi")}</span>
-                          <span>
-                            {metric(firstConfirmed.result.metricsBefore["errorRatePercent"])}% →{" "}
-                            {metric(lastConfirmed.result.metricsAfter["errorRatePercent"])}%
-                          </span>
-                        </div>
-                        <div>
-                          <span className="block text-[10px] text-muted-foreground">{t("Replicas", "Bản sao")}</span>
-                          <span>
-                            {lastConfirmed.result.service}: {lastConfirmed.result.replicasBefore} →{" "}
-                            {lastConfirmed.result.replicasAfter}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-
-                    {runtimeFlows.length > 0 && (
-                      <ul
-                        aria-label="Runtime traffic flows"
-                        className="flex flex-wrap gap-1.5 font-mono text-[11px]"
-                      >
-                        {runtimeFlows.map((flow) => (
-                          <li
-                            key={`${flow.from}-${flow.to}`}
-                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 ${
-                              flow.hasError
-                                ? isLight
-                                  ? "border-rose-200 bg-rose-50 text-rose-800"
-                                  : "border-rose-500/40 bg-rose-500/10 text-rose-200"
-                                : flow.observed
-                                  ? isLight
-                                    ? "border-sky-200 bg-sky-50 text-sky-900"
-                                    : "border-sky-500/35 bg-sky-500/10 text-sky-100"
-                                  : isLight
-                                    ? "border-slate-200 bg-slate-50 text-slate-700"
-                                    : "border-slate-800 bg-slate-900/70 text-slate-300"
-                            }`}
-                          >
-                            <span className="font-semibold">{flow.from}</span>
-                            <span className="opacity-50">→</span>
-                            <span className="font-semibold">{flow.to}</span>
-                            <span className="opacity-70">· {flow.label}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                </details>
               )}
 
               {/* Signed Evidence Snapshots & Recorded Videos (frozen Smart HUD is stamped directly onto each image, avoiding live-drift pill mismatch) */}

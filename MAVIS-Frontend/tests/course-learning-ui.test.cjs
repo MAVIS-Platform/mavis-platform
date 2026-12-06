@@ -1666,7 +1666,7 @@ test("Lecturer Studio Live authoring uses unified single top bar, non-red health
   assert.match(recording, /video\/webm;codecs=vp8/);
   assert.match(evidence, /aria-label="Step traffic flows"/);
   assert.match(live, /Capture evidence snapshot[\s\S]*Record 3D video/);
-  assert.match(live, /aria-label="Runtime traffic flows"/);
+  // Runtime traffic flows strip removed in minimalist Snapshots & Replay tab
   const exerciseEditor = read("src/features/assignments/studio-exercise-editor.tsx");
   const apiErrors = read("src/lib/errors/api-error.ts");
   assert.doesNotMatch(standalone, /StudioExerciseEditor|PreparedTopologyEditor/);

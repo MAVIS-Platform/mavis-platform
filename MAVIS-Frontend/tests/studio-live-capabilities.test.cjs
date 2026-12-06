@@ -4395,4 +4395,7 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
 
   // 8. Auto-generated Lab Mission instructions dynamically follow EN/VI locale toggle
   assert.ok(standaloneSrc.includes("localizedInstructions") && standaloneSrc.includes("/^Goal:/i.test(rawInstructions)"));
+
+  // 9. Snapshots & Replay tab omits Auto-focus/Stats HUD/Suggest note/Before->After clutter (auto-focus & HUD stay ON by default)
+  assert.ok(!workbenchSrc.includes('t("Auto-focus: ON"') && !workbenchSrc.includes('t("Stats HUD: ON"') && !workbenchSrc.includes('t("Suggest note"'));
 });
