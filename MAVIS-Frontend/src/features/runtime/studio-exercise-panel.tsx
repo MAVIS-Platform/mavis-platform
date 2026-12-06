@@ -672,13 +672,6 @@ export function StudioExercisePanel({
           </div>
         )
       )}
-
-      <p className={`text-[10.5px] leading-snug ${isLight ? "text-slate-600" : "text-slate-400"}`}>
-        {t(
-          "Observe the live 3D graph & telemetry, capture Snapshots or record a Video, then finish Studio to submit for Lecturer grading.",
-          "Quan sát đồ thị 3D & thông số thực tế, chụp Snapshot hoặc quay Video làm minh chứng rồi bấm Kết thúc Studio để nộp Giảng viên chấm.",
-        )}
-      </p>
     </section>
   );
 }
