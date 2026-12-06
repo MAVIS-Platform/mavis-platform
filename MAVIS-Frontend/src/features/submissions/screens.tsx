@@ -611,6 +611,12 @@ function ClassGradebookMatrix({
 }) {
   const { t } = useLocale();
   const gradebook = useWorkspaceGradebook(workspaceId);
+  const gradebookColumns = (gradebook.data?.labs ?? []).flatMap((lab) => [
+    ...(lab.quizPassScore !== null && lab.quizPassScore !== undefined
+      ? [{ kind: "quiz" as const, lab }]
+      : []),
+    { kind: "lab" as const, lab },
+  ]);
 
   const exportCsv = () => {
     const data = gradebook.data;
@@ -618,9 +624,14 @@ function ClassGradebookMatrix({
     const headers = [
       "Student",
       "Email",
-      "Passed Labs",
-      "Average Score",
-      ...data.labs.map((lab) => formatCourseLabTitle(lab.title, lab.labOrder, lab.assignmentId)),
+      "Progress",
+      ...gradebookColumns.map(({ kind, lab }) =>
+        `${kind === "quiz" ? "Quiz" : "Lab"} · ${formatCourseLabTitle(
+          lab.title,
+          lab.labOrder,
+          lab.assignmentId,
+        )}`,
+      ),
     ];
     const lines = [
       headers.map(escapeGradebookCsvCell).join(","),
@@ -629,20 +640,23 @@ function ClassGradebookMatrix({
         return [
           student.fullName,
           student.email,
-          `${student.passedLabs ?? 0}/${data.labs.length}`,
-          student.averageScore !== null
-            ? formatTenScaleScore(student.averageScore, student.averageScoreTenScale)
-            : "",
-          ...data.labs.map((lab) => {
+          `${student.completedItemsCount ?? student.passedLabs ?? 0}/${
+            student.totalItemsCount ?? gradebookColumns.length
+          }`,
+          ...gradebookColumns.map(({ kind, lab }) => {
             const cell = cellMap.get(lab.assignmentId);
             if (!cell) return "";
+            if (kind === "quiz") {
+              return cell.quizBestScore !== null
+                ? `${cell.quizBestScore}% (${cell.quizPassed ? "Passed" : "Not passed"})`
+                : "Not attempted";
+            }
             const score =
               cell.reviewScore !== null
                 ? formatTenScaleScore(cell.reviewScore, cell.reviewScoreTenScale)
                 : "—";
             const outcome = cell.labOutcome ?? (cell.submissionId ? "PENDING" : "NOT_SUBMITTED");
-            const quiz = cell.quizBestScore !== null ? `Quiz ${cell.quizBestScore}%` : null;
-            return quiz ? `${score} (${outcome} · ${quiz})` : `${score} (${outcome})`;
+            return `${score} (${outcome})`;
           }),
         ]
           .map(escapeGradebookCsvCell)
@@ -679,6 +693,12 @@ function ClassGradebookMatrix({
                 ? t("student", "sinh viên")
                 : t("students", "sinh viên")}{" "}
               · {gradebook.data.labs.length} {t("Labs", "Lab")}
+              {gradebookColumns.filter((column) => column.kind === "quiz").length > 0 && (
+                <>
+                  {" "}· {gradebookColumns.filter((column) => column.kind === "quiz").length}{" "}
+                  {t("Quizzes", "Quiz")}
+                </>
+              )}
             </p>
             <Button type="button" size="sm" variant="outline" onClick={exportCsv}>
               <Download className="mr-1.5 size-4" aria-hidden="true" />
@@ -695,11 +715,14 @@ function ClassGradebookMatrix({
                   <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
                     {t("Progress", "Tiến độ")}
                   </th>
-                  <th className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
-                    {t("Avg Score", "Điểm TB")}
-                  </th>
-                  {gradebook.data.labs.map((lab) => (
-                    <th key={lab.assignmentId} className="min-w-28 px-2.5 py-2.5 font-semibold">
+                  {gradebookColumns.map(({ kind, lab }) => (
+                    <th
+                      key={`${kind}-${lab.assignmentId}`}
+                      className="min-w-28 px-2.5 py-2.5 font-semibold"
+                    >
+                      <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                        {kind === "quiz" ? t("Quiz", "Quiz") : t("Lab", "Lab")}
+                      </span>
                       {formatCourseLabTitle(lab.title, lab.labOrder, lab.assignmentId)}
                     </th>
                   ))}
@@ -717,21 +740,37 @@ function ClassGradebookMatrix({
                         </p>
                       </td>
                       <td className="whitespace-nowrap px-2.5 py-2.5 font-medium">
-                        {student.passedLabs ?? 0}/{gradebook.data.labs.length}
+                        {student.completedItemsCount ?? student.passedLabs ?? 0}/
+                        {student.totalItemsCount ?? gradebookColumns.length}
                       </td>
-                      <td className="whitespace-nowrap px-2.5 py-2.5 font-semibold">
-                        {student.averageScore !== null
-                          ? formatTenScaleScore(student.averageScore, student.averageScoreTenScale)
-                          : "—"}
-                      </td>
-                      {gradebook.data.labs.map((lab) => {
+                      {gradebookColumns.map(({ kind, lab }) => {
                         const cell = cellMap.get(lab.assignmentId);
                         if (!cell)
                           return (
-                            <td key={lab.assignmentId} className="px-2.5 py-2.5">
+                            <td key={`${kind}-${lab.assignmentId}`} className="px-2.5 py-2.5">
                               —
                             </td>
                           );
+                        if (kind === "quiz") {
+                          return (
+                            <td key={`${kind}-${lab.assignmentId}`} className="px-2.5 py-2.5 align-top">
+                              {cell.quizBestScore !== null ? (
+                                <div className="flex flex-col gap-1">
+                                  <Badge variant={cell.quizPassed ? "success" : "warning"}>
+                                    {cell.quizBestScore}%
+                                  </Badge>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {cell.quizPassed ? t("Passed", "Đạt") : t("Not passed", "Chưa đạt")}
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-muted-foreground">
+                                  {t("Not attempted", "Chưa làm")}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        }
                         const outcomeVariant =
                           cell.labOutcome === "PASSED"
                             ? "success"
@@ -739,7 +778,7 @@ function ClassGradebookMatrix({
                               ? "warning"
                               : "secondary";
                         return (
-                          <td key={lab.assignmentId} className="px-2.5 py-2.5 align-top">
+                          <td key={`${kind}-${lab.assignmentId}`} className="px-2.5 py-2.5 align-top">
                             {cell.submissionId ? (
                               <Link
                                 href={`/submissions/${encodeURIComponent(cell.submissionId)}`}
@@ -757,19 +796,11 @@ function ClassGradebookMatrix({
                                         ? t("Pending", "Chờ chấm")
                                         : cell.reviewStatus}
                                 </Badge>
-                                {cell.quizBestScore !== null && (
-                                  <span className="text-[11px] text-muted-foreground">
-                                    Quiz: {cell.quizBestScore}%
-                                  </span>
-                                )}
                               </Link>
                             ) : (
-                              <div className="flex flex-col gap-1 text-muted-foreground">
-                                <span>{t("Not submitted", "Chưa nộp")}</span>
-                                {cell.quizBestScore !== null && (
-                                  <span className="text-[11px]">Quiz: {cell.quizBestScore}%</span>
-                                )}
-                              </div>
+                              <span className="text-muted-foreground">
+                                {t("Not submitted", "Chưa nộp")}
+                              </span>
                             )}
                           </td>
                         );
@@ -903,15 +934,9 @@ function SubmissionList({
             key: "id",
             label: t("Submission", "Bài nộp"),
             render: (s) => (
-              <Link
-                className="inline-flex items-center gap-1 whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline"
-                href={reviewHrefFor(s.id)}
-                onClick={() => rememberListReturnUrl("submissions", currentSubmissionsHref)}
-                title={s.id}
-              >
-                <span>#{s.id.slice(0, 8)}</span>
-                <span className="font-sans text-[11px] font-medium">→</span>
-              </Link>
+              <span className="whitespace-nowrap font-mono text-xs font-semibold text-foreground" title={s.id}>
+                #{s.id.slice(0, 8)}
+              </span>
             ),
           },
           {
@@ -958,12 +983,8 @@ function SubmissionList({
                 <Button
                   asChild
                   size="sm"
-                  variant={isPending ? "default" : "outline"}
-                  className={
-                    isPending
-                      ? "whitespace-nowrap bg-indigo-600 text-white hover:bg-indigo-700"
-                      : "whitespace-nowrap"
-                  }
+                  variant="default"
+                  className="whitespace-nowrap"
                 >
                   <Link
                     href={reviewHrefFor(s.id)}
@@ -1179,8 +1200,7 @@ function SubmissionReviewContent({
         <Button
           asChild
           size="sm"
-          variant="outline"
-          className="border-slate-300 bg-card text-foreground hover:bg-accent dark:border-slate-600 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:bg-slate-700/80"
+          variant="default"
         >
           <Link href={backHref}>
             ←{" "}

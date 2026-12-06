@@ -57,6 +57,8 @@ public class WorkspaceGradebookService {
             String email,
             int completedLabsCount,
             int totalLabsCount,
+            int completedItemsCount,
+            int totalItemsCount,
             Double averageScore,
             Double averageScoreTenScale,
             List<GradebookCellDTO> cells) {}
@@ -159,6 +161,7 @@ public class WorkspaceGradebookService {
         List<WorkspaceMember> members = workspaceMemberRepository.findByWorkspaceIdOrderByJoinedAtAsc(workspaceId);
         List<GradebookStudentRowDTO> rows = new ArrayList<>();
         int totalLabs = orderedLabs.size();
+        int totalItems = totalLabs + quizMetaByLab.size();
 
         for (WorkspaceMember member : members) {
             if (!"STUDENT".equalsIgnoreCase(member.getMemberRole()) || member.getUser() == null) {
@@ -167,6 +170,7 @@ public class WorkspaceGradebookService {
             User student = member.getUser();
             List<GradebookCellDTO> cells = new ArrayList<>(totalLabs);
             int completedLabsCount = 0;
+            int completedItemsCount = 0;
             double scoreSum = 0.0;
             int scoredCount = 0;
 
@@ -196,6 +200,12 @@ public class WorkspaceGradebookService {
                 if ("PASSED".equals(labOutcome)) {
                     completedLabsCount++;
                 }
+                if (sub != null) {
+                    completedItemsCount++;
+                }
+                if (attempt != null && quiz != null) {
+                    completedItemsCount++;
+                }
                 if (reviewScore != null && !"DRAFT".equalsIgnoreCase(reviewStatus)) {
                     scoreSum += reviewScore;
                     scoredCount++;
@@ -223,6 +233,8 @@ public class WorkspaceGradebookService {
                     student.getEmail(),
                     completedLabsCount,
                     totalLabs,
+                    completedItemsCount,
+                    totalItems,
                     averageScore,
                     averageScoreTenScale,
                     cells));

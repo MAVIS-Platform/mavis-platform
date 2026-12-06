@@ -982,7 +982,7 @@ export function WorkspaceMembers() {
                             m.id !== session.data?.user?.id ? (
                               <Button
                                 size="sm"
-                                variant="outline"
+                                variant="default"
                                 disabled={remove.isPending || !courseAccess.canManageStudents}
                                 onClick={() => {
                                   if (

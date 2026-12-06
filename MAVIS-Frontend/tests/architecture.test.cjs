@@ -5244,6 +5244,12 @@ test("My Workspaces is a compact LMS class list with tabs and a module outline",
   assert.match(settingsHtml, /General Information/);
   assert.match(settingsHtml, /Class Status/);
   assert.match(settingsHtml, /Available Actions/);
+  const settingsSource = fs.readFileSync(path.join(root, "src/features/workspaces/manage.tsx"), "utf8");
+  assert.match(settingsSource, /CheckCircle2 className="size-3\.5 shrink-0"/);
+  assert.match(settingsSource, /CirclePause className="size-3\.5 shrink-0"/);
+  assert.match(settingsSource, /Archive className="size-3\.5 shrink-0"/);
+  assert.match(settingsSource, /Archive className="mr-2 size-4"/);
+  assert.match(settingsSource, /Pencil className="mr-2 size-3\.5"[\s\S]*?\{t\("Edit"/);
   const { WorkspaceSelector } = require("../src/features/workspaces/components.tsx");
   assert.equal(
     renderComp(WorkspaceSelector, "ws-swd"),

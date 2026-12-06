@@ -85,6 +85,8 @@ class WorkspaceGradebookServiceTest {
         assertThat(row.fullName()).isEqualTo("Student Alpha");
         assertThat(row.completedLabsCount()).isEqualTo(1);
         assertThat(row.totalLabsCount()).isEqualTo(2);
+        assertThat(row.completedItemsCount()).isEqualTo(1);
+        assertThat(row.totalItemsCount()).isEqualTo(2);
         assertThat(row.averageScore()).isEqualTo(88.0);
         assertThat(row.averageScoreTenScale()).isEqualTo(8.8);
         assertThat(row.cells().get(0).labOutcome()).isEqualTo("PASSED");

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, ChevronDown, Pencil } from "lucide-react";
+import { Archive, ArchiveRestore, CheckCircle2, ChevronDown, CirclePause, Pencil } from "lucide-react";
 import { useApiMutation, useSession } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import type { AuthoringCourse } from "./course-access";
@@ -222,7 +222,7 @@ export function WorkspaceControls({
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
+                variant="default"
                 onClick={() => setIsEditingDetails(true)}
               >
                 <Pencil className="mr-2 size-3.5" aria-hidden="true" />
@@ -390,7 +390,14 @@ export function WorkspaceControls({
                 <h2 className="text-base font-semibold">
                   {t("Class Status", "Trạng thái lớp học")}
                 </h2>
-                <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-xs font-medium">
+                <span className="inline-flex items-center gap-1.5 rounded-full border bg-muted/50 px-2.5 py-0.5 text-xs font-medium">
+                  {activeClass ? (
+                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                  ) : inactiveClass ? (
+                    <CirclePause className="size-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Archive className="size-3.5 shrink-0" aria-hidden="true" />
+                  )}
                   {activeClass
                     ? t("Active", "Đang hoạt động")
                     : inactiveClass
@@ -440,10 +447,12 @@ export function WorkspaceControls({
                 <DropdownMenuContent align="end">
                   {activeClass ? (
                     <DropdownMenuItem onSelect={() => setLifecycleAction("deactivate")}>
+                      <CirclePause className="mr-2 size-4" aria-hidden="true" />
                       {t("Deactivate Class", "Tạm ngưng lớp")}
                     </DropdownMenuItem>
                   ) : (
                     <DropdownMenuItem onSelect={() => setLifecycleAction("activate")}>
+                      <CheckCircle2 className="mr-2 size-4" aria-hidden="true" />
                       {t("Activate Class", "Kích hoạt lớp")}
                     </DropdownMenuItem>
                   )}

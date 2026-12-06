@@ -28,6 +28,8 @@ export type GradebookStudent = {
   passedLabs: number;
   completedLabsCount?: number | undefined;
   totalLabsCount?: number | undefined;
+  completedItemsCount?: number | undefined;
+  totalItemsCount?: number | undefined;
   averageScore: number | null;
   averageScoreTenScale?: number | null;
   cells: GradebookCell[];
@@ -45,6 +47,8 @@ type RawGradebookStudent = Partial<GradebookStudent> & {
   userId?: string;
   completedLabsCount?: number;
   totalLabsCount?: number;
+  completedItemsCount?: number;
+  totalItemsCount?: number;
 };
 type RawWorkspaceGradebook = {
   workspaceId?: string;
@@ -78,6 +82,12 @@ export function normalizeWorkspaceGradebook(raw: unknown): WorkspaceGradebook {
       passedLabs: Number.isFinite(passed) ? passed : 0,
       completedLabsCount: Number.isFinite(passed) ? passed : 0,
       totalLabsCount: student.totalLabsCount ?? labs.length,
+      completedItemsCount: Number.isFinite(student.completedItemsCount)
+        ? student.completedItemsCount
+        : Number.isFinite(passed)
+          ? passed
+          : 0,
+      totalItemsCount: student.totalItemsCount ?? labs.length,
       averageScore: student.averageScore ?? null,
       averageScoreTenScale: student.averageScoreTenScale ?? null,
       cells: Array.isArray(student.cells) ? student.cells : [],
