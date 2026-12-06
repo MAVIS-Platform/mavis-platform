@@ -4,11 +4,12 @@ WORKDIR /src
 COPY pom.xml ./
 COPY src/ ./src/
 RUN set -eux; \
-    for attempt in 1 2 3; do \
-      mvn -B -ntp -DskipTests package && exit 0; \
-      if [ "$attempt" -eq 3 ]; then exit 1; fi; \
-      echo "Maven build failed; retrying in $((attempt * 5)) seconds..."; \
-      sleep "$((attempt * 5))"; \
+    for attempt in 1 2 3 4 5 6; do \
+      mvn -B -ntp -DskipTests -Dmaven.wagon.http.retryHandler.count=5 package && exit 0; \
+      if [ "$attempt" -eq 6 ]; then exit 1; fi; \
+      delay=$((attempt * 10)); \
+      echo "Maven build failed; retrying in ${delay} seconds..."; \
+      sleep "$delay"; \
     done
 FROM eclipse-temurin:21-jre
 WORKDIR /app

@@ -547,13 +547,17 @@ public sealed class TraceTelemetryV2Tests
             endpoints["payment"] = new Uri("http://payment:8082");
             var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":10,"errorRatePercent":100.0,"p95Ms":840.0}}"""]);
-            _ = Task.Run(async () =>
+            var warmProbe = Task.Run(async () =>
             {
-                await Task.Delay(350);
+                await handler.CommandDelivered;
+                // The runner waits for a frame observed at least 1.5 seconds after the
+                // action.  Emit after that boundary rather than racing the action itself.
+                await Task.Delay(2000);
                 onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":0,"errorRatePercent":0.0,"p95Ms":42.5}}"""]);
             });
 
             var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+            await warmProbe;
 
             var started = Assert.Single(actions);
             Assert.True(started.Confirmed);
@@ -657,29 +661,44 @@ public sealed class TraceTelemetryV2Tests
     {
         private int _acked;
         private readonly string _actionId = Guid.NewGuid().ToString();
+        private readonly TaskCompletionSource _commandDelivered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task CommandDelivered => _commandDelivered.Task;
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var route = request.RequestUri!.Segments.Last();
             object data = route switch
             {
-                "commands" => _acked >= 1
-                    ? new { definition.SessionId, definition.ResourceProject, finishRequested = true, command = (object?)null }
-                    : new
-                    {
-                        definition.SessionId,
-                        definition.ResourceProject,
-                        finishRequested = false,
-                        command = new { actionId = _actionId, action, service = "payment", replicas = (int?)null, cpuPercent, targetRps = (int?)null }
-                    },
+                "commands" => NextCommand(),
                 "telemetry" => new { definition.SessionId, definition.ResourceProject },
-                _ => new { actionId = _actionId, status = _acked++ == 0 ? "CONFIRMED" : "CONFIRMED" }
+                _ => Acknowledge()
             };
             var body = System.Text.Json.JsonSerializer.Serialize(new { status = 200, data }, RuntimeLifecycleJournal.Json);
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
             {
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             });
+        }
+
+        private object Acknowledge()
+        {
+            _acked++;
+            return new { actionId = _actionId, status = "CONFIRMED" };
+        }
+
+        private object NextCommand()
+        {
+            if (_acked >= 1)
+                return new { definition.SessionId, definition.ResourceProject, finishRequested = true, command = (object?)null };
+            _commandDelivered.TrySetResult();
+            return new
+            {
+                definition.SessionId,
+                definition.ResourceProject,
+                finishRequested = false,
+                command = new { actionId = _actionId, action, service = "payment", replicas = (int?)null, cpuPercent, targetRps = (int?)null }
+            };
         }
     }
 
