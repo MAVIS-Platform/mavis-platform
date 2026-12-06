@@ -9098,8 +9098,8 @@ export function LiveStudioWorkbench({
                             </div>
                           )}
 
-                          {/* Pass Criteria */}
-                          {gradingSummary && (
+                          {/* Pass Criteria (hidden on Change Impact where grading is lecturer-led via SpeedGrader) */}
+                          {activeGoalId !== "change-impact" && gradingSummary && (
                             <div className="flex flex-wrap items-center justify-between gap-2 py-1.5">
                               <span className={`text-[11px] font-medium ${themeSubtleText}`}>
                                 {t("Pass Criteria", "Tiêu chí đạt")}
