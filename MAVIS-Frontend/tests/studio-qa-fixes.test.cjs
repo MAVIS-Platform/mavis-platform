@@ -154,6 +154,13 @@ test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, V
   const dateTimePicker = read("src/components/shared/date-time-picker.tsx");
   assert.ok(dateTimePicker.includes('t("Select date and time", "Chọn ngày và giờ")'));
   assert.ok(dateTimePicker.includes('<Calendar'));
+  assert.ok(dateTimePicker.includes('collisionPadding={16}'));
+  assert.ok(dateTimePicker.includes('sticky="always"'));
+  assert.ok(dateTimePicker.includes('max-h-[calc(100dvh-2rem)]'));
+
+  const popover = read("src/components/ui/popover.tsx");
+  assert.ok(popover.includes("PopoverPrimitive.Portal"));
+  assert.ok(popover.includes("z-(--z-popover)"));
 
   const labAuth = read("src/features/assignments/lab-authoring.tsx");
   assert.ok(labAuth.includes("LabRepositoryLink"));

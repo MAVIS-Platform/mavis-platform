@@ -64,7 +64,14 @@ export function DateTimePicker({
           {selected ? format(selected, "EEE, MMM d, yyyy · HH:mm") : placeholder ?? t("Select date and time", "Chọn ngày và giờ")}
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" sideOffset={8} className="w-[21rem] p-0">
+      <PopoverContent
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        collisionPadding={16}
+        sticky="always"
+        className="z-(--z-feedback) max-h-[calc(100dvh-2rem)] w-[min(21rem,calc(100vw-2rem))] overflow-y-auto p-0"
+      >
         <Calendar
           mode="single"
           selected={selected}
