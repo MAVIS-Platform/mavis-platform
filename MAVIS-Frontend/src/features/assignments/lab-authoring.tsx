@@ -191,11 +191,6 @@ export function LabAuthoring() {
           workspaceId={workspaceId}
           submitting={createDraftLab.isPending}
           onContinue={createLinkedStudioLab}
-          onBack={
-            flowMode === "content"
-              ? () => router.push(`/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=content-actions`)
-              : undefined
-          }
         />
       ) : !assignment ? (
         <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-card px-6 py-14 text-center shadow-sm dark:border-border">
@@ -343,13 +338,13 @@ export function LabAuthoring() {
         <Assignments embedded />
       )}
       <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
-        <DialogContent className="flex max-h-[85vh] max-w-6xl flex-col overflow-hidden">
+        <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("Lab Library", "Thư viện Lab")}</DialogTitle>
             <DialogDescription>
               {t(
-                "Review and edit Labs configured from a repository and MAVIS Studio Live.",
-                "Xem và chỉnh sửa các Lab đã cấu hình từ repository và MAVIS Studio Live.",
+                "Add configured Labs to the class list or remove unused Labs from the Library.",
+                "Thêm Lab đã cấu hình vào danh sách lớp hoặc gỡ Lab không còn dùng khỏi Thư viện.",
               )}
             </DialogDescription>
           </DialogHeader>

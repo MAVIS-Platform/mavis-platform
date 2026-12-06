@@ -2390,8 +2390,8 @@ export function CourseBuilder({
                                                             if (
                                                               window.confirm(
                                                                 t(
-                                                                  "Remove this Lab from the module?",
-                                                                  "Xóa bài Lab này khỏi chương?",
+                                                                  "Remove this item from the class list? It will remain available in its Library.",
+                                                                  "Gỡ nội dung này khỏi danh sách lớp? Nội dung vẫn còn trong Thư viện.",
                                                                 ),
                                                               )
                                                             ) {

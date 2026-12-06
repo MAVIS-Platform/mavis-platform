@@ -21,12 +21,10 @@ export function LabRepositoryLink({
   workspaceId,
   submitting = false,
   onContinue,
-  onBack,
 }: {
   workspaceId: string;
   submitting?: boolean | undefined;
   onContinue: (selection: LabRepositorySelection) => void;
-  onBack?: (() => void) | undefined;
 }) {
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
@@ -73,11 +71,6 @@ export function LabRepositoryLink({
       {references.length === 0 ? (
         <div className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">
           <p>{t("No ready reference repository is available in this class.", "Lớp này chưa có repository tham chiếu ở trạng thái sẵn sàng.")}</p>
-          {onBack && (
-            <Button type="button" variant="outline" className="mt-4" onClick={onBack}>
-              {t("Back to Add content", "Quay lại Thêm nội dung")}
-            </Button>
-          )}
         </div>
       ) : (
         <div className="space-y-5">
@@ -140,12 +133,7 @@ export function LabRepositoryLink({
           {retryAnalysis.isError && <ErrorState error={retryAnalysis.error} />}
           {versions.isError && <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />}
 
-          <div className={`flex flex-wrap gap-3 border-t pt-5 ${onBack ? "justify-between" : "justify-end"}`}>
-            {onBack && (
-              <Button type="button" variant="outline" onClick={onBack}>
-                {t("Back to Add content", "Quay lại Thêm nội dung")}
-              </Button>
-            )}
+          <div className="flex flex-wrap justify-end gap-3 border-t pt-5">
             <Button type="button" disabled={submitting || !selectedModel} onClick={() => selectedModel && onContinue({ projectId, runtimeSourceModelId: selectedModel.id })}>
               {submitting ? t("Linking repository…", "Đang liên kết repository…") : t("Continue to Studio Live", "Tiếp tục đến Studio Live")}
               <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />

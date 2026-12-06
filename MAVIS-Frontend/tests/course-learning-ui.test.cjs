@@ -189,11 +189,10 @@ test("lecturer Lab authoring selects a repository before entering Studio Live", 
   assert.ok(repositoryLink.includes("Select repository for Studio Live"));
   assert.ok(repositoryLink.includes("function repositoryName"));
   assert.doesNotMatch(repositoryLink, /Analyzed revision|Select a revision/);
-  assert.ok(repositoryLink.includes("onBack?: (() => void) | undefined"));
-  assert.ok(authoring.includes('flowMode === "content"'));
+  assert.doesNotMatch(repositoryLink, /Back to Add content|onBack\?:/);
   assert.ok(repositoryLink.includes("Continue to Studio Live"));
-  assert.ok(assignments.includes('t("Create a Lab", "Tạo Lab")'));
-  assert.match(assignments, /lab-authoring\?workspace=/);
+  assert.ok(assignments.includes('t("Add to Class List", "Thêm vào danh sách lớp")'));
+  assert.ok(assignments.includes('t("All Labs", "Tất cả Lab")'));
   assert.doesNotMatch(assignments, /CreateAssignment/);
   assert.throws(() => read("src/features/assignments/create.tsx"), /ENOENT/);
 });
@@ -1170,8 +1169,11 @@ test("Lab Creation keeps repository and Studio authoring while Course Builder ow
   assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
   assert.ok(authoring.includes("<Assignments embedded />"));
   assert.doesNotMatch(navigation, /label: "Lab Authoring"/);
-  assert.ok(assignments.includes("Library draft"));
-  assert.ok(assignments.includes("In class"));
+  assert.ok(assignments.includes('t("All Labs", "Tất cả Lab")'));
+  assert.ok(assignments.includes("useCourseAuthoring"));
+  assert.ok(assignments.includes("Remove Lab from Library?"));
+  assert.doesNotMatch(assignments, /t\("Submissions", "Bài nộp"\)/);
+  assert.doesNotMatch(assignments, /t\("Create a Lab", "Tạo Lab"\)/);
   assert.doesNotMatch(assignments, /<PublishCourseLab|ImportLabButton|LabPrerequisitesDialog|Preview/);
   assert.ok(authoring.includes("Back to Lab Library"));
   assert.ok(quiz.includes("/quiz/generate"));
