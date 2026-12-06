@@ -2,18 +2,24 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ArrowUpRight,
-  Eye,
   FilePlus2,
   Plus,
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ErrorState, LoadingState, RequestState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery, useSelection, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -66,6 +72,7 @@ export function LabAuthoring() {
   const cache = useQueryClient();
   const createDraftLab = useApiMutation("createAssignment");
   const autoLaunchedRef = useRef(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   const launchNewStudioLab = () => {
     if (!workspaceId || !courseAccess.canCreateLabs) return;
@@ -240,7 +247,13 @@ export function LabAuthoring() {
                       : "px-2.5 text-xs font-semibold whitespace-nowrap text-foreground/80 hover:bg-primary/10 hover:text-primary"
                   }
                   aria-pressed={active}
-                  onClick={() => changeSection(item.id)}
+                  onClick={() => {
+                    if (item.id === "library") {
+                      setLibraryOpen(true);
+                      return;
+                    }
+                    changeSection(item.id);
+                  }}
                 >
                   <Icon className="mr-1.5 size-4" aria-hidden="true" />
                   {t(item.en, item.vi)}
@@ -293,26 +306,6 @@ export function LabAuthoring() {
                   {t("New Lab", "Tạo Lab mới")}
                 </Button>
               )}
-              {assignment && (
-                <Button
-                  asChild
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 px-2.5 text-xs whitespace-nowrap"
-                >
-                  <Link
-                    href={`/lab?${new URLSearchParams({
-                      workspace: workspaceId,
-                      assignment: assignment.id,
-                      step: "1",
-                      preview: "1",
-                    })}`}
-                  >
-                    <Eye className="mr-1 size-3.5" aria-hidden="true" />
-                    {t("Preview as student", "Xem trước như sinh viên")}
-                  </Link>
-                </Button>
-              )}
             </div>
           )}
         </div>
@@ -325,8 +318,8 @@ export function LabAuthoring() {
         >
           <p className="font-medium leading-relaxed">
             {t(
-              "This class is currently ACTIVE — published Lab rules are locked to protect student submissions. You can still inspect the 3D Studio topology and preview as a student.",
-              "Lớp học đang ở trạng thái Đang mở (ACTIVE) — cấu hình Lab đã công bố được khóa để bảo vệ bài nộp của sinh viên. Bạn vẫn có thể mở Studio 3D hoặc xem trước như sinh viên.",
+              "This class is currently ACTIVE — published Lab rules are locked to protect student submissions. You can still inspect the 3D Studio topology.",
+              "Lớp học đang ở trạng thái Đang mở (ACTIVE) — cấu hình Lab đã công bố được khóa để bảo vệ bài nộp của sinh viên. Bạn vẫn có thể mở Studio 3D để kiểm tra topology.",
             )}
           </p>
           {assignment && (
@@ -349,6 +342,22 @@ export function LabAuthoring() {
       ) : (
         <Assignments embedded />
       )}
+      <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
+        <DialogContent className="flex max-h-[85vh] max-w-6xl flex-col overflow-hidden">
+          <DialogHeader>
+            <DialogTitle>{t("Lab Library", "Thư viện Lab")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Review and edit Labs configured from a repository and MAVIS Studio Live.",
+                "Xem và chỉnh sửa các Lab đã cấu hình từ repository và MAVIS Studio Live.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="min-h-0 overflow-y-auto pr-1">
+            <Assignments embedded />
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 

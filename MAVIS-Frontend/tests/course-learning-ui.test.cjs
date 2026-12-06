@@ -1146,18 +1146,18 @@ test("BFF allows Quiz draft, publish, versions and question bank paths", () => {
   assert.equal(allowedBackendPath(`workspaces/${workspace}/theory-assets/unsafe`), false);
 });
 
-test("Lab Creation omits Lab Theory while Lesson owns document, URL and smart-format authoring", () => {
+test("Lab Creation keeps repository and Studio authoring while Course Builder owns placement", () => {
   const navigation = read("src/lib/navigation.ts");
   const assignments = read("src/features/assignments/screens.tsx");
   const authoring = read("src/features/assignments/lab-authoring.tsx");
   const quiz = read("src/features/assignments/quiz-builder.tsx");
   const transfer = read("src/features/assignments/lab-transfer.tsx");
-  const publish = read("src/features/assignments/lab-publish-section.tsx");
   const lesson = read("src/features/workspaces/theory-library.tsx");
 
   assert.doesNotMatch(navigation, /label: "Lab Library"|label: "Theory Library"/);
   assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
   assert.ok(authoring.includes("<Assignments embedded />"));
+  assert.ok(authoring.includes("<Dialog open={libraryOpen}"));
   assert.doesNotMatch(authoring, /LabTheorySection|id: "theory"|Lab theory/);
   assert.doesNotMatch(navigation, /id: "lab-authoring"[\s\S]*?label: "Labs"/);
   assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
@@ -1165,13 +1165,11 @@ test("Lab Creation omits Lab Theory while Lesson owns document, URL and smart-fo
   assert.doesNotMatch(navigation, /label: "Lab Authoring"/);
   assert.ok(assignments.includes("Library draft"));
   assert.ok(assignments.includes("In class"));
-  assert.ok(assignments.includes("<PublishCourseLab"));
+  assert.doesNotMatch(assignments, /<PublishCourseLab|ImportLabButton|LabPrerequisitesDialog|Preview/);
   assert.ok(authoring.includes("Back to Lab Library"));
   assert.ok(quiz.includes("/quiz/generate"));
   assert.ok(quiz.includes("Generate from materials"));
   assert.ok(quiz.includes("sourceTheoryItems"));
-  assert.ok(assignments.includes("ImportLabButton"));
-  assert.ok(publish.includes("ExportLabButton"));
   assert.ok(transfer.includes("course-labs/${assignmentId}/export"));
   assert.ok(transfer.includes("course-labs/import"));
   assert.ok(lesson.includes("/theory-assets"));
@@ -1180,10 +1178,6 @@ test("Lab Creation omits Lab Theory while Lesson owns document, URL and smart-fo
   assert.ok(lesson.includes(".pdf,.docx,.pptx"));
   assert.ok(lesson.includes("Use AI to format"));
   assert.ok(lesson.includes("Smart Format"));
-  const prerequisites = read("src/features/assignments/lab-prerequisites-dialog.tsx");
-  assert.ok(assignments.includes("LabPrerequisitesDialog"));
-  assert.ok(prerequisites.includes("lab-prerequisites"));
-  assert.ok(prerequisites.includes("/prerequisites"));
   const studioExercise = read("src/features/assignments/studio-exercise-editor.tsx");
   assert.ok(studioExercise.includes("studio-exercise"));
   assert.ok(studioExercise.includes("Baseline workload"));

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BookOpen, Eye, GitBranch, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { BookOpen, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,16 +13,10 @@ import { ErrorState, RequestState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery, usePermission, useSelection } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { isDeadlinePassed } from "@/features/submissions/submission-readiness";
-import {
-  PublishCourseLab,
-  useCourseRoadmap,
-  useCourseSetup,
-} from "@/features/workspaces/course-access";
+import { useCourseRoadmap, useCourseSetup } from "@/features/workspaces/course-access";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { AssignmentInstructions } from "./assignment-instructions";
 import { AssignmentSourceDetails } from "./source-picker";
-import { ImportLabButton } from "./lab-transfer";
-import { LabPrerequisitesDialog } from "./lab-prerequisites-dialog";
 import type { Assignment } from "./requirements";
 import { lecturerCourseAccess } from "@/features/lecturer/application/course-access-policy";
 
@@ -58,7 +52,6 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
   const remove = useApiMutation("deleteAssignment");
   const [filter, setFilter] = useState<LibraryFilter>("all");
   const [search, setSearch] = useState("");
-  const [prerequisiteLab, setPrerequisiteLab] = useState<Assignment | null>(null);
   const labs = query.data ?? [];
 
   const rows = useMemo(() => {
@@ -144,7 +137,6 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
           )}
           {courseAccess.canCreateLabs && (
             <>
-              <ImportLabButton workspaceId={workspaceId} />
               <Button asChild size="sm">
                 <Link href={`/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&tab=info`}>
                   <Plus className="mr-1 size-4" aria-hidden="true" />
@@ -172,12 +164,6 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
           <ul className="divide-y rounded-xl border bg-card">
             {visible.map(({ lab, inClass, setupLab, sourceReady, quizPublished, studioReady }) => {
               const creatorHref = `/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(lab.id)}&tab=info`;
-              const previewHref = `/lab?${new URLSearchParams({
-                workspace: workspaceId,
-                assignment: lab.id,
-                step: "1",
-                preview: "1",
-              })}`;
               const formattedDue = formatOptionalDate(lab.dueAt);
               return (
                 <li
@@ -235,27 +221,6 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
                         </Link>
                       </Button>
                     )}
-                    {inClass ? (
-                      <Button asChild size="sm" variant="outline">
-                        <Link href={previewHref}>
-                          <Eye className="mr-1 size-3.5" aria-hidden="true" />
-                          {t("Preview", "Xem trước")}
-                        </Link>
-                      </Button>
-                    ) : courseAccess.isEditable ? (
-                      <PublishCourseLab workspaceId={workspaceId} assignmentId={lab.id} />
-                    ) : null}
-                    {courseAccess.isEditable && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setPrerequisiteLab(lab)}
-                      >
-                        <GitBranch className="mr-1 size-3.5" aria-hidden="true" />
-                        {t("Prerequisites", "Điều kiện")}
-                      </Button>
-                    )}
                     {inClass && (
                       <Button asChild size="sm" variant="ghost">
                         <Link
@@ -304,17 +269,6 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
         )}
         {remove.error && <ErrorState error={remove.error} />}
       </RequestState>
-      {courseAccess.isEditable && (
-        <LabPrerequisitesDialog
-          workspaceId={workspaceId}
-          lab={prerequisiteLab}
-          labs={labs}
-          open={Boolean(prerequisiteLab)}
-          onOpenChange={(open) => {
-            if (!open) setPrerequisiteLab(null);
-          }}
-        />
-      )}
     </div>
   );
 

@@ -284,26 +284,24 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         <Button
           type="button"
           variant="default"
-          onClick={() => setCatalogOpen((open) => !open)}
+          onClick={() => setCatalogOpen(true)}
         >
           <Library className="mr-1.5 size-4" aria-hidden="true" />
           {t("Lesson Library", "Thư viện bài học")}
         </Button>
       </div>
 
-      {catalogOpen && (
-        <section className="space-y-4 rounded-xl border bg-card p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-            <div>
-              <h3 className="text-sm font-semibold">{t("Lesson Library", "Thư viện bài học")}</h3>
-              <p className="text-xs text-muted-foreground">
+      <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t("Lesson Library", "Thư viện bài học")}</DialogTitle>
+            <DialogDescription>
                 {t(
                   "Reuse lessons you created in other classes.",
                   "Dùng lại các bài học bạn đã tạo ở lớp khác.",
                 )}
-              </p>
-            </div>
-          </div>
+            </DialogDescription>
+          </DialogHeader>
 
           <Input
             value={catalogSearch}
@@ -367,8 +365,8 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                   );
                 })}
           </div>
-        </section>
-      )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={importOpen} onOpenChange={setImportOpen}>
         <DialogContent className="sm:max-w-xl">

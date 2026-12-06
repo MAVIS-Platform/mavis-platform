@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, Circle, Copy, Rocket } from "lucide-react";
@@ -70,12 +69,6 @@ export function LabPublishSection({
     : hasSource
       ? t("C1–C3 Lab", "Lab C1–C3")
       : t("Practice Lab", "Lab thực hành");
-  const previewHref = `/lab?${new URLSearchParams({
-    workspace: workspaceId,
-    assignment: assignment.id,
-    step: "1",
-    preview: "1",
-  })}`;
 
   const rows: Array<{
     id: string;
@@ -262,11 +255,6 @@ export function LabPublishSection({
           )}
 
         <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-          {published && (
-            <Button asChild size="sm">
-              <Link href={previewHref}>{t("Preview as student", "Xem trước như sinh viên")}</Link>
-            </Button>
-          )}
           <PublishCourseLab
             workspaceId={workspaceId}
             assignmentId={assignment.id}
