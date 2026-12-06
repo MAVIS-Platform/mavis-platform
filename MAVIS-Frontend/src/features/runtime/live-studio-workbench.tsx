@@ -2240,6 +2240,14 @@ export function LiveStudioWorkbench({
         missionManuallyEditedRef.current = false;
         setMissionSyncState("auto");
         setMissionDraft(nextText);
+      } else if (
+        (locale === "vi" && /^Goal:/i.test(authoring.instructions.trim())) ||
+        (locale === "en" && /^Mục tiêu:/i.test(authoring.instructions.trim()))
+      ) {
+        // Saved auto-generated prompt in the opposite language -> switch seamlessly to active locale.
+        missionManuallyEditedRef.current = false;
+        setMissionSyncState("auto");
+        setMissionDraft(nextText);
       } else if (authoring.instructions.trim() !== nextText.trim()) {
         // Respect previously saved custom lecturer text on initial reload until they change Step 1/2/SLA.
         missionManuallyEditedRef.current = true;

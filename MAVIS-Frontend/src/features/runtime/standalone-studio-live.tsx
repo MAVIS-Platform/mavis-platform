@@ -2620,8 +2620,69 @@ function StandaloneStudioContent() {
   const missionCardProps = useMemo(() => {
     if (isAuthorMode || studentQuizLocked) return undefined;
     if (!studentExercise && !liveStudioVerified) return undefined;
+    const rawInstructions = studentExercise?.instructions?.trim() ?? "";
+    const shouldReRenderLocale =
+      Boolean(studentExercise) &&
+      ((locale === "vi" && /^Goal:/i.test(rawInstructions)) ||
+        (locale === "en" && /^Mục tiêu:/i.test(rawInstructions)));
+    const localizedInstructions = (() => {
+      if (!studentExercise || !shouldReRenderLocale) return studentExercise?.instructions ?? null;
+      const exRecord = studentExercise as Record<string, unknown>;
+      const sc = (studentExercise.successCriteria ?? {}) as Record<string, unknown>;
+      const init = studentExercise.initialState;
+      const basePaths =
+        studentExercise.baselineRequests?.map((r) => r.path).filter((p): p is string => Boolean(p)) ?? [];
+      const minReplicas = (studentExercise.successCriteria?.minReplicas ?? []).filter(
+        (item): item is { service: string; count: number } =>
+          Boolean(item.service && typeof item.count === "number"),
+      );
+      type InstructionParams = Parameters<typeof buildStudentExerciseInstructions>[0];
+      const targetAction = (sc["targetChangeAction"] ?? null) as InstructionParams["targetAction"];
+      const targetActions = (
+        Array.isArray(sc["targetChangeActions"]) ? sc["targetChangeActions"] : []
+      ) as NonNullable<InstructionParams["targetActions"]>;
+      const inferredType = (
+        typeof exRecord["exerciseType"] === "string"
+          ? exRecord["exerciseType"]
+          : typeof sc["exerciseType"] === "string"
+            ? sc["exerciseType"]
+            : targetActions.length > 0 || targetAction?.service
+              ? "CHANGE_IMPACT"
+              : (init?.stoppedServices?.length ?? 0) > 0 && Object.keys(init?.cpuLimits ?? {}).length > 0
+                ? "CUSTOM"
+                : (init?.stoppedServices?.length ?? 0) > 0
+                  ? "CIRCUIT_BREAKER"
+                  : Object.keys(init?.cpuLimits ?? {}).length > 0
+                    ? "CONFIG_REGRESSION"
+                    : minReplicas.length > 0
+                      ? "SCALE_UNDER_LOAD"
+                      : "CUSTOM"
+      ) as InstructionParams["exerciseType"];
+      return buildStudentExerciseInstructions({
+        exerciseType: inferredType,
+        targetAction,
+        targetActions,
+        stoppedServices: init?.stoppedServices ?? [],
+        initialCpuLimits: init?.cpuLimits ?? {},
+        initialLoadRps: init?.initialLoadRps ?? null,
+        baselinePaths: basePaths,
+        minReplicas,
+        predictionRequired: Boolean(studentExercise.successCriteria?.predictionRequired),
+        predictionMode:
+          (studentExercise.successCriteria?.predictionMode as PredictionMode | null | undefined) ??
+          "BLAST_RADIUS",
+        blindMode: Boolean(studentExercise.successCriteria?.blindMode),
+        maxActions: studentExercise.successCriteria?.maxActions ?? null,
+        maxExtraReplicas: studentExercise.successCriteria?.maxExtraReplicas ?? null,
+        minImpactF1: typeof sc["minImpactF1"] === "number" ? sc["minImpactF1"] : 0.7,
+        maxErrorRatePercent: studentExercise.successCriteria?.maxErrorRatePercent ?? null,
+        maxP95Ms: studentExercise.successCriteria?.maxP95Ms ?? null,
+        rules: [],
+        locale,
+      });
+    })();
     return {
-      instructions: studentExercise?.instructions ?? null,
+      instructions: localizedInstructions,
       predictionRequired: Boolean(studentExercise?.successCriteria?.predictionRequired),
       predictionMode:
         (studentExercise?.successCriteria?.predictionMode as PredictionMode | null | undefined) ??
@@ -2639,7 +2700,7 @@ function StandaloneStudioContent() {
       submitHref,
       verified: liveStudioVerified,
     };
-  }, [isAuthorMode, studentQuizLocked, studentExercise, liveStudioVerified, submitHref]);
+  }, [isAuthorMode, studentQuizLocked, studentExercise, liveStudioVerified, submitHref, locale]);
 
   return (
     <div className="flex h-svh w-screen flex-col overflow-hidden bg-background text-foreground">

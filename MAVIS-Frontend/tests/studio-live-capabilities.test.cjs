@@ -4392,4 +4392,7 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
 
   // 7. Lecturers can Playtest (?mode=student) on a paused (INACTIVE) course without hitting the student pause lock
   assert.ok(standaloneSrc.includes('const courseIsPaused = !canManage && workspace?.status === "INACTIVE";'));
+
+  // 8. Auto-generated Lab Mission instructions dynamically follow EN/VI locale toggle
+  assert.ok(standaloneSrc.includes("localizedInstructions") && standaloneSrc.includes("/^Goal:/i.test(rawInstructions)"));
 });
