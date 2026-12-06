@@ -394,52 +394,117 @@ function cleanArchitectureDescription(raw: string | null | undefined): string {
     .trim();
 }
 
+const GENERIC_BOILERPLATE_DESCRIPTION_RE =
+  /^(persists and retrieves application data|implements application operations|exposes http endpoints|declarative outbound http\/rest client proxy|stores application data for .+)$/i;
+
+function formatPeerList(
+  names: readonly string[],
+  t: (en: string, vi?: string) => string,
+): string {
+  if (names.length === 0) return t("external/unrecorded callers", "chưa ghi nhận");
+  const shown = names.slice(0, 3).join(", ");
+  return names.length > 3 ? `${shown} (+${names.length - 3})` : shown;
+}
+
 function summarizeSwdRole(
   element: ArchitecturalModel["elements"][number] | undefined,
   edge: ArchitecturalModel["edges"][number] | undefined,
   t: (en: string, vi?: string) => string,
+  ctx?: {
+    parentName?: string | undefined;
+    incomingNames?: readonly string[];
+    outgoingNames?: readonly string[];
+    fromName?: string | undefined;
+    toName?: string | undefined;
+  },
 ): string {
   if (edge && !element) {
+    const fromLabel = ctx?.fromName ?? edge.from;
+    const toLabel = ctx?.toName ?? edge.to;
+    const proto = humanizeProtocolLabel(edge.protocol, `${fromLabel} ${toLabel}`, t);
     return t(
-      "Static dependency contract between caller and callee. Inspect protocol, direction, and source evidence.",
-      "Hợp đồng phụ thuộc tĩnh nối giữa thành phần gọi và thành phần được gọi. Kiểm tra giao thức, chiều gọi và bằng chứng mã nguồn.",
+      `${proto} connection from ${fromLabel} to ${toLabel}. Inspect source evidence for contract details.`,
+      `Kết nối ${proto} từ ${fromLabel} đến ${toLabel}. Kiểm tra bằng chứng mã nguồn để xem chi tiết giao thức.`,
     );
   }
   const type = (element?.elementType ?? "").toUpperCase();
+  const name = element?.name ?? "";
+  const lowerName = name.toLowerCase();
   const layer = (element?.layer ?? "").toLowerCase();
-  if (type.includes("GATEWAY") || layer === "edge") {
+  const serviceName = ctx?.parentName ?? t("this service", "dịch vụ hiện tại");
+  const callers = formatPeerList(ctx?.incomingNames ?? [], t);
+  const targets = formatPeerList(ctx?.outgoingNames ?? [], t);
+  const hasCallers = (ctx?.incomingNames?.length ?? 0) > 0;
+  const hasTargets = (ctx?.outgoingNames?.length ?? 0) > 0;
+
+  if (type === "COMPONENT") {
+    if (/(controller|resource|endpoint|handler)$/i.test(name)) {
+      return t(
+        `HTTP/API entrypoint of ${serviceName}: receives requests from ${hasCallers ? callers : "clients"} and delegates to ${hasTargets ? targets : "internal services"}.`,
+        `Điểm tiếp nhận yêu cầu HTTP/API của ${serviceName}: nhận request từ ${hasCallers ? callers : "client bên ngoài"} và chuyển sang ${hasTargets ? targets : "thành phần xử lý bên trong"} xử lý.`,
+      );
+    }
+    if (/repository$/i.test(name)) {
+      return t(
+        `Data repository of ${serviceName}: receives commands from ${hasCallers ? callers : "service classes"} to read/write directly with ${hasTargets ? targets : "the database"}.`,
+        `Kho truy xuất dữ liệu của ${serviceName}: nhận lệnh từ ${hasCallers ? callers : "lớp nghiệp vụ"} để đọc/ghi dữ liệu trực tiếp với ${hasTargets ? targets : "cơ sở dữ liệu"}.`,
+      );
+    }
+    if (/(client|feign|proxy|grpc)$/i.test(name)) {
+      return t(
+        `Outbound client of ${serviceName}: called by ${hasCallers ? callers : "internal classes"} to invoke ${hasTargets ? targets : "external services"}.`,
+        `Thành phần gọi dịch vụ ngoài của ${serviceName}: nhận lệnh từ ${hasCallers ? callers : "lớp nghiệp vụ"} để gọi tới ${hasTargets ? targets : "dịch vụ đích"}.`,
+      );
+    }
     return t(
-      "Entry gateway / edge router that handles incoming requests and dispatches them to downstream domain services.",
-      "Cổng API / tầng biên tiếp nhận yêu cầu từ client và điều tuyến sang các dịch vụ nghiệp vụ bên trong.",
+      `Core domain handler of ${serviceName}: receives requests from ${hasCallers ? callers : "controllers"} and calls ${hasTargets ? targets : "repositories/peers"} to complete the task.`,
+      `Xử lý nghiệp vụ chính của ${serviceName}: nhận yêu cầu từ ${hasCallers ? callers : "tầng tiếp nhận"} và gọi ${hasTargets ? targets : "kho dữ liệu/dịch vụ liên quan"} để hoàn thành tác vụ.`,
     );
   }
   if (type.includes("DATABASE")) {
-    return t(
-      "Dedicated persistent datastore (Database-per-Service pattern) storing domain entities.",
-      "Cơ sở dữ liệu lưu trữ bền vững cho dịch vụ (theo nguyên tắc Database-per-Service).",
-    );
+    const isCache = lowerName.includes("redis") || lowerName.includes("cache");
+    return isCache
+      ? t(
+          `In-memory cache serving ${hasCallers ? callers : "application services"} directly.`,
+          `Bộ nhớ đệm (Cache) phục vụ trực tiếp cho ${hasCallers ? callers : "các dịch vụ trong hệ thống"}.`,
+        )
+      : t(
+          `Persistent database serving ${hasCallers ? callers : "its owning service"} directly.`,
+          `Cơ sở dữ liệu lưu trữ bền vững phục vụ trực tiếp cho ${hasCallers ? callers : "dịch vụ sở hữu"}.`,
+        );
   }
   if (type.includes("BROKER") || type.includes("CHANNEL") || type.includes("QUEUE")) {
     return t(
-      "Asynchronous messaging channel / broker decoupling event producers from downstream consumers.",
-      "Kênh truyền thông điệp / hàng đợi bất đồng bộ giúp tách rời bên phát sự kiện và bên tiêu thụ.",
+      `Message queue / event broker decoupling ${hasCallers ? callers : "publishers"} and ${hasTargets ? targets : "consumers"}.`,
+      `Hàng đợi / kênh thông điệp bất đồng bộ giúp tách rời bên gửi (${hasCallers ? callers : "chưa ghi nhận"}) và bên nhận (${hasTargets ? targets : "chưa ghi nhận"}).`,
     );
   }
   if (type.includes("EXTERNAL") || type.includes("PERSON")) {
+    return type.includes("PERSON")
+      ? t(
+          `End-user role interacting with ${hasTargets ? targets : "the system"}.`,
+          `Vai trò người dùng tương tác trực tiếp với ${hasTargets ? targets : "hệ thống"}.`,
+        )
+      : t(
+          `External third-party system connected with ${hasCallers ? callers : targets}.`,
+          `Hệ thống đối tác bên ngoài kết nối với ${hasCallers ? callers : targets}.`,
+        );
+  }
+  if (type.includes("GATEWAY") || layer === "edge") {
     return t(
-      "External actor or third-party system outside your deployed architecture boundary.",
-      "Tác nhân bên ngoài hoặc hệ thống đối tác nằm ngoài ranh giới triển khai của hệ thống.",
+      `API Gateway receiving external requests from ${hasCallers ? callers : "users"} and routing them to ${hasTargets ? targets : "internal services"}.`,
+      `Cổng vào (API Gateway) tiếp nhận yêu cầu từ ${hasCallers ? callers : "người dùng"} và điều tuyến sang ${hasTargets ? targets : "các microservice bên trong"}.`,
     );
   }
   if (type.includes("SERVICE")) {
     return t(
-      "Autonomous microservice / application container encapsulating bounded domain logic and APIs.",
-      "Microservice / container nghiệp vụ độc lập, đóng gói logic miền và cung cấp API / sự kiện.",
+      `Microservice ${name}: receives calls from ${hasCallers ? callers : "gateway/callers"} and connects to ${hasTargets ? targets : "its datastore/peers"}.`,
+      `Dịch vụ ${name}: tiếp nhận yêu cầu từ ${hasCallers ? callers : "cổng vào/dịch vụ khác"} và kết nối tới ${hasTargets ? targets : "cơ sở dữ liệu/dịch vụ liên quan"} để xử lý nghiệp vụ.`,
     );
   }
   return t(
-    "Structural code module (Controller, Service, Repository, or Client) participating in dependency flow.",
-    "Thành phần mã nguồn cấu trúc (Controller, Service, Repository hoặc Client) tham gia luồng phụ thuộc.",
+    `Code module in ${serviceName} participating in ${hasCallers || hasTargets ? `${callers} → ${targets}` : "the dependency flow"}.`,
+    `Thành phần mã nguồn thuộc ${serviceName} tham gia luồng xử lý từ ${callers} đến ${targets}.`,
   );
 }
 
@@ -1112,11 +1177,19 @@ export function ElementDetailsPanel({
             <div role="tabpanel" hidden={visibleTab !== "overview"} className="space-y-3">
               <div className="rounded-lg border bg-muted/20 p-3">
                 <p className="text-xs leading-5 text-foreground">
-                  {summarizeSwdRole(element, edge, t)}
+                  {summarizeSwdRole(element, edge, t, {
+                    parentName: parent?.name,
+                    incomingNames: incomingPeers.map((p) => p.name),
+                    outgoingNames: outgoingPeers.map((p) => p.name),
+                    fromName: edge ? nameOf(edge.from) : undefined,
+                    toName: edge ? nameOf(edge.to) : undefined,
+                  })}
                 </p>
-                {cleanedDescription && cleanedDescription !== element?.name && (
-                  <p className="mt-1.5 text-xs text-muted-foreground">{cleanedDescription}</p>
-                )}
+                {cleanedDescription &&
+                  cleanedDescription !== element?.name &&
+                  !GENERIC_BOILERPLATE_DESCRIPTION_RE.test(cleanedDescription) && (
+                    <p className="mt-1.5 text-xs text-muted-foreground">{cleanedDescription}</p>
+                  )}
                 {edge && !element && (
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <Badge variant="secondary" className="text-[11px]">
@@ -1276,7 +1349,7 @@ export function ElementDetailsPanel({
                   }}
                 >
                   <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
-                  {t("✨ Ask AI for a simple explanation", "✨ Hỏi AI giải thích dễ hiểu")}
+                  {t("Ask AI for a simple explanation", "Hỏi AI giải thích dễ hiểu")}
                 </Button>
               </div>
             </div>
