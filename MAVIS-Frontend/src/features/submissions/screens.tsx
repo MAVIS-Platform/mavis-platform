@@ -438,7 +438,6 @@ function TeachingSubmissions() {
         : base.filter((s) => s.assignmentId === selectedAssignmentId);
     return {
       total: scoped.length,
-      needsRevision: scoped.filter((s) => s.labOutcome === "NEEDS_REVISION").length,
     };
   }, [allClassSubs.data, selectedAssignmentId]);
 
@@ -446,7 +445,7 @@ function TeachingSubmissions() {
     <div className="min-w-0 max-w-full space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <div
-          className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-muted/40 p-1"
+          className="inline-flex flex-wrap items-center gap-2"
           role="tablist"
           aria-label={t("Grading views", "Chế độ chấm điểm")}
         >
@@ -480,36 +479,16 @@ function TeachingSubmissions() {
               role="tab"
               aria-selected={item.active}
               onClick={item.onClick}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                 item.active
-                  ? "bg-background text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
+                  ? "border-primary bg-primary text-primary-foreground shadow-xs hover:bg-primary-hover"
+                  : "border-primary bg-background text-primary hover:bg-primary/10"
               }`}
             >
               {item.label}
             </button>
           ))}
         </div>
-        {viewMode === "queue" && (
-          <button
-            type="button"
-            aria-pressed={outcomeFilter === "NEEDS_REVISION"}
-            onClick={() => {
-              const nextOutcome = outcomeFilter === "NEEDS_REVISION" ? "ALL" : "NEEDS_REVISION";
-              setReviewStatusFilter("ALL");
-              setOutcomeFilter(nextOutcome);
-              syncFilterUrl({ status: "ALL", outcome: nextOutcome });
-            }}
-            className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
-              outcomeFilter === "NEEDS_REVISION"
-                ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground"
-            }`}
-          >
-            {t("Needs revision", "Cần sửa")}
-            {allClassSubs.isSuccess ? ` (${counts.needsRevision})` : ""}
-          </button>
-        )}
       </div>
 
       {!courseAccess.canManageGrades ? (
