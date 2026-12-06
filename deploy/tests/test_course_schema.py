@@ -96,6 +96,7 @@ class MigrationTest(unittest.TestCase):
             ("V53__Quiz_Pass_Threshold_Above_70.sql", 53, "mavis_deployment_schema_versions"),
             ("V54__Course_Pause_Lifecycle.sql", 54, "course_pause_reason"),
             ("V55__Fix_Course_Lifecycle_Notification_Trigger.sql", 55, "v_event_key"),
+            ("V58__Course_Lab_List.sql", 58, "course_lab_list_entries"),
         ):
             registered, probe = module.MIGRATIONS[filename]
             self.assertEqual(registered, version)

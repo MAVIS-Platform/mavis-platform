@@ -203,6 +203,20 @@ SELECT CASE
     WHEN pg_get_functiondef(to_regprocedure('mavis_course_lifecycle_notification()')) LIKE '%v_event_key%' THEN 'ready'
     ELSE 'missing' END;
 """),
+    "V58__Course_Lab_List.sql": (58, """
+WITH expected(present) AS (VALUES
+    (to_regclass('course_lab_list_entries') IS NOT NULL),
+    (EXISTS (SELECT FROM information_schema.columns WHERE table_schema = current_schema()
+             AND table_name = 'course_lab_list_entries' AND column_name = 'workspace_id'
+             AND data_type = 'uuid')),
+    (EXISTS (SELECT FROM pg_constraint
+             WHERE conrelid = to_regclass('course_lab_list_entries')
+             AND conname = 'uq_course_lab_list_workspace_assignment' AND contype = 'u'))
+)
+SELECT CASE WHEN bool_and(present) THEN 'ready'
+            WHEN bool_or(present) THEN 'partial'
+            ELSE 'missing' END FROM expected;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'
