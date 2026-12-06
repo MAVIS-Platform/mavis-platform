@@ -2052,7 +2052,7 @@ test("HyperMesh Audit P0-1..P1-9: multi-lab auto-link, receipt sealing & cache s
   assert.ok(standalone.includes("initialLoadError"));
 });
 
-test("Follow-up polish: submission BFF timeout/fast-submit, multi-lab step-3 prev link scoping, and Active New Lab guard", () => {
+test("Follow-up polish: submission BFF timeout/fast-submit, multi-lab step-3 prev link scoping, and Add Lab CTA", () => {
   const adapter = fs.readFileSync(
     path.join(__dirname, "../src/lib/api/backend-adapter.ts"),
     "utf8",
@@ -2085,10 +2085,9 @@ test("Follow-up polish: submission BFF timeout/fast-submit, multi-lab step-3 pre
   assert.ok(moduleSteps.includes("!assignmentId || !item.assignmentId || item.assignmentId === assignmentId"));
   assert.ok(screens.includes("const isSameAssignment = targetAssignmentId === assignmentId;"));
   assert.ok(screens.includes("const isSameLabItem = !item.assignmentId || item.assignmentId === assignmentId;"));
-  assert.match(
-    labAuthoring,
-    /\{assignment && courseAccess\.canCreateLabs && \(\s*<Button[\s\S]{0,900}t\("New Lab", "Tạo Lab mới"\)/,
-  );
+  assert.ok(labAuthoring.includes('t("Add Lab", "Thêm Lab")'));
+  assert.doesNotMatch(labAuthoring, /t\("New Lab", "Tạo Lab mới"\)/);
+  assert.doesNotMatch(labAuthoring, /t\("Switch Lab/, "Lab authoring no longer renders the retired switcher bar");
 });
 
 test("Submission detail UX cleanup: hides raw SHA-256 digests, deduplicates notes/snapshots, and clearly labels student snapshot captions", () => {
