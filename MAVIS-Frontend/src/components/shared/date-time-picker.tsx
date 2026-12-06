@@ -73,6 +73,12 @@ export function DateTimePicker({
         className="z-(--z-feedback) max-h-[calc(100dvh-2rem)] w-[min(21rem,calc(100vw-2rem))] overflow-y-auto p-0"
       >
         <Calendar
+          className="w-full"
+          classNames={{
+            root: "w-full",
+            months: "w-full",
+            month: "w-full",
+          }}
           mode="single"
           selected={selected}
           onSelect={(date) => {

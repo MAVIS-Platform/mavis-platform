@@ -157,6 +157,8 @@ test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, V
   assert.ok(dateTimePicker.includes('collisionPadding={16}'));
   assert.ok(dateTimePicker.includes('sticky="always"'));
   assert.ok(dateTimePicker.includes('max-h-[calc(100dvh-2rem)]'));
+  assert.ok(dateTimePicker.includes('months: "w-full"'));
+  assert.ok(dateTimePicker.includes('month: "w-full"'));
 
   const popover = read("src/components/ui/popover.tsx");
   assert.ok(popover.includes("PopoverPrimitive.Portal"));
