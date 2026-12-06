@@ -345,7 +345,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                       <Button
                         type="button"
                         size="sm"
-                        variant={alreadyAdded ? "secondary" : "outline"}
+                        variant={alreadyAdded ? "secondary" : "default"}
                         disabled={importToLibrary.isPending || alreadyAdded}
                         onClick={() =>
                           importToLibrary.mutate({
@@ -359,7 +359,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                       >
                         {alreadyAdded
                           ? t("Added", "Đã có")
-                          : t("Add to lesson list", "Thêm vào danh sách")}
+                          : t("Add", "Thêm")}
                       </Button>
                     </div>
                   );

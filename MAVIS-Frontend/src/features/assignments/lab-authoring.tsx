@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
+  Library,
   Pencil,
   Plus,
   Search,
@@ -284,18 +285,7 @@ export function LabAuthoring() {
     <section className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border">
       <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 text-[11px] font-bold tracking-wide text-muted-foreground uppercase dark:border-border">
         <span>{t("Lab List", "Danh sách Lab")}</span>
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="h-7 px-2 text-[11px] normal-case"
-            onClick={() => setLibraryOpen(true)}
-          >
-            {t("Lab Library", "Thư viện Lab")}
-          </Button>
-          <span>{t("Actions", "Thao tác")}</span>
-        </div>
+        <span>{t("Actions", "Thao tác")}</span>
       </div>
       {labList.isPending ? (
         <div className="px-4 py-6 text-sm text-muted-foreground">{t("Loading Labs…", "Đang tải Lab…")}</div>
@@ -340,6 +330,13 @@ export function LabAuthoring() {
 
   const hubContent = (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-2xl font-bold">{t("Labs", "Danh sách Lab")}</h2>
+        <Button type="button" variant="default" onClick={() => setLibraryOpen(true)}>
+          <Library className="mr-1.5 size-4" aria-hidden="true" />
+          {t("Lab Library", "Thư viện Lab")}
+        </Button>
+      </div>
       {!courseAccess.isEditable && section === "create" && (
         <div
           role="status"
