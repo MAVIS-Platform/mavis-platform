@@ -6,15 +6,11 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
-  ArrowUpRight,
-  FilePlus2,
   Pencil,
   Plus,
   Search,
   Trash2,
-  type LucideIcon,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -79,10 +75,8 @@ export function LabAuthoring() {
   const allLabs = assignments.data ?? [];
   const assignment = allLabs.find((item) => item.id === activeAssignmentId);
   const setup = useCourseSetup(workspaceId);
-  const setupLab = setup.data?.labs?.find((item) => item.assignmentId === activeAssignmentId);
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const courseAccess = lecturerCourseAccess(workspace?.status);
-  const isPublished = Boolean(setupLab?.published || assignment?.labOrder != null);
   const cache = useQueryClient();
   const createDraftLab = useApiMutation("createAssignment");
   const deleteLibraryLab = useApiMutation("deleteAssignment");
@@ -234,15 +228,6 @@ export function LabAuthoring() {
     );
   }
 
-  const sectionItems: Array<{
-    id: LabWorkspaceSection;
-    en: string;
-    vi: string;
-    icon: LucideIcon;
-  }> = [
-    { id: "create", en: "Lab Creation", vi: "Tạo Lab", icon: FilePlus2 },
-    { id: "library", en: "Lab Library", vi: "Thư viện Lab", icon: FilePlus2 },
-  ];
   const changeSection = (next: LabWorkspaceSection) => {
     const query = new URLSearchParams(params?.toString() ?? "");
     query.set("workspace", workspaceId);
@@ -259,22 +244,32 @@ export function LabAuthoring() {
           onContinue={createLinkedStudioLab}
         />
       ) : !assignment ? (
-        <section className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-card px-6 py-14 text-center shadow-sm dark:border-border">
-          <Button
+        <>
+          <button
             type="button"
-            size="lg"
+            className="flex w-full flex-col items-center justify-center rounded-2xl border border-dashed border-primary/50 bg-primary/[0.03] px-6 py-10 text-center transition-colors hover:bg-primary/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-60 dark:bg-primary/[0.06]"
             disabled={createDraftLab.isPending || !courseAccess.canCreateLabs}
             onClick={launchNewStudioLab}
           >
-            {t("Select repository for Studio Live", "Chọn repository cho Studio Live")}
-            <ArrowUpRight className="ml-1.5 size-4" aria-hidden="true" />
-          </Button>
+            <span className="flex size-11 items-center justify-center rounded-full border-2 border-dashed border-primary/55 text-primary">
+              <Plus className="size-6" aria-hidden="true" />
+            </span>
+            <span className="mt-3 text-base font-semibold text-foreground">
+              {t("Add Lab", "Thêm Lab")}
+            </span>
+            <span className="mt-1 max-w-xl text-sm leading-relaxed text-muted-foreground">
+              {t(
+                "Select a reference repository, then configure the Lab in Studio Live.",
+                "Chọn repository tham chiếu, sau đó cấu hình Lab trong Studio Live.",
+              )}
+            </span>
+          </button>
           {createDraftLab.error && (
             <div className="mt-4 w-full max-w-md text-left">
               <ErrorState error={createDraftLab.error} onRetry={launchNewStudioLab} />
             </div>
           )}
-        </section>
+        </>
       ) : (
         <LabStudioSection
           key={assignment.id}
@@ -289,7 +284,18 @@ export function LabAuthoring() {
     <section className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border">
       <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 text-[11px] font-bold tracking-wide text-muted-foreground uppercase dark:border-border">
         <span>{t("Lab List", "Danh sách Lab")}</span>
-        <span>{t("Actions", "Thao tác")}</span>
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 px-2 text-[11px] normal-case"
+            onClick={() => setLibraryOpen(true)}
+          >
+            {t("Lab Library", "Thư viện Lab")}
+          </Button>
+          <span>{t("Actions", "Thao tác")}</span>
+        </div>
       </div>
       {labList.isPending ? (
         <div className="px-4 py-6 text-sm text-muted-foreground">{t("Loading Labs…", "Đang tải Lab…")}</div>
@@ -303,10 +309,6 @@ export function LabAuthoring() {
             <div key={entry.assignmentId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">{lab.title}</p>
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  <Badge variant="outline">C1–C3</Badge>
-                  {lab.requireRuntimeTrace && <Badge variant="outline">{t("Studio Live", "Studio Live")}</Badge>}
-                </div>
               </div>
               {courseAccess.isEditable && (
                 <div className="flex shrink-0 items-center gap-2">
@@ -338,91 +340,6 @@ export function LabAuthoring() {
 
   const hubContent = (
     <div className="space-y-4">
-      <div className="space-y-3 rounded-2xl border border-slate-300 bg-card p-3 shadow-sm dark:border-border">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <nav
-            aria-label={t("Lab workspace", "Không gian Lab")}
-            className="flex flex-wrap items-center gap-1.5"
-          >
-            {sectionItems.map((item) => {
-              const Icon = item.icon;
-              const active = section === item.id;
-              return (
-                <Button
-                  key={item.id}
-                  type="button"
-                  size="sm"
-                  variant={active ? "default" : "ghost"}
-                  className={
-                    active
-                      ? "px-2.5 text-xs font-semibold whitespace-nowrap"
-                      : "px-2.5 text-xs font-semibold whitespace-nowrap text-foreground/80 hover:bg-primary/10 hover:text-primary"
-                  }
-                  aria-pressed={active}
-                  onClick={() => {
-                    if (item.id === "library") {
-                      setLibraryOpen(true);
-                      return;
-                    }
-                    changeSection(item.id);
-                  }}
-                >
-                  <Icon className="mr-1.5 size-4" aria-hidden="true" />
-                  {t(item.en, item.vi)}
-                </Button>
-              );
-            })}
-          </nav>
-
-          {section === "create" && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              {assignment && courseAccess.canCreateLabs && (
-                <Badge
-                  variant={isPublished ? "success" : "secondary"}
-                  className="shrink-0 font-semibold whitespace-nowrap"
-                >
-                  {isPublished ? t("Published", "Đã công bố") : t("Draft", "Bản nháp")}
-                </Badge>
-              )}
-              {labListItems.length > 0 && (
-                <select
-                  aria-label={t("Switch Lab", "Chuyển nhanh bài Lab")}
-                  value={activeAssignmentId}
-                  onChange={(event) => {
-                    const nextId = event.target.value;
-                    if (!nextId) return;
-                    router.push(
-                      `/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(nextId)}`,
-                    );
-                  }}
-                  className="h-9 w-72 sm:w-96 xl:w-[440px] max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-lg border border-slate-300 bg-card px-2.5 text-xs font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-border"
-                >
-                  <option value="">{t("Switch Lab…", "Chuyển nhanh bài Lab…")}</option>
-                  {labListItems.map(({ lab: item }) => (
-                    <option key={item.id} value={item.id}>
-                      {item.title}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {assignment && courseAccess.canCreateLabs && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="shrink-0 px-2.5 text-xs whitespace-nowrap"
-                  disabled={createDraftLab.isPending}
-                  onClick={launchNewStudioLab}
-                >
-                  <Plus className="mr-1 size-3.5" aria-hidden="true" />
-                  {t("New Lab", "Tạo Lab mới")}
-                </Button>
-              )}
-            </div>
-          )}
-        </div>
-
-      </div>
       {!courseAccess.isEditable && section === "create" && (
         <div
           role="status"
@@ -501,10 +418,6 @@ export function LabAuthoring() {
                     <div key={lab.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-3 last:border-b-0 dark:border-border">
                       <div className="min-w-0">
                         <p className="truncate text-sm font-semibold">{lab.title}</p>
-                        <div className="mt-1 flex flex-wrap gap-1.5">
-                          <Badge variant="outline">C1–C3</Badge>
-                          {lab.requireRuntimeTrace && <Badge variant="outline">{t("Studio Live", "Studio Live")}</Badge>}
-                        </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         <Button
@@ -514,7 +427,7 @@ export function LabAuthoring() {
                           onClick={() => addToLabList.mutate(lab.id)}
                         >
                           <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-                          {inLabList ? t("In Lab List", "Đã có trong danh sách") : t("Add to Lab List", "Thêm vào danh sách Lab")}
+                          {inLabList ? t("Added", "Đã thêm") : t("Add", "Thêm")}
                         </Button>
                         <Button
                           type="button"

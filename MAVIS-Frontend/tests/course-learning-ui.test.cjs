@@ -1161,13 +1161,14 @@ test("Lab Creation keeps repository and Studio authoring while the Lab List owns
   const lesson = read("src/features/workspaces/theory-library.tsx");
 
   assert.doesNotMatch(navigation, /label: "Lab Library"|label: "Theory Library"/);
-  assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
+  assert.ok(authoring.includes('t("Lab Library", "Thư viện Lab")'));
+  assert.ok(authoring.includes('t("Add Lab", "Thêm Lab")'));
+  assert.doesNotMatch(authoring, /aria-label=\{t\("Lab workspace"/);
   assert.ok(authoring.includes("Lab List"));
   assert.ok(authoring.includes("course-lab-list"));
   assert.match(authoring, /<Dialog\s+open=\{libraryOpen\}/);
   assert.doesNotMatch(authoring, /LabTheorySection|id: "theory"|Lab theory/);
   assert.doesNotMatch(navigation, /id: "lab-authoring"[\s\S]*?label: "Labs"/);
-  assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
   assert.doesNotMatch(authoring, /<Assignments embedded \/>/);
   assert.doesNotMatch(navigation, /label: "Lab Authoring"/);
   assert.ok(assignments.includes('t("All Labs", "Tất cả Lab")'));
