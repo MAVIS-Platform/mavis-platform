@@ -4389,4 +4389,7 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
   assert.match(workbenchSrc, /\{!isChangeImpactExercise && \(\s*<div className="space-y-2\.5">/);
   assert.ok(!workbenchSrc.includes('{t("All Services", "Tất cả Service")}'));
   assert.ok(!workbenchSrc.includes("/* Bottom Quick Shortcuts */"));
+
+  // 7. Lecturers can Playtest (?mode=student) on a paused (INACTIVE) course without hitting the student pause lock
+  assert.ok(standaloneSrc.includes('const courseIsPaused = !canManage && workspace?.status === "INACTIVE";'));
 });

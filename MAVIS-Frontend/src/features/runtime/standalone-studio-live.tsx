@@ -197,7 +197,8 @@ function StandaloneStudioContent() {
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const isAuthorMode = Boolean(canManage && requestedMode !== "student");
-  const courseIsPaused = !isAuthorMode && workspace?.status === "INACTIVE";
+  // Lecturers/admins may still Playtest (?mode=student) while a course is paused (INACTIVE); only students are locked out.
+  const courseIsPaused = !canManage && workspace?.status === "INACTIVE";
 
   useEffect(() => {
     const refreshCourseAvailability = () => void workspaces.refetch();

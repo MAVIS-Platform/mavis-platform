@@ -3049,6 +3049,6 @@ test("Course pause lifecycle keeps reading available but blocks student quiz, St
   assert.match(syllabus, /paused=\{courseIsPaused\}/);
   assert.match(quiz, /paused = false/);
   assert.match(quiz, /if \(paused\) return/);
-  assert.match(studio, /const courseIsPaused = !isAuthorMode && workspace\?\.status === "INACTIVE"/);
+  assert.match(studio, /const courseIsPaused = !canManage && workspace\?\.status === "INACTIVE"/);
   assert.match(studio, /Studio Live actions are unavailable until the lecturer reopens the course/);
 });
