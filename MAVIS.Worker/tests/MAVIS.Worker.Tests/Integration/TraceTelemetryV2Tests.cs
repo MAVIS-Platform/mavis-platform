@@ -38,6 +38,50 @@ public sealed class TraceTelemetryV2Tests
     }
 
     [Fact]
+    public void CorrelatorSurfacesFailedOrphanClientSpanToDownedComposeService()
+    {
+        var trace = new string('b', 32);
+        var failedClientId = new string('3', 16);
+        var externalClientId = new string('4', 16);
+        var okClientId = new string('5', 16);
+        var json = """
+        {"resourceSpans":[{"resource":{"attributes":[{"key":"service.name","value":{"stringValue":"payment-service"}}]},
+          "scopeSpans":[{"spans":[
+            {"traceId":"TRACE","spanId":"FAILED","name":"POST","kind":3,
+             "startTimeUnixNano":"1000","endTimeUnixNano":"4000",
+             "status":{"code":"STATUS_CODE_ERROR"},
+             "attributes":[{"key":"url.full","value":{"stringValue":"http://notification-worker:8080/api/v1/notifications/dispatch"}}]},
+            {"traceId":"TRACE","spanId":"EXT","name":"POST","kind":3,
+             "startTimeUnixNano":"1000","endTimeUnixNano":"2000",
+             "status":{"code":"STATUS_CODE_ERROR"},
+             "attributes":[{"key":"url.full","value":{"stringValue":"https://external.example.com/hook"}}]},
+            {"traceId":"TRACE","spanId":"OK","name":"GET","kind":3,
+             "startTimeUnixNano":"1000","endTimeUnixNano":"2000",
+             "status":{"code":"STATUS_CODE_OK"},
+             "attributes":[{"key":"server.address","value":{"stringValue":"notification-worker"}}]}
+          ]}]}]}
+        """
+            .Replace("TRACE", trace)
+            .Replace("FAILED", failedClientId)
+            .Replace("EXT", externalClientId)
+            .Replace("OK", okClientId);
+
+        var result = TraceCorrelator.Correlate("s", "m", json, new Dictionary<string, string>
+        {
+            ["payment-service"] = "model-payment",
+            ["notification-worker"] = "model-notification",
+        });
+
+        var interaction = Assert.Single(result.Interactions!);
+        Assert.Equal("payment-service", interaction.FromService);
+        Assert.Equal("notification-worker", interaction.ToService);
+        Assert.Equal("model-payment", interaction.FromModelServiceId);
+        Assert.Equal("model-notification", interaction.ToModelServiceId);
+        Assert.Equal(failedClientId, interaction.ParentSpanId);
+        Assert.Equal(failedClientId, interaction.ChildSpanId);
+    }
+
+    [Fact]
     public void BudgetOrdersByRotationNameNotMtimeAndStopsAtFirstGap()
     {
         var root = Directory.CreateTempSubdirectory("mavis-trace-budget-").FullName;

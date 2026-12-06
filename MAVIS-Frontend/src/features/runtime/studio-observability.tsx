@@ -1784,6 +1784,7 @@ export function StudioObservability({
     }
 
     const builtEdges: StudioThreeEdge[] = [];
+    const pausedServices = new Set(builtNodes.filter((n) => n.isPaused).map((n) => n.id));
     const staticProtocolByPair = new Map(
       staticEdges.map((edge) => [`${edge.from}->${edge.to}`, edge.protocol]),
     );
@@ -1864,28 +1865,37 @@ export function StudioObservability({
       const protocol = staticProtocolByPair.get(pairKey) ?? null;
       const status = span?.httpStatusCode;
       const httpError = typeof status === "number" && status >= 400 && status <= 599;
-      const edgeSevered =
+      const targetStopped =
+        replicasFor(edge.toService) === 0 ||
+        Boolean(authorHighlights?.authorStoppedServices?.has(edge.toService));
+      const targetPaused = !targetStopped && pausedServices.has(edge.toService);
+      const hasTelemetryError =
         httpError ||
         span?.spanStatus?.toUpperCase() === "ERROR" ||
         (sg !== undefined && sg.errorRatePercent >= 5);
+      const edgeSevered = targetStopped || hasTelemetryError;
       const edgeDegraded =
         !edgeSevered &&
-        sg !== undefined &&
-        (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250);
+        (targetPaused ||
+          (sg !== undefined && (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250)));
       const faultLabel = span?.circuitOpen
         ? "CIRCUIT OPEN"
         : sg && sg.errorRatePercent >= 5
           ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
           : httpError
             ? `${status} ✕`
-            : "CALL FAILED";
+            : targetStopped && !hasTelemetryError
+              ? t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")
+              : "CALL FAILED";
       const durationNs = span?.durationNanoseconds?.trim();
       const durationMs = durationNs ? Number(durationNs) / 1_000_000 : NaN;
-      const latencyLabel = sg
-        ? `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`
-        : Number.isFinite(durationMs) && durationMs >= 0
-          ? `${simulated ? "≈ " : ""}${durationMs > 0 && durationMs < 0.1 ? "<0.1" : Number(durationMs.toFixed(durationMs < 10 ? 1 : 0))} ms`
-          : null;
+      const latencyLabel = targetPaused
+        ? t("PAUSED", "TẠM DỪNG")
+        : sg
+          ? `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`
+          : Number.isFinite(durationMs) && durationMs >= 0
+            ? `${simulated ? "≈ " : ""}${durationMs > 0 && durationMs < 0.1 ? "<0.1" : Number(durationMs.toFixed(durationMs < 10 ? 1 : 0))} ms`
+            : null;
       const targetReplicas = replicasFor(edge.toService);
       // Unified 4-state wire palette: Rose=error, Amber=degraded, Emerald=healthy live traffic, Dashed Gray=static only
       const edgeColor = edgeSevered
@@ -1922,8 +1932,13 @@ export function StudioObservability({
     sgOnlyEdges.forEach((sg, idx) => {
       const pairKey = `${sg.client}->${sg.server}`;
       const protocol = staticProtocolByPair.get(pairKey) ?? null;
-      const edgeSevered = sg.errorRatePercent >= 5;
-      const edgeDegraded = !edgeSevered && (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250);
+      const targetStopped =
+        replicasFor(sg.server) === 0 ||
+        Boolean(authorHighlights?.authorStoppedServices?.has(sg.server));
+      const targetPaused = !targetStopped && pausedServices.has(sg.server);
+      const edgeSevered = targetStopped || sg.errorRatePercent >= 5;
+      const edgeDegraded =
+        !edgeSevered && (targetPaused || sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250);
       const edgeColor = edgeSevered
         ? "#e11d48"
         : edgeDegraded
@@ -1931,9 +1946,14 @@ export function StudioObservability({
           : isLight
             ? "#059669"
             : "#10b981";
-      const label = edgeSevered
-        ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
-        : `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`;
+      const label =
+        targetStopped && sg.errorRatePercent < 5
+          ? t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")
+          : edgeSevered
+            ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
+            : targetPaused
+              ? t("PAUSED", "TẠM DỪNG")
+              : `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`;
       const { speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(sg.rps);
       builtEdges.push({
         id: `sg:${pairKey}:${idx}`,

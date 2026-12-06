@@ -3786,6 +3786,16 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
       !terminalConsoleSrc.includes("copyVisibleOutput"),
     "Logs console must omit cluttered wrap/copy/noise buttons and render a fixed bottom guard bar with live-tail",
   );
+  const observabilitySrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
+    "utf8",
+  );
+  assert.ok(
+    observabilitySrc.includes("replicasFor(edge.toService) === 0") &&
+      observabilitySrc.includes("replicasFor(sg.server) === 0") &&
+      observabilitySrc.includes('t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")'),
+    "Observed & serviceGraph edges must reconcile live Docker 0x/PAUSED target state so downed targets never stay stale green",
+  );
 
   // Change Impact live-E2E bug fixes:
   // 1. Selecting a 2nd service in Change Impact must NOT overwrite existing targetChangeActions

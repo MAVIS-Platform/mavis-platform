@@ -21,6 +21,7 @@ public static class TraceCorrelator
         if (string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(modelVersionId) || otlpJson.Length > 16_777_216)
             throw new ArgumentException("Invalid correlation input.");
         var spans = new Dictionary<(string Trace, string Span), CorrelatedSpan>();
+        var clientPeerBySpan = new Dictionary<(string Trace, string Span), string>();
         var warnings = new HashSet<string>(StringComparer.Ordinal);
         using var document = JsonDocument.Parse(otlpJson, new JsonDocumentOptions { MaxDepth = 64 });
         if (!document.RootElement.TryGetProperty("resourceSpans", out var resources) || resources.ValueKind != JsonValueKind.Array)
@@ -70,6 +71,7 @@ public static class TraceCorrelator
                         { "2" or "STATUS_CODE_ERROR" => "Error", "1" or "STATUS_CODE_OK" => "Ok", "0" or "STATUS_CODE_UNSET" => "Unset", _ => null };
                     int? httpStatus = null;
                     string? httpMethod = null, route = null, dbSystem = null, dbOperation = null, messagingSystem = null, destination = null;
+                    string? peerService = null, serverAddress = null, urlHost = null;
                     if (entry.TryGetProperty("attributes", out var spanAttributes))
                         foreach (var attribute in spanAttributes.EnumerateArray())
                         {
@@ -87,14 +89,26 @@ public static class TraceCorrelator
                                 case "db.operation" or "db.operation.name": dbOperation = Label(stringValue, 64); break;
                                 case "messaging.system": messagingSystem = Label(stringValue, 32); break;
                                 case "messaging.destination.name": destination = Label(stringValue, 96); break;
+                                case "peer.service": peerService ??= Label(stringValue, 96); break;
+                                case "server.address" or "net.peer.name": serverAddress ??= Label(stringValue, 96); break;
+                                case "url.full" or "http.url":
+                                    if (urlHost is null && Uri.TryCreate(stringValue.Trim(), UriKind.Absolute, out var parsedUri) && !string.IsNullOrWhiteSpace(parsedUri.Host))
+                                        urlHost = Label(parsedUri.Host, 96);
+                                    break;
                             }
                         }
                     // Labels come only from allowlisted low-cardinality attributes; free-form span names are never trusted.
                     route ??= dbOperation is not null ? Label($"{dbSystem ?? "db"} {dbOperation}", 128)
                         : destination is not null ? Label($"{messagingSystem ?? "messaging"} {destination}", 128) : null;
+                    var spanKind = Text(entry, "kind");
                     var span = new CorrelatedSpan(trace, id, parent.Length == 0 ? null : parent, canonicalService, mapped,
-                        Text(entry, "kind"), traceSteps?.GetValueOrDefault(trace), startTime, duration, status, httpStatus, httpMethod, route);
+                        spanKind, traceSteps?.GetValueOrDefault(trace), startTime, duration, status, httpStatus, httpMethod, route);
                     if (!spans.TryAdd((trace, id), span)) warnings.Add("DUPLICATE_SPAN_ID");
+                    else if (IsClientKind(spanKind))
+                    {
+                        var peerCandidate = peerService ?? serverAddress ?? urlHost;
+                        if (peerCandidate is not null) clientPeerBySpan[(trace, id)] = peerCandidate;
+                    }
                 }
             }
         }
@@ -126,12 +140,42 @@ public static class TraceCorrelator
         }
         if (spans.Count == 0) warnings.Add("NO_USABLE_SPANS");
         warnings.Add("ATTRIBUTES_EVENTS_AND_SPAN_NAMES_OMITTED_FOR_REDACTION");
-        var interactions = edges.Select(e => (edge: e, parent: spans[(e.TraceId, e.ParentSpanId)], child: spans[(e.TraceId, e.ChildSpanId)]))
+        var interactionList = edges.Select(e => (edge: e, parent: spans[(e.TraceId, e.ParentSpanId)], child: spans[(e.TraceId, e.ChildSpanId)]))
             .Where(p => p.parent.RuntimeService != p.child.RuntimeService)
             .Select(p => new ObservedServiceInteraction(p.edge.TraceId, p.parent.RuntimeService, p.child.RuntimeService,
-                p.parent.ModelServiceId, p.child.ModelServiceId, p.edge.ParentSpanId, p.edge.ChildSpanId)).ToArray();
-        return new(sessionId, modelVersionId, ordered, edges, warnings.ToArray(), interactions);
+                p.parent.ModelServiceId, p.child.ModelServiceId, p.edge.ParentSpanId, p.edge.ChildSpanId)).ToList();
+        var correlatedClientSpans = new HashSet<(string Trace, string Span)>(
+            interactionList.Select(i => (i.TraceId, i.ParentSpanId)));
+        // When a downstream target is STOPPED (0x) or PAUSED, no SERVER span exists; surface failed CLIENT spans targeting known Compose services.
+        foreach (var (spanKey, peerHost) in clientPeerBySpan)
+        {
+            if (correlatedClientSpans.Contains(spanKey)) continue;
+            var clientSpan = spans[spanKey];
+            var isFailed = string.Equals(clientSpan.SpanStatus, "Error", StringComparison.OrdinalIgnoreCase)
+                || clientSpan.HttpStatusCode is >= 400 and <= 599;
+            if (!isFailed) continue;
+            string? targetService = null;
+            string? targetModelId = null;
+            if (confirmedMappings.TryGetValue(peerHost, out var exactModelId))
+            {
+                targetService = peerHost;
+                targetModelId = exactModelId;
+            }
+            else if (normalizedMappings.TryGetValue(NormalizeServiceKey(peerHost), out var normMatch))
+            {
+                targetService = normMatch.ServiceKey;
+                targetModelId = normMatch.ModelElementId;
+            }
+            if (targetService is null || string.Equals(targetService, clientSpan.RuntimeService, StringComparison.Ordinal)) continue;
+            interactionList.Add(new ObservedServiceInteraction(
+                clientSpan.TraceId, clientSpan.RuntimeService, targetService,
+                clientSpan.ModelServiceId, targetModelId, clientSpan.SpanId, clientSpan.SpanId));
+        }
+        return new(sessionId, modelVersionId, ordered, edges, warnings.ToArray(), interactionList.ToArray());
     }
+
+    private static bool IsClientKind(string kind) =>
+        kind is "3" or "SPAN_KIND_CLIENT" or "CLIENT";
 
     private static string Text(JsonElement e, string key) => e.TryGetProperty(key, out var value) ? value.ToString() : "";
     private static bool Hex(string value, int length) => value.Length == length && value.All(Uri.IsHexDigit) && value.Any(c => c != '0');
