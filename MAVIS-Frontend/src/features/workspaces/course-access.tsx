@@ -1229,10 +1229,10 @@ export function CourseRoadmap({
                           ? t("Class archived", "Lớp đã lưu trữ")
                           : lab.reason === "COURSE_INACTIVE"
                             ? t("Class temporarily paused", "Lớp đang tạm ngưng")
-                          : t(
-                              "Pass the preceding labs to unlock.",
-                              "Đạt các Lab trước để mở khóa.",
-                            )}
+                            : t(
+                                "Pass the preceding labs to unlock.",
+                                "Đạt các Lab trước để mở khóa.",
+                              )}
                   </p>
                 </div>
               </div>
@@ -1320,8 +1320,9 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
         <div>
           <h3 className="flex items-center gap-2 text-base font-semibold">
             <KeyRound className="size-4 text-teal-600 dark:text-teal-400" aria-hidden="true" />
-            {t("Class code", "Mã lớp học")}
+            {t("Class Access", "Truy cập lớp học")}
           </h3>
+          <p className="mt-1 text-xs text-muted-foreground">{t("Class code", "Mã lớp học")}</p>
         </div>
         {status.data && (
           <span className="rounded-full border bg-muted/40 px-3 py-1 text-xs font-medium text-muted-foreground">
@@ -1342,6 +1343,9 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
         <div className="rounded-xl border bg-muted/15 p-4 sm:p-5">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 space-y-3">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t("Class code", "Mã lớp học")}
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"

@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore } from "lucide-react";
+import { Archive, ArchiveRestore, ChevronDown, Pencil } from "lucide-react";
 import { useApiMutation, useSession } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import type { AuthoringCourse } from "./course-access";
@@ -18,10 +18,18 @@ import { ErrorState } from "@/components/shared/request-state";
 import { FormField, SelectField } from "@/components/shared/forms";
 import { DateTimePicker } from "@/components/shared/date-time-picker";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useLocale } from "@/lib/i18n/locale-context";
 
 function createInternalWorkspaceCode() {
-  const id = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const id =
+    globalThis.crypto?.randomUUID?.() ??
+    `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   return `course-${id}`.slice(0, 50);
 }
 
@@ -34,7 +42,8 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
     [description, setDescription] = useState("");
   if (!["lecturer", "admin"].includes(session.data?.user?.role ?? "")) return null;
   const trimmedClassCode = classCode.trim();
-  const classCodeInvalid = trimmedClassCode.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedClassCode);
+  const classCodeInvalid =
+    trimmedClassCode.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedClassCode);
   return (
     <Dialog
       open
@@ -140,7 +149,10 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                 {t("Cancel", "Hủy")}
               </Button>
             )}
-            <Button type="submit" disabled={create.isPending || !name.trim() || !trimmedClassCode || classCodeInvalid}>
+            <Button
+              type="submit"
+              disabled={create.isPending || !name.trim() || !trimmedClassCode || classCodeInvalid}
+            >
               {create.isPending
                 ? t("Creating class…", "Đang tạo lớp…")
                 : t("Create class", "Tạo lớp")}
@@ -170,77 +182,132 @@ export function WorkspaceControls({
     update = useApiMutation("updateWorkspace");
   const batch = useApiMutation("batchWorkspaceMembers");
   const [emails, setEmails] = useState("");
+  const [isEditingDetails, setIsEditingDetails] = useState(false);
   const [description, setDescription] = useState(workspace.description ?? "");
   const [email, setEmail] = useState(""),
     [name, setName] = useState(workspace.name),
     [memberRole, setMemberRole] = useState<"STUDENT" | "LECTURER">("STUDENT");
-  const [lifecycleAction, setLifecycleAction] = useState<"activate" | "archive" | "restore" | "deactivate" | null>(null);
+  const [lifecycleAction, setLifecycleAction] = useState<
+    "activate" | "archive" | "restore" | "deactivate" | null
+  >(null);
   const [activationIssue, setActivationIssue] = useState<string | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [pauseResumeAt, setPauseResumeAt] = useState("");
   const [pauseNote, setPauseNote] = useState("");
   const [pauseIssue, setPauseIssue] = useState<string | null>(null);
-  const archived = workspace.status === "ARCHIVED";
-  const activeClass = workspace.status === "ACTIVE";
-  const inactiveClass = workspace.status === "INACTIVE";
+  const classStatus = workspace.status ?? "ACTIVE";
+  const archived = classStatus === "ARCHIVED";
+  const activeClass = classStatus === "ACTIVE";
+  const inactiveClass = classStatus === "INACTIVE";
   useEffect(() => {
     setName(workspace.name);
     setDescription(workspace.description ?? "");
+    setIsEditingDetails(false);
   }, [workspace.description, workspace.name]);
   if (workspace.myRole !== "LECTURER" && session.data?.user?.role !== "admin") return null;
   const showOverview = mode === "overview" || mode === "all";
   const showMembers = mode === "members" || mode === "all";
   const showDetails = showOverview && section !== "lifecycle";
   const showLifecycle = showOverview && section !== "details";
+  const detailsChanged = name !== workspace.name || description !== (workspace.description ?? "");
   return (
     <div className="space-y-3 mt-4">
       {showDetails && (
         <section className="rounded-2xl border bg-card p-5 shadow-xs">
-          <h2 className="text-base font-semibold">{t("Class details", "Thông tin lớp học")}</h2>
-          <form
-            className="mt-4 space-y-4"
-            onSubmit={(e) => {
-              e.preventDefault();
-              update.mutate(
-                { workspaceId: workspace.id, name, description },
-                { onSuccess: () => onSaved?.() },
-              );
-            }}
-          >
-            <FormField label="Workspace name">
-              {(props) => (
-                <Input
-                  {...props}
-                  aria-label="Workspace name"
-                  required
-                  maxLength={255}
-                  value={name}
-                  disabled={archived}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              )}
-            </FormField>
-            <FormField label="Class description">
-              {(props) => (
-                <Textarea
-                  {...props}
-                  value={description}
-                  disabled={archived}
-                  onChange={(e) => setDescription(e.target.value)}
-                  maxLength={5000}
-                />
-              )}
-            </FormField>
-            <div className="flex justify-end">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <h2 className="text-base font-semibold">
+              {t("General Information", "Thông tin chung")}
+            </h2>
+            {!isEditingDetails && !archived && (
               <Button
-                type="submit"
-                disabled={update.isPending || archived}
-                title="Rename and save class settings"
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setIsEditingDetails(true)}
               >
-                {update.isPending ? "Saving..." : "Save class settings"}
+                <Pencil className="mr-2 size-3.5" aria-hidden="true" />
+                {t("Edit", "Chỉnh sửa")}
               </Button>
-            </div>
-          </form>
+            )}
+          </div>
+          {isEditingDetails ? (
+            <form
+              className="mt-4 space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!detailsChanged) return;
+                update.mutate(
+                  { workspaceId: workspace.id, name, description },
+                  {
+                    onSuccess: () => {
+                      setIsEditingDetails(false);
+                      onSaved?.();
+                    },
+                  },
+                );
+              }}
+            >
+              <FormField label={t("Class name", "Tên lớp học")}>
+                {(props) => (
+                  <Input
+                    {...props}
+                    aria-label="Workspace name"
+                    required
+                    maxLength={255}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                )}
+              </FormField>
+              <FormField label={t("Description", "Mô tả")}>
+                {(props) => (
+                  <Textarea
+                    {...props}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    maxLength={5000}
+                  />
+                )}
+              </FormField>
+              <div className="flex flex-wrap justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => {
+                    setName(workspace.name);
+                    setDescription(workspace.description ?? "");
+                    setIsEditingDetails(false);
+                  }}
+                >
+                  {t("Cancel", "Hủy")}
+                </Button>
+                {detailsChanged && (
+                  <Button type="submit" disabled={update.isPending}>
+                    {update.isPending
+                      ? t("Saving…", "Đang lưu…")
+                      : t("Save Changes", "Lưu thay đổi")}
+                  </Button>
+                )}
+              </div>
+            </form>
+          ) : (
+            <dl className="mt-4 space-y-4 text-sm">
+              <div>
+                <dt className="text-xs font-medium text-muted-foreground">
+                  {t("Class name", "Tên lớp học")}
+                </dt>
+                <dd className="mt-1 font-medium">{workspace.name}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted-foreground">
+                  {t("Description", "Mô tả")}
+                </dt>
+                <dd className="mt-1 whitespace-pre-wrap text-foreground">
+                  {workspace.description || t("No description", "Chưa có mô tả")}
+                </dd>
+              </div>
+            </dl>
+          )}
         </section>
       )}
       {showMembers && (
@@ -315,96 +382,88 @@ export function WorkspaceControls({
           </details>
         </>
       )}
-      {showLifecycle && activeClass && (
-        <section className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold">{t("Class status", "Trạng thái lớp học")}</h2>
-            <span className="rounded-full border border-sky-500/30 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-sky-700 dark:text-sky-300">
-              {t("Active", "Đang hoạt động")}
-            </span>
-          </div>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="font-semibold">
-                {t("Switch to Inactive (Edit mode)", "Chuyển về Chưa hoạt động (Chế độ chỉnh sửa)")}
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              className="shrink-0 border-sky-500/50 text-sky-700 hover:bg-sky-500/10 dark:text-sky-300"
-              disabled={update.isPending}
-              onClick={() => setLifecycleAction("deactivate")}
-            >
-              {t("Switch to Inactive", "Chuyển sang Chưa hoạt động")}
-            </Button>
-          </div>
-        </section>
-      )}
-      {showLifecycle && inactiveClass && (
-        <section className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4">
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold">{t("Class status", "Trạng thái lớp học")}</h2>
-            <span className="rounded-full border border-emerald-500/30 bg-background/70 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-              {t("Inactive", "Chưa hoạt động")}
-            </span>
-          </div>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="font-semibold">{t("Activate class", "Kích hoạt lớp học")}</div>
-            </div>
-            <Button type="button" className="shrink-0" disabled={update.isPending} onClick={() => setLifecycleAction("activate")}>
-              {t("Activate class", "Kích hoạt lớp")}
-            </Button>
-          </div>
-        </section>
-      )}
-      {activationIssue && <p role="alert" className="text-sm text-destructive">{activationIssue}</p>}
-      {showLifecycle && !archived && (
-        <section className="rounded-2xl border border-destructive/30 bg-destructive/5 p-5">
-          <h2 className="mb-3 text-base font-semibold text-destructive">{t("Danger zone", "Vùng thao tác nguy hiểm")}</h2>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 font-semibold">
-                <Archive className="size-4 text-destructive" aria-hidden="true" />
-                {t("Archive class", "Lưu trữ lớp học")}
-              </div>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              className="shrink-0 border-destructive/50 text-destructive hover:bg-destructive/10"
-              disabled={archive.isPending}
-              onClick={() => setLifecycleAction("archive")}
-            >
-              <Archive className="mr-2 size-4" aria-hidden="true" />
-              {t("Archive class", "Lưu trữ lớp")}
-            </Button>
-          </div>
-        </section>
-      )}
-      {showLifecycle && archived && (
-        <section className="rounded-xl border border-sky-500/30 bg-sky-500/5 p-4">
-          <h2 className="mb-3 text-base font-semibold">{t("Class status", "Trạng thái lớp học")}</h2>
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      {showLifecycle && (
+        <section className="rounded-2xl border bg-card p-5 shadow-xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="flex items-center gap-2 font-semibold">
-                <Archive className="size-4 text-sky-600" aria-hidden="true" />
-                {t("This class is archived", "Lớp học đang được lưu trữ")}
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold">
+                  {t("Class Status", "Trạng thái lớp học")}
+                </h2>
+                <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-xs font-medium">
+                  {activeClass
+                    ? t("Active", "Đang hoạt động")
+                    : inactiveClass
+                      ? t("Inactive", "Chưa hoạt động")
+                      : t("Archived", "Đã lưu trữ")}
+                </span>
               </div>
+              <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+                {activeClass
+                  ? t(
+                      "This class is available for normal teaching and learning activities.",
+                      "Lớp đang sẵn sàng cho các hoạt động dạy và học bình thường.",
+                    )
+                  : inactiveClass
+                    ? t(
+                        "This class is temporarily inactive. Students cannot continue restricted course activities until it is activated again.",
+                        "Lớp đang tạm ngưng. Sinh viên chưa thể tiếp tục các hoạt động khóa học bị hạn chế cho đến khi lớp được kích hoạt lại.",
+                      )
+                    : t(
+                        "This class is archived and is no longer shown in regular class management. You can restore it when needed.",
+                        "Lớp đã được lưu trữ và không còn hiển thị trong khu vực quản lý lớp thông thường. Bạn có thể khôi phục khi cần.",
+                      )}
+              </p>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              className="shrink-0"
-              disabled={update.isPending}
-              onClick={() => setLifecycleAction("restore")}
-            >
-              <ArchiveRestore className="mr-2 size-4" aria-hidden="true" />
-              {t("Restore class", "Khôi phục lớp")}
-            </Button>
+            {archived ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={update.isPending}
+                onClick={() => setLifecycleAction("restore")}
+              >
+                <ArchiveRestore className="mr-2 size-4" aria-hidden="true" />
+                {t("Restore Class", "Khôi phục lớp")}
+              </Button>
+            ) : (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={archive.isPending || update.isPending}
+                  >
+                    {t("Available Actions", "Các thao tác khả dụng")}
+                    <ChevronDown className="ml-2 size-4" aria-hidden="true" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {activeClass ? (
+                    <DropdownMenuItem onSelect={() => setLifecycleAction("deactivate")}>
+                      {t("Deactivate Class", "Tạm ngưng lớp")}
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem onSelect={() => setLifecycleAction("activate")}>
+                      {t("Activate Class", "Kích hoạt lớp")}
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem
+                    className="text-destructive focus:text-destructive"
+                    onSelect={() => setLifecycleAction("archive")}
+                  >
+                    <Archive className="mr-2 size-4" aria-hidden="true" />
+                    {t("Archive Class", "Lưu trữ lớp")}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
         </section>
+      )}
+      {activationIssue && (
+        <p role="alert" className="text-sm text-destructive">
+          {activationIssue}
+        </p>
       )}
       {[add.error, remove.error, archive.error, update.error].filter(Boolean).map((e, i) => (
         <ErrorState key={i} error={e} />
@@ -422,29 +481,29 @@ export function WorkspaceControls({
           <DialogHeader>
             <DialogTitle>
               {lifecycleAction === "archive"
-                ? t("Archive this class?", "Lưu trữ lớp học này?")
+                ? t("Confirm Class Archiving", "Xác nhận lưu trữ lớp học")
                 : lifecycleAction === "deactivate"
                   ? t("Confirm Class Deactivation", "Tạm ngưng lớp học này?")
                   : lifecycleAction === "activate"
-                    ? t("Activate this class?", "Kích hoạt lớp học này?")
-                  : t("Restore this class?", "Khôi phục lớp học này?")}
+                    ? t("Confirm Class Activation", "Xác nhận kích hoạt lớp học")
+                    : t("Restore this class?", "Khôi phục lớp học này?")}
             </DialogTitle>
             {lifecycleAction !== "deactivate" && (
               <DialogDescription>
                 {lifecycleAction === "archive"
-                ? t(
-                    "Students will no longer be able to access this class. Course content, members, grades, and submission history will not be deleted.",
-                    "Sinh viên sẽ không thể truy cập lớp học này. Nội dung, thành viên, điểm số và lịch sử bài nộp sẽ không bị xóa.",
-                  )
-                : lifecycleAction === "activate"
+                  ? t(
+                      "Students will no longer be able to access this class. Course content, members, grades, and submission history will not be deleted.",
+                      "Sinh viên sẽ không thể truy cập lớp học này. Nội dung, thành viên, điểm số và lịch sử bài nộp sẽ không bị xóa.",
+                    )
+                  : lifecycleAction === "activate"
                     ? t(
                         "The latest course draft will be published for students after its content is validated.",
                         "Bản nháp khóa học mới nhất sẽ được công bố cho sinh viên sau khi nội dung được kiểm tra.",
                       )
                     : t(
-                      "The class will return as Inactive. Students will remain unable to access it until you review the content and activate it.",
-                      "Lớp sẽ trở về trạng thái Chưa hoạt động. Sinh viên vẫn chưa thể truy cập cho đến khi bạn kiểm tra nội dung và kích hoạt lớp.",
-                    )}
+                        "The archived class will return to Active status and normal activities can resume.",
+                        "Lớp đã lưu trữ sẽ trở về trạng thái Đang hoạt động và các hoạt động bình thường có thể tiếp tục.",
+                      )}
               </DialogDescription>
             )}
           </DialogHeader>
@@ -453,7 +512,10 @@ export function WorkspaceControls({
               <div>
                 <p className="text-sm font-semibold">{t("Pause details", "Thông tin tạm ngưng")}</p>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  {t("Students receive the reason and expected reopening time.", "Sinh viên sẽ nhận được lý do và thời điểm dự kiến mở lại.")}
+                  {t(
+                    "Students receive the reason and expected reopening time.",
+                    "Sinh viên sẽ nhận được lý do và thời điểm dự kiến mở lại.",
+                  )}
                 </p>
               </div>
               <FormField label={t("Inactivation Reason", "Lý do chuyển sang chưa hoạt động")}>
@@ -463,14 +525,20 @@ export function WorkspaceControls({
                     required
                     maxLength={500}
                     value={pauseReason}
-                    placeholder={t("e.g. Updating the Studio Lab instructions", "Ví dụ: Đang cập nhật hướng dẫn Studio Lab")}
+                    placeholder={t(
+                      "e.g. Updating the Studio Lab instructions",
+                      "Ví dụ: Đang cập nhật hướng dẫn Studio Lab",
+                    )}
                     onChange={(event) => setPauseReason(event.target.value)}
                   />
                 )}
               </FormField>
               <FormField
                 label={t("Expected Time", "Thời điểm dự kiến mở lại")}
-                hint={t("Choose the planned date and time the class will reopen.", "Chọn ngày và giờ dự kiến lớp sẽ mở lại.")}
+                hint={t(
+                  "Choose the planned date and time the class will reopen.",
+                  "Chọn ngày và giờ dự kiến lớp sẽ mở lại.",
+                )}
               >
                 {(props) => (
                   <DateTimePicker
@@ -483,22 +551,38 @@ export function WorkspaceControls({
                   />
                 )}
               </FormField>
-              <FormField label={t("Message for students (optional)", "Thông báo cho sinh viên (tùy chọn)")}>
+              <FormField
+                label={t("Message for students (optional)", "Thông báo cho sinh viên (tùy chọn)")}
+              >
                 {(props) => (
                   <Textarea
                     {...props}
                     maxLength={5000}
                     value={pauseNote}
-                    placeholder={t("Add an optional message for enrolled students", "Thêm thông báo tùy chọn cho sinh viên trong lớp")}
+                    placeholder={t(
+                      "Add an optional message for enrolled students",
+                      "Thêm thông báo tùy chọn cho sinh viên trong lớp",
+                    )}
                     onChange={(event) => setPauseNote(event.target.value)}
                   />
                 )}
               </FormField>
-              {pauseIssue && <p role="alert" className="text-sm text-destructive">{pauseIssue}</p>}
+              {pauseIssue && (
+                <p role="alert" className="text-sm text-destructive">
+                  {pauseIssue}
+                </p>
+              )}
             </div>
           )}
           <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => { setLifecycleAction(null); setPauseIssue(null); }}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setLifecycleAction(null);
+                setPauseIssue(null);
+              }}
+            >
               {t("Cancel", "Hủy")}
             </Button>
             <Button
@@ -520,18 +604,38 @@ export function WorkspaceControls({
                 }
                 if (lifecycleAction === "activate") {
                   setActivationIssue(null);
-                  const course = await api<AuthoringCourse>(`workspaces/${workspace.id}/course`).catch(() => null);
-                  const incomplete = !course || course.modules.length === 0 || course.modules.some((module) => module.items.length === 0);
+                  const course = await api<AuthoringCourse>(
+                    `workspaces/${workspace.id}/course`,
+                  ).catch(() => null);
+                  const incomplete =
+                    !course ||
+                    course.modules.length === 0 ||
+                    course.modules.some((module) => module.items.length === 0);
                   if (incomplete) {
                     setLifecycleAction(null);
-                    setActivationIssue(t("Complete the Course content and place at least one item in every Module before activation.", "Hãy hoàn tất nội dung và xếp ít nhất một nội dung vào mỗi Module trước khi kích hoạt."));
+                    setActivationIssue(
+                      t(
+                        "Complete the Course content and place at least one item in every Module before activation.",
+                        "Hãy hoàn tất nội dung và xếp ít nhất một nội dung vào mỗi Module trước khi kích hoạt.",
+                      ),
+                    );
                     return;
                   }
                 }
                 if (lifecycleAction === "deactivate") {
                   const expectedResume = pauseResumeAt ? new Date(pauseResumeAt) : null;
-                  if (!pauseReason.trim() || !expectedResume || Number.isNaN(expectedResume.getTime()) || expectedResume <= new Date()) {
-                    setPauseIssue(t("Enter a reason and a future expected resume time.", "Hãy nhập lý do và thời điểm dự kiến mở lại trong tương lai."));
+                  if (
+                    !pauseReason.trim() ||
+                    !expectedResume ||
+                    Number.isNaN(expectedResume.getTime()) ||
+                    expectedResume <= new Date()
+                  ) {
+                    setPauseIssue(
+                      t(
+                        "Enter a reason and a future expected resume time.",
+                        "Hãy nhập lý do và thời điểm dự kiến mở lại trong tương lai.",
+                      ),
+                    );
                     return;
                   }
                 }
@@ -539,7 +643,10 @@ export function WorkspaceControls({
                   {
                     workspaceId: workspace.id,
                     name: workspace.name,
-                    status: lifecycleAction === "activate" ? "ACTIVE" : "INACTIVE",
+                    status:
+                      lifecycleAction === "activate" || lifecycleAction === "restore"
+                        ? "ACTIVE"
+                        : "INACTIVE",
                     ...(lifecycleAction === "deactivate"
                       ? {
                           coursePauseReason: pauseReason.trim(),
@@ -565,11 +672,11 @@ export function WorkspaceControls({
                 ? t("Updating…", "Đang cập nhật…")
                 : lifecycleAction === "archive"
                   ? t("Archive class", "Lưu trữ lớp")
-                    : lifecycleAction === "deactivate"
-                      ? t("Confirm", "Xác nhận")
-                      : lifecycleAction === "activate"
-                        ? t("Activate class", "Kích hoạt lớp")
-                      : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
+                  : lifecycleAction === "deactivate"
+                    ? t("Confirm", "Xác nhận")
+                    : lifecycleAction === "activate"
+                      ? t("Activate Class", "Kích hoạt lớp")
+                      : t("Restore Class", "Khôi phục lớp")}
             </Button>
           </DialogFooter>
         </DialogContent>

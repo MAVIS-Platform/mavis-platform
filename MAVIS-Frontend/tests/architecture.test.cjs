@@ -5241,9 +5241,9 @@ test("My Workspaces is a compact LMS class list with tabs and a module outline",
   assert.match(membersHtml, /Settings/);
   const settingsHtml = renderComp(WorkspaceMembers, "ws-swd", "tab=settings");
   assert.match(settingsHtml, /Class code/);
-  assert.match(settingsHtml, /Class details/);
-  assert.match(settingsHtml, /Danger zone/);
-  assert.match(settingsHtml, /Archive class/);
+  assert.match(settingsHtml, /General Information/);
+  assert.match(settingsHtml, /Class Status/);
+  assert.match(settingsHtml, /Available Actions/);
   const { WorkspaceSelector } = require("../src/features/workspaces/components.tsx");
   assert.equal(
     renderComp(WorkspaceSelector, "ws-swd"),

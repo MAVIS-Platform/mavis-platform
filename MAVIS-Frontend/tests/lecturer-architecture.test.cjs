@@ -210,9 +210,12 @@ test("Course Management filters Archived classes separately from Inactive classe
   assert.match(workspace, /t\("Restore class", "Khôi phục lớp"\)/);
   assert.doesNotMatch(workspace, /<Switch/);
   assert.doesNotMatch(workspace, /Reopen this archived course/);
-  assert.match(controls, /t\("Restore as Inactive", "Khôi phục về Chưa hoạt động"\)/);
-  assert.match(controls, /status: lifecycleAction === "activate" \? "ACTIVE" : "INACTIVE"/);
-  assert.match(controls, /disabled=\{archived\}/);
+  assert.match(controls, /t\("Restore Class", "Khôi phục lớp"\)/);
+  assert.match(
+    controls,
+    /status:\s*lifecycleAction === "activate" \|\|\s*lifecycleAction === "restore"\s*\? "ACTIVE"\s*: "INACTIVE"/,
+  );
+  assert.match(controls, /t\("Available Actions", "Các thao tác khả dụng"\)/);
   assert.doesNotMatch(controls, /window\.confirm\("Archive this workspace\?"\)/);
 });
 

@@ -505,8 +505,8 @@ export function Workspaces() {
             <DialogTitle>{t("Restore this class?", "Khôi phục lớp học này?")}</DialogTitle>
             <DialogDescription>
               {t(
-                "The class will return as Inactive. Review its content before activating it for students.",
-                "Lớp sẽ trở về trạng thái Chưa hoạt động. Hãy kiểm tra nội dung trước khi kích hoạt lại cho sinh viên.",
+                "The class will return to Active status and normal activities can resume.",
+                "Lớp sẽ trở về trạng thái Đang hoạt động và các hoạt động bình thường có thể tiếp tục.",
               )}
             </DialogDescription>
           </DialogHeader>
@@ -525,7 +525,7 @@ export function Workspaces() {
                   await updateWorkspace.mutateAsync({
                     workspaceId: workspace.id,
                     name: workspace.name,
-                    status: "INACTIVE",
+                    status: "ACTIVE",
                   });
                   setRestoreWorkspaceId(null);
                 } finally {
@@ -536,7 +536,7 @@ export function Workspaces() {
               <ArchiveRestore className="mr-2 size-4" aria-hidden="true" />
               {changingStatusId === restoreWorkspaceId
                 ? t("Restoring…", "Đang khôi phục…")
-                : t("Restore as Inactive", "Khôi phục về Chưa hoạt động")}
+                : t("Restore Class", "Khôi phục lớp")}
             </Button>
           </div>
         </DialogContent>
