@@ -1703,12 +1703,13 @@ export function StudioObservability({
           : null;
       const isImpactedByOutage = isAffected && selectedIsStopped && !isStopped;
       const status = nodeStatus?.[name];
-      const isCritical = isStopped || status === "Overloaded";
+      const isAuthorImpactStop = isAuthorImpactTarget && authorImpactActionForNode === "STOP";
+      const isCritical = isStopped || isAuthorImpactStop || status === "Overloaded";
       const isWarning =
         isPaused ||
         cpuThrottlePct !== null ||
         isImpactedByOutage ||
-        isAuthorImpactTarget ||
+        (isAuthorImpactTarget && !isAuthorImpactStop) ||
         isAuthorPredictedUpstream ||
         status === "Bottleneck" ||
         status === "Rate limited";
