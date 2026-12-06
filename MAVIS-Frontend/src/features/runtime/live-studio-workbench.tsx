@@ -72,8 +72,10 @@ import {
   buildStudentExerciseInstructions,
   computeMultiTargetBlastRadius,
   computeStaticBlastRadius,
+  computeRecommendedScaleLoadRps,
   computeStudioPanelZoom,
   deriveExerciseFromLiveActions,
+  formatScaleQuotaResources,
   parseMissionInstructions,
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
@@ -1159,6 +1161,8 @@ export function LiveStudioWorkbench({
   const [initialLoadRpsDraft, setInitialLoadRpsDraft] = useState<number | null>(
     authoring?.initialLoadRps ?? null,
   );
+  const rpsManuallySetRef = useRef(false);
+  const prevScaleExtraPodsRef = useRef<number | null>(null);
   const [predictionModeDraft, setPredictionModeDraft] = useState<PredictionMode>(
     authoring?.predictionMode ?? "BLAST_RADIUS",
   );
@@ -2123,6 +2127,23 @@ export function LiveStudioWorkbench({
     (sum, item) => sum + Math.max(0, item.count - 1),
     0,
   );
+  const recommendedScaleRps = useMemo(
+    () => computeRecommendedScaleLoadRps(activeScaleTargets),
+    [activeScaleTargets],
+  );
+
+  useEffect(() => {
+    if (!authoring || authoring.frozen || activeGoalId !== "scale") {
+      prevScaleExtraPodsRef.current = null;
+      return;
+    }
+    const prev = prevScaleExtraPodsRef.current;
+    prevScaleExtraPodsRef.current = minRequiredExtraPods;
+    // Only auto-sync when scale targets actually change (preserves saved exercises on initial load).
+    if (prev !== null && prev !== minRequiredExtraPods && !rpsManuallySetRef.current) {
+      setInitialLoadRpsDraft(recommendedScaleRps);
+    }
+  }, [Boolean(authoring), authoring?.frozen, activeGoalId, minRequiredExtraPods, recommendedScaleRps]);
 
   useEffect(() => {
     if (!authoring || authoring.frozen) return;
@@ -8273,8 +8294,33 @@ export function LiveStudioWorkbench({
                               <span className={`text-[11px] font-medium ${themeSubtleText}`}>
                                 {t("Traffic load on open", "Tải nền khi SV mở bài")}
                               </span>
-                              <span className="font-mono text-[11px] font-semibold text-foreground">
-                                {initialLoadRpsDraft ?? 1} RPS
+                              <span className="flex items-center gap-1.5 font-mono text-[11px] font-semibold text-foreground">
+                                {activeGoalId === "scale" &&
+                                  ((initialLoadRpsDraft ?? 1) === recommendedScaleRps ? (
+                                    <span
+                                      className={`rounded px-1 py-0.5 font-sans text-[10px] font-medium ${
+                                        isLight
+                                          ? "bg-sky-50 text-sky-700"
+                                          : "bg-sky-500/15 text-sky-300"
+                                      }`}
+                                    >
+                                      {t("Auto", "Tự khớp")}
+                                    </span>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={authoring.frozen}
+                                      data-testid="studio-sync-recommended-rps-btn"
+                                      onClick={() => {
+                                        rpsManuallySetRef.current = false;
+                                        setInitialLoadRpsDraft(recommendedScaleRps);
+                                      }}
+                                      className={`font-sans text-[10px] font-medium underline underline-offset-2 disabled:opacity-45 ${themeSubtleText} hover:text-foreground`}
+                                    >
+                                      {t(`Auto (${recommendedScaleRps})`, `Gợi ý (${recommendedScaleRps})`)}
+                                    </button>
+                                  ))}
+                                <span>{initialLoadRpsDraft ?? 1} RPS</span>
                               </span>
                             </div>
                             <div className="grid grid-cols-5 gap-1">
@@ -8283,7 +8329,10 @@ export function LiveStudioWorkbench({
                                   key={rps}
                                   type="button"
                                   disabled={authoring.frozen}
-                                  onClick={() => setInitialLoadRpsDraft(rps === 1 ? null : rps)}
+                                  onClick={() => {
+                                    rpsManuallySetRef.current = true;
+                                    setInitialLoadRpsDraft(rps === 1 ? null : rps);
+                                  }}
                                   className={presetBtn((initialLoadRpsDraft ?? 1) === rps)}
                                 >
                                   {rps}
@@ -8419,15 +8468,23 @@ export function LiveStudioWorkbench({
                         </div>
 
                         {/* Cluster Scale Quota (reserve pool of extra scale pods across all services) */}
-                        {(activeGoalId === "scale" || activeGoalId === null) && (
+                        {(activeGoalId === "scale" || activeGoalId === null) && (() => {
+                          const perPodCpu = data.limits?.cpus ?? 0.5;
+                          const perPodMemMiB = data.limits?.memoryMiB;
+                          const perPodResLabel = formatScaleQuotaResources(1, perPodCpu, perPodMemMiB);
+                          const totalResLabel =
+                            maxExtraReplicasDraft != null && maxExtraReplicasDraft > 0
+                              ? formatScaleQuotaResources(maxExtraReplicasDraft, perPodCpu, perPodMemMiB)
+                              : null;
+                          return (
                           <div data-testid="studio-max-extra-replicas" className="space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                               <span className={`text-[11px] font-medium ${themeSubtleText}`}>
-                                {t("Scale Quota", "Kho pod mở rộng")}
+                                {t("Scale Resources", "Tài nguyên Scale")}
                               </span>
                               <span className="font-mono text-[11px] font-semibold text-foreground">
                                 {maxExtraReplicasDraft != null
-                                  ? `+${maxExtraReplicasDraft} pod (${((data.limits?.cpus ?? 0.5) * maxExtraReplicasDraft).toFixed(1)}v)`
+                                  ? `+${maxExtraReplicasDraft} ${maxExtraReplicasDraft === 1 ? "pod" : "pods"}`
                                   : "∞"}
                                 {minRequiredExtraPods >= 1 && (
                                   <span className={`ml-1 font-normal ${themeSubtleText}`}>
@@ -8436,6 +8493,25 @@ export function LiveStudioWorkbench({
                                 )}
                               </span>
                             </div>
+                            <p
+                              data-testid="studio-scale-quota-resources"
+                              className={`text-[10.5px] leading-snug ${themeSubtleText}`}
+                            >
+                              {maxExtraReplicasDraft === 0
+                                ? t(
+                                    "0 vCPU extra — scaling locked at 1x.",
+                                    "0 vCPU mở rộng — khóa Scale ở mức 1x.",
+                                  )
+                                : totalResLabel
+                                  ? t(
+                                      `Pool: ${totalResLabel} (${perPodResLabel} / pod)`,
+                                      `Quỹ thêm: ${totalResLabel} (${perPodResLabel} / pod)`,
+                                    )
+                                  : t(
+                                      `Unlimited extra pods (${perPodResLabel} / pod)`,
+                                      `Không giới hạn pod thêm (${perPodResLabel} / pod)`,
+                                    )}
+                            </p>
                             <div className="grid grid-cols-5 gap-1">
                               {([null, 0, 1, 2, 4] as const).map((cap) => {
                                 const tooLow = cap !== null && cap < minRequiredExtraPods;
@@ -8529,7 +8605,8 @@ export function LiveStudioWorkbench({
                               );
                             })()}
                           </div>
-                        )}
+                          );
+                        })()}
                       </div>
                       )}
                     </div>

@@ -3638,9 +3638,34 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.equal(parsedQuotaState.extraPodsUsed, 1);
   assert.equal(parsedQuotaState.maxExtraReplicas, 2);
   assert.ok(workbenchSrc.includes('data-testid="studio-max-extra-replicas"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-scale-quota-resources"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-sync-recommended-rps-btn"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-max-actions-input"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-custom-quota-input"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-resource-quota-pill"'));
+  const {
+    computeRecommendedScaleLoadRps,
+    formatScaleQuotaResources,
+  } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  assert.equal(computeRecommendedScaleLoadRps([{ service: "payment", count: 2 }]), 15);
+  assert.equal(
+    computeRecommendedScaleLoadRps([
+      { service: "payment", count: 2 },
+      { service: "auth", count: 2 },
+    ]),
+    30,
+  );
+  assert.equal(computeRecommendedScaleLoadRps([{ service: "payment", count: 3 }]), 30);
+  assert.equal(
+    computeRecommendedScaleLoadRps([
+      { service: "payment", count: 3 },
+      { service: "auth", count: 2 },
+    ]),
+    50,
+  );
+  assert.equal(formatScaleQuotaResources(2, 0.5, 512), "1.0 vCPU · 1 GB RAM");
+  assert.equal(formatScaleQuotaResources(1, 0.5, 512), "0.5 vCPU · 512 MB RAM");
+  assert.equal(formatScaleQuotaResources(2, 0.5), "1.0 vCPU");
   assert.ok(workbenchSrc.includes('a.action !== "SET_LOAD"'));
   assert.ok(workbenchSrc.includes('disabled={!sessionLiveActive || busy || needsPrediction || !isAllowed("SET_LOAD")'));
 

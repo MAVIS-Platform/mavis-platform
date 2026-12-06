@@ -1503,3 +1503,29 @@ export function computeStudioPanelZoom(params: {
   const maxByWidth = Math.max(1, width / minContentWidth);
   return Number(Math.min(maxZoom, maxByWidth, Math.max(1, target)).toFixed(3));
 }
+
+export function computeRecommendedScaleLoadRps(
+  scaleTargets: ReadonlyArray<{ service: string; count: number }>,
+): 15 | 30 | 50 {
+  const extraPods = scaleTargets.reduce((sum, item) => sum + Math.max(0, item.count - 1), 0);
+  if (extraPods >= 3) return 50;
+  if (extraPods >= 2) return 30;
+  return 15;
+}
+
+export function formatScaleQuotaResources(
+  extraPods: number,
+  perPodCpu = 0.5,
+  perPodMemoryMiB?: number,
+): string {
+  const cpu = (Math.max(0, extraPods) * perPodCpu).toFixed(1);
+  if (perPodMemoryMiB == null || !Number.isFinite(perPodMemoryMiB) || perPodMemoryMiB <= 0) {
+    return `${cpu} vCPU`;
+  }
+  const totalMiB = Math.round(Math.max(0, extraPods) * perPodMemoryMiB);
+  const ram =
+    totalMiB >= 1024
+      ? `${Number((totalMiB / 1024).toFixed(1))} GB RAM`
+      : `${totalMiB} MB RAM`;
+  return `${cpu} vCPU · ${ram}`;
+}
