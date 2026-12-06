@@ -139,6 +139,23 @@ export function StudioExercisePanel({
     setHopByService((prev) => ({ ...prev, [svc]: activeHop }));
   };
 
+  const removeHop = (hopToRemove: number) => {
+    if (hopToRemove < 3) return;
+    setSelectedPredicted((prev) => prev.filter((svc) => (hopByService[svc] ?? 1) !== hopToRemove));
+    setHopByService((prev) => {
+      const next: Record<string, number> = {};
+      for (const [svc, h] of Object.entries(prev)) {
+        if (h === hopToRemove) continue;
+        next[svc] = h > hopToRemove ? h - 1 : h;
+      }
+      return next;
+    });
+    setHopCount((prev) => Math.max(2, prev - 1));
+    setActiveHop((prev) =>
+      prev === hopToRemove ? Math.max(1, hopToRemove - 1) : prev > hopToRemove ? prev - 1 : prev,
+    );
+  };
+
   const handleLock = () => {
     if (isRootCauseMode) {
       void onLockPrediction(selectedPredicted, rationale);
@@ -355,45 +372,59 @@ export function StudioExercisePanel({
                         <span className={`text-[10px] font-semibold uppercase tracking-wide ${isLight ? "text-slate-500" : "text-slate-400"}`}>
                           {t("Step A · Choose Hop", "Bước A · Chọn tầng Hop")}
                         </span>
-                        {hopCount < 5 && (
-                          <button
-                            type="button"
-                            data-testid="studio-add-hop-btn"
-                            onClick={() => {
-                              const next = hopCount + 1;
-                              setHopCount(next);
-                              setActiveHop(next);
-                            }}
-                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition ${
-                              isLight
-                                ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
-                                : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
-                            }`}
-                          >
-                            + {t("Hop", "Tầng")} {hopCount + 1}
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          data-testid="studio-add-hop-btn"
+                          onClick={() => {
+                            const next = hopCount + 1;
+                            setHopCount(next);
+                            setActiveHop(next);
+                          }}
+                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                            isLight
+                              ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                              : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                          }`}
+                        >
+                          + {t("Hop", "Tầng")} {hopCount + 1}
+                        </button>
                       </div>
                       <div className="flex flex-wrap gap-1">
                         {hopTabs.map((hop) => {
                           const countInHop = selectedPredicted.filter((s) => (hopByService[s] ?? 1) === hop).length;
                           const isCurrent = activeHop === hop;
                           return (
-                            <button
+                            <span
                               key={`hop-tab-${hop}`}
-                              type="button"
-                              aria-pressed={isCurrent}
-                              onClick={() => setActiveHop(hop)}
-                              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10.5px] font-semibold transition ${hopColor(hop, isCurrent)}`}
+                              className={`inline-flex items-center rounded-md border text-[10.5px] font-semibold transition ${hopColor(hop, isCurrent)}`}
                             >
-                              <span className={`size-1.5 rounded-full ${hopDot(hop)}`} aria-hidden="true" />
-                              <span>{t(`Hop ${hop}`, `Tầng ${hop}`)}</span>
-                              {countInHop > 0 && (
-                                <span className="rounded bg-black/15 px-1 font-mono text-[9.5px]">
-                                  {countInHop}
-                                </span>
+                              <button
+                                type="button"
+                                aria-pressed={isCurrent}
+                                onClick={() => setActiveHop(hop)}
+                                className="inline-flex items-center gap-1.5 px-2 py-1"
+                              >
+                                <span className={`size-1.5 rounded-full ${hopDot(hop)}`} aria-hidden="true" />
+                                <span>{t(`Hop ${hop}`, `Tầng ${hop}`)}</span>
+                                {countInHop > 0 && (
+                                  <span className="rounded bg-black/15 px-1 font-mono text-[9.5px]">
+                                    {countInHop}
+                                  </span>
+                                )}
+                              </button>
+                              {hop >= 3 && (
+                                <button
+                                  type="button"
+                                  data-testid={`studio-remove-hop-${hop}`}
+                                  aria-label={t(`Remove Hop ${hop}`, `Xóa Tầng ${hop}`)}
+                                  title={t(`Remove Hop ${hop}`, `Xóa Tầng ${hop}`)}
+                                  onClick={() => removeHop(hop)}
+                                  className="pr-1.5 pl-0.5 py-1 text-[11px] leading-none opacity-65 hover:opacity-100"
+                                >
+                                  ×
+                                </button>
                               )}
-                            </button>
+                            </span>
                           );
                         })}
                       </div>

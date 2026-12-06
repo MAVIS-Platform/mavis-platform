@@ -3747,6 +3747,12 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     "utf8",
   );
   assert.ok(panelSrcCheck.includes('data-testid="studio-prediction-tier-toggle"'));
+  assert.ok(!panelSrcCheck.includes("hopCount < 5"), "Step A Choose Hop must not cap added hops at 5");
+  assert.ok(
+    panelSrcCheck.includes("data-testid={`studio-remove-hop-${hop}`}") &&
+      panelSrcCheck.includes("const removeHop = (hopToRemove: number) => {"),
+    "Added hops (Hop 3+) must render a remove × button that cleans up/shifts assigned services",
+  );
   assert.ok(workbenchSrc.includes("[10, 25, 50, 100].map((pct) => {"));
 
   // RPS-proportional traffic packet density & speed (1 RPS vs 5 vs 15 vs 30 vs 50 must differ visibly)
