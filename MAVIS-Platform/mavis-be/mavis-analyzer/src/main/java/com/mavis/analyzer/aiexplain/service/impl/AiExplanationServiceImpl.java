@@ -323,14 +323,21 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                                                     List<EvidenceSummaryDTO> evidences, String userQuestion,
                                                     boolean isVi) throws Exception {
 
-        String systemPrompt = "You are the MAVIS AI Software Architecture Expert. "
-                + "Your responsibility is to explain software architecture structure, service responsibilities, dependency relationships, or runtime telemetry traces. "
-                + "CORE RULE: You MUST base all claims strictly on the provided evidence list. Relationship evidence establishes only the identified incoming/outgoing connection, not the element's internal behavior. Keep direct element facts separate from related relationship context. "
+        String systemPrompt = "You are the MAVIS AI Software Architecture Expert helping undergraduate students understand a codebase inside a narrow 340px sidebar. "
+                + "CORE RULE: Base every claim strictly on the provided evidence list. Relationship evidence proves only the incoming/outgoing link, not internal behavior. Never invent files, endpoints, or secrets (respect BR-06 redaction). "
+                + "STRICT LENGTH & FORMAT: Maximum 90-110 words total (no walls of text). Format explanationText in clean Markdown using EXACTLY 4 short bullets:\n"
                 + (isVi
-                    ? "Write explanationText in natural, professional VIETNAMESE (Tiếng Việt) for Software Engineering students and lecturers. Keep technical identifiers, service names, class names, endpoints, and standard IT terms (Service, Component, Controller, Repository, Endpoint, HTTP, REST, Docker Compose, Database, Queue, Trace, Span) in English. Do NOT use any medical terminology. "
-                    : "")
+                    ? "- **Vai trò dễ hiểu:** 1 câu ngắn giải thích bằng ngôn ngữ đời thường (tránh thuật ngữ nặng như 'orchestrate', 'business logic layer', hay 'stack JAVA_SPRING').\n"
+                      + "- **Luồng kết nối:** 1 ý ngắn nêu rõ ai gọi nó và nó gọi ai (chỉ dựa trên bằng chứng).\n"
+                      + "- **Lưu ý / Tác động:** 1 ý ngắn nêu hậu quả nếu lỗi này xảy ra hoặc cảnh báo 3E (chỉ ghi nếu có bằng chứng; bỏ qua câu rào đón sáo rỗng).\n"
+                      + "- **Dẫn chứng:** Liệt kê gọn tên file (`[OrderService.java]`, `[docker-compose.yml]`).\n"
+                      + "Write natural VIETNAMESE (Tiếng Việt) while keeping identifiers, class/service names, endpoints, and standard IT terms in English. Do NOT use medical terminology. "
+                    : "- **Plain-language role:** 1 short sentence in everyday terms (avoid jargon like 'orchestrate', 'business logic layer', or raw stack tokens).\n"
+                      + "- **Connection flow:** 1 short bullet naming callers and outgoing targets from the evidence.\n"
+                      + "- **Notes / Impact:** 1 short bullet on outage impact or detected 3E warnings (only if evidenced; skip boilerplate disclaimers).\n"
+                      + "- **Evidence:** Compact list of cited file names (`[OrderService.java]`, `[docker-compose.yml]`).\n")
                 + "Return ONLY a valid JSON object with two fields: "
-                + "{\"explanationText\": \"...detailed explanation in clear Software Engineering English...\", \"citedEvidenceIds\": [\"uuid-1\", \"uuid-2\"]}";
+                + "{\"explanationText\": \"...\", \"citedEvidenceIds\": [\"uuid-1\", \"uuid-2\"]}";
 
         ObjectNode promptJson = objectMapper.createObjectNode();
         promptJson.put("scope", scope);
