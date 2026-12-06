@@ -814,7 +814,6 @@ export function LiveTerminalConsole({
 
       {/* Terminal Body */}
       {view === "console" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
         <div
           ref={scrollRef}
           onScroll={handleConsoleScroll}
@@ -1031,39 +1030,6 @@ export function LiveTerminalConsole({
             </div>
           )}
         </div>
-        {/* Fixed bottom guard bar keeps the newest log line lifted clear of viewport bottom / OS taskbar */}
-        <div
-          data-testid="studio-logs-bottom-guard"
-          className={`flex h-9 shrink-0 items-center justify-between gap-2 border-t px-3 font-mono text-[10.5px] ${styleCfg.drawerTabBarClass} ${
-            isLightTheme ? "text-slate-600" : "text-slate-400"
-          }`}
-        >
-          <span className="tabular-nums">
-            {filteredEntries.length === visibleBaseEntries.length
-              ? t(`${filteredEntries.length} lines`, `${filteredEntries.length} dòng`)
-              : t(
-                  `${filteredEntries.length} / ${visibleBaseEntries.length} lines`,
-                  `${filteredEntries.length} / ${visibleBaseEntries.length} dòng`,
-                )}
-          </span>
-          {followLatest ? (
-            <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-              <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
-              {t("Showing latest", "Đang hiện mới nhất")}
-            </span>
-          ) : (
-            <button
-              type="button"
-              data-testid="studio-logs-jump-latest"
-              onClick={jumpToLatest}
-              className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10.5px] font-semibold transition ${styleCfg.controlRadiusClass} ${styleCfg.controlActiveClass}`}
-            >
-              <ArrowDown aria-hidden="true" className="size-3" />
-              {t("Jump to latest", "Xuống mới nhất")}
-            </button>
-          )}
-        </div>
-        </div>
       ) : (
         <div
           ref={tracesScrollRef}
@@ -1071,7 +1037,7 @@ export function LiveTerminalConsole({
             scrollbarWidth: "thin",
             scrollbarColor: isLight ? "#cbd5e1 #ffffff" : "#334155 #05080f",
           }}
-          className={`min-h-0 flex-1 overflow-auto font-mono text-[11.5px] ${
+          className={`min-h-0 flex-1 overflow-auto pb-4 font-mono text-[11.5px] ${
             isLight ? "bg-white text-slate-800" : ""
           }`}
         >
@@ -1248,6 +1214,57 @@ export function LiveTerminalConsole({
           )}
         </div>
       )}
+      {/* Fixed bottom guard bar shared across Logs and Traces to keep bottom rows clear of viewport edge / OS taskbar */}
+      <div
+        data-testid="studio-logs-bottom-guard"
+        className={`flex h-9 shrink-0 items-center justify-between gap-2 border-t px-3 font-mono text-[10.5px] ${styleCfg.drawerTabBarClass} ${
+          isLightTheme ? "text-slate-600" : "text-slate-400"
+        }`}
+      >
+        {view === "console" ? (
+          <>
+            <span className="tabular-nums">
+              {filteredEntries.length === visibleBaseEntries.length
+                ? t(`${filteredEntries.length} lines`, `${filteredEntries.length} dòng`)
+                : t(
+                    `${filteredEntries.length} / ${visibleBaseEntries.length} lines`,
+                    `${filteredEntries.length} / ${visibleBaseEntries.length} dòng`,
+                  )}
+            </span>
+            {followLatest ? (
+              <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+                {t("Showing latest", "Đang hiện mới nhất")}
+              </span>
+            ) : (
+              <button
+                type="button"
+                data-testid="studio-logs-jump-latest"
+                onClick={jumpToLatest}
+                className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10.5px] font-semibold transition ${styleCfg.controlRadiusClass} ${styleCfg.controlActiveClass}`}
+              >
+                <ArrowDown aria-hidden="true" className="size-3" />
+                {t("Jump to latest", "Xuống mới nhất")}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <span className="tabular-nums">
+              {filteredSpans.length === spans.length
+                ? t(`${visibleSpans.length} / ${spans.length} spans`, `${visibleSpans.length} / ${spans.length} span`)
+                : t(
+                    `${visibleSpans.length} / ${filteredSpans.length} spans`,
+                    `${visibleSpans.length} / ${filteredSpans.length} span`,
+                  )}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+              <span aria-hidden="true" className="size-1.5 rounded-full bg-emerald-500" />
+              {t("Newest on top", "Mới nhất ở trên")}
+            </span>
+          </>
+        )}
+      </div>
     </section>
   );
 }
