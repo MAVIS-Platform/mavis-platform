@@ -193,4 +193,56 @@ class ArchitectureDocumentServiceTest {
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(documents, diagrams);
     }
+
+    @Test
+    @DisplayName("UT-MT-06 [UTCID01_N & UTCID02_B]: Non-courseMode initial save rev 0->1 with bare <mxGraphModel> and 160-char viewKey")
+    void utMt06_initialSaveBareMxGraphModelAndMaxViewKeyBoundary() {
+        String bareXml = "<mxGraphModel><root/></mxGraphModel>";
+        String maxKey = "c".repeat(160);
+        when(models.findById(id)).thenReturn(Optional.of(model));
+        when(documents.findTopByModelVersionIdAndViewKeyOrderByRevisionDesc(id, maxKey)).thenReturn(Optional.empty());
+        when(documents.saveAndFlush(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var saved = service.save(id, maxKey, new ArchitectureDocumentService.Save(0, bareXml));
+        assertThat(saved.revision()).isEqualTo(1L);
+        assertThat(saved.viewId()).isEqualTo(maxKey);
+        assertThat(saved.xml()).isEqualTo(bareXml);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-06 [{0}] bad viewKey/rev/xml -> BAD_REQUEST")
+    @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
+            "UTCID03_A_NullViewKey, NULL, 0, <mxGraphModel><root/></mxGraphModel>",
+            "UTCID04_B_InvalidCharsKey, 'bad/key', 0, <mxGraphModel><root/></mxGraphModel>",
+            "UTCID05_B_NegativeExpectedRev, context, -1, <mxGraphModel><root/></mxGraphModel>",
+            "UTCID06_A_BlankXml, context, 0, '   '",
+            "UTCID07_A_XxeDoctype, context, 0, '<!DOCTYPE foo><mxGraphModel><root/></mxGraphModel>'"
+    })
+    @DisplayName("UT-MT-06: save rejects invalid viewKey, negative revision, blank XML, and XXE (B/A)")
+    void utMt06_rejectsInvalidViewKeyRevisionAndXml(String caseId, String viewKey, long expectedRev, String payloadXml) {
+        assertThatThrownBy(() -> service.save(id, viewKey, new ArchitectureDocumentService.Save(expectedRev, payloadXml)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+        verifyNoInteractions(documents);
+    }
+
+    @Test
+    @DisplayName("UT-MT-06 [UTCID08_B & UTCID09_A & UTCID10_A]: 161-char key (400), missing model (404), and stale/future revision (409 CONFLICT)")
+    void utMt06_viewKey161MissingModelAndExactConflictErrorCode() {
+        assertThatThrownBy(() -> service.save(id, "a".repeat(161), new ArchitectureDocumentService.Save(0, xml)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+
+        UUID unknownId = UUID.randomUUID();
+        when(models.findById(unknownId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.save(unknownId, "context", new ArchitectureDocumentService.Save(0, xml)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+
+        when(models.findById(id)).thenReturn(Optional.of(model));
+        when(documents.findTopByModelVersionIdAndViewKeyOrderByRevisionDesc(id, "context"))
+                .thenReturn(Optional.of(document("context", 2)));
+        assertThatThrownBy(() -> service.save(id, "context", new ArchitectureDocumentService.Save(3, xml)))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        err -> assertThat(err.getErrorCode()).isEqualTo(ErrorCode.CONFLICT));
+    }
 }

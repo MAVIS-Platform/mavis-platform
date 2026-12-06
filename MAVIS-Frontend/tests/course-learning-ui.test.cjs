@@ -3039,7 +3039,7 @@ test("WF-02 & Student Flow Hardening: syllabus URL clear, STATIC_LAB badge, stri
   assert.match(syllabus, /const clearSelectedItem =/);
   assert.match(syllabus, /item: null/);
   assert.match(syllabus, /item\.type === "THEORY" \|\| isStandaloneDiagramItem\(item\)/);
-  assert.match(live, /Pass the Module Quiz \(> 70%\)/);
+  assert.match(live, /Pass the Module Quiz \(>= 70%\)/);
 
   assert.match(screens, /\.\.\.\(refArch\.systemName \? \{ systemName: refArch\.systemName \} : \{\}\)/);
   assert.doesNotMatch(screens, /explicitSystemName:\s*referenceArchitecture\?\.projectName \|\|\s*\(/);

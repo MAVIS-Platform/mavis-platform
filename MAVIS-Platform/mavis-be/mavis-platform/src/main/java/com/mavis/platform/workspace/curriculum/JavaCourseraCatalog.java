@@ -9,7 +9,7 @@ import java.util.List;
  * Standardized 5-Module / 12-Chapter Coursera Java 21 Microservices V2 Curriculum Catalog ({@code JAVA-MS-2026}):
  * - 5 Modules aligned with {@code docs/curriculum/Giao_Trinh_Java_Microservices.md}
  * - 12 in-depth V2 Chapters ({@code java-v2-ch01}..{@code java-v2-ch12})
- * - 48 validated Quiz Gate questions (4 per chapter, pass threshold > 70%)
+ * - 48 validated Quiz Gate questions (4 per chapter, pass threshold >= 70%)
  * - 5 architectural Essay assignments with 100-point Rubrics
  * - 5 Visual Architecture / Runtime Studio labs linked to Moc Huong Shop reference topology
  */

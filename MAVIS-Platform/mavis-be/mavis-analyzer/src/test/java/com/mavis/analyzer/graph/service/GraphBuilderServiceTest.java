@@ -752,5 +752,50 @@ class GraphBuilderServiceTest {
                 .contains("GATEWAY_ROUTE", "DATABASE_ACCESS", "MESSAGE_PUBLISH", "SERVICE_HTTP_CALL");
         assertThat(rels.stream().filter(r -> "SERVICE_HTTP_CALL".equals(r.getRelationType()))).hasSize(1);
     }
+
+    @Test
+    @DisplayName("UT-MT-05 [UTCID01_N..04_A]: Direct buildEdgesAndEvidences delegation, null/empty guards, and incomplete persistence error")
+    void utMt05_directBuildEdgesAndEvidencesNormalBoundaryAndAbnormal() {
+        // UTCID01_B: null / empty inputs return safely without repository writes
+        graphBuilderService.buildEdgesAndEvidences(null, List.of(), List.of());
+        graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, null, List.of());
+        graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, Collections.emptyList(), null);
+        verify(modelRelationshipRepository, never()).saveAll(anyList());
+
+        // UTCID02_N: Direct invocation builds SERVICE_HTTP_CALL edge & evidence from Feign call
+        sampleModelVersion.setSourceSnapshot(sampleSnapshot);
+        ModelElement orderSvc = ModelElement.builder().id(UUID.randomUUID()).name("order-service")
+                .elementType("SERVICE_CONTAINER").modelVersion(sampleModelVersion).build();
+        ModelElement paymentSvc = ModelElement.builder().id(UUID.randomUUID()).name("payment-service")
+                .elementType("SERVICE_CONTAINER").modelVersion(sampleModelVersion).build();
+        CodeEvidenceDTO feignCall = CodeEvidenceDTO.builder()
+                .elementType("FEIGN_CLIENT").identifier("payment-service")
+                .filePath("/repo/order-service/src/main/java/PaymentClient.java").lineNumber(12)
+                .codeSnippet("@FeignClient(name = \"payment-service\")").build();
+
+        when(modelRelationshipRepository.saveAll(anyList())).thenAnswer(call -> {
+            List<ModelRelationship> values = call.getArgument(0);
+            values.forEach(r -> { if (r.getId() == null) r.setId(UUID.randomUUID()); });
+            return values;
+        });
+        graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, List.of(orderSvc, paymentSvc), List.of(feignCall));
+        verify(modelRelationshipRepository).saveAll(anyList());
+        verify(evidenceRepository).saveAll(anyList());
+
+        // UTCID03_B: Unresolved message channel creates UNCERTAIN_MAPPING placeholder cleanly
+        CodeEvidenceDTO unresolvedMsg = CodeEvidenceDTO.builder()
+                .elementType("UNRESOLVED_MESSAGE_CHANNEL").identifier("orders.events")
+                .sourceComponent("order-service").filePath("/repo/order-service/src/main/java/Publisher.java")
+                .lineNumber(18).codeSnippet("kafkaTemplate.send(topicVar, payload)").build();
+        graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, List.of(orderSvc, paymentSvc), List.of(unresolvedMsg));
+
+        // UTCID04_A: Incomplete relationship persistence throws IllegalStateException
+        when(modelRelationshipRepository.saveAll(anyList())).thenReturn(List.of());
+        when(modelRelationshipRepository.saveAll(anyList())).thenReturn(List.of());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, List.of(orderSvc, paymentSvc), List.of(feignCall)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Incomplete relationship persistence");
+    }
 }
 

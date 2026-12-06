@@ -173,4 +173,76 @@ class DockerDetectorServiceImplTest {
         assertThat(containers.get(0).getMessageBrokerAuthority()).isEqualTo("kafka:9092");
         assertThat(DockerDetectorServiceImpl.resolveElementType("provectuslabs/kafka-ui:latest","kafka-ui")).isEqualTo("SERVICE_CONTAINER");
         assertThat(DockerDetectorServiceImpl.resolveElementType("amazon/dynamodb-local:latest","dynamodblocal")).isEqualTo("DATABASE");
-    }}
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-03 [{0}] path={1} -> empty list")
+    @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
+            "UTCID05_B_NullPath, NULL",
+            "UTCID06_B_BlankPath, '   '",
+            "UTCID07_A_NonExistentPath, /nonexistent/mavis/compose/dir"
+    })
+    @DisplayName("UT-MT-03: detectContainers returns empty list for null, blank, or missing directory (B/A)")
+    void utMt03_invalidPathsReturnEmptyList(String caseId, String path) {
+        assertThat(dockerDetectorService.detectContainers(path)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("UT-MT-03 [UTCID08_N]: Supports compose.yml, inline ports/depends_on, map depends_on, and terminates at networks")
+    void utMt03_utcid08_supportsComposeYmlInlineAndMapDependsOn() throws IOException {
+        Files.writeString(tempDir.resolve("compose.yml"), """
+                services:
+                  gateway:
+                    image: mavis/gateway:1.0 # trailing comment
+                    ports: ["8080:8080"]
+                    depends_on:
+                      orders:
+                        condition: service_healthy
+                  orders:
+                    image: mavis/orders:1.0
+                    depends_on: [mongo-db, activemq]
+                  mongo-db:
+                    image: mongo:7
+                  activemq:
+                    image: apache/activemq-classic:5
+                networks:
+                  mavis-net:
+                    driver: bridge
+                """);
+
+        List<DetectedContainerDTO> containers = dockerDetectorService.detectContainers(tempDir.toString());
+        assertThat(containers).extracting(DetectedContainerDTO::getServiceName)
+                .containsExactly("gateway", "orders", "mongo-db", "activemq");
+        assertThat(containers.get(0).getImage()).isEqualTo("mavis/gateway:1.0");
+        assertThat(containers.get(0).getDependsOn()).extracting(DockerDependencyDTO::getTargetService).contains("orders");
+        assertThat(containers.get(1).getDependsOn()).extracting(DockerDependencyDTO::getTargetService).containsExactlyInAnyOrder("mongo-db", "activemq");
+        assertThat(containers.get(2).getElementType()).isEqualTo("DATABASE");
+        assertThat(containers.get(3).getElementType()).isEqualTo("QUEUE_BROKER");
+    }
+
+    @Test
+    @DisplayName("UT-MT-03 [UTCID09_B & UTCID10_A]: Depth-5 compose excluded and placeholder/malformed JDBC URLs skipped safely")
+    void utMt03_depthLimitAndMalformedJdbcHandledSafely() throws IOException {
+        Path deep = tempDir.resolve("a/b/c/d/e");
+        Files.createDirectories(deep);
+        Files.writeString(deep.resolve("docker-compose.yml"), "services:\n  too-deep:\n    image: app:1\n");
+        assertThat(dockerDetectorService.detectContainers(tempDir.toString())).isEmpty();
+
+        Path validDir = tempDir.resolve("bad-jdbc");
+        Files.createDirectories(validDir);
+        Files.writeString(validDir.resolve("docker-compose.yml"), """
+                services:
+                  svc-placeholder:
+                    image: app:1
+                    environment:
+                      SPRING_DATASOURCE_URL: jdbc:postgresql://${DB_HOST}/orders
+                  svc-malformed:
+                    image: app:1
+                    environment:
+                      SPRING_DATASOURCE_URL: jdbc:postgresql://bad host:5432/orders
+                """);
+        List<DetectedContainerDTO> parsed = dockerDetectorService.detectContainers(validDir.toString());
+        assertThat(parsed).hasSize(2);
+        assertThat(parsed.get(0).getDatasourceHost()).isNull();
+        assertThat(parsed.get(1).getDatasourceHost()).isNull();
+    }
+}

@@ -337,4 +337,58 @@ class AiExplanationServiceImplTest {
         assertThat(response.getCitedEvidences().get(0).getExcerpt()).doesNotContain("eyJhbGciOiJIUzI1NiJ9");
         assertThat(response.getCitedEvidences().get(0).getExcerpt()).contains("[REDACTED]");
     }
+
+    @Test
+    @DisplayName("UT-MT-11 [UTCID01_N & UTCID02_B]: Vietnamese locale + custom question bypasses cache & caps synthesis citations at 5")
+    void utMt11_localeViCustomQuestionAndFiveEvidenceCap() {
+        List<Evidence> sevenEvidences = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            sevenEvidences.add(Evidence.builder()
+                    .id(UUID.randomUUID()).modelVersion(modelVersion).element(element)
+                    .sourceType("STATIC_CODE").locator("CartService.java:L" + (10 + i))
+                    .excerpt("step" + i + "()").build());
+        }
+        when(evidenceRepository.findByModelVersionId(modelVersionId)).thenReturn(sevenEvidences);
+        when(evidenceRepository.findAllById(any())).thenReturn(sevenEvidences);
+
+        AiExplanationResponseDTO resp = aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder()
+                .modelVersionId(modelVersionId)
+                .explanationScope("ELEMENT")
+                .elementId(elementId)
+                .locale("vi")
+                .userQuestion("Service nay phu thuoc vao dau?")
+                .build());
+
+        assertThat(resp.getCached()).isFalse();
+        assertThat(resp.getCitedEvidenceIds()).hasSizeLessThanOrEqualTo(5);
+        assertThat(resp.getSecretRedacted()).isTrue();
+    }
+
+    @Test
+    @DisplayName("UT-MT-11 [UTCID03_A..06_A]: Invalid scope (400), missing model/element (404), cross-project runtimeSessionId (400)")
+    void utMt11_abnormalScopeMissingEntitiesAndCrossProjectRuntimeSession() {
+        assertThatThrownBy(() -> aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder()
+                .modelVersionId(modelVersionId).explanationScope("UNKNOWN_SCOPE").build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+
+        UUID missingModelId = UUID.randomUUID();
+        when(modelVersionRepository.findById(missingModelId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder()
+                .modelVersionId(missingModelId).explanationScope("ELEMENT").elementId(elementId).build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+
+        UUID missingElemId = UUID.randomUUID();
+        when(modelElementRepository.findById(missingElemId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder()
+                .modelVersionId(modelVersionId).explanationScope("ELEMENT").elementId(missingElemId).build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND));
+
+        Project foreignProject = Project.builder().id(UUID.randomUUID()).build();
+        UUID foreignSessionId = UUID.randomUUID();
+        when(runtimeSessionRepository.findById(foreignSessionId)).thenReturn(Optional.of(
+                RuntimeSession.builder().id(foreignSessionId).project(foreignProject).build()));
+        assertThatThrownBy(() -> aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder()
+                .modelVersionId(modelVersionId).explanationScope("RUNTIME_TRACE").runtimeSessionId(foreignSessionId).build()))
+                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+    }
 }
