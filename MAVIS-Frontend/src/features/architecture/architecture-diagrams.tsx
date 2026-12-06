@@ -17,7 +17,6 @@ import { UmlDiagramWorkspace } from "./uml-diagram-workspace";
 import { SearchableThreeESelect } from "./three-e-searchable-select";
 import type { UmlDiagramKind } from "./uml-diagrams";
 import {
-  diagramKinds,
   guidedDiagramOptions,
   resolveDiagramKind,
   resolveGuidedDiagramKind,
@@ -37,8 +36,8 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import { layoutLocally } from "./drawio-local-layout";
 import type { SequenceSelectionContext } from "./three-e-content";
 
-const POPULAR_KINDS = new Set<DiagramKind>(["CONTAINER", "UML_SEQUENCE", "UML_CLASS"]);
-const diagramOptions = [...diagramKinds.C4, ...diagramKinds.UML];
+const diagramOptions = guidedDiagramOptions;
+const C4_DIAGRAM_KINDS = new Set<DiagramKind>(["CONTEXT", "CONTAINER", "COMPONENT"]);
 const clientC4EnrichmentCache = new Map<string, C4AiDiagramEnrichment>();
 
 function formatC4NodeBadge(kind?: string): string {
@@ -100,7 +99,14 @@ export function ArchitectureDiagrams({
   const searchParams = useSearchParams();
   const requestedKindParam = searchParams.get("kind");
   const resolveKind = guidedStatic ? resolveGuidedDiagramKind : resolveDiagramKind;
-  const initialKind = controlledKind ?? resolveKind(requestedKindParam);
+  const resolveC4Kind = (requestedKind: string | null, requestedControlledKind?: DiagramKind) => {
+    if (requestedControlledKind && C4_DIAGRAM_KINDS.has(requestedControlledKind)) {
+      return requestedControlledKind;
+    }
+    const resolvedKind = resolveKind(requestedKind);
+    return C4_DIAGRAM_KINDS.has(resolvedKind) ? resolvedKind : "CONTEXT";
+  };
+  const initialKind = resolveC4Kind(requestedKindParam, controlledKind);
   const [kind, setKind] = useState<DiagramKind>(initialKind),
     [service, setService] = useState(""),
     [theme, setTheme] = useState<DrawioTheme>("clean"),
@@ -166,7 +172,7 @@ export function ArchitectureDiagrams({
     "UML_STATE",
   ].includes(kind);
   useEffect(() => {
-    setKind(controlledKind ?? resolveKind(requestedKindParam));
+    setKind(resolveC4Kind(requestedKindParam, controlledKind));
   }, [controlledKind, requestedKindParam, resolveKind]);
 
   const isC4EnrichableKind =
@@ -362,7 +368,7 @@ export function ArchitectureDiagrams({
                 label={t("Diagram type", "Loại sơ đồ")}
                 value={kind}
                 onChange={(value) => change(value as DiagramKind)}
-                options={guidedStatic ? guidedDiagramOptions : diagramOptions}
+                options={diagramOptions}
               />
             </div>
           )}

@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ArrowUpRight,
   FilePlus2,
+  Pencil,
   Plus,
+  Search,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { ConfirmDialog } from "@/components/shared/forms";
 import { ErrorState, LoadingState, RequestState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery, useSelection, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -27,13 +31,23 @@ import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell"
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { useCourseSetup } from "@/features/workspaces/course-access";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
-import { Assignments } from "./screens";
 import { type Assignment } from "./requirements";
 import { lecturerCourseAccess } from "@/features/lecturer/application/course-access-policy";
 import { LabRepositoryLink, type LabRepositorySelection } from "./lab-repository-link";
 import { LabStudioSection } from "./lab-studio-section";
+import { api } from "@/lib/mainflow-api";
 
 type LabWorkspaceSection = "create" | "library";
+
+type LabListEntry = {
+  assignmentId: string;
+  title: string;
+  labMode: string;
+  updatedAt: string;
+  position: number;
+};
+
+const LABS_PER_PAGE = 5;
 
 export function LabAuthoring() {
   const { t } = useLocale();
@@ -71,8 +85,56 @@ export function LabAuthoring() {
   const isPublished = Boolean(setupLab?.published || assignment?.labOrder != null);
   const cache = useQueryClient();
   const createDraftLab = useApiMutation("createAssignment");
+  const deleteLibraryLab = useApiMutation("deleteAssignment");
+  const labList = useQuery({
+    queryKey: ["course-lab-list", workspaceId],
+    queryFn: () => api<LabListEntry[]>(`workspaces/${workspaceId}/course-lab-list`),
+    enabled: Boolean(workspaceId && canManage),
+  });
+  const addToLabList = useMutation({
+    mutationFn: (assignmentId: string) =>
+      api<LabListEntry>(`workspaces/${workspaceId}/course-lab-list`, {
+        method: "POST",
+        body: JSON.stringify({ assignmentId }),
+      }),
+    onSuccess: () => void cache.invalidateQueries({ queryKey: ["course-lab-list", workspaceId] }),
+  });
+  const removeFromLabList = useMutation({
+    mutationFn: (assignmentId: string) =>
+      api<void>(`workspaces/${workspaceId}/course-lab-list/${assignmentId}`, { method: "DELETE" }),
+    onSuccess: () => void cache.invalidateQueries({ queryKey: ["course-lab-list", workspaceId] }),
+  });
   const autoLaunchedRef = useRef(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const [libraryPage, setLibraryPage] = useState(1);
+  const [libraryLabToRemove, setLibraryLabToRemove] = useState<Assignment | null>(null);
+
+  const labListEntries = labList.data ?? [];
+  const labListAssignmentIds = new Set(labListEntries.map((entry) => entry.assignmentId));
+  const labListItems = labListEntries
+    .map((entry) => ({ entry, lab: allLabs.find((item) => item.id === entry.assignmentId) }))
+    .filter((item): item is { entry: LabListEntry; lab: Assignment } => Boolean(item.lab));
+  const filteredLibraryLabs = allLabs.filter((lab) =>
+    lab.title.toLocaleLowerCase().includes(librarySearch.trim().toLocaleLowerCase()),
+  );
+  const libraryPageCount = Math.max(1, Math.ceil(filteredLibraryLabs.length / LABS_PER_PAGE));
+  const visibleLibraryLabs = filteredLibraryLabs.slice(
+    (libraryPage - 1) * LABS_PER_PAGE,
+    libraryPage * LABS_PER_PAGE,
+  );
+
+  useEffect(() => {
+    setLibraryPage(1);
+  }, [librarySearch]);
+
+  useEffect(() => {
+    if (libraryPage > libraryPageCount) setLibraryPage(libraryPageCount);
+  }, [libraryPage, libraryPageCount]);
+
+  useEffect(() => {
+    if (section === "library") setLibraryOpen(true);
+  }, [section]);
 
   const launchNewStudioLab = () => {
     if (!workspaceId || !courseAccess.canCreateLabs) return;
@@ -106,6 +168,10 @@ export function LabAuthoring() {
       onSuccess: (saved: Assignment) => {
         void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
         void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+        void api<LabListEntry>(`workspaces/${workspaceId}/course-lab-list`, {
+          method: "POST",
+          body: JSON.stringify({ assignmentId: saved.id }),
+        }).finally(() => void cache.invalidateQueries({ queryKey: ["course-lab-list", workspaceId] }));
         router.push(
           buildStudioLiveHref({
             workspaceId,
@@ -219,6 +285,57 @@ export function LabAuthoring() {
     </div>
   );
 
+  const labListContent = (
+    <section className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border">
+      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5 text-[11px] font-bold tracking-wide text-muted-foreground uppercase dark:border-border">
+        <span>{t("Lab List", "Danh sách Lab")}</span>
+        <span>{t("Actions", "Thao tác")}</span>
+      </div>
+      {labList.isPending ? (
+        <div className="px-4 py-6 text-sm text-muted-foreground">{t("Loading Labs…", "Đang tải Lab…")}</div>
+      ) : labListItems.length === 0 ? (
+        <div className="px-4 py-7 text-sm text-muted-foreground">
+          {t("No Labs in the Lab List yet.", "Chưa có Lab trong danh sách Lab.")}
+        </div>
+      ) : (
+        <div className="divide-y divide-slate-200 dark:divide-border">
+          {labListItems.map(({ entry, lab }) => (
+            <div key={entry.assignmentId} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold">{lab.title}</p>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  <Badge variant="outline">C1–C3</Badge>
+                  {lab.requireRuntimeTrace && <Badge variant="outline">{t("Studio Live", "Studio Live")}</Badge>}
+                </div>
+              </div>
+              {courseAccess.isEditable && (
+                <div className="flex shrink-0 items-center gap-2">
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/lab-authoring?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(lab.id)}`}>
+                      <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                      {t("Edit", "Sửa")}
+                    </Link>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="text-destructive hover:text-destructive"
+                    disabled={removeFromLabList.isPending}
+                    onClick={() => removeFromLabList.mutate(lab.id)}
+                  >
+                    <Trash2 className="mr-1.5 size-3.5" aria-hidden="true" />
+                    {t("Remove", "Gỡ")}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+
   const hubContent = (
     <div className="space-y-4">
       <div className="space-y-3 rounded-2xl border border-slate-300 bg-card p-3 shadow-sm dark:border-border">
@@ -267,7 +384,7 @@ export function LabAuthoring() {
                   {isPublished ? t("Published", "Đã công bố") : t("Draft", "Bản nháp")}
                 </Badge>
               )}
-              {allLabs.length > 0 && (
+              {labListItems.length > 0 && (
                 <select
                   aria-label={t("Switch Lab", "Chuyển nhanh bài Lab")}
                   value={activeAssignmentId}
@@ -281,7 +398,7 @@ export function LabAuthoring() {
                   className="h-9 w-72 sm:w-96 xl:w-[440px] max-w-full overflow-hidden text-ellipsis whitespace-nowrap rounded-lg border border-slate-300 bg-card px-2.5 text-xs font-semibold text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 dark:border-border"
                 >
                   <option value="">{t("Switch Lab…", "Chuyển nhanh bài Lab…")}</option>
-                  {allLabs.map((item) => (
+                  {labListItems.map(({ lab: item }) => (
                     <option key={item.id} value={item.id}>
                       {item.title}
                     </option>
@@ -329,30 +446,130 @@ export function LabAuthoring() {
           )}
         </div>
       )}
-      {!courseAccess.isEditable ||
-      (section === "create" && !assignment && !courseAccess.canCreateLabs) ? (
-        <Assignments embedded />
-      ) : section === "create" ? (
-        content
-      ) : (
-        <Assignments embedded />
-      )}
-      <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
-        <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-2xl">
+      <>
+        {content}
+        {labListContent}
+      </>
+      <Dialog
+        open={libraryOpen}
+        onOpenChange={(open) => {
+          setLibraryOpen(open);
+          if (!open && section === "library") changeSection("create");
+        }}
+      >
+        <DialogContent className="flex max-h-[85vh] flex-col overflow-hidden sm:max-w-3xl">
           <DialogHeader>
             <DialogTitle>{t("Lab Library", "Thư viện Lab")}</DialogTitle>
             <DialogDescription>
               {t(
-                "Add configured Labs to the class list or remove unused Labs from the Library.",
-                "Thêm Lab đã cấu hình vào danh sách lớp hoặc gỡ Lab không còn dùng khỏi Thư viện.",
+                "Add configured Labs to the Lab List or remove unused Labs from the Library.",
+                "Thêm Lab đã cấu hình vào Danh sách Lab hoặc gỡ Lab không còn dùng khỏi Thư viện.",
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="min-h-0 overflow-y-auto pr-1">
-            <Assignments embedded />
+          <div className="shrink-0">
+            <label className="sr-only" htmlFor="lab-library-search">
+              {t("Search Labs by title", "Tìm Lab theo tên")}
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <input
+                id="lab-library-search"
+                value={librarySearch}
+                onChange={(event) => setLibrarySearch(event.target.value)}
+                placeholder={t("Search Labs by title", "Tìm Lab theo tên")}
+                className="h-10 w-full rounded-lg border border-slate-300 bg-background pr-3 pl-9 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 dark:border-border"
+              />
+            </div>
+          </div>
+          <div className="min-h-0 space-y-3 overflow-y-auto pr-1">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-semibold">{t("All Labs", "Tất cả Lab")} {filteredLibraryLabs.length}</p>
+              <p className="text-xs text-muted-foreground">
+                {t("Labs are kept in the Library; adding here only updates the Lab List.", "Lab vẫn được lưu trong Thư viện; thêm tại đây chỉ cập nhật Danh sách Lab.")}
+              </p>
+            </div>
+            {visibleLibraryLabs.length === 0 ? (
+              <p className="rounded-xl border border-dashed px-4 py-7 text-sm text-muted-foreground">
+                {t("No Labs match this search.", "Không tìm thấy Lab phù hợp.")}
+              </p>
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-slate-300 dark:border-border">
+                {visibleLibraryLabs.map((lab) => {
+                  const inLabList = labListAssignmentIds.has(lab.id);
+                  return (
+                    <div key={lab.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-3 last:border-b-0 dark:border-border">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold">{lab.title}</p>
+                        <div className="mt-1 flex flex-wrap gap-1.5">
+                          <Badge variant="outline">C1–C3</Badge>
+                          {lab.requireRuntimeTrace && <Badge variant="outline">{t("Studio Live", "Studio Live")}</Badge>}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={!courseAccess.isEditable || inLabList || addToLabList.isPending}
+                          onClick={() => addToLabList.mutate(lab.id)}
+                        >
+                          <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+                          {inLabList ? t("In Lab List", "Đã có trong danh sách") : t("Add to Lab List", "Thêm vào danh sách Lab")}
+                        </Button>
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          className="text-destructive hover:text-destructive"
+                          aria-label={t("Remove from Lab Library", "Xóa khỏi Thư viện Lab")}
+                          disabled={!courseAccess.isEditable}
+                          onClick={() => setLibraryLabToRemove(lab)}
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {libraryPageCount > 1 && (
+              <div className="flex items-center justify-end gap-2">
+                <Button type="button" size="sm" variant="outline" disabled={libraryPage === 1} onClick={() => setLibraryPage((page) => page - 1)}>
+                  {t("Previous", "Trước")}
+                </Button>
+                <span className="text-xs text-muted-foreground">{t(`Page ${libraryPage} of ${libraryPageCount}`, `Trang ${libraryPage}/${libraryPageCount}`)}</span>
+                <Button type="button" size="sm" variant="outline" disabled={libraryPage === libraryPageCount} onClick={() => setLibraryPage((page) => page + 1)}>
+                  {t("Next", "Sau")}
+                </Button>
+              </div>
+            )}
           </div>
         </DialogContent>
       </Dialog>
+      <ConfirmDialog
+        open={Boolean(libraryLabToRemove)}
+        onOpenChange={(open) => !open && setLibraryLabToRemove(null)}
+        title={t("Remove Lab from Library?", "Xóa Lab khỏi Thư viện?")}
+        description={t(
+          "This permanently removes the Lab from the Library. If it is also in the Lab List, it will be removed there as well.",
+          "Thao tác này sẽ xóa Lab khỏi Thư viện. Nếu Lab đang có trong Danh sách Lab, Lab cũng sẽ được gỡ khỏi danh sách đó.",
+        )}
+        pending={deleteLibraryLab.isPending}
+        error={deleteLibraryLab.error ? <p className="text-sm text-destructive">{deleteLibraryLab.error.message}</p> : undefined}
+        onConfirm={() => {
+          if (!libraryLabToRemove) return;
+          deleteLibraryLab.mutate(
+            { workspaceId, assignmentId: libraryLabToRemove.id },
+            {
+              onSuccess: () => {
+                setLibraryLabToRemove(null);
+                void cache.invalidateQueries({ queryKey: ["course-lab-list", workspaceId] });
+              },
+            },
+          );
+        }}
+      />
     </div>
   );
 

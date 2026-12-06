@@ -4,16 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { BookOpen, Plus, Search, Trash2 } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ConfirmDialog } from "@/components/shared/forms";
 import { DetailPanel } from "@/components/shared/data";
 import { Input } from "@/components/ui/input";
@@ -21,12 +14,13 @@ import { ErrorState, RequestState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery, usePermission, useSelection } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { isDeadlinePassed } from "@/features/submissions/submission-readiness";
-import { useCourseAuthoring, useCourseRoadmap, useCourseSetup } from "@/features/workspaces/course-access";
+import { useCourseRoadmap, useCourseSetup } from "@/features/workspaces/course-access";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { AssignmentInstructions } from "./assignment-instructions";
 import { AssignmentSourceDetails } from "./source-picker";
-import { resolveLabTier, type Assignment } from "./requirements";
+import { type Assignment } from "./requirements";
 import { lecturerCourseAccess } from "@/features/lecturer/application/course-access-policy";
+import { api } from "@/lib/mainflow-api";
 
 function formatOptionalDate(value: string | undefined): string | null {
   if (!value || value === "No deadline") return null;
@@ -44,11 +38,7 @@ export function Assignments({ embedded = false }: { embedded?: boolean } = {}) {
   return canManage ? <LecturerAssignments embedded={embedded} /> : <StudentAssignments />;
 }
 
-function courseItemTypeForLab(lab: Assignment): "STATIC_LAB" | "IMPACT_LAB" | "RUNTIME_LAB" {
-  const tier = resolveLabTier(lab);
-  if (tier === "THEORY_ONLY") return "STATIC_LAB";
-  return tier === "THEORY_QUIZ_STUDIO" ? "RUNTIME_LAB" : "IMPACT_LAB";
-}
+type LabListEntry = { assignmentId: string };
 
 function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useLocale();
@@ -60,11 +50,22 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
   const courseAccess = lecturerCourseAccess(workspace?.status);
   const query = useApiQuery("assignments", { workspaceId }, { enabled: Boolean(workspaceId) });
   const setup = useCourseSetup(workspaceId);
-  const course = useCourseAuthoring(workspaceId, Boolean(workspaceId));
+  const cache = useQueryClient();
+  const labList = useQuery({
+    queryKey: ["course-lab-list", workspaceId],
+    queryFn: () => api<LabListEntry[]>(`workspaces/${workspaceId}/course-lab-list`),
+    enabled: Boolean(workspaceId),
+  });
+  const addToLabList = useMutation({
+    mutationFn: (assignmentId: string) =>
+      api<LabListEntry>(`workspaces/${workspaceId}/course-lab-list`, {
+        method: "POST",
+        body: JSON.stringify({ assignmentId }),
+      }),
+    onSuccess: () => void cache.invalidateQueries({ queryKey: ["course-lab-list", workspaceId] }),
+  });
   const remove = useApiMutation("deleteAssignment");
   const [search, setSearch] = useState("");
-  const [labToAttach, setLabToAttach] = useState<Assignment | null>(null);
-  const [targetModuleId, setTargetModuleId] = useState("");
   const [labToRemove, setLabToRemove] = useState<Assignment | null>(null);
   const labs = query.data ?? [];
 
@@ -82,12 +83,7 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
     const term = search.trim().toLowerCase();
     return !term || row.lab.title.toLowerCase().includes(term);
   });
-  const modules = course.data?.modules ?? [];
-  const linkedItemCount = (labId: string) =>
-    modules.reduce(
-      (total, module) => total + module.items.filter((item) => item.assignmentId === labId).length,
-      0,
-    );
+  const labListAssignmentIds = new Set((labList.data ?? []).map((entry) => entry.assignmentId));
 
   if (!workspaceId) return null;
 
@@ -133,7 +129,7 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
           <ul className="grid gap-3">
             {visible.map(({ lab, setupLab, sourceReady, quizPublished, studioReady }) => {
               const formattedDue = formatOptionalDate(lab.dueAt);
-              const linkedItems = linkedItemCount(lab.id);
+              const inLabList = labListAssignmentIds.has(lab.id);
               return (
                 <li
                   key={lab.id}
@@ -174,16 +170,13 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
                       <Button
                         type="button"
                         size="sm"
-                        disabled={course.isPending || course.addItem.isPending || linkedItems > 0}
-                        onClick={() => {
-                          setLabToAttach(lab);
-                          setTargetModuleId(modules[0]?.id ?? "");
-                        }}
+                        disabled={addToLabList.isPending || inLabList}
+                        onClick={() => addToLabList.mutate(lab.id)}
                       >
                         <Plus className="mr-1 size-3.5" aria-hidden="true" />
-                        {linkedItems > 0
-                          ? t("In Class List", "Đã có trong danh sách lớp")
-                          : t("Add to Class List", "Thêm vào danh sách lớp")}
+                        {inLabList
+                          ? t("In Lab List", "Đã có trong danh sách Lab")
+                          : t("Add to Lab List", "Thêm vào danh sách Lab")}
                       </Button>
                     )}
                     {courseAccess.isEditable && (
@@ -208,104 +201,27 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
         {remove.error && <ErrorState error={remove.error} />}
       </RequestState>
 
-      <Dialog
-        open={Boolean(labToAttach)}
-        onOpenChange={(open) => {
-          if (!course.addItem.isPending && !open) setLabToAttach(null);
-        }}
-      >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{t("Add Lab to class list", "Thêm Lab vào danh sách lớp")}</DialogTitle>
-            <DialogDescription>
-              {t(
-                "Choose the course module where this Lab should appear.",
-                "Chọn học phần của khóa học nơi Lab này sẽ xuất hiện.",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          {modules.length > 0 ? (
-            <label className="block space-y-1.5 text-sm font-medium">
-              <span>{t("Course module", "Học phần")}</span>
-              <select
-                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-                value={targetModuleId}
-                onChange={(event) => setTargetModuleId(event.target.value)}
-              >
-                {modules.map((module) => (
-                  <option key={module.id} value={module.id}>
-                    {t("Module", "Học phần")} {module.position} · {module.title}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <p className="rounded-lg border border-dashed p-3 text-sm text-muted-foreground">
-              {t(
-                "Create a course module in Update Course before adding this Lab to the class list.",
-                "Hãy tạo học phần trong Cập nhật khóa học trước khi thêm Lab vào danh sách lớp.",
-              )}
-            </p>
-          )}
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={course.addItem.isPending}
-              onClick={() => setLabToAttach(null)}
-            >
-              {t("Cancel", "Hủy")}
-            </Button>
-            <Button
-              type="button"
-              disabled={!labToAttach || !targetModuleId || course.addItem.isPending}
-              onClick={() => {
-                if (!labToAttach || !targetModuleId) return;
-                const description = labToAttach.instructions?.split("\n")[0]?.slice(0, 160);
-                course.addItem.mutate(
-                  {
-                    moduleId: targetModuleId,
-                    type: courseItemTypeForLab(labToAttach),
-                    title: labToAttach.title,
-                    ...(description ? { description } : {}),
-                    required: true,
-                    content: {},
-                    assignmentId: labToAttach.id,
-                  },
-                  { onSuccess: () => setLabToAttach(null) },
-                );
-              }}
-            >
-              {course.addItem.isPending ? t("Adding…", "Đang thêm…") : t("Add to class list", "Thêm vào danh sách lớp")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
       <ConfirmDialog
         open={Boolean(labToRemove)}
         onOpenChange={(open) => {
           if (!remove.isPending && !open) setLabToRemove(null);
         }}
         title={t("Remove Lab from Library?", "Gỡ Lab khỏi thư viện?")}
-        description={
-          labToRemove && linkedItemCount(labToRemove.id) > 0
-            ? t(
-                `This Lab is used in ${linkedItemCount(labToRemove.id)} class list item(s). Remove it from every class list before deleting it from the Library.`,
-                `Lab này đang được dùng ở ${linkedItemCount(labToRemove.id)} mục trong danh sách lớp. Hãy gỡ Lab khỏi toàn bộ danh sách lớp trước khi xóa khỏi Thư viện.`,
-              )
-            : t(
-                "Removing this Lab deletes its configured repository and Studio setup. This cannot be undone.",
-                "Gỡ Lab này sẽ xóa cấu hình repository và Studio của Lab. Thao tác này không thể hoàn tác.",
-              )
-        }
-        confirmDisabled={!labToRemove || linkedItemCount(labToRemove.id) > 0}
+        description={t(
+          "Removing this Lab deletes its configured repository and Studio setup. It is also removed from the Lab List. This cannot be undone.",
+          "Gỡ Lab này sẽ xóa cấu hình repository và Studio của Lab. Lab cũng sẽ được gỡ khỏi Danh sách Lab. Thao tác này không thể hoàn tác.",
+        )}
         pending={remove.isPending}
         onConfirm={() => {
           if (!labToRemove) return;
           remove.mutate(
             { workspaceId, assignmentId: labToRemove.id },
-            { onSuccess: () => setLabToRemove(null) },
+            {
+              onSuccess: () => {
+                setLabToRemove(null);
+                void cache.invalidateQueries({ queryKey: ["course-lab-list", workspaceId] });
+              },
+            },
           );
         }}
         error={remove.error ? <ErrorState error={remove.error} /> : undefined}

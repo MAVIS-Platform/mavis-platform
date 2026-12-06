@@ -652,14 +652,14 @@ function ClassGradebookMatrix({
               const quizCell = student.quizCells.find((cell) => cell.itemId === column.itemId);
               return quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
                 ? `${formatQuizTenScaleScore(quizCell.bestScore)} / 10`
-                : "Not attempted";
+                : "Not submitted";
             }
             const cell = cellMap.get(column.assignmentId);
             if (!cell) return "";
             if (column.kind === "labQuiz") {
               return cell.quizBestScore !== null
                 ? `${formatQuizTenScaleScore(cell.quizBestScore)} / 10`
-                : "Not attempted";
+                : "Not submitted";
             }
             const score =
               cell.reviewScore !== null
@@ -771,7 +771,7 @@ function ClassGradebookMatrix({
                                 </Badge>
                               ) : (
                                 <span className="text-muted-foreground">
-                                  {t("Not attempted", "Chưa làm")}
+                                  {t("Not submitted", "Chưa nộp")}
                                 </span>
                               )}
                             </td>
@@ -797,7 +797,7 @@ function ClassGradebookMatrix({
                                 </Badge>
                               ) : (
                                 <span className="text-muted-foreground">
-                                  {t("Not attempted", "Chưa làm")}
+                                  {t("Not submitted", "Chưa nộp")}
                                 </span>
                               )}
                             </td>
