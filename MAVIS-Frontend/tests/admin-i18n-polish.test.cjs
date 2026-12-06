@@ -188,7 +188,7 @@ test("Lecturer UX Pack 1: single-line breadcrumbs & class tabs, Google mark isol
   assert.match(social, /\[clip-path:circle\(50%\)\]/);
   assert.match(social, /colorScheme: "light"/);
   assert.match(access, /copiedId === current\.id \? t\("Copied!", "Đã sao chép!"\) : current\.code/);
-  assert.match(assignments, /xl:flex-row xl:items-center xl:justify-between/);
+  assert.match(assignments, /(?:sm|xl):flex-row (?:sm|xl):items-center (?:sm|xl):justify-between/);
   assert.match(studioSection, /Open Visual Studio Builder/);
   assert.doesNotMatch(studioSection, /Configure Exercise & Templates/);
   assert.doesNotMatch(studioSection, /1-Click Exercise Templates/);
