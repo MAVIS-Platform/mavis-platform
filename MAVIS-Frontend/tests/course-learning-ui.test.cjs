@@ -1111,6 +1111,13 @@ test("quiz import parser validates JSON and CSV into typed questions", () => {
   assert.match(quizToCsv(csv.draft.questions), /SINGLE_CHOICE/);
 });
 
+test("Quiz Library replaces the active draft with imported content without saving it", () => {
+  const library = read("src/features/courses/quiz-library.tsx");
+  assert.ok(library.includes("setEditorRevision((revision) => revision + 1)"));
+  assert.ok(library.includes("key={`${editing.id}-${editorRevision}`}"));
+  assert.doesNotMatch(library, /const importQuiz = useMutation/);
+});
+
 test("BFF allows Quiz draft, publish, versions and question bank paths", () => {
   const { allowedBackendPath } = require("../src/lib/api/backend-path.ts");
   const workspace = "11111111-1111-1111-1111-111111111111";
@@ -2284,6 +2291,22 @@ test("Task #10 Perf & Gradebook UX: Gradebook compacts Lab columns for 1280px an
   assert.match(submissions, /className="min-w-28 px-2\.5 py-2\.5 font-semibold"/);
   assert.match(courses, /studentContextLoading \|\| fallbackModelQuery\.isPending/);
   assert.match(javaOps, /mapWithConcurrency\(rows,\s*10,/);
+});
+
+test("Gradebook shows Quiz scores on a ten-point scale and uses red only at seven or below", () => {
+  const submissions = read("src/features/submissions/screens.tsx");
+  const {
+    formatQuizTenScaleScore,
+    isQuizTenScalePassed,
+  } = require("../src/features/submissions/screens.tsx");
+
+  assert.equal(formatQuizTenScaleScore(100), "10");
+  assert.equal(formatQuizTenScaleScore(70), "7");
+  assert.equal(formatQuizTenScaleScore(75), "7.5");
+  assert.equal(isQuizTenScalePassed(70), false);
+  assert.equal(isQuizTenScalePassed(71), true);
+  assert.match(submissions, /variant=\{quizPassed \? "success" : "destructive"\}/);
+  assert.doesNotMatch(submissions, /t\("Not passed", "Chưa đạt"\)/);
 });
 
 test("Studio Live Telemetry & Stats preserve failed/timed-out service status and Logs & Traces badge count instead of falling back to Preview Prepared", () => {

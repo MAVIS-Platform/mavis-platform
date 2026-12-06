@@ -602,6 +602,15 @@ export function escapeGradebookCsvCell(val: string): string {
   return `"${safe.replaceAll('"', '""')}"`;
 }
 
+export function formatQuizTenScaleScore(percent: number) {
+  const score = percent / 10;
+  return Number.isInteger(score) ? String(score) : score.toFixed(1);
+}
+
+export function isQuizTenScalePassed(percent: number) {
+  return percent / 10 > 7;
+}
+
 function ClassGradebookMatrix({
   workspaceId,
   workspaceCode,
@@ -663,14 +672,14 @@ function ClassGradebookMatrix({
             if (column.kind === "courseQuiz") {
               const quizCell = student.quizCells.find((cell) => cell.itemId === column.itemId);
               return quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
-                ? `${quizCell.bestScore}% (${quizCell.passed ? "Passed" : "Not passed"})`
+                ? `${formatQuizTenScaleScore(quizCell.bestScore)} / 10`
                 : "Not attempted";
             }
             const cell = cellMap.get(column.assignmentId);
             if (!cell) return "";
             if (column.kind === "labQuiz") {
               return cell.quizBestScore !== null
-                ? `${cell.quizBestScore}% (${cell.quizPassed ? "Passed" : "Not passed"})`
+                ? `${formatQuizTenScaleScore(cell.quizBestScore)} / 10`
                 : "Not attempted";
             }
             const score =
@@ -771,17 +780,16 @@ function ClassGradebookMatrix({
                       {gradebookColumns.map((column) => {
                         if (column.kind === "courseQuiz") {
                           const quizCell = inlineQuizCellMap.get(column.itemId);
+                          const quizPassed =
+                            quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
+                              ? isQuizTenScalePassed(quizCell.bestScore)
+                              : false;
                           return (
                             <td key={column.key} className="px-2.5 py-2.5 align-top">
                               {quizCell?.bestScore !== null && quizCell?.bestScore !== undefined ? (
-                                <div className="flex flex-col gap-1">
-                                  <Badge variant={quizCell.passed ? "success" : "warning"}>
-                                    {quizCell.bestScore}%
-                                  </Badge>
-                                  <span className="text-[11px] text-muted-foreground">
-                                    {quizCell.passed ? t("Passed", "Đạt") : t("Not passed", "Chưa đạt")}
-                                  </span>
-                                </div>
+                                <Badge variant={quizPassed ? "success" : "destructive"}>
+                                  {formatQuizTenScaleScore(quizCell.bestScore)} / 10
+                                </Badge>
                               ) : (
                                 <span className="text-muted-foreground">
                                   {t("Not attempted", "Chưa làm")}
@@ -798,17 +806,16 @@ function ClassGradebookMatrix({
                             </td>
                           );
                         if (column.kind === "labQuiz") {
+                          const quizPassed =
+                            cell.quizBestScore !== null
+                              ? isQuizTenScalePassed(cell.quizBestScore)
+                              : false;
                           return (
                             <td key={column.key} className="px-2.5 py-2.5 align-top">
                               {cell.quizBestScore !== null ? (
-                                <div className="flex flex-col gap-1">
-                                  <Badge variant={cell.quizPassed ? "success" : "warning"}>
-                                    {cell.quizBestScore}%
-                                  </Badge>
-                                  <span className="text-[11px] text-muted-foreground">
-                                    {cell.quizPassed ? t("Passed", "Đạt") : t("Not passed", "Chưa đạt")}
-                                  </span>
-                                </div>
+                                <Badge variant={quizPassed ? "success" : "destructive"}>
+                                  {formatQuizTenScaleScore(cell.quizBestScore)} / 10
+                                </Badge>
                               ) : (
                                 <span className="text-muted-foreground">
                                   {t("Not attempted", "Chưa làm")}

@@ -27,6 +27,7 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
   const { t } = useLocale();
   const cache = useQueryClient();
   const [editing, setEditing] = useState<QuizAsset | null>(null);
+  const [editorRevision, setEditorRevision] = useState(0);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState("");
   const [importOpen, setImportOpen] = useState(false);
@@ -68,6 +69,7 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
         passPercent: parsed.draft.passPercent,
         questions: parsed.draft.questions,
       });
+      setEditorRevision((revision) => revision + 1);
       setImportOpen(false);
       setImportText("");
       setImportTitle("");
@@ -95,7 +97,7 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
     </DialogContent></Dialog>
 
     {!editing && <button type="button" onClick={() => setEditing({ ...NEW_ASSET, questions: [emptyQuestion()] })} className="flex min-h-32 w-full flex-col items-center justify-center rounded-xl border border-dashed border-primary/45 bg-primary/[0.03] p-5 text-center transition-colors hover:border-primary hover:bg-primary/[0.06]"><span className="mb-2 grid size-9 place-items-center rounded-full border border-dashed border-primary/60 text-primary"><Plus className="size-5" aria-hidden="true" /></span><span className="font-semibold">{t("Add Quiz", "Thêm Quiz")}</span><span className="mt-1 text-xs text-muted-foreground">{t("Create a new Quiz.", "Tạo một Quiz mới.")}</span></button>}
-    {editing && <QuizBuilder key={editing.id} workspaceId={workspaceId} asset={editing} onSaveAsset={saveAsset} onCancel={() => setEditing(null)} onImportQuiz={() => setImportOpen(true)} />}
+    {editing && <QuizBuilder key={`${editing.id}-${editorRevision}`} workspaceId={workspaceId} asset={editing} onSaveAsset={saveAsset} onCancel={() => setEditing(null)} onImportQuiz={() => setImportOpen(true)} />}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div className="grid gap-3">
       {(assets.data ?? []).map((asset) => <article key={asset.id} className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card p-4"><span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary"><FileQuestion className="size-5" aria-hidden="true" /></span><div className="min-w-48 flex-1"><h3 className="font-bold">{asset.title}</h3><p className="text-sm text-muted-foreground">{asset.questions.length} {t("questions", "câu hỏi")} · {asset.passPercent}%</p></div><Button size="icon" variant="ghost" aria-label={t("Edit Quiz", "Sửa Quiz")} onClick={() => setEditing(asset)}><Pencil className="size-4" aria-hidden="true" /></Button><Button size="icon" variant="ghost" aria-label={t("Delete Quiz", "Xóa Quiz")} onClick={() => remove.mutate(asset.id)}><Trash2 className="size-4" aria-hidden="true" /></Button></article>)}
