@@ -3770,6 +3770,11 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
     threeStageSrc.includes("if (edge.rps != null && edge.rps > 0)"),
     "3D traffic orbs must animate ONLY on live Docker-observed edges with real RPS",
   );
+  assert.ok(
+    threeStageSrc.includes("const prevPhaseByEdge = new Map<string, number>();") &&
+      threeStageSrc.includes("prevPhaseByEdge.get(edgeKey)"),
+    "3D traffic orbs must preserve live phase per edge across genuine scene rebuilds",
+  );
 
   // Change Impact live-E2E bug fixes:
   // 1. Selecting a 2nd service in Change Impact must NOT overwrite existing targetChangeActions

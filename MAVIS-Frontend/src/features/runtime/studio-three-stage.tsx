@@ -236,6 +236,7 @@ export function computeTrafficPacketDynamics(rps?: number | null): {
 }
 
 type AnimatedPacket = {
+  edgeKey: string;
   mesh: THREE.Object3D;
   curve: THREE.QuadraticBezierCurve3;
   speed: number;
@@ -3386,18 +3387,28 @@ export function StudioThreeStage({
       nodes
         .map(
           (n) =>
-            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}${n.isSelected ? 1 : 0}${n.isDropTarget ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 5) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 5) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 5) : ""}|${n.badgeOverride ?? ""}|${n.palette.accent}`,
+            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}${n.isSelected ? 1 : 0}${n.isDropTarget ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 25) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 25) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 25) : ""}|${n.badgeOverride ?? ""}|${n.palette.accent}`,
         )
+        .sort()
         .join(";"),
       edges
         .map(
           (e) =>
             `${e.from}>${e.to}|${e.kind}|${e.color}|${e.dashed ? 1 : 0}${e.isAsync ? 1 : 0}${e.isSevered ? 1 : 0}${e.isDegraded ? 1 : 0}|${e.rps != null && e.rps > 0 ? computeTrafficPacketDynamics(e.rps).packetCount : 0}`,
         )
+        .sort()
         .join(";"),
     ].join("#");
     if (sceneSignature === lastSceneSigRef.current) return;
     lastSceneSigRef.current = sceneSignature;
+
+    // Preserve live orb phase per edge so genuine state rebuilds never snap/jitter flowing packets
+    const prevPhaseByEdge = new Map<string, number>();
+    for (const pkt of packetsRef.current) {
+      if (!prevPhaseByEdge.has(pkt.edgeKey)) {
+        prevPhaseByEdge.set(pkt.edgeKey, pkt.phase);
+      }
+    }
 
     while (contentGroup.children.length > 0) {
       const child = contentGroup.children[0]!;
@@ -3767,7 +3778,8 @@ export function StudioThreeStage({
         const pktCount = edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets;
         const pktRadius = Math.max(0.054, tubeRadius * 1.6);
         const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
-        const basePhase = (edge.id.length * 0.19) % 1;
+        const edgeKey = `${edge.from}->${edge.to}`;
+        const basePhase = prevPhaseByEdge.get(edgeKey) ?? ((edgeKey.length * 0.19) % 1);
         for (let p = 0; p < pktCount; p++) {
           const pktGroup = new T.Group();
           const coreSphere = new T.Mesh(
@@ -3792,6 +3804,7 @@ export function StudioThreeStage({
           }
           contentGroup.add(pktGroup);
           packetsRef.current.push({
+            edgeKey,
             mesh: pktGroup,
             curve,
             speed: pktSpeed,

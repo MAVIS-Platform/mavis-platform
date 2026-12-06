@@ -1887,18 +1887,14 @@ export function StudioObservability({
           ? `${simulated ? "≈ " : ""}${durationMs > 0 && durationMs < 0.1 ? "<0.1" : Number(durationMs.toFixed(durationMs < 10 ? 1 : 0))} ms`
           : null;
       const targetReplicas = replicasFor(edge.toService);
-      // Unified 4-state wire palette: Rose=error, Amber=degraded, Emerald/Teal=healthy live traffic, Dashed Gray=static only
+      // Unified 4-state wire palette: Rose=error, Amber=degraded, Emerald=healthy live traffic, Dashed Gray=static only
       const edgeColor = edgeSevered
         ? "#e11d48"
         : edgeDegraded
           ? "#d97706"
-          : sg && sg.rps > 0
-            ? isLight
-              ? "#059669"
-              : "#10b981"
-            : isLight
-              ? "#0d9488"
-              : "#14b8a6";
+          : isLight
+            ? "#059669"
+            : "#10b981";
       const edgeRps =
         sg?.rps != null && sg.rps > 0
           ? sg.rps
