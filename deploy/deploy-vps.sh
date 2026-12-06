@@ -120,6 +120,14 @@ healthy() {
   done
   return 1
 }
+diagnose_unhealthy_release() {
+  echo "Release health check failed; collecting container diagnostics before rollback." >&2
+  docker compose --project-name mavis --env-file /opt/mavis/.env.production -f "$incoming/compose.production.yml" ps >&2 || true
+  for service in backend worker frontend; do
+    echo "--- $service logs (last 200 lines) ---" >&2
+    docker compose --project-name mavis --env-file /opt/mavis/.env.production -f "$incoming/compose.production.yml" logs --tail 200 "$service" >&2 || true
+  done
+}
 compose "$prefix" "$tag" "$incoming/compose.production.yml" config --quiet
 pull_release_images
 migration="$incoming/V26__Course_Lab_Access.sql"
@@ -312,6 +320,7 @@ while docker ps --format '{{.Label "com.docker.compose.project"}}' 2>/dev/null |
   echo "Waiting for active Studio sessions to finish..."; sleep 10
 done
 if ! compose "$prefix" "$tag" "$incoming/compose.production.yml" up -d --no-build --remove-orphans || ! healthy; then
+  diagnose_unhealthy_release
   echo "Deployment failed; restoring previous images and Compose."
   compose "$old_prefix" "$old_tag" "$previous/compose.production.yml" up -d --no-build --remove-orphans
   if healthy; then echo "Rollback healthy."; else echo "ROLLBACK REQUIRES ATTENTION."; fi
