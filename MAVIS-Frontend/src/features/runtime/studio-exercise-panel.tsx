@@ -50,8 +50,9 @@ export function StudioExercisePanel({
 }) {
   const { t } = useLocale();
   const [selectedPredicted, setSelectedPredicted] = useState<string[]>([]);
-  const [tierByService, setTierByService] = useState<Record<string, "direct" | "indirect">>({});
-  const [activeTier, setActiveTier] = useState<"direct" | "indirect">("direct");
+  const [hopByService, setHopByService] = useState<Record<string, number>>({});
+  const [hopCount, setHopCount] = useState<number>(2);
+  const [activeHop, setActiveHop] = useState<number>(1);
   const [rationale, setRationale] = useState("");
 
   const evaluation = data.exerciseEvaluation;
@@ -122,10 +123,10 @@ export function StudioExercisePanel({
       );
       return;
     }
-    const existingTier = tierByService[svc];
-    if (selectedPredicted.includes(svc) && existingTier === activeTier) {
+    const existingHop = hopByService[svc];
+    if (selectedPredicted.includes(svc) && existingHop === activeHop) {
       setSelectedPredicted((prev) => prev.filter((item) => item !== svc));
-      setTierByService((prev) => {
+      setHopByService((prev) => {
         const next = { ...prev };
         delete next[svc];
         return next;
@@ -135,7 +136,7 @@ export function StudioExercisePanel({
     if (!selectedPredicted.includes(svc)) {
       setSelectedPredicted((prev) => [...prev, svc]);
     }
-    setTierByService((prev) => ({ ...prev, [svc]: activeTier }));
+    setHopByService((prev) => ({ ...prev, [svc]: activeHop }));
   };
 
   const handleLock = () => {
@@ -143,13 +144,17 @@ export function StudioExercisePanel({
       void onLockPrediction(selectedPredicted, rationale);
       return;
     }
-    const direct = selectedPredicted.filter((svc) => (tierByService[svc] ?? "direct") === "direct");
-    const indirect = selectedPredicted.filter((svc) => tierByService[svc] === "indirect");
+    const direct = selectedPredicted.filter((svc) => (hopByService[svc] ?? 1) === 1);
+    const indirect = selectedPredicted
+      .filter((svc) => (hopByService[svc] ?? 1) >= 2)
+      .sort((a, b) => (hopByService[a] ?? 2) - (hopByService[b] ?? 2));
     const ordered = [...direct, ...indirect];
-    const tierParts = [
-      direct.length > 0 ? `${t("Direct (Hop 1)", "Tầng 1 (Trực tiếp)")}: ${direct.join(", ")}` : null,
-      indirect.length > 0 ? `${t("Cascading (Hop 2+)", "Tầng 2+ (Lan truyền)")}: ${indirect.join(", ")}` : null,
-    ].filter(Boolean);
+    const usedHops = [...new Set(ordered.map((svc) => hopByService[svc] ?? 1))].sort((a, b) => a - b);
+    const tierParts = usedHops.map((hop) => {
+      const svcs = ordered.filter((svc) => (hopByService[svc] ?? 1) === hop);
+      const label = hop === 1 ? t("Hop 1 (Direct)", "Tầng 1 (Trực tiếp)") : t(`Hop ${hop}`, `Tầng ${hop}`);
+      return `${label}: ${svcs.join(", ")}`;
+    });
     const combinedRationale = [
       tierParts.length > 0 ? `[${tierParts.join(" | ")}]` : null,
       rationale.trim() || null,
@@ -304,81 +309,152 @@ export function StudioExercisePanel({
             </p>
             {!hasConfirmedAction && (
               <>
-                {!isRootCauseMode && (
-                  <div
-                    data-testid="studio-prediction-tier-toggle"
-                    className="grid grid-cols-2 gap-1"
-                  >
-                    <button
-                      type="button"
-                      aria-pressed={activeTier === "direct"}
-                      onClick={() => setActiveTier("direct")}
-                      className={`rounded border px-1.5 py-1 text-[10.5px] font-semibold transition ${
-                        activeTier === "direct"
-                          ? isLight
-                            ? "border-amber-400 bg-amber-50 text-amber-900"
-                            : "border-amber-400/60 bg-amber-500/20 text-amber-200"
-                          : isLight
-                            ? "border-slate-200 bg-slate-50 text-slate-600"
-                            : "border-slate-700 bg-slate-900 text-slate-400"
+                {!isRootCauseMode && (() => {
+                  const hopColor = (hop: number, selected: boolean) => {
+                    if (!selected) {
+                      return isLight
+                        ? "border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300"
+                        : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-600";
+                    }
+                    if (hop === 1) {
+                      return isLight
+                        ? "border-amber-400 bg-amber-50 text-amber-900"
+                        : "border-amber-400/60 bg-amber-500/20 text-amber-200";
+                    }
+                    if (hop === 2) {
+                      return isLight
+                        ? "border-indigo-400 bg-indigo-50 text-indigo-900"
+                        : "border-indigo-400/60 bg-indigo-500/25 text-indigo-100";
+                    }
+                    if (hop === 3) {
+                      return isLight
+                        ? "border-violet-400 bg-violet-50 text-violet-900"
+                        : "border-violet-400/60 bg-violet-500/25 text-violet-100";
+                    }
+                    return isLight
+                      ? "border-sky-400 bg-sky-50 text-sky-900"
+                      : "border-sky-400/60 bg-sky-500/25 text-sky-100";
+                  };
+                  const hopDot = (hop: number) =>
+                    hop === 1
+                      ? "bg-amber-500"
+                      : hop === 2
+                        ? "bg-indigo-500"
+                        : hop === 3
+                          ? "bg-violet-500"
+                          : "bg-sky-500";
+                  const hopTabs = Array.from({ length: hopCount }, (_, i) => i + 1);
+                  return (
+                    <div
+                      data-testid="studio-prediction-tier-toggle"
+                      className={`space-y-1.5 rounded-md border p-2 ${
+                        isLight ? "border-slate-200/90 bg-slate-50/70" : "border-slate-800 bg-slate-900/60"
                       }`}
                     >
-                      {t("Hop 1 · Direct", "Tầng 1 · Trực tiếp")}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={activeTier === "indirect"}
-                      onClick={() => setActiveTier("indirect")}
-                      className={`rounded border px-1.5 py-1 text-[10.5px] font-semibold transition ${
-                        activeTier === "indirect"
-                          ? isLight
-                            ? "border-indigo-400 bg-indigo-50 text-indigo-900"
-                            : "border-indigo-400/60 bg-indigo-500/25 text-indigo-100"
-                          : isLight
-                            ? "border-slate-200 bg-slate-50 text-slate-600"
-                            : "border-slate-700 bg-slate-900 text-slate-400"
-                      }`}
-                    >
-                      {t("Hop 2+ · Cascading", "Tầng 2+ · Lan truyền")}
-                    </button>
-                  </div>
-                )}
-                <div className="flex flex-wrap gap-1">
-                  {(isRootCauseMode
-                    ? services
-                    : services.filter((svc) => !prescribedTargetSet.has(svc))
-                  ).map((svc) => {
-                    const active = selectedPredicted.includes(svc);
-                    const tier = !isRootCauseMode && active ? (tierByService[svc] ?? "direct") : null;
-                    return (
-                      <button
-                        key={svc}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => toggleService(svc)}
-                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10.5px] font-medium transition-colors ${
-                          tier === "direct"
-                            ? isLight
-                              ? "border-amber-500 bg-amber-50 text-amber-900"
-                              : "border-amber-400 bg-amber-500/25 text-amber-100"
-                            : active
-                              ? isLight
-                                ? "border-indigo-500 bg-indigo-50 text-indigo-800"
-                                : "border-indigo-400 bg-indigo-500/25 text-indigo-100"
-                              : isLight
-                                ? "border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400"
-                                : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500"
-                        }`}
-                      >
-                        <span>{svc}</span>
-                        {tier && (
-                          <span className="rounded bg-black/15 px-1 text-[9px] font-bold">
-                            {tier === "direct" ? "H1" : "H2+"}
-                          </span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className={`text-[10px] font-semibold uppercase tracking-wide ${isLight ? "text-slate-500" : "text-slate-400"}`}>
+                          {t("Step A · Choose Hop", "Bước A · Chọn tầng Hop")}
+                        </span>
+                        {hopCount < 5 && (
+                          <button
+                            type="button"
+                            data-testid="studio-add-hop-btn"
+                            onClick={() => {
+                              const next = hopCount + 1;
+                              setHopCount(next);
+                              setActiveHop(next);
+                            }}
+                            className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                              isLight
+                                ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                                : "border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                            }`}
+                          >
+                            + {t("Hop", "Tầng")} {hopCount + 1}
+                          </button>
                         )}
-                      </button>
-                    );
-                  })}
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {hopTabs.map((hop) => {
+                          const countInHop = selectedPredicted.filter((s) => (hopByService[s] ?? 1) === hop).length;
+                          const isCurrent = activeHop === hop;
+                          return (
+                            <button
+                              key={`hop-tab-${hop}`}
+                              type="button"
+                              aria-pressed={isCurrent}
+                              onClick={() => setActiveHop(hop)}
+                              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[10.5px] font-semibold transition ${hopColor(hop, isCurrent)}`}
+                            >
+                              <span className={`size-1.5 rounded-full ${hopDot(hop)}`} aria-hidden="true" />
+                              <span>{t(`Hop ${hop}`, `Tầng ${hop}`)}</span>
+                              {countInHop > 0 && (
+                                <span className="rounded bg-black/15 px-1 font-mono text-[9.5px]">
+                                  {countInHop}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
+                <div className="space-y-1.5 pt-0.5">
+                  {!isRootCauseMode && (
+                    <span className={`block text-[10px] font-semibold uppercase tracking-wide ${isLight ? "text-slate-500" : "text-slate-400"}`}>
+                      {t(`Step B · Pick services for Hop ${activeHop}`, `Bước B · Chọn service cho Tầng ${activeHop}`)}
+                    </span>
+                  )}
+                  <div className="flex flex-wrap gap-1">
+                    {(isRootCauseMode
+                      ? services
+                      : services.filter((svc) => !prescribedTargetSet.has(svc))
+                    ).map((svc) => {
+                      const active = selectedPredicted.includes(svc);
+                      const hop = !isRootCauseMode && active ? (hopByService[svc] ?? 1) : null;
+                      const chipTone =
+                        hop === 1
+                          ? isLight
+                            ? "border-amber-500 bg-amber-50 text-amber-900"
+                            : "border-amber-400 bg-amber-500/25 text-amber-100"
+                          : hop === 2
+                            ? isLight
+                              ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                              : "border-indigo-400 bg-indigo-500/25 text-indigo-100"
+                            : hop === 3
+                              ? isLight
+                                ? "border-violet-500 bg-violet-50 text-violet-900"
+                                : "border-violet-400 bg-violet-500/25 text-violet-100"
+                              : hop && hop >= 4
+                                ? isLight
+                                  ? "border-sky-500 bg-sky-50 text-sky-900"
+                                  : "border-sky-400 bg-sky-500/25 text-sky-100"
+                                : active
+                                  ? isLight
+                                    ? "border-indigo-500 bg-indigo-50 text-indigo-800"
+                                    : "border-indigo-400 bg-indigo-500/25 text-indigo-100"
+                                  : isLight
+                                    ? "border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400"
+                                    : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-500";
+                      return (
+                        <button
+                          key={svc}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleService(svc)}
+                          className={`inline-flex items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10.5px] font-medium transition-colors ${chipTone}`}
+                        >
+                          <span>{svc}</span>
+                          {hop != null && (
+                            <span className="rounded bg-black/15 px-1 text-[9px] font-bold">
+                              H{hop}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <Input
                   value={rationale}

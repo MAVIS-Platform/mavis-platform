@@ -4367,10 +4367,15 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
   assert.ok(workbenchSrc.includes("{showLiveSessionControls && !bottomCollapsed && ("));
   assert.ok(workbenchSrc.includes("{showLiveSessionControls && !missionHidden && ("));
 
-  // 3. Probe APIs collapsed behind Customize toggle & entire Traffic & Rules card hidden on Change Impact
+  // 3. Probe APIs collapsed behind Customize toggle, Traffic & Rules hidden on Change Impact, dynamic per-hop pills
   assert.ok(workbenchSrc.includes('data-testid="studio-probe-apis-toggle"'));
   assert.match(workbenchSrc, /activeGoalId !== "change-impact" && \(\s*<div\s+data-testid="studio-difficulty-rules"/);
-  assert.ok(workbenchSrc.includes("hop1-${svcName}") && workbenchSrc.includes("hop2-${svcName}"));
+  assert.ok(workbenchSrc.includes("hop${hop}-${svcName}") && workbenchSrc.includes("impact-hop-${hop}"));
+  const exercisePanelSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-exercise-panel.tsx"),
+    "utf8",
+  );
+  assert.ok(exercisePanelSrc.includes('data-testid="studio-add-hop-btn"') && exercisePanelSrc.includes("hopByService"));
 
   // 4. Step 3 Mission textarea auto-scales to content & Review Summary renders structured pill chips
   assert.ok(workbenchSrc.includes('data-testid="studio-mission-textarea"') && workbenchSrc.includes("missionTextareaRef"));

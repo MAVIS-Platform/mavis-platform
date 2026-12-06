@@ -7870,75 +7870,87 @@ export function LiveStudioWorkbench({
                                     </div>
                                   </div>
                                 )}
-                                {multiBlastRadius.targets.length > 0 && (
-                                  <div
-                                    data-testid="studio-impact-hop-preview"
-                                    className="space-y-2 border-t border-border/60 pt-2.5 text-[11px]"
-                                  >
-                                    <div className="space-y-1">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold ${themeSubtleText}`}>
-                                          <span className="size-1.5 rounded-full bg-amber-500" aria-hidden="true" />
-                                          {t("Direct · Hop 1:", "Trực tiếp · Tầng 1:")}
-                                        </span>
-                                        <span className={`font-mono text-[10px] ${themeSubtleText}`}>
-                                          {multiBlastRadius.directImpacted.length}
-                                        </span>
-                                      </div>
-                                      {multiBlastRadius.directImpacted.length > 0 ? (
-                                        <div className="flex flex-wrap gap-1">
-                                          {multiBlastRadius.directImpacted.map((svcName) => (
-                                            <span
-                                              key={`hop1-${svcName}`}
-                                              className={`whitespace-nowrap border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
-                                                isLight
-                                                  ? "border-amber-300 bg-amber-50 text-amber-900"
-                                                  : "border-amber-500/35 bg-amber-500/10 text-amber-200"
-                                              }`}
-                                            >
-                                              {svcName}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      ) : (
-                                        <span className={`text-[10.5px] ${themeSubtleText}`}>
-                                          {t("None", "Không có")}
-                                        </span>
-                                      )}
+                                {multiBlastRadius.targets.length > 0 && (() => {
+                                  const byHop = new Map<number, string[]>();
+                                  for (const [svcName, hop] of Object.entries(multiBlastRadius.hopByService)) {
+                                    if (!Number.isFinite(hop) || hop < 1) continue;
+                                    const list = byHop.get(hop) ?? [];
+                                    list.push(svcName);
+                                    byHop.set(hop, list);
+                                  }
+                                  const hopLevels = [...byHop.keys()].sort((a, b) => a - b);
+                                  const displayHops = hopLevels.length > 0 ? hopLevels : [1];
+                                  const hopTheme = (hop: number) =>
+                                    hop === 1
+                                      ? {
+                                          dot: "bg-amber-500",
+                                          pill: isLight
+                                            ? "border-amber-300 bg-amber-50 text-amber-900"
+                                            : "border-amber-500/35 bg-amber-500/10 text-amber-200",
+                                        }
+                                      : hop === 2
+                                        ? {
+                                            dot: "bg-indigo-500",
+                                            pill: isLight
+                                              ? "border-indigo-300 bg-indigo-50 text-indigo-900"
+                                              : "border-indigo-500/35 bg-indigo-500/10 text-indigo-200",
+                                          }
+                                        : hop === 3
+                                          ? {
+                                              dot: "bg-violet-500",
+                                              pill: isLight
+                                                ? "border-violet-300 bg-violet-50 text-violet-900"
+                                                : "border-violet-500/35 bg-violet-500/10 text-violet-200",
+                                            }
+                                          : {
+                                              dot: "bg-sky-500",
+                                              pill: isLight
+                                                ? "border-sky-300 bg-sky-50 text-sky-900"
+                                                : "border-sky-500/35 bg-sky-500/10 text-sky-200",
+                                            };
+                                  return (
+                                    <div
+                                      data-testid="studio-impact-hop-preview"
+                                      className="space-y-2 border-t border-border/60 pt-2.5 text-[11px]"
+                                    >
+                                      {displayHops.map((hop) => {
+                                        const svcs = (byHop.get(hop) ?? []).slice().sort();
+                                        const palette = hopTheme(hop);
+                                        return (
+                                          <div key={`impact-hop-${hop}`} className="space-y-1">
+                                            <div className="flex items-center justify-between gap-2">
+                                              <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold ${themeSubtleText}`}>
+                                                <span className={`size-1.5 rounded-full ${palette.dot}`} aria-hidden="true" />
+                                                {hop === 1
+                                                  ? t("Direct · Hop 1:", "Trực tiếp · Tầng 1:")
+                                                  : t(`Hop ${hop}:`, `Tầng ${hop}:`)}
+                                              </span>
+                                              <span className={`font-mono text-[10px] ${themeSubtleText}`}>
+                                                {svcs.length}
+                                              </span>
+                                            </div>
+                                            {svcs.length > 0 ? (
+                                              <div className="flex flex-wrap gap-1">
+                                                {svcs.map((svcName) => (
+                                                  <span
+                                                    key={`hop${hop}-${svcName}`}
+                                                    className={`whitespace-nowrap border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${palette.pill}`}
+                                                  >
+                                                    {svcName}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            ) : (
+                                              <span className={`text-[10.5px] ${themeSubtleText}`}>
+                                                {t("None", "Không có")}
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      })}
                                     </div>
-                                    <div className="space-y-1">
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className={`inline-flex items-center gap-1.5 text-[10.5px] font-semibold ${themeSubtleText}`}>
-                                          <span className="size-1.5 rounded-full bg-indigo-500" aria-hidden="true" />
-                                          {t("Cascading · Hop 2+:", "Lan truyền · Tầng 2+:")}
-                                        </span>
-                                        <span className={`font-mono text-[10px] ${themeSubtleText}`}>
-                                          {multiBlastRadius.indirectImpacted.length}
-                                        </span>
-                                      </div>
-                                      {multiBlastRadius.indirectImpacted.length > 0 ? (
-                                        <div className="flex flex-wrap gap-1">
-                                          {multiBlastRadius.indirectImpacted.map((svcName) => (
-                                            <span
-                                              key={`hop2-${svcName}`}
-                                              className={`whitespace-nowrap border px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${themeRadius} ${
-                                                isLight
-                                                  ? "border-indigo-300 bg-indigo-50 text-indigo-900"
-                                                  : "border-indigo-500/35 bg-indigo-500/10 text-indigo-200"
-                                              }`}
-                                            >
-                                              {svcName}
-                                            </span>
-                                          ))}
-                                        </div>
-                                      ) : (
-                                        <span className={`text-[10.5px] ${themeSubtleText}`}>
-                                          {t("None", "Không có")}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                )}
+                                  );
+                                })()}
                               </div>
                             );
                           })()}
