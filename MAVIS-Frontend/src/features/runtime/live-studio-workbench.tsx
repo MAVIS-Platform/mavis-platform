@@ -2622,6 +2622,20 @@ export function LiveStudioWorkbench({
     const timer = window.setInterval(() => setObserveNowMs(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, [remainingObserveSec]);
+  const trimmedSnapshotNote = explanation.trim();
+  const snapshotNoteWords = trimmedSnapshotNote.split(/\s+/).filter(Boolean);
+  const snapshotNoteUniqueChars = new Set(trimmedSnapshotNote.toLowerCase().replace(/\s+/g, "")).size;
+  const snapshotNoteValid =
+    trimmedSnapshotNote.length >= 15 &&
+    snapshotNoteWords.length >= 3 &&
+    snapshotNoteUniqueChars >= 4;
+  const needsPostImpactSnapshot =
+    liveExerciseType === "CHANGE_IMPACT" &&
+    lastRequiredImpactCompletedMs !== null &&
+    !(data.snapshots ?? []).some((snap) => {
+      const ts = snap.capturedAt ? Date.parse(snap.capturedAt) : NaN;
+      return Number.isFinite(ts) && ts >= lastRequiredImpactCompletedMs;
+    });
   const finishDisabledReason =
     data.finishRequested || finish.isPending
       ? t(
@@ -2678,10 +2692,15 @@ export function LiveStudioWorkbench({
                       "Capture at least one evidence snapshot before finishing.",
                       "Chụp ít nhất 1 snapshot bằng chứng trước khi kết thúc.",
                     )
-                  : t(
-                      "Finish Studio and seal your verifiable RuntimeReceipt",
-                      "Kết thúc Studio và ký niêm phong RuntimeReceipt",
-                    );
+                  : needsPostImpactSnapshot
+                    ? t(
+                        "Capture at least one evidence snapshot AFTER running the target fault actions.",
+                        "Chụp ít nhất 1 Snapshot bằng chứng SAU KHI đã chạy đủ các lệnh sự cố mục tiêu.",
+                      )
+                    : t(
+                        "Finish Studio and seal your verifiable RuntimeReceipt",
+                        "Kết thúc Studio và ký niêm phong RuntimeReceipt",
+                      );
   const finishDisabled =
     finish.isPending ||
     action.isPending ||
@@ -2690,6 +2709,7 @@ export function LiveStudioWorkbench({
     waiting ||
     !hasConfirmedAction ||
     (data.snapshots?.length ?? 0) === 0 ||
+    needsPostImpactSnapshot ||
     missingImpactTargets.length > 0 ||
     remainingObserveSec > 0 ||
     data.finishRequested ||
@@ -4238,14 +4258,12 @@ export function LiveStudioWorkbench({
                       onClick={() => {
                         setTab("snapshots");
                         setBottomCollapsed(false);
-                        const effectiveNote = explanation.trim() || smartSnapshotPlan.suggestedNote;
-                        if (!explanation.trim()) setExplanation(effectiveNote);
-                        if (!waiting) {
+                        if (!waiting && snapshotNoteValid) {
                           void captureSnapshot(
                             graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]") ??
                               null,
                             {
-                              explanationOverride: effectiveNote,
+                              explanationOverride: trimmedSnapshotNote,
                               smartOverlay: activeSmartOverlay,
                             },
                           );
@@ -5411,8 +5429,8 @@ export function LiveStudioWorkbench({
                   ref={snapshotNoteRef}
                   aria-label="Explain the observed behavior"
                   placeholder={t(
-                    "Write a short observation note…",
-                    "Nhập ghi chú ngắn về hành vi quan sát được…",
+                    "Explain what failed & how it compares to your prediction (min 15 chars, 3 words)…",
+                    "Giải thích ngắn: thực tế service nào lỗi, khớp hay lệch dự đoán (tối thiểu 15 ký tự, 3 từ)…",
                   )}
                   value={explanation}
                   maxLength={4000}
@@ -5424,7 +5442,7 @@ export function LiveStudioWorkbench({
                   }`}
                 />
 
-                {/* Primary 1-click verified snapshot capture (blocks explicit whitespace-only input; auto-fills when completely empty) */}
+                {/* Primary 1-click verified snapshot capture (requires genuine manual observation note — no auto-fill bypass) */}
                 <Button
                   type="button"
                   size="sm"
@@ -5434,13 +5452,20 @@ export function LiveStudioWorkbench({
                     capture.isPending ||
                     capturing ||
                     waiting ||
-                    (explanation.length > 0 && !explanation.trim()) ||
+                    !snapshotNoteValid ||
                     (data.snapshots?.length ?? 0) >= 8
                   }
+                  title={
+                    !snapshotNoteValid
+                      ? t(
+                          "Write a real observation note (at least 15 characters and 3 words) before capturing",
+                          "Nhập nhận xét thực tế (tối thiểu 15 ký tự và 3 từ) trước khi chụp Snapshot",
+                        )
+                      : undefined
+                  }
                   onClick={() => {
-                    if (explanation.length > 0 && !explanation.trim()) return;
-                    const effectiveNote = explanation.trim() || smartSnapshotPlan.suggestedNote;
-                    if (!explanation.trim()) setExplanation(effectiveNote);
+                    if (!snapshotNoteValid) return;
+                    const effectiveNote = trimmedSnapshotNote;
                     void captureSnapshot(
                       graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]") ??
                         null,

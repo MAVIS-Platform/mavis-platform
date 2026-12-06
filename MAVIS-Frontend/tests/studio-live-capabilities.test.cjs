@@ -4398,4 +4398,7 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
 
   // 9. Snapshots & Replay tab omits Auto-focus/Stats HUD/Suggest note/Before->After clutter (auto-focus & HUD stay ON by default)
   assert.ok(!workbenchSrc.includes('t("Auto-focus: ON"') && !workbenchSrc.includes('t("Stats HUD: ON"') && !workbenchSrc.includes('t("Suggest note"'));
+
+  // 10. Anti-spam guards: require post-fault Snapshot on Change Impact & genuine manual observation note (>= 15 chars, >= 3 words)
+  assert.ok(workbenchSrc.includes("const needsPostImpactSnapshot =") && workbenchSrc.includes("const snapshotNoteValid ="));
 });
