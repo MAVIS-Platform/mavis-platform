@@ -115,12 +115,12 @@ const THEME_STYLES: Record<MarkdownTheme, ThemeClasses> = {
 };
 
 const COMPACT_STYLES: ThemeClasses = {
-  root: "space-y-2 break-words text-[13px] leading-5 text-foreground",
+  root: "space-y-2 break-words text-[12.5px] leading-relaxed text-foreground",
   h1: "mt-2.5 first:mt-0 text-sm font-bold tracking-tight text-foreground",
   h2: "mt-2.5 first:mt-0 border-b border-border/50 pb-0.5 text-[13px] font-semibold text-foreground",
   h3: "mt-2 first:mt-0 text-[13px] font-semibold text-foreground",
-  paragraph: "text-[13px] leading-5 text-foreground/95",
-  list: "ml-4 space-y-1.5 text-[13px] leading-5 text-foreground/95",
+  paragraph: "text-[12.5px] leading-relaxed text-foreground/95",
+  list: "ml-4 space-y-1.5 text-[12.5px] leading-relaxed text-foreground/95",
   subList: "ml-4 mt-1 list-disc space-y-1 text-xs leading-5 text-foreground/90",
   blockquote:
     "border-l-2 border-blue-500/60 bg-blue-50/40 px-2.5 py-1.5 text-xs leading-5 text-foreground/90 dark:bg-blue-950/25",
@@ -131,6 +131,32 @@ const COMPACT_STYLES: ThemeClasses = {
   th: "border-b px-2 py-1.5 font-semibold",
   td: "px-2 py-1.5 align-top text-foreground/90",
 };
+
+const CODE_TOKEN_RE =
+  /\b([A-Za-z0-9_-]+\.(?:java|cs|ts|tsx|yml|yaml|json|xml|sql|properties)|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[a-z][a-z0-9-]*(?:-(?:service|gateway|worker|db|cache|broker)))\b/g;
+
+function highlightBareCodeTokens(line: string): string {
+  return line
+    .split(/(`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/[^\s)]+)/g)
+    .map((seg, i) => {
+      if (i % 2 === 1) return seg;
+      return seg.replace(CODE_TOKEN_RE, "`$1`");
+    })
+    .join("");
+}
+
+function splitLongProseParagraph(line: string): string[] {
+  const trimmed = line.trim();
+  if (
+    trimmed.length < 210 ||
+    /^(?:#{1,6}\s|[-*•]\s|\d+[.)]\s|>|\|)/.test(trimmed)
+  ) {
+    return [line];
+  }
+  const sentences = trimmed.split(/(?<=[.!?])\s+(?=[A-ZÀ-Ỹ`])/).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length < 3) return [line];
+  return [sentences[0]!, "", ...sentences.slice(1).map((s) => `- ${s}`)];
+}
 
 /** Normalizes common LLM Markdown quirks outside fenced code blocks so answers render consistently. */
 export function normalizeAiMarkdown(raw: string): string {
@@ -150,11 +176,13 @@ export function normalizeAiMarkdown(raw: string): string {
       out.push(rawLine);
       continue;
     }
-    const fixed = rawLine
-      .replace(/^(#{1,6})([^\s#])/, "$1 $2")
-      .replace(/^(\s*)(\d+)\)\s+/, "$1$2. ")
-      .replace(/^(\s*)•([^\s])/, "$1• $2");
-    out.push(fixed);
+    const fixed = highlightBareCodeTokens(
+      rawLine
+        .replace(/^(#{1,6})([^\s#])/, "$1 $2")
+        .replace(/^(\s*)(\d+)\)\s+/, "$1$2. ")
+        .replace(/^(\s*)•([^\s])/, "$1• $2"),
+    );
+    out.push(...splitLongProseParagraph(fixed));
   }
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }

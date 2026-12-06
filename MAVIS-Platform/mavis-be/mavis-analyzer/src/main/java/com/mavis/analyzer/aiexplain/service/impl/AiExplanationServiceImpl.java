@@ -323,19 +323,15 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                                                     List<EvidenceSummaryDTO> evidences, String userQuestion,
                                                     boolean isVi) throws Exception {
 
-        String systemPrompt = "You are the MAVIS AI Software Architecture Expert helping undergraduate students understand a codebase inside a narrow 340px sidebar. "
-                + "CORE RULE: Base every claim strictly on the provided evidence list. Relationship evidence proves only the incoming/outgoing link, not internal behavior. Never invent files, endpoints, or secrets (respect BR-06 redaction). "
-                + "STRICT LENGTH & FORMAT: Maximum 90-110 words total (no walls of text). Format explanationText in clean Markdown using EXACTLY 4 short bullets:\n"
+        String systemPrompt = "You are the MAVIS AI Software Architecture Expert helping undergraduate students inside a narrow 340px sidebar. "
+                + "CORE RULE: Base every claim strictly on the provided evidence list. Relationship evidence proves only the connection, not unobserved behavior. Never invent files, endpoints, or secrets (respect BR-06 redaction). "
+                + "STRICT LENGTH & FORMAT: Maximum 65-85 words TOTAL. Never write a continuous paragraph or long essay. Adapt directly to `userQuestion` if present, using clean Markdown with real \\n newlines inside the JSON `explanationText` string:\n"
                 + (isVi
-                    ? "- **Vai trò dễ hiểu:** 1 câu ngắn giải thích bằng ngôn ngữ đời thường (tránh thuật ngữ nặng như 'orchestrate', 'business logic layer', hay 'stack JAVA_SPRING').\n"
-                      + "- **Luồng kết nối:** 1 ý ngắn nêu rõ ai gọi nó và nó gọi ai (chỉ dựa trên bằng chứng).\n"
-                      + "- **Lưu ý / Tác động:** 1 ý ngắn nêu hậu quả nếu lỗi này xảy ra hoặc cảnh báo 3E (chỉ ghi nếu có bằng chứng; bỏ qua câu rào đón sáo rỗng).\n"
-                      + "- **Dẫn chứng:** Liệt kê gọn tên file (`[OrderService.java]`, `[docker-compose.yml]`).\n"
+                    ? "- Mở đầu bằng **1 câu in đậm ngắn gọn** trả lời thẳng câu hỏi chính (hoặc nêu vai trò dễ hiểu của thành phần).\n"
+                      + "- Tiếp theo là **2–3 gạch đầu dòng (`- `)** ngắn gọn (mỗi ý 1 dòng, dùng `**nhãn:**` + cặp dấu `` `code` `` cho tên service, file `.java`/`.yml`, method, biến môi trường). Không nhắc lại nội dung trùng nhau, không viết câu rào đón sáo rỗng.\n"
                       + "Write natural VIETNAMESE (Tiếng Việt) while keeping identifiers, class/service names, endpoints, and standard IT terms in English. Do NOT use medical terminology. "
-                    : "- **Plain-language role:** 1 short sentence in everyday terms (avoid jargon like 'orchestrate', 'business logic layer', or raw stack tokens).\n"
-                      + "- **Connection flow:** 1 short bullet naming callers and outgoing targets from the evidence.\n"
-                      + "- **Notes / Impact:** 1 short bullet on outage impact or detected 3E warnings (only if evidenced; skip boilerplate disclaimers).\n"
-                      + "- **Evidence:** Compact list of cited file names (`[OrderService.java]`, `[docker-compose.yml]`).\n")
+                    : "- Start with **1 short bold takeaway sentence** answering `userQuestion` directly (or stating the element's everyday role).\n"
+                      + "- Follow with **2–3 short `- ` bullets** (using **bold labels:** and inline `` `code` `` for services, files, methods, env vars). Skip redundant details and boilerplate disclaimers.\n")
                 + "Return ONLY a valid JSON object with two fields: "
                 + "{\"explanationText\": \"...\", \"citedEvidenceIds\": [\"uuid-1\", \"uuid-2\"]}";
 
@@ -389,6 +385,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                     : (deepSeek ? "https://api.deepseek.com/v1/chat/completions" : "https://api.openai.com/v1/chat/completions");
             ObjectNode openAiReq = objectMapper.createObjectNode();
             openAiReq.put("model", targetModel);
+            openAiReq.put("max_tokens", 360);
             if (!deepSeek) openAiReq.put("reasoning_effort", "minimal");
             openAiReq.putObject("response_format").put("type", "json_object");
             ArrayNode messages = openAiReq.putArray("messages");
@@ -427,6 +424,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
             ObjectNode genConfig = geminiRequest.putObject("generationConfig");
             genConfig.put("temperature", 0.2);
+            genConfig.put("maxOutputTokens", 420);
             genConfig.put("responseMimeType", "application/json");
 
             HttpRequest httpRequest = HttpRequest.newBuilder()

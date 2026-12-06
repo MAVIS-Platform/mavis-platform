@@ -90,3 +90,19 @@ test("normalizeAiMarkdown fixes LLM Markdown quirks without mutating fenced code
   assert.match(html, /<code[^>]*>__init__<\/code>/);
   assert.match(html, /<pre[^>]*><code>###comment-kept/);
 });
+
+test("MarkdownPreview compact mode breaks long plain-text LLM walls into readable bullets with code chips", () => {
+  const longWall =
+    "Khi inventory-service sập, order-service sẽ bị ảnh hưởng trực tiếp nhiều nhất. Trong docker-compose.yml, order-service khai báo INVENTORY_SERVICE_URL trỏ đến inventory-service. Ở mức mã nguồn, OrderService.java gọi POST http://inventory-service:8085/api/v1/inventory/reserve và bên nhận là InventoryController.java.";
+
+  const html = renderToStaticMarkup(
+    React.createElement(MarkdownPreview, { markdown: longWall, compact: true }),
+  );
+
+  assert.match(html, /<ul[^>]*list-disc/);
+  assert.match(html, /<code[^>]*>order-service<\/code>/);
+  assert.match(html, /<code[^>]*>docker-compose\.yml<\/code>/);
+  assert.match(html, /<code[^>]*>INVENTORY_SERVICE_URL<\/code>/);
+  assert.match(html, /<code[^>]*>OrderService\.java<\/code>/);
+  assert.match(html, /http:\/\/inventory-service:8085\/api\/v1\/inventory\/reserve/);
+});

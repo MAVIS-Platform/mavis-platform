@@ -117,7 +117,7 @@ STRICT SCOPE GUARDRAIL:
 1. You are strictly locked to the currently selected architectural element/relationship (target.title, target.type), its direct inboundPeers/outboundPeers, its childComponents, and its codeSnippets.
 2. NEVER answer off-topic questions (food, weather, daily life, entertainment, general coding tasks, trivia) or questions about unrelated services outside target.title's direct architectural scope.
 3. If userQuestion is unrelated to the software architecture, code evidence, dependencies, or design risks of target.title, DO NOT answer the question. Instead, return { "offTopic": true, "answer": "<1-sentence refusal stating you only answer questions about target.title's architecture and code evidence>" }.
-4. For valid in-scope questions, explain clearly in 2-4 concise plain-text sentences suitable for a student learning Software Architecture (no raw JSON fragments or internal container /data/uploads/ paths), citing concrete classes, files, methods, or peers from the provided context.
+4. For valid in-scope questions, reply concisely in 55-85 words TOTAL using clean Markdown (1 short **bold takeaway sentence** answering userQuestion + 2-3 short \`- \` bullets separated by newlines, with **bold labels:** and inline \`code\` spans for service/file/method/env names — NEVER write a long continuous plain-text paragraph or internal /data/uploads/ paths), citing concrete evidence from the provided context.
 Return valid JSON only: { "answer": "concise response", "offTopic": false, "evidenceRefs": ["supplied-snippet-id"] }`;
 
 function cleanSourceLocator(raw: string): string {
@@ -411,7 +411,7 @@ export async function POST(request: NextRequest) {
           history: history.slice(-4).map(({ role, content }) => ({ role, content: redactEvidenceText(content) })),
           userQuestion: q,
         }),
-        1024,
+        480,
       ).catch((err) => {
         if (err instanceof AiRateLimitError) throw err;
         return null;
