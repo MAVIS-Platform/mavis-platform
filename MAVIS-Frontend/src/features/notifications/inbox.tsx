@@ -14,7 +14,6 @@ import {
   Users,
   FileCheck,
   Network,
-  Play,
   Shield,
   Activity,
 } from "lucide-react";
@@ -32,7 +31,6 @@ const categories = [
   { value: "ASSIGNMENT", label: "Assignments" },
   { value: "SUBMISSION", label: "Submissions & feedback" },
   { value: "ANALYSIS", label: "Analysis & models" },
-  { value: "RUNTIME", label: "Runtime sessions" },
   { value: "ACCOUNT", label: "Account access" },
   { value: "SYSTEM", label: "System alerts" },
 ];
@@ -42,7 +40,6 @@ const categoryViLabels: Record<string, string> = {
   Assignments: "Bài tập & Lab",
   "Submissions & feedback": "Bài nộp & nhận xét",
   "Analysis & models": "Phân tích & mô hình",
-  "Runtime sessions": "Phiên Runtime",
   "Account access": "Quyền truy cập tài khoản",
   "System alerts": "Cảnh báo hệ thống",
 };
@@ -91,7 +88,6 @@ const icons: Record<string, typeof Bell> = {
   ASSIGNMENT: BookOpen,
   SUBMISSION: FileCheck,
   ANALYSIS: Network,
-  RUNTIME: Play,
   ACCOUNT: Shield,
   SYSTEM: Activity,
 };
@@ -117,7 +113,7 @@ function NotificationList({
 }) {
   const { locale, t } = useLocale();
   const read = useApiMutation("readNotification");
-  const groupedItems = groupDuplicateNotifications(items);
+  const groupedItems = groupDuplicateNotifications(items.filter((item) => item.category !== "RUNTIME"));
   return (
     <ul className="divide-y" aria-label={t("Notifications", "Thông báo")}>
       {groupedItems.map((item) => {
@@ -363,7 +359,10 @@ export function NotificationCenter() {
   const roleCategories = visibleCategoriesForRole(session.data?.user?.role);
   const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1),
     [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1"),
-    [category, setCategory] = useState(() => searchParams.get("category") ?? "");
+    [category, setCategory] = useState(() => {
+      const requestedCategory = searchParams.get("category") ?? "";
+      return categories.some((item) => item.value === requestedCategory) ? requestedCategory : "";
+    });
   const syncNotificationsUrl = (
     nextPageZeroBased: number,
     nextUnread: boolean,

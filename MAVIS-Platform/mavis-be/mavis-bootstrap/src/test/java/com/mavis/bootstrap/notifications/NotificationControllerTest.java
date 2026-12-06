@@ -28,6 +28,7 @@ class NotificationControllerTest {
  @Test void blockedUserCannotReadOrWrite(){doThrow(new AccessDeniedException("blocked")).when(policy).requireCurrentActiveUser();assertThatThrownBy(()->controller.list(0,20,false,"")).isInstanceOf(AccessDeniedException.class);assertThatThrownBy(()->controller.read(UUID.randomUUID())).isInstanceOf(AccessDeniedException.class);verifyNoInteractions(jdbc);}
  @Test void listCountsAndRowsAreScopedToCurrentUser(){when(jdbc.queryForObject(anyString(),eq(Long.class),any(Object[].class))).thenReturn(0L);var response=controller.list(0,20,false,"");assertThat(response.getCode()).isEqualTo(200);verify(jdbc).queryForObject(startsWith("SELECT count(*) FROM user_notifications WHERE recipient_id=? AND read_at"),eq(Long.class),eq(user),any(Timestamp.class));}
  @Test void unknownCategoryRejectedBeforeQuery(){assertThatThrownBy(()->controller.list(0,20,false,"SECRETS")).isInstanceOf(ResponseStatusException.class);verifyNoInteractions(jdbc);}
+ @Test void runtimeCategoryIsNotExposedByTheNotificationApi(){assertThatThrownBy(()->controller.list(0,20,false,"RUNTIME")).isInstanceOf(ResponseStatusException.class);verifyNoInteractions(jdbc);}
  @Test void externalAndProtocolRelativeLinksNeverReachClient(){for(String path:Arrays.asList("https://evil.example","//evil.example","/\\evil.example","/unknown",null))assertThat(NotificationController.safePath(path)).isEqualTo("/notifications");assertThat(NotificationController.safePath("/submissions/123")).isEqualTo("/submissions/123");}
  @Test void oversizedOrNegativePagesNeverReachDatabase(){for(int[] bounds:new int[][]{{-1,20},{0,51},{0,0},{10001,20}})assertThatThrownBy(()->controller.list(bounds[0],bounds[1],false,"")).isInstanceOf(ResponseStatusException.class);verifyNoInteractions(jdbc);}
  @Test void readAllRejectsMissingOrInvalidCutoffWithSameErrorEnvelope() throws Exception {
@@ -59,7 +60,7 @@ class NotificationControllerTest {
   when(policy.requireCurrentActiveUser()).thenReturn(User.builder().id(user).role(studentRole).build());
   when(jdbc.queryForObject(anyString(),eq(Long.class),any(Object[].class))).thenReturn(0L);
   controller.list(0,20,false,"");
-  verify(jdbc,times(3)).queryForObject(contains("AND category <> 'SYSTEM' AND target_path NOT LIKE '/administration%'"),eq(Long.class),eq(user),any(Timestamp.class));
+  verify(jdbc,times(3)).queryForObject(contains("AND category NOT IN ('SYSTEM','RUNTIME') AND target_path NOT LIKE '/administration%'"),eq(Long.class),eq(user),any(Timestamp.class));
   assertThat(NotificationController.safePath("/roadmap?workspace=123")).isEqualTo("/roadmap?workspace=123");
   assertThat(NotificationController.safePath("/courses")).isEqualTo("/courses");
  }

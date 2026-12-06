@@ -18,7 +18,7 @@ import java.util.*;
 @RequestMapping("/api/v1/notifications")
 @Validated
 public class NotificationController {
-    private static final Set<String> CATEGORIES=Set.of("WORKSPACE","ASSIGNMENT","SUBMISSION","ANALYSIS","RUNTIME","ACCOUNT","SYSTEM");
+    private static final Set<String> CATEGORIES=Set.of("WORKSPACE","ASSIGNMENT","SUBMISSION","ANALYSIS","ACCOUNT","SYSTEM");
     private final AccessPolicyService policy;
     private final JdbcTemplate jdbc;
     public NotificationController(AccessPolicyService policy, JdbcTemplate jdbc){this.policy=policy;this.jdbc=jdbc;}
@@ -74,7 +74,7 @@ public class NotificationController {
         String roleCode = currentUser.getRole() != null ? currentUser.getRole().getCode() : null;
         String roleScope = roleScope(roleCode);
         Instant now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS);Instant requested=input.before().truncatedTo(java.time.temporal.ChronoUnit.MICROS);Instant cutoff=requested.isAfter(now)?now:requested;
-        jdbc.update("UPDATE user_notifications SET read_at=? WHERE recipient_id=? AND read_at IS NULL AND created_at<=?",Timestamp.from(now),user,Timestamp.from(cutoff));
+        jdbc.update("UPDATE user_notifications SET read_at=? WHERE recipient_id=? AND read_at IS NULL AND created_at<=?" + roleScope,Timestamp.from(now),user,Timestamp.from(cutoff));
         var result=acknowledgement(user,roleScope,now,now);result.put("before",cutoff.toString());return ApiResponse.success(result);
     }
     static String safePath(String path){
@@ -83,9 +83,8 @@ public class NotificationController {
     }
     private static String roleScope(String roleCode){
         if("LECTURER".equalsIgnoreCase(roleCode))return " AND category = 'SUBMISSION' AND action_required";
-        return (roleCode == null || "SYSTEM_ADMIN".equalsIgnoreCase(roleCode))
-                ? ""
-                : " AND category <> 'SYSTEM' AND target_path NOT LIKE '/administration%'";
+        if(roleCode == null || "SYSTEM_ADMIN".equalsIgnoreCase(roleCode))return " AND category <> 'RUNTIME'";
+        return " AND category NOT IN ('SYSTEM','RUNTIME') AND target_path NOT LIKE '/administration%'";
     }
     private static String nullableUuid(Object value){return value==null?null:value.toString();}
     @ExceptionHandler(ResponseStatusException.class)
