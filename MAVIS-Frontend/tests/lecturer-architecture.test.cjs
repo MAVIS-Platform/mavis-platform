@@ -129,7 +129,7 @@ test("Active Lecturer courses lock Overview authoring but keep Grades, Students 
   assert.match(workspace, /activeTab === "authoring" && canManage && canEdit/);
   assert.match(workspace, /canCreateModules=\{courseAccess\.canCreateModules\}/);
   assert.match(labs, /courseAccess\.(?:canCreateLabs|isEditable) &&/);
-  assert.match(authoring, /!assignment && !courseAccess\.canCreateLabs/);
+  assert.match(authoring, /courseAccess\.isEditable &&/);
   assert.match(courseBuilder, /if \(!canCreateModules\) return/);
   assert.match(courseBuilder, /t\("Publish Changes", "Công bố khóa học"\)/);
   assert.match(courseBuilder, /status: "ACTIVE"/);

@@ -5260,7 +5260,7 @@ test("My Workspaces is a compact LMS class list with tabs and a module outline",
   const assignmentsHtml = renderComp(Assignments, "ws-swd");
   assert.match(assignmentsHtml, /Lab 1 Architecture/);
   assert.match(assignmentsHtml, /Lab 2 Sequence/);
-  assert.match(assignmentsHtml, /(?:Create a Lab|In Class List|Add to Class List)/);
+  assert.match(assignmentsHtml, /(?:In Lab List|Add to Lab List)/);
   assert.doesNotMatch(
     assignmentsHtml,
     /Assignment title/,

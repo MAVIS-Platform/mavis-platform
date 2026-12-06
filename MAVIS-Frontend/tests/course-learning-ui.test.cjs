@@ -191,7 +191,7 @@ test("lecturer Lab authoring selects a repository before entering Studio Live", 
   assert.doesNotMatch(repositoryLink, /Analyzed revision|Select a revision/);
   assert.doesNotMatch(repositoryLink, /Back to Add content|onBack\?:/);
   assert.ok(repositoryLink.includes("Continue to Studio Live"));
-  assert.ok(assignments.includes('t("Add to Class List", "Thêm vào danh sách lớp")'));
+  assert.ok(assignments.includes('t("Add to Lab List", "Thêm vào danh sách Lab")'));
   assert.ok(assignments.includes('t("All Labs", "Tất cả Lab")'));
   assert.doesNotMatch(assignments, /CreateAssignment/);
   assert.throws(() => read("src/features/assignments/create.tsx"), /ENOENT/);
@@ -1152,7 +1152,7 @@ test("BFF allows Quiz draft, publish, versions and question bank paths", () => {
   assert.equal(allowedBackendPath(`workspaces/${workspace}/theory-assets/unsafe`), false);
 });
 
-test("Lab Creation keeps repository and Studio authoring while Course Builder owns placement", () => {
+test("Lab Creation keeps repository and Studio authoring while the Lab List owns placement", () => {
   const navigation = read("src/lib/navigation.ts");
   const assignments = read("src/features/assignments/screens.tsx");
   const authoring = read("src/features/assignments/lab-authoring.tsx");
@@ -1162,15 +1162,17 @@ test("Lab Creation keeps repository and Studio authoring while Course Builder ow
 
   assert.doesNotMatch(navigation, /label: "Lab Library"|label: "Theory Library"/);
   assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
-  assert.ok(authoring.includes("<Assignments embedded />"));
-  assert.ok(authoring.includes("<Dialog open={libraryOpen}"));
+  assert.ok(authoring.includes("Lab List"));
+  assert.ok(authoring.includes("course-lab-list"));
+  assert.match(authoring, /<Dialog\s+open=\{libraryOpen\}/);
   assert.doesNotMatch(authoring, /LabTheorySection|id: "theory"|Lab theory/);
   assert.doesNotMatch(navigation, /id: "lab-authoring"[\s\S]*?label: "Labs"/);
   assert.ok(authoring.includes('id: "library", en: "Lab Library"'));
-  assert.ok(authoring.includes("<Assignments embedded />"));
+  assert.doesNotMatch(authoring, /<Assignments embedded \/>/);
   assert.doesNotMatch(navigation, /label: "Lab Authoring"/);
   assert.ok(assignments.includes('t("All Labs", "Tất cả Lab")'));
-  assert.ok(assignments.includes("useCourseAuthoring"));
+  assert.ok(assignments.includes("Add to Lab List"));
+  assert.doesNotMatch(assignments, /useCourseAuthoring/);
   assert.ok(assignments.includes("Remove Lab from Library?"));
   assert.doesNotMatch(assignments, /t\("Submissions", "Bài nộp"\)/);
   assert.doesNotMatch(assignments, /t\("Create a Lab", "Tạo Lab"\)/);
