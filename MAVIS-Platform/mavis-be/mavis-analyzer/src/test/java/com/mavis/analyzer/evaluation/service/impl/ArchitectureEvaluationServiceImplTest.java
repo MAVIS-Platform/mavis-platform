@@ -74,7 +74,7 @@ class ArchitectureEvaluationServiceImplTest {
     }
 
     @Test
-    @DisplayName("QUY TẮC 1-5 HOÀN HẢO: Tất cả 5 quy tắc đều PASS -> complianceScore = 100.0")
+    @DisplayName("UT-MT-09 [UTCID02_N]: QUY TẮC 1-5 HOÀN HẢO: Tất cả 5 quy tắc đều PASS -> complianceScore = 100.0")
     void testEvaluateModel_AllRulesPass_ShouldReturn100Score() {
         // Arrange: 2 services, 1 DB riêng cho Service B, Service A gọi Service B (có evidence), Service B truy cập DB (có evidence)
         ModelElement serviceA = ModelElement.builder().id(UUID.randomUUID()).name("order-service").elementType("SERVICE_CONTAINER").status("CONFIRMED").build();
@@ -124,7 +124,7 @@ class ArchitectureEvaluationServiceImplTest {
     }
 
     @Test
-    @DisplayName("RULE-01 (NO_CYCLIC_SERVICE_DEPENDENCY): DFS 3 màu phát hiện chu trình vòng lặp giữa các dịch vụ")
+    @DisplayName("UT-MT-09 [UTCID01_N]: RULE-01 (NO_CYCLIC_SERVICE_DEPENDENCY): DFS 3 màu phát hiện chu trình vòng lặp giữa các dịch vụ (TC-F06-003)")
     void testRule01_CyclicDependencyDetection_ShouldDetectCycleAndReturnViolation() {
         // Arrange: Service A -> Service B -> Service C -> Service A (chu trình 3 node)
         ModelElement serviceA = ModelElement.builder().id(UUID.randomUUID()).name("service-a").elementType("SERVICE_CONTAINER").status("CONFIRMED").build();
@@ -342,7 +342,7 @@ class ArchitectureEvaluationServiceImplTest {
     }
 
     @Test
-    @DisplayName("QUY TẮC HIỆU NĂNG: Chỉ nạp 3 query lên RAM và lưu toàn bộ findings bằng saveAll() duy nhất")
+    @DisplayName("UT-MT-09 [UTCID01_N]: QUY TẮC HIỆU NĂNG: Chỉ nạp 3 query lên RAM và lưu toàn bộ findings bằng saveAll() duy nhất")
     void testPerformanceAndBatchSave_ShouldLoad3QueriesAndSaveAllOnce() {
         // Arrange
         when(modelElementRepository.findByModelVersionId(modelVersionId)).thenReturn(Collections.emptyList());
@@ -421,7 +421,7 @@ class ArchitectureEvaluationServiceImplTest {
     }
 
     @Test
-    @DisplayName("SR-05/SR-10: CLIENT_CONTRACT or missing CALL_SITE role marks RULE-04 as NEEDS_REVIEW, never PASS")
+    @DisplayName("UT-MT-09 [UTCID03_N]: SR-05/SR-10: CLIENT_CONTRACT or missing CALL_SITE role marks RULE-04 as NEEDS_REVIEW, never PASS")
     void rule04MetadataOnlyClientContractRequiresReviewAndCallSitePasses() {
         ModelElement order = ModelElement.builder().id(UUID.randomUUID()).name("order-service").elementType("SERVICE_CONTAINER").status("CONFIRMED").build();
         ModelElement payment = ModelElement.builder().id(UUID.randomUUID()).name("payment-service").elementType("SERVICE_CONTAINER").status("CONFIRMED").build();
@@ -462,7 +462,7 @@ class ArchitectureEvaluationServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-09 [UTCID01_A & UTCID02_A]: Missing modelVersionId throws NOT_FOUND (404); denied access throws FORBIDDEN (403)")
+    @DisplayName("UT-MT-09 [UTCID06_A & UTCID07_A]: Missing modelVersionId throws NOT_FOUND (404); denied access throws FORBIDDEN (403)")
     void utMt09_abnormalMissingModelAndForbiddenAccess() {
         UUID missingId = UUID.randomUUID();
         when(modelVersionRepository.findById(missingId)).thenReturn(Optional.empty());
@@ -479,7 +479,7 @@ class ArchitectureEvaluationServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-09 [UTCID03_B & UTCID04_B]: Null ruleSetVersion, self-loop ignored (PASS), and score clamps at 0.0 floor")
+    @DisplayName("UT-MT-09 [UTCID04_B & UTCID05_B]: Null ruleSetVersion, self-loop ignored (PASS), and score clamps at 0.0 floor")
     void utMt09_boundarySelfLoopNullRuleSetAndZeroScoreFloor() {
         ModelElement svc = ModelElement.builder().id(UUID.randomUUID()).name("orders").elementType("SERVICE_CONTAINER").status("CONFIRMED").build();
         ModelRelationship selfLoop = ModelRelationship.builder().id(UUID.randomUUID()).sourceElement(svc).targetElement(svc)

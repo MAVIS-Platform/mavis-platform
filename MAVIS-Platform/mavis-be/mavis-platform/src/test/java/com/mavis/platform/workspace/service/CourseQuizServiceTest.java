@@ -178,7 +178,9 @@ class CourseQuizServiceTest {
                 eq("Updated boundary lesson"), eq(80), anyString());
     }
 
-    @Test void submitHandlesNeedsRetryIdempotentReplayAndStaleVersionConflict() throws Exception {
+    @Test
+    @org.junit.jupiter.api.DisplayName("UT-MT-10 [UTCID04_N & UTCID05_A]: submitHandlesNeedsRetryIdempotentReplayAndStaleVersionConflict (TC-F06-005)")
+    void submitHandlesNeedsRetryIdempotentReplayAndStaleVersionConflict() throws Exception {
         var workspaceId = UUID.randomUUID();
         var labId = UUID.randomUUID();
         var modelId = UUID.randomUUID();
@@ -548,19 +550,20 @@ class CourseQuizServiceTest {
     @org.junit.jupiter.params.provider.CsvSource({
             "UTCID01_B_Below70_699of1000, 699, 1000, 70, false",
             "UTCID02_B_Exact70_700of1000, 700, 1000, 70, true",
-            "UTCID03_B_Above70_701of1000, 701, 1000, 70, true",
-            "UTCID04_B_Exact7of10,          7,   10, 70, true",
-            "UTCID04b_B_Below7of10,         6,   10, 70, false",
-            "UTCID05_N_Pass8of10,           8,   10, 70, true",
-            "UTCID06_B_ZeroTotal,           0,    0, 70, false",
-            "UTCID07_B_Exact100Pct,        10,   10,100, true",
-            "UTCID08_B_Under100Pct,         9,   10,100, false"
+            "UTCID02b_B_Exact7of10,         7,   10, 70, true",
+            "UTCID01b_B_Below7of10,        6,   10, 70, false",
+            "UTCID03_N_Pass8of10,          8,   10, 70, true",
+            "UTCID03b_B_Above70_701of1000,701,1000, 70, true",
+            "UTCID06_B_ZeroTotal,          0,    0, 70, false",
+            "UTCID03c_B_Exact100Pct,      10,   10,100, true",
+            "UTCID03d_B_Under100Pct,       9,   10,100, false"
     })
     void utMt10_passesInclusiveThresholdBoundaries(String caseId, int correct, int total, int threshold, boolean expected) {
         assertEquals(expected, CourseQuizService.passes(correct, total, threshold));
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("UT-MT-10 [UTCID01_B, UTCID02_B, UTCID07_A, UTCID08_A]: submit 6/10 NEEDS_RETRY, 7/10 PASSED, invalid args (400), Lecturer blocked (403)")
     @SuppressWarnings("unchecked")
     void utMt10_submitFreshPassedAt7of10BoundaryAnd6of10NeedsRetryAndAbnormalGuards() throws Exception {
         UUID workspaceId = UUID.randomUUID();
@@ -593,19 +596,19 @@ class CourseQuizServiceTest {
         when(jdbc.query(contains("FROM course_quizzes"), any(RowMapper.class), eq(labId), eq(modelId)))
                 .thenAnswer(call -> List.of(call.<RowMapper<?>>getArgument(1).mapRow(quizRow, 0)));
 
-        // UTCID09_B: 6/10 (60.0% < 70%) -> NEEDS_RETRY under BR-06 >= 70% rule
+        // UTCID01_B: 6/10 (60.0% < 70%) -> NEEDS_RETRY under BR-06 >= 70% rule
         var res6 = service.submit(workspaceId, labId, new CourseQuizService.Submit(
                 UUID.randomUUID(), 1, List.of(1, 1, 1, 1, 1, 1, 0, 0, 0, 0), null));
         assertEquals(6, res6.correctCount());
         assertEquals("NEEDS_RETRY", res6.status());
 
-        // UTCID10_B: 7/10 (70.0% >= 70%) -> PASSED and writes INSERT passed=true
+        // UTCID02_B: 7/10 (70.0% >= 70%) -> PASSED and writes INSERT passed=true (TC-F06-004)
         var res7 = service.submit(workspaceId, labId, new CourseQuizService.Submit(
                 UUID.randomUUID(), 1, List.of(1, 1, 1, 1, 1, 1, 1, 0, 0, 0), null));
         assertEquals(7, res7.correctCount());
         assertEquals("PASSED", res7.status());
 
-        // UTCID11_A: Null attemptId / version < 1 / wrong answer count -> BAD_REQUEST
+        // UTCID07_A: Null attemptId / version < 1 / wrong answer count -> BAD_REQUEST
         var errNullId = assertThrows(BusinessException.class, () ->
                 service.submit(workspaceId, labId, new CourseQuizService.Submit(null, 1, List.of(1), null)));
         assertEquals(ErrorCode.BAD_REQUEST, errNullId.getErrorCode());
@@ -614,7 +617,7 @@ class CourseQuizServiceTest {
                 service.submit(workspaceId, labId, new CourseQuizService.Submit(UUID.randomUUID(), 1, List.of(1, 1), null)));
         assertEquals(ErrorCode.BAD_REQUEST, errWrongLen.getErrorCode());
 
-        // UTCID12_A: Lecturer role blocked -> FORBIDDEN (QUIZ_REQUIRES_STUDENT)
+        // UTCID08_A: Lecturer role blocked -> FORBIDDEN (QUIZ_REQUIRES_STUDENT)
         when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID())
                 .role(Role.builder().code("LECTURER").build()).build());
         var errRole = assertThrows(BusinessException.class, () ->

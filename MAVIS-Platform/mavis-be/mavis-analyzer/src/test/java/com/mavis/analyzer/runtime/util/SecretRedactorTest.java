@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class SecretRedactorTest {
 
     @Test
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID01_N & UTCID08_A]: Redacts all provider tokens, JWTs, PEM keys, DB passwords and handles combined secrets safely")
     void redactsAllProviderTokensJwtKeysCredentialsAndPreservesPlaceholders() {
         String raw = String.join("\n",
                 "openai=sk-proj-abc1234567890abcdef1234",
@@ -35,6 +36,7 @@ class SecretRedactorTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID03_N]: leavesSafeCodeExcerptsAndTemplateVariablesUntouched")
     void leavesSafeCodeExcerptsAndTemplateVariablesUntouched() {
         String safe = "return orderRepository.findById(orderId); String placeholder = \"{{AUTH_TOKEN}}\";";
         assertThat(SecretRedactor.redactString(safe)).isEqualTo(safe);
@@ -42,18 +44,18 @@ class SecretRedactorTest {
 
     @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-12 [{0}]")
     @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
-            "UTCID01_B_NullString, NULL, NULL",
-            "UTCID02_B_EmptyString, '', ''",
-            "UTCID03_B_ShortSk15Untouched, 'sk-123456789012345', 'sk-123456789012345'",
-            "UTCID04_B_ShortAkia15Untouched, 'AKIA123456789012345', 'AKIA123456789012345'"
+            "UTCID06_B_NullString, NULL, NULL",
+            "UTCID06b_B_EmptyString, '', ''",
+            "UTCID05_B_ShortSk15Untouched, 'sk-123456789012345', 'sk-123456789012345'",
+            "UTCID05b_B_ShortAkia15Untouched, 'AKIA123456789012345', 'AKIA123456789012345'"
     })
-    @org.junit.jupiter.api.DisplayName("UT-MT-12: redactString handles null/empty and preserves below-threshold prefixes (B)")
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID05_B & UTCID06_B]: redactString handles null/empty and preserves below-threshold prefixes")
     void utMt12_redactStringBoundaries(String caseId, String input, String expected) {
         assertThat(SecretRedactor.redactString(input)).isEqualTo(expected);
     }
 
     @Test
-    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID05_B]: Query param redaction preserves trailing params and Bearer placeholder stays intact")
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID04_B]: Query param redaction preserves trailing params and Bearer placeholder stays intact")
     void utMt12_queryParamAndBearerPlaceholder() {
         String url = "https://api.example.com/hook?token=secretToken99&keep=1";
         String redactedUrl = SecretRedactor.redactString(url);
@@ -63,7 +65,7 @@ class SecretRedactorTest {
     }
 
     @Test
-    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID06_N..09_B]: redactJson redacts nested sensitive keys, preserves template headers/extract, leaves input immutable, handles null/empty")
+    @org.junit.jupiter.api.DisplayName("UT-MT-12 [UTCID02_N & UTCID07_B]: redactJson redacts nested sensitive keys, preserves template headers/extract, leaves input immutable, handles null/empty JsonNode")
     void utMt12_redactJsonNormalBoundaryAndImmutability() throws Exception {
         var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
         assertThat(SecretRedactor.redactJson(null)).isNull();

@@ -37,7 +37,7 @@ class ModelVersionServiceImplTest {
  }
  @AfterEach void cleanup(){SecurityContextHolder.clearContext();}
  @Test void listsRevisionsWithOwnerGuard(){assertEquals(1,service.getModelVersionsByProject(project.getId()).size());doThrow(new BusinessException(com.mavis.common.exception.ErrorCode.FORBIDDEN)).when(policy).requireProjectReadAccess(project);assertThrows(BusinessException.class,()->service.getModelVersionsByProject(project.getId()));}
- @Test void javaRequestCreatesControlledRevisionWithMetadataAndEvidence(){
+ @Test @DisplayName("UT-MT-08 [UTCID01_N]: javaRequestCreatesControlledRevisionWithMetadataAndEvidence") void javaRequestCreatesControlledRevisionWithMetadataAndEvidence(){
   var request=ModelRevisionRequestDTO.builder().modifiedElements(List.of(ModelRevisionRequestDTO.ElementModificationDTO.builder().id(node.getId()).newName("Renamed").status("STUDENT_CONFIRMED").build())).addedElements(List.of(ModelRevisionRequestDTO.ElementCreateDTO.builder().name("Gateway").languageStack("JAVA").properties(json.createObjectNode().put("displayTag","manual")).build())).addedRelationships(List.of(ModelRevisionRequestDTO.RelationshipCreateDTO.builder().sourceElementName("Gateway").targetElementId(node.getId()).build())).build();
   var response=service.createControlledRevision(base.getId(),request);assertEquals(2,response.getRevision());assertEquals("USER_CONFIRMED",response.getOrigin());assertTrue(response.getIsLatestValid());
   var captor=org.mockito.ArgumentCaptor.forClass(Collection.class);verify(elements).saveAll(captor.capture());var copied=(Collection<ModelElement>)captor.getValue();var added=copied.stream().filter(n->n.getName().equals("Gateway")).findFirst().orElseThrow();assertEquals("JAVA",added.getLanguageStack());assertEquals("manual",added.getProperties().path("displayTag").asText());verify(diagrams).generateDefaultDiagramsForModel(any(),anyList(),anyList());verify(evidence).saveAll(any());verify(models).invalidatePreviousVersions(project.getId(),response.getId());assertEquals("Orders",node.getName());
@@ -46,11 +46,11 @@ class ModelVersionServiceImplTest {
  @Test void logicalDiffClassifiesRenameAsModified(){var next=ModelVersion.builder().id(UUID.randomUUID()).project(project).revision(2).build();when(models.findById(next.getId())).thenReturn(Optional.of(next));var renamed=ModelElement.builder().id(UUID.randomUUID()).modelVersion(next).name("Renamed").elementType(node.getElementType()).status(node.getStatus()).properties(node.getProperties()).build();when(elements.findByModelVersionId(next.getId())).thenReturn(List.of(renamed));when(relationships.findByModelVersionId(next.getId())).thenReturn(List.of());var diff=service.compareModelVersions(base.getId(),next.getId());assertEquals(1,diff.getModifiedElements().size());assertTrue(diff.getAddedElements().isEmpty());assertEquals(1,diff.getSummary().getTotalModified());}
  @Test void rejectsMissingStaleOrForgedIdentity(){assertThrows(BusinessException.class,()->service.createControlledRevision(UUID.randomUUID(),ModelRevisionRequestDTO.builder().build()));when(models.findFirstByProjectIdAndIsLatestValidTrueOrderByRevisionDesc(project.getId())).thenReturn(Optional.empty());assertThrows(BusinessException.class,()->service.createControlledRevision(base.getId(),ModelRevisionRequestDTO.builder().build()));verify(models,never()).save(any());}
 
- @Test void staleBaseReturnsConflictBeforeWriting() {
+ @Test @DisplayName("UT-MT-08 [UTCID04_B]: staleBaseReturnsConflictBeforeWriting") void staleBaseReturnsConflictBeforeWriting() {
   var other=ModelVersion.builder().id(UUID.randomUUID()).project(project).revision(2).build();when(models.findFirstByProjectIdAndIsLatestValidTrueOrderByRevisionDesc(project.getId())).thenReturn(Optional.of(other));
   var error=assertThrows(BusinessException.class,()->service.createControlledRevision(base.getId(),ModelRevisionRequestDTO.builder().build()));assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT,error.getErrorCode());verify(models,never()).save(any());
  }
- @Test void readUsesSharedProjectPolicyAndWriteUsesWritePolicy() {
+ @Test @DisplayName("UT-MT-08 [UTCID09_A]: readUsesSharedProjectPolicyAndWriteUsesWritePolicy") void readUsesSharedProjectPolicyAndWriteUsesWritePolicy() {
   service.getModelVersionById(base.getId());verify(policy).requireProjectReadAccess(project);
   doThrow(new BusinessException(com.mavis.common.exception.ErrorCode.FORBIDDEN)).when(policy).requireProjectWriteAccess(project);
   assertThrows(BusinessException.class,()->service.createControlledRevision(base.getId(),ModelRevisionRequestDTO.builder().build()));verify(models,never()).save(any());
@@ -66,7 +66,7 @@ class ModelVersionServiceImplTest {
  }
 
  @Test
- @DisplayName("UT-MT-08 [UTCID01_B & UTCID02_B]: Empty edits & 255-char element name succeed; 256-char name fails BAD_REQUEST")
+ @DisplayName("UT-MT-08 [UTCID02_B & UTCID03_B & UTCID05_B]: Empty edits & 255-char element name succeed; 256-char name fails BAD_REQUEST")
  void utMt08_emptyEditsAndNameLengthBoundaries() {
   var emptyResp = service.createControlledRevision(base.getId(), ModelRevisionRequestDTO.builder().build());
   assertEquals(2, emptyResp.getRevision());
@@ -85,7 +85,7 @@ class ModelVersionServiceImplTest {
  }
 
  @Test
- @DisplayName("UT-MT-08 [UTCID03_A..06_A]: Rejects null request, reserved metadata key, non-STATIC/non-DIRECTED edge, and >2000 edits")
+ @DisplayName("UT-MT-08 [UTCID06_A..08_A]: Rejects null request, reserved metadata key, non-STATIC/non-DIRECTED edge, and >2000 edits")
  void utMt08_abnormalPayloadGuards() {
   var errNull = assertThrows(BusinessException.class, () -> service.createControlledRevision(base.getId(), null));
   assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST, errNull.getErrorCode());

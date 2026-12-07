@@ -35,7 +35,9 @@ class ArchitectureDocumentServiceTest {
     private final ModelVersion model=ModelVersion.builder().id(id).project(Project.builder().id(UUID.randomUUID()).build()).build();
     private final String xml="<mxfile><diagram><mxGraphModel><root/></mxGraphModel></diagram></mxfile>";
 
-    @Test void guidedStudentCannotSaveManualArchitectureDocuments() {
+    @Test
+    @DisplayName("UT-MT-06 [UTCID03_A]: Guided student cannot save manual/static behavioral UML documents (TC-F03-005)")
+    void guidedStudentCannotSaveManualArchitectureDocuments() {
         model.getProject().setWorkspace(Workspace.builder().courseMode(true).build());
         model.getProject().setProjectType("STUDENT_WORKING");
         when(models.findById(id)).thenReturn(Optional.of(model));
@@ -211,13 +213,13 @@ class ArchitectureDocumentServiceTest {
 
     @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-06 [{0}] bad viewKey/rev/xml -> BAD_REQUEST")
     @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
-            "UTCID03_A_NullViewKey, NULL, 0, <mxGraphModel><root/></mxGraphModel>",
             "UTCID04_B_InvalidCharsKey, 'bad/key', 0, <mxGraphModel><root/></mxGraphModel>",
             "UTCID05_B_NegativeExpectedRev, context, -1, <mxGraphModel><root/></mxGraphModel>",
-            "UTCID06_A_BlankXml, context, 0, '   '",
-            "UTCID07_A_XxeDoctype, context, 0, '<!DOCTYPE foo><mxGraphModel><root/></mxGraphModel>'"
+            "UTCID06_A_NullViewKey, NULL, 0, <mxGraphModel><root/></mxGraphModel>",
+            "UTCID07_A_BlankXml, context, 0, '   '",
+            "UTCID08_A_XxeDoctype, context, 0, '<!DOCTYPE foo><mxGraphModel><root/></mxGraphModel>'"
     })
-    @DisplayName("UT-MT-06: save rejects invalid viewKey, negative revision, blank XML, and XXE (B/A)")
+    @DisplayName("UT-MT-06 [UTCID04_B..08_A]: save rejects invalid viewKey, negative revision, blank XML, and XXE")
     void utMt06_rejectsInvalidViewKeyRevisionAndXml(String caseId, String viewKey, long expectedRev, String payloadXml) {
         assertThatThrownBy(() -> service.save(id, viewKey, new ArchitectureDocumentService.Save(expectedRev, payloadXml)))
                 .isInstanceOfSatisfying(BusinessException.class,
@@ -226,7 +228,7 @@ class ArchitectureDocumentServiceTest {
     }
 
     @Test
-    @DisplayName("UT-MT-06 [UTCID08_B & UTCID09_A & UTCID10_A]: 161-char key (400), missing model (404), and stale/future revision (409 CONFLICT)")
+    @DisplayName("UT-MT-06 [UTCID04b_B & UTCID09_A & UTCID10_A]: 161-char key (400), stale revision (409 CONFLICT), and missing model (404)")
     void utMt06_viewKey161MissingModelAndExactConflictErrorCode() {
         assertThatThrownBy(() -> service.save(id, "a".repeat(161), new ArchitectureDocumentService.Save(0, xml)))
                 .isInstanceOfSatisfying(BusinessException.class,

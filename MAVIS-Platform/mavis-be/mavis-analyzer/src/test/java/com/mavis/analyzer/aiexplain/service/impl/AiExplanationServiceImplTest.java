@@ -56,7 +56,9 @@ class AiExplanationServiceImplTest {
         assertThat(response.getCitedEvidenceIds()).contains(genuineEvidenceId);
     }
 
-    @Test void noSavedEvidenceIsReportedAsModelContextRatherThanVerifiedGrounding() {
+    @Test
+    @DisplayName("UT-MT-11 [UTCID04_B]: noSavedEvidenceIsReportedAsModelContextRatherThanVerifiedGrounding")
+    void noSavedEvidenceIsReportedAsModelContextRatherThanVerifiedGrounding() {
         when(evidenceRepository.findByModelVersionId(modelVersionId)).thenReturn(List.of());
         var response = aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder().modelVersionId(modelVersionId).explanationScope("ELEMENT").elementId(elementId).forceRefresh(true).build());
         assertThat(response.getCitedEvidenceIds()).isEmpty();
@@ -218,7 +220,7 @@ class AiExplanationServiceImplTest {
     }
 
     @Test
-    @DisplayName("Ticket D2: Trả về kết quả từ Cache khi forceRefresh = false và không có câu hỏi riêng")
+    @DisplayName("UT-MT-11 [UTCID02_N]: Ticket D2: Trả về kết quả từ Cache khi forceRefresh = false và không có câu hỏi riêng")
     void testGenerateExplanation_ReturnsCached_WhenAvailable() {
         UUID cachedId = UUID.randomUUID();
         ArrayNode cachedCited = objectMapper.createArrayNode().add(genuineEvidenceId.toString());
@@ -255,7 +257,7 @@ class AiExplanationServiceImplTest {
     }
 
     @Test
-    @DisplayName("Chặn truy vấn chéo: Ném BAD_REQUEST khi elementId không thuộc về ModelVersion được chỉ định")
+    @DisplayName("UT-MT-11 [UTCID07_A]: Chặn truy vấn chéo: Ném BAD_REQUEST khi elementId không thuộc về ModelVersion được chỉ định")
     void testGenerateExplanation_CrossVersionMismatch_ThrowsBadRequest() {
         ModelVersion otherVersion = ModelVersion.builder().id(UUID.randomUUID()).build();
         ModelElement foreignElement = ModelElement.builder()
@@ -277,7 +279,7 @@ class AiExplanationServiceImplTest {
     }
 
     @Test
-    @DisplayName("Ném FORBIDDEN khi người dùng không có quyền đọc Project")
+    @DisplayName("UT-MT-11 [UTCID09_A]: Ném FORBIDDEN khi người dùng không có quyền đọc Project")
     void testGenerateExplanation_Forbidden_ThrowsForbidden() {
         doThrow(new BusinessException(ErrorCode.FORBIDDEN, "Access denied"))
                 .when(accessPolicyService).requireProjectReadAccess(project);
@@ -294,7 +296,7 @@ class AiExplanationServiceImplTest {
     }
 
     @Test
-    @DisplayName("TC-N03: Fallback khi LLM timeout vẫn redact secret và chỉ giữ citation thuộc đúng ModelVersion")
+    @DisplayName("UT-MT-11 [UTCID03_N & UTCID05_B]: TC-N03 Fallback khi LLM timeout vẫn redact secret và chỉ giữ citation thuộc đúng ModelVersion")
     void cachedAndFallbackResponsesRedactSecretsAndKeepModelScopedCitations() {
         ModelVersion otherVersion = ModelVersion.builder().id(UUID.randomUUID()).build();
         Evidence leakedForeign = Evidence.builder()
@@ -339,7 +341,7 @@ class AiExplanationServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-11 [UTCID01_N & UTCID02_B]: Vietnamese locale + custom question bypasses cache & caps synthesis citations at 5")
+    @DisplayName("UT-MT-11 [UTCID01_N]: Vietnamese locale + custom question bypasses cache & caps synthesis citations at 5")
     void utMt11_localeViCustomQuestionAndFiveEvidenceCap() {
         List<Evidence> sevenEvidences = new ArrayList<>();
         for (int i = 0; i < 7; i++) {
@@ -365,7 +367,7 @@ class AiExplanationServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-11 [UTCID03_A..06_A]: Invalid scope (400), missing model/element (404), cross-project runtimeSessionId (400)")
+    @DisplayName("UT-MT-11 [UTCID06_A & UTCID08_A]: Invalid scope/cross-project runtimeSessionId (400), missing model/element (404)")
     void utMt11_abnormalScopeMissingEntitiesAndCrossProjectRuntimeSession() {
         assertThatThrownBy(() -> aiExplanationService.generateOrGetExplanation(AiExplainRequestDTO.builder()
                 .modelVersionId(modelVersionId).explanationScope("UNKNOWN_SCOPE").build()))
