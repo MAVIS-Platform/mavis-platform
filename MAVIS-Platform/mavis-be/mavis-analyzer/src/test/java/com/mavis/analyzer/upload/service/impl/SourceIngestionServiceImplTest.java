@@ -227,7 +227,7 @@ class SourceIngestionServiceImplTest {
     }
 
     @Test
-    @DisplayName("ingestFromGitHub - Thành công tải archive và tạo snapshot, job")
+    @DisplayName("UT-MT-02 [UTCID01_N]: ingestFromGitHub - Thành công tải archive và tạo snapshot, job")
     void ingestFromGitHub_Success() throws IOException, InterruptedException {
         GitHubImportRequest request = GitHubImportRequest.builder()
                 .projectId(sampleProject.getId())
@@ -270,7 +270,7 @@ class SourceIngestionServiceImplTest {
     }
 
     @Test
-    @DisplayName("ingestFromGitHub - Ném BAD_REQUEST khi GitHub trả lỗi HTTP >= 400")
+    @DisplayName("UT-MT-02 [UTCID06_A]: ingestFromGitHub - Ném BAD_REQUEST khi GitHub trả lỗi HTTP >= 400")
     void ingestFromGitHub_HttpError_ThrowsBadRequest() throws IOException, InterruptedException {
         GitHubImportRequest request = GitHubImportRequest.builder()
                 .projectId(sampleProject.getId())
@@ -301,8 +301,8 @@ class SourceIngestionServiceImplTest {
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST);
     }
- @Test void disabledGitHubRejectsBeforeNetworkOrWrites(){doThrow(new BusinessException(ErrorCode.FORBIDDEN)).when(settings).requireIntegration("github");assertThatThrownBy(()->sourceIngestionService.ingestFromGitHub(null)).isInstanceOf(BusinessException.class);verifyNoInteractions(projectRepository,storageService,eventPublisher);}
-    @Test void boundRepositoryCannotBeReplaced() throws Exception {
+ @Test @DisplayName("UT-MT-02 [UTCID08_A]: disabledGitHubRejectsBeforeNetworkOrWrites") void disabledGitHubRejectsBeforeNetworkOrWrites(){doThrow(new BusinessException(ErrorCode.FORBIDDEN)).when(settings).requireIntegration("github");assertThatThrownBy(()->sourceIngestionService.ingestFromGitHub(null)).isInstanceOf(BusinessException.class);verifyNoInteractions(projectRepository,storageService,eventPublisher);}
+    @Test @DisplayName("UT-MT-02 [UTCID07_A]: boundRepositoryCannotBeReplaced") void boundRepositoryCannotBeReplaced() throws Exception {
         sampleProject.setRepositoryUrl("https://github.com/example/original");
         when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
         var request=GitHubImportRequest.builder().projectId(sampleProject.getId()).repositoryUrl("https://github.com/example/other").branchName("main").build();
@@ -394,11 +394,11 @@ class SourceIngestionServiceImplTest {
 
     @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-02 [{0}] badSha={1} -> BAD_REQUEST")
     @org.junit.jupiter.params.provider.CsvSource({
-            "UTCID06_B_Sha39Chars, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "UTCID07_B_Sha41Chars, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "UTCID08_A_ShaNonHex,  zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+            "UTCID03_B_Sha39Chars, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "UTCID04_B_Sha41Chars, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "UTCID05_A_ShaNonHex,  zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
     })
-    @DisplayName("UT-MT-02: ingestFromGitHub rejects non-40-hex commit SHA boundaries (B/A)")
+    @DisplayName("UT-MT-02 [UTCID03_B..05_A]: ingestFromGitHub rejects non-40-hex commit SHA boundaries (B/A)")
     void utMt02_rejectsInvalidCommitShaBoundaries(String caseId, String badSha) {
         when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
         GitHubImportRequest req = GitHubImportRequest.builder()
@@ -413,8 +413,8 @@ class SourceIngestionServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-02 [UTCID09_B]: Blank branch falls back to URL-encoded project defaultBranch and accepts uppercase 40-hex SHA")
-    void utMt02_utcid09_blankBranchUsesProjectDefaultAndUppercaseShaAccepted() throws Exception {
+    @DisplayName("UT-MT-02 [UTCID02_B]: Blank branch falls back to URL-encoded project defaultBranch and accepts uppercase 40-hex SHA (TC-F02-004)")
+    void utMt02_utcid02_blankBranchUsesProjectDefaultAndUppercaseShaAccepted() throws Exception {
         sampleProject.setDefaultBranch("release/v1");
         when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
         when(httpResponse.statusCode()).thenReturn(200);
@@ -454,7 +454,7 @@ class SourceIngestionServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-02 [UTCID10_A..13_A]: Null request/projectId (400), missing/DELETED project (404), non-owner (403), IOException (400)")
+    @DisplayName("UT-MT-02 [UTCID09_A]: Null request/projectId (400), missing/DELETED project (404), non-owner (403), IOException (400)")
     void utMt02_abnormalRequestMissingDeletedOwnerAndNetworkFailure() throws Exception {
         assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(null))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));

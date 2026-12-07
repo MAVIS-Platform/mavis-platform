@@ -2,7 +2,7 @@
   "info": {
     "name": "MAVIS WF-02 API Integration Collection (Lê Minh Triết - SE181979)",
     "_postman_id": "a7b4f102-9d4e-4c1b-8f6a-2026wf02mavis",
-    "description": "Verified WF-02 REST API collection (F-02, F-03, F-06; BR-04..BR-06; N3, N4) matching live Spring Boot 3.5 controllers in mavis-platform @ commit 4f53e828. Covers Happy Path (200/202), Rejected Input (400), Missing Permission (401/403), and State/Revision Conflict (409).",
+    "description": "Verified WF-02 REST API collection (F-02, F-03, F-06; BR-04..BR-06; N3, N4) matching live Spring Boot 3.5 controllers in mavis-platform (main). Covers Happy Path (200/202), Rejected Input (400), Missing Permission (401/403), and State/Revision Conflict (409).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -349,6 +349,27 @@
             "script": {
               "type": "text/javascript",
               "exec": ["pm.test('HTTP 400 Bad Request for invalid explanationScope', () => pm.response.to.have.status(400));"]
+            }
+          }]
+        },
+        {
+          "name": "17b. [401] AI Explain Unauthenticated",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"modelVersionId\": \"{{modelVersionId}}\",\n  \"explanationScope\": \"ELEMENT\",\n  \"elementId\": \"{{elementId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/analyzer/ai/explain"
+          },
+          "event": [{
+            "listen": "test",
+            "script": {
+              "type": "text/javascript",
+              "exec": ["pm.test('HTTP 401 Unauthorized without JWT (TC-F06-008)', () => pm.response.to.have.status(401));"]
             }
           }]
         },

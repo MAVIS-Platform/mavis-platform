@@ -266,7 +266,7 @@ class DiagramExportServiceImplTest {
     }
 
     @Test
-    @DisplayName("Ném FORBIDDEN khi người dùng không có quyền đọc đồ án")
+    @DisplayName("UT-MT-07 [UTCID08_A]: Ném FORBIDDEN khi người dùng không có quyền đọc đồ án")
     void testExportDiagram_Forbidden_ThrowsForbidden() {
         doThrow(new BusinessException(ErrorCode.FORBIDDEN, "Access denied"))
                 .when(accessPolicyService).requireProjectReadAccess(project);
@@ -335,7 +335,7 @@ class DiagramExportServiceImplTest {
     }
 
     @Test
-    @DisplayName("RF-02/SR-07: Guided Lab student receives BAD_REQUEST when exporting behavioral UML or 4+1 diagrams")
+    @DisplayName("UT-MT-07 [UTCID06_A]: Guided Lab student receives BAD_REQUEST when exporting behavioral UML or 4+1 diagrams")
     void guidedStudentCannotExportBehavioralDiagrams() {
         project.setWorkspace(Workspace.builder().id(UUID.randomUUID()).courseMode(true).build());
         project.setProjectType("STUDENT_WORKING");
@@ -360,14 +360,14 @@ class DiagramExportServiceImplTest {
 
     @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-07 [{0}] format={1} -> resolved={2}")
     @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
-            "UTCID01_B_NullDefaultsMermaid, NULL, MERMAID",
-            "UTCID02_B_BlankDefaultsMermaid, '   ', MERMAID",
-            "UTCID03_N_LowercaseMermaid, mermaid, MERMAID",
-            "UTCID04_N_LowercasePlantUml, plantuml, PLANTUML",
-            "UTCID05_N_LowercaseDrawioXml, drawio_xml, DRAWIO_XML",
-            "UTCID06_N_LowercaseJson, json, JSON"
+            "UTCID01_N_LowercaseMermaid, mermaid, MERMAID",
+            "UTCID02a_N_LowercasePlantUml, plantuml, PLANTUML",
+            "UTCID02b_N_LowercaseDrawioXml, drawio_xml, DRAWIO_XML",
+            "UTCID02c_N_LowercaseJson, json, JSON",
+            "UTCID04_B_NullDefaultsMermaid, NULL, MERMAID",
+            "UTCID05_B_BlankDefaultsMermaid, '   ', MERMAID"
     })
-    @DisplayName("UT-MT-07: exportDiagramById handles null/blank default and case-insensitive formats (N/B)")
+    @DisplayName("UT-MT-07 [UTCID01_N, UTCID02_N, UTCID04_B, UTCID05_B]: exportDiagramById handles case-insensitive formats and null/blank MERMAID default")
     void utMt07_formatDefaultAndCaseInsensitiveExport(String caseId, String rawFormat, String expectedFormat) {
         when(diagramVersionRepository.findById(diagramId)).thenReturn(Optional.of(diagramVersion));
         DiagramExportResponseDTO response = diagramExportService.exportDiagramById(diagramId, rawFormat);
@@ -376,7 +376,7 @@ class DiagramExportServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-07 [UTCID07_N & UTCID08_B & UTCID09_A]: Guided student allowed on C1-C3/Dependency, empty layout safe, exact ErrorCodes")
+    @DisplayName("UT-MT-07 [UTCID03_N, UTCID07_A, UTCID09_A]: Guided student allowed on C1-C3/null layout, unsupported format (400), and missing diagramId (404)")
     void utMt07_guidedAllowedStaticViewsNullLayoutAndExactErrorCodes() {
         project.setWorkspace(Workspace.builder().id(UUID.randomUUID()).courseMode(true).build());
         project.setProjectType("STUDENT_WORKING");

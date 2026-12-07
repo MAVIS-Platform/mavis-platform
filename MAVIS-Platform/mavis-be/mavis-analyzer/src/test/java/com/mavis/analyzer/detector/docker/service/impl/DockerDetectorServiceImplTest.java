@@ -27,7 +27,7 @@ class DockerDetectorServiceImplTest {
     }
 
     @Test
-    @DisplayName("detectContainers - Phân loại chính xác DATABASE, QUEUE_BROKER, SERVICE_CONTAINER và trích xuất depends_on, ports")
+    @DisplayName("UT-MT-03 [UTCID01_N]: detectContainers - Phân loại chính xác DATABASE, QUEUE_BROKER, SERVICE_CONTAINER và trích xuất depends_on, ports")
     void detectContainers_Success() throws IOException {
         String composeContent = """
                 version: '3.8'
@@ -177,18 +177,18 @@ class DockerDetectorServiceImplTest {
 
     @org.junit.jupiter.params.ParameterizedTest(name = "UT-MT-03 [{0}] path={1} -> empty list")
     @org.junit.jupiter.params.provider.CsvSource(nullValues = "NULL", value = {
-            "UTCID05_B_NullPath, NULL",
-            "UTCID06_B_BlankPath, '   '",
-            "UTCID07_A_NonExistentPath, /nonexistent/mavis/compose/dir"
+            "UTCID03_B_NullPath, NULL",
+            "UTCID04_B_BlankPath, '   '",
+            "UTCID06_A_NonExistentPath, /nonexistent/mavis/compose/dir"
     })
-    @DisplayName("UT-MT-03: detectContainers returns empty list for null, blank, or missing directory (B/A)")
+    @DisplayName("UT-MT-03 [UTCID03_B, UTCID04_B, UTCID06_A]: detectContainers returns empty list for null, blank, or missing directory")
     void utMt03_invalidPathsReturnEmptyList(String caseId, String path) {
         assertThat(dockerDetectorService.detectContainers(path)).isEmpty();
     }
 
     @Test
-    @DisplayName("UT-MT-03 [UTCID08_N]: Supports compose.yml, inline ports/depends_on, map depends_on, and terminates at networks")
-    void utMt03_utcid08_supportsComposeYmlInlineAndMapDependsOn() throws IOException {
+    @DisplayName("UT-MT-03 [UTCID02_N]: Supports compose.yml, inline ports/depends_on, map depends_on, and terminates at networks")
+    void utMt03_utcid02_supportsComposeYmlInlineAndMapDependsOn() throws IOException {
         Files.writeString(tempDir.resolve("compose.yml"), """
                 services:
                   gateway:
@@ -220,7 +220,7 @@ class DockerDetectorServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-03 [UTCID09_B & UTCID10_A]: Depth-5 compose excluded and placeholder/malformed JDBC URLs skipped safely")
+    @DisplayName("UT-MT-03 [UTCID05_B & UTCID07_A]: Depth-5 compose excluded and placeholder/malformed JDBC URLs skipped safely")
     void utMt03_depthLimitAndMalformedJdbcHandledSafely() throws IOException {
         Path deep = tempDir.resolve("a/b/c/d/e");
         Files.createDirectories(deep);

@@ -311,7 +311,7 @@ class GraphBuilderServiceTest {
     }
 
     @Test
-    @DisplayName("Should create CODE_DEPENDENCY relationship between components in the same microservice")
+    @DisplayName("UT-MT-05 [UTCID03_N]: Should create CODE_DEPENDENCY relationship between components in the same microservice")
     void shouldCreateCodeDependencyRelationshipBetweenComponents() {
         ModelElement serviceContainer = ModelElement.builder()
                 .id(UUID.randomUUID())
@@ -499,7 +499,9 @@ class GraphBuilderServiceTest {
         verify(modelRelationshipRepository).saveAll(captured.capture());
         assertThat(captured.getValue()).extracting(r->r.getTargetElement().getName()).containsExactlyInAnyOrder("orders_data @ mysql","kitchen_data @ mysql");
     }
-    @Test void equalChannelNamesOnDifferentBrokersDoNotCreateFalseConnections() { checkMessageTransports("broker-a:9092","broker-b:9092",2); }
+    @Test
+    @DisplayName("UT-MT-05 [UTCID05_B]: equalChannelNamesOnDifferentBrokersDoNotCreateFalseConnections")
+    void equalChannelNamesOnDifferentBrokersDoNotCreateFalseConnections() { checkMessageTransports("broker-a:9092","broker-b:9092",2); }
     @Test void explicitlySharedTransportAllowsPublisherAndHandlerToUseOneChannel() { checkMessageTransports("broker:9092","broker:9092",1); }
     @Test void missingTransportDoesNotJoinChannelsAcrossServices() { checkMessageTransports(null,null,2); }
     private void checkMessageTransports(String first,String second,int expectedChannels) {
@@ -754,15 +756,15 @@ class GraphBuilderServiceTest {
     }
 
     @Test
-    @DisplayName("UT-MT-05 [UTCID01_N..04_A]: Direct buildEdgesAndEvidences delegation, null/empty guards, and incomplete persistence error")
+    @DisplayName("UT-MT-05 [UTCID01_N, UTCID02_B, UTCID04_B, UTCID06_B, UTCID07_A]: Direct buildEdgesAndEvidences delegation, empty/null guards, unresolved channel, and incomplete persistence error")
     void utMt05_directBuildEdgesAndEvidencesNormalBoundaryAndAbnormal() {
-        // UTCID01_B: null / empty inputs return safely without repository writes
+        // UTCID02_B & UTCID04_B: empty/null inputs return safely without repository writes (TC-F03-004)
         graphBuilderService.buildEdgesAndEvidences(null, List.of(), List.of());
         graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, null, List.of());
         graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, Collections.emptyList(), null);
         verify(modelRelationshipRepository, never()).saveAll(anyList());
 
-        // UTCID02_N: Direct invocation builds SERVICE_HTTP_CALL edge & evidence from Feign call
+        // UTCID01_N: Direct invocation builds SERVICE_HTTP_CALL edge & evidence from Feign call (TC-F03-003)
         sampleModelVersion.setSourceSnapshot(sampleSnapshot);
         ModelElement orderSvc = ModelElement.builder().id(UUID.randomUUID()).name("order-service")
                 .elementType("SERVICE_CONTAINER").modelVersion(sampleModelVersion).build();
@@ -782,14 +784,14 @@ class GraphBuilderServiceTest {
         verify(modelRelationshipRepository).saveAll(anyList());
         verify(evidenceRepository).saveAll(anyList());
 
-        // UTCID03_B: Unresolved message channel creates UNCERTAIN_MAPPING placeholder cleanly
+        // UTCID06_B: Unresolved message channel creates UNCERTAIN_MAPPING placeholder cleanly
         CodeEvidenceDTO unresolvedMsg = CodeEvidenceDTO.builder()
                 .elementType("UNRESOLVED_MESSAGE_CHANNEL").identifier("orders.events")
                 .sourceComponent("order-service").filePath("/repo/order-service/src/main/java/Publisher.java")
                 .lineNumber(18).codeSnippet("kafkaTemplate.send(topicVar, payload)").build();
         graphBuilderService.buildEdgesAndEvidences(sampleModelVersion, List.of(orderSvc, paymentSvc), List.of(unresolvedMsg));
 
-        // UTCID04_A: Incomplete relationship persistence throws IllegalStateException
+        // UTCID07_A: Incomplete relationship persistence throws IllegalStateException
         when(modelRelationshipRepository.saveAll(anyList())).thenReturn(List.of());
         when(modelRelationshipRepository.saveAll(anyList())).thenReturn(List.of());
         org.assertj.core.api.Assertions.assertThatThrownBy(() ->
