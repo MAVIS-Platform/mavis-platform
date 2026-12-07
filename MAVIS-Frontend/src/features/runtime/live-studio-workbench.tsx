@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { toast } from "sonner";
 import {
   useCallback,
   useEffect,
@@ -75,10 +76,12 @@ import {
   computeRecommendedScaleLoadRps,
   computeStudioPanelZoom,
   deriveExerciseFromLiveActions,
+  evaluateEndpointCoverage,
   formatScaleQuotaResources,
   parseMissionInstructions,
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
+  smartPickCoveringEndpoints,
   type AuthorBlockChipId,
   type DeclarativeRuleInput,
   type DerivedExerciseFromDemo,
@@ -452,14 +455,6 @@ export function resolveTelemetryServiceStatus({
       ? { label: "Starts Down", textClass: "text-amber-300", dotClass: "bg-amber-400" }
       : { label: "Prepared", textClass: "text-sky-300", dotClass: "bg-sky-400" };
   }
-  if (paused) {
-    return { label: "Paused", textClass: "text-amber-300", dotClass: "bg-amber-400" };
-  }
-  if (running !== undefined) {
-    return running === 0
-      ? { label: "Down", textClass: "text-rose-300", dotClass: "bg-rose-400" }
-      : { label: "Running", textClass: "text-emerald-300", dotClass: "bg-emerald-400" };
-  }
   if (isTimedOut) {
     return { label: "Timed Out", textClass: "text-rose-300", dotClass: "bg-rose-400" };
   }
@@ -471,6 +466,14 @@ export function resolveTelemetryServiceStatus({
   }
   if (isBooting) {
     return { label: "Booting", textClass: "text-amber-300", dotClass: "bg-amber-400" };
+  }
+  if (paused) {
+    return { label: "Paused", textClass: "text-amber-300", dotClass: "bg-amber-400" };
+  }
+  if (running !== undefined) {
+    return running === 0
+      ? { label: "Down", textClass: "text-rose-300", dotClass: "bg-rose-400" }
+      : { label: "Running", textClass: "text-emerald-300", dotClass: "bg-emerald-400" };
   }
   return { label: "Waiting", textClass: "text-slate-400", dotClass: "bg-slate-500" };
 }
@@ -2087,7 +2090,8 @@ export function LiveStudioWorkbench({
         Object.values(authoring.initialCpuLimits ?? {}).some((pct) => pct > 0 && pct < 100)),
   );
   const autoPredictionRequired =
-    activeGoalId === "change-impact" || (activeGoalId !== "scale" && hasPlantedFault);
+    activeGoalId === "change-impact" ||
+    (activeGoalId === null && hasPlantedFault);
   const autoPredictionMode: PredictionMode =
     activeGoalId === "change-impact"
       ? "BLAST_RADIUS"
@@ -2779,6 +2783,11 @@ export function LiveStudioWorkbench({
       "BLAST_RADIUS",
   ).toUpperCase();
   const isRootCauseDiagnosis = exercisePredictionMode === "ROOT_CAUSE";
+  const [wrongBlindStarts, setWrongBlindStarts] = useState(0);
+  useEffect(() => {
+    setWrongBlindStarts(0);
+  }, [activeSessionId]);
+
   const exerciseMaxActions =
     data.maxActions ??
     (data.exerciseCriteria as { maxActions?: number | null } | null | undefined)?.maxActions ??
@@ -2786,8 +2795,9 @@ export function LiveStudioWorkbench({
     null;
   // SET_LOAD is free of the change budget so students can test load freely without losing change slots.
   const exerciseActionsUsed =
-    data.actionsUsed ??
-    data.actions.filter((a) => a.status !== "FAILED" && a.action !== "SET_LOAD").length;
+    (data.actionsUsed ??
+      data.actions.filter((a) => a.status !== "FAILED" && a.action !== "SET_LOAD").length) +
+    wrongBlindStarts;
   const actionBudgetExhausted = Boolean(
     !authoring &&
       !isPreviewMode &&
@@ -2824,9 +2834,29 @@ export function LiveStudioWorkbench({
     !(data.prediction?.predictedServices?.length) &&
     !hasConfirmedAction &&
     data.executionStatus === "RUNNING";
-  // Hide 3D/Telemetry stopped (0x) and CPU-throttled spoilers until the student inspects Logs & Traces and locks diagnosis.
+  // Direct Blind Outage Recovery & Direct Blind CPU Degradation: keep 3D 0x / CPU-limit spoilers hidden
+  // without a separate chip-lock gate; students read Logs/Traces and tune Docker directly within budget.
+  const isDirectBlindOutageRecovery = Boolean(
+    !isPreviewMode &&
+      !authoring &&
+      data.executionStatus === "RUNNING" &&
+      liveExerciseType === "CIRCUIT_BREAKER" &&
+      isBlindMode &&
+      !isPredictionRequired,
+  );
+  const isDirectBlindCpuTuning = Boolean(
+    !isPreviewMode &&
+      !authoring &&
+      data.executionStatus === "RUNNING" &&
+      liveExerciseType === "CONFIG_REGRESSION" &&
+      isBlindMode &&
+      !isPredictionRequired,
+  );
+  // Hide 3D/Telemetry stopped (0x) and CPU-throttled spoilers while blind diagnosis is active.
   const isBlindDiagnosisActive = Boolean(
-    needsPrediction && (isBlindMode || isRootCauseDiagnosis),
+    (needsPrediction && (isBlindMode || isRootCauseDiagnosis)) ||
+      isDirectBlindOutageRecovery ||
+      isDirectBlindCpuTuning,
   );
   const canvasData: Studio = useMemo(() => {
     if (!isBlindDiagnosisActive) return data;
@@ -4071,8 +4101,41 @@ export function LiveStudioWorkbench({
                         </span>
                       </p>
                     )}
-                    {!authoring && (
-                      <ul className="space-y-1.5 pt-0.5 text-[12.5px]">
+                    {!authoring && (() => {
+                      const criteriaObj = data.exerciseCriteria as
+                        | {
+                            maxErrorRatePercent?: number | null;
+                            maxP95Ms?: number | null;
+                          }
+                        | null
+                        | undefined;
+                      const targetErrMax =
+                        typeof criteriaObj?.maxErrorRatePercent === "number" &&
+                        Number.isFinite(criteriaObj.maxErrorRatePercent)
+                          ? criteriaObj.maxErrorRatePercent
+                          : null;
+                      const targetP95Max =
+                        typeof criteriaObj?.maxP95Ms === "number" &&
+                        Number.isFinite(criteriaObj.maxP95Ms) &&
+                        criteriaObj.maxP95Ms > 0
+                          ? criteriaObj.maxP95Ms
+                          : null;
+                      const liveProbe = data.executionStatus === "RUNNING" ? data.telemetry?.probe : null;
+                      const liveErrPct =
+                        liveProbe && typeof liveProbe.errorRatePercent === "number"
+                          ? Number(liveProbe.errorRatePercent.toFixed(1))
+                          : null;
+                      const liveP95 =
+                        liveProbe && typeof liveProbe.p95Ms === "number"
+                          ? Math.round(liveProbe.p95Ms)
+                          : null;
+                      const errMet = targetErrMax != null && liveErrPct != null && liveErrPct <= targetErrMax;
+                      const p95Met = targetP95Max != null && liveP95 != null && liveP95 <= targetP95Max;
+                      return (
+                      <ul
+                        data-testid="studio-mission-checklist"
+                        className="space-y-1.5 border-t border-border/50 pt-2 text-[12px]"
+                      >
                         {isPredictionRequired && (
                           <li className="flex items-center justify-between gap-2">
                             <span className="text-muted-foreground">
@@ -4086,6 +4149,90 @@ export function LiveStudioWorkbench({
                               }`}
                             >
                               {data.prediction ? "✓" : "○"}
+                            </span>
+                          </li>
+                        )}
+                        {targetErrMax != null && (
+                          <li className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">
+                              {t(`Error rate ≤ ${targetErrMax}%`, `Tỉ lệ lỗi ≤ ${targetErrMax}%`)}
+                            </span>
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                liveErrPct == null
+                                  ? "opacity-50"
+                                  : errMet
+                                    ? isLight
+                                      ? "text-emerald-600"
+                                      : "text-emerald-400"
+                                    : isLight
+                                      ? "text-rose-600"
+                                      : "text-rose-400"
+                              }`}
+                            >
+                              {liveErrPct == null ? "—" : errMet ? `${liveErrPct}% ✓` : `${liveErrPct}%`}
+                            </span>
+                          </li>
+                        )}
+                        {targetP95Max != null && (
+                          <li className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">
+                              {t(`p95 latency ≤ ${targetP95Max}ms`, `Độ trễ p95 ≤ ${targetP95Max}ms`)}
+                            </span>
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                liveP95 == null
+                                  ? "opacity-50"
+                                  : p95Met
+                                    ? isLight
+                                      ? "text-emerald-600"
+                                      : "text-emerald-400"
+                                    : isLight
+                                      ? "text-amber-600"
+                                      : "text-amber-400"
+                              }`}
+                            >
+                              {liveP95 == null ? "—" : p95Met ? `${liveP95}ms ✓` : `${liveP95}ms`}
+                            </span>
+                          </li>
+                        )}
+                        {exerciseMaxActions != null && (
+                          <li className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">
+                              {t("Change budget", "Ngân sách lệnh")}
+                            </span>
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                actionBudgetExhausted
+                                  ? isLight
+                                    ? "text-rose-600"
+                                    : "text-rose-400"
+                                  : isLight
+                                    ? "text-sky-700"
+                                    : "text-sky-300"
+                              }`}
+                            >
+                              {exerciseActionsUsed}/{exerciseMaxActions}
+                            </span>
+                          </li>
+                        )}
+                        {exerciseMaxExtraReplicas != null && (
+                          <li className="flex items-center justify-between gap-2">
+                            <span className="text-muted-foreground">
+                              {t("Extra pod quota", "Kho pod mở rộng")}
+                            </span>
+                            <span
+                              className={`font-mono font-bold tabular-nums ${
+                                exerciseExtraPodsUsed >= exerciseMaxExtraReplicas
+                                  ? isLight
+                                    ? "text-rose-600"
+                                    : "text-rose-400"
+                                  : isLight
+                                    ? "text-sky-700"
+                                    : "text-sky-300"
+                              }`}
+                            >
+                              +{exerciseExtraPodsUsed}/+{exerciseMaxExtraReplicas}
                             </span>
                           </li>
                         )}
@@ -4114,7 +4261,8 @@ export function LiveStudioWorkbench({
                           </span>
                         </li>
                       </ul>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
                 </div>
@@ -6201,30 +6349,44 @@ export function LiveStudioWorkbench({
                           </span>
                           <span
                             className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold ${
-                              selPaused
-                                ? isLight
-                                  ? "border-amber-300 bg-amber-50 text-amber-800"
-                                  : "border-amber-500/40 bg-amber-500/15 text-amber-200"
-                                : selStopped
+                              !isLiveRunning
+                                ? isBooting
                                   ? isLight
-                                    ? "border-rose-300 bg-rose-50 text-rose-700"
-                                    : "border-rose-500/40 bg-rose-500/15 text-rose-200"
-                                  : selRunning && selRunning > 0
+                                    ? "border-sky-300 bg-sky-50 text-sky-700"
+                                    : "border-sky-500/40 bg-sky-500/15 text-sky-200"
+                                  : isLight
+                                    ? "border-slate-300 bg-white text-slate-600"
+                                    : "border-slate-700 bg-slate-900 text-slate-300"
+                                : selPaused
+                                  ? isLight
+                                    ? "border-amber-300 bg-amber-50 text-amber-800"
+                                    : "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                                  : selStopped
                                     ? isLight
-                                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                                      : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
-                                    : isLight
-                                      ? "border-slate-300 bg-white text-slate-600"
-                                      : "border-slate-700 bg-slate-900 text-slate-300"
+                                      ? "border-rose-300 bg-rose-50 text-rose-700"
+                                      : "border-rose-500/40 bg-rose-500/15 text-rose-200"
+                                    : selRunning && selRunning > 0
+                                      ? isLight
+                                        ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                        : "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+                                      : isLight
+                                        ? "border-slate-300 bg-white text-slate-600"
+                                        : "border-slate-700 bg-slate-900 text-slate-300"
                             }`}
                           >
-                            {selPaused
-                              ? t("PAUSED", "TẠM DỪNG")
-                              : selStopped
-                                ? t("CRASHED · 0x", "ĐANG TẮT · 0x")
-                                : selRunning != null
-                                  ? `${t("RUNNING", "ĐANG CHẠY")} · ${selRunning}x`
-                                  : t("STANDBY", "CHỜ")}
+                            {!isLiveRunning
+                              ? isBooting
+                                ? t("BOOTING", "ĐANG KHỞI ĐỘNG")
+                                : isCancelled || lastSessionFailed || isTimedOut
+                                  ? t("STOPPED", "ĐÃ DỪNG")
+                                  : t("STANDBY", "CHỜ")
+                              : selPaused
+                                ? t("PAUSED", "TẠM DỪNG")
+                                : selStopped
+                                  ? t("CRASHED · 0x", "ĐANG TẮT · 0x")
+                                  : selRunning != null
+                                    ? `${t("RUNNING", "ĐANG CHẠY")} · ${selRunning}x`
+                                    : t("STANDBY", "CHỜ")}
                           </span>
                         </div>
                         <dl className="mavis-tabular mt-2.5 grid grid-cols-2 gap-1.5">
@@ -6359,11 +6521,20 @@ export function LiveStudioWorkbench({
                             ) : busy ? (
                               <span
                                 data-testid="studio-actions-busy-hint"
-                                className={`text-[11px] font-medium ${isLight ? "text-amber-700" : "text-amber-300"}`}
+                                role="status"
+                                aria-label={
+                                  waiting || action.isPending
+                                    ? t("Running Docker action…", "Đang chạy lệnh Docker…")
+                                    : t("Reconnecting…", "Đang kết nối lại…")
+                                }
+                                title={
+                                  waiting || action.isPending
+                                    ? t("Running Docker action…", "Đang chạy lệnh Docker…")
+                                    : t("Reconnecting…", "Đang kết nối lại…")
+                                }
+                                className={`inline-flex shrink-0 items-center ${isLight ? "text-sky-600" : "text-sky-400"}`}
                               >
-                                {waiting || action.isPending
-                                  ? t("Running Docker action…", "Đang chạy lệnh Docker…")
-                                  : t("Reconnecting…", "Đang kết nối lại…")}
+                                <RefreshCw aria-hidden="true" className="size-3.5 animate-spin" />
                               </span>
                             ) : null}
                           </div>
@@ -6394,8 +6565,29 @@ export function LiveStudioWorkbench({
                             size="sm"
                             variant="outline"
                             title={disabledHint("START")}
-                            disabled={!canLiveAct || busy || needsPrediction || isOutsideImpactScope || selPhase !== "stopped" || !isAllowed("START")}
-                            onClick={() => void dispatchCommand("START", selSvc)}
+                            disabled={
+                              !canLiveAct ||
+                              busy ||
+                              needsPrediction ||
+                              isOutsideImpactScope ||
+                              !isAllowed("START") ||
+                              (isDirectBlindOutageRecovery
+                                ? isGatewayService(selSvc)
+                                : selPhase !== "stopped")
+                            }
+                            onClick={() => {
+                              if (isDirectBlindOutageRecovery && selPhase !== "stopped") {
+                                setWrongBlindStarts((n) => n + 1);
+                                toast.error(
+                                  t(
+                                    `${selSvc} is already running normally (not the stopped culprit) — 1 change attempt deducted.`,
+                                    `${selSvc} đang chạy bình thường (không phải service bị tắt) — đã trừ 1 lượt can thiệp.`,
+                                  ),
+                                );
+                                return;
+                              }
+                              void dispatchCommand("START", selSvc);
+                            }}
                             className={`h-9 whitespace-nowrap text-xs font-semibold disabled:opacity-40 ${
                               isLight
                                 ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
@@ -6496,6 +6688,15 @@ export function LiveStudioWorkbench({
                                     `Vượt kho mở rộng (+${projectedExtra}/+${exerciseMaxExtraReplicas} pod). Hãy giảm 1 service khác về 1x để hoàn trả pod trước.`,
                                   )
                                 : disabledHint("SCALE");
+                              const isPendingThisScale = Boolean(
+                                (data.actions ?? []).some(
+                                  (a) =>
+                                    a.action === "SCALE" &&
+                                    a.service === selSvc &&
+                                    a.replicas === rep &&
+                                    (a.status === "PENDING" || a.status === "RUNNING"),
+                                ),
+                              );
                               return (
                                 <Button
                                   key={rep}
@@ -6515,11 +6716,18 @@ export function LiveStudioWorkbench({
                                   }
                                   onClick={() => void dispatchCommand("SCALE", selSvc, rep)}
                                   className={`h-8 whitespace-nowrap border font-mono text-xs font-semibold disabled:opacity-45 ${styleCfg.controlRadiusClass} ${
-                                    selRunning === rep && selPhase === "running"
-                                      ? styleCfg.controlActiveClass
-                                      : styleCfg.controlIdleClass
+                                    isPendingThisScale
+                                      ? isLight
+                                        ? "border-sky-400 bg-sky-50 text-sky-700 opacity-100"
+                                        : "border-sky-400/70 bg-sky-500/20 text-sky-200 opacity-100"
+                                      : selRunning === rep && selPhase === "running"
+                                        ? styleCfg.controlActiveClass
+                                        : styleCfg.controlIdleClass
                                   }`}
                                 >
+                                  {isPendingThisScale && (
+                                    <RefreshCw aria-hidden="true" className="mr-1 size-3 animate-spin" />
+                                  )}
                                   ×{rep}
                                 </Button>
                               );
@@ -6746,7 +6954,7 @@ export function LiveStudioWorkbench({
                 if (activeGoalId === "change-impact") return ["START", "STOP", "PAUSE", "RESUME"];
                 if (activeGoalId === "recovery") return ["START"];
                 if (activeGoalId === "scale") return ["SCALE", "SET_LOAD"];
-                if (activeGoalId === "cpu") return ["THROTTLE_CPU", "SET_LOAD"];
+                if (activeGoalId === "cpu") return ["THROTTLE_CPU", "SCALE", "SET_LOAD"];
                 return ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"];
               };
               const toggleBaselinePath = (epPath: string) => {
@@ -6794,14 +7002,9 @@ export function LiveStudioWorkbench({
                 setMissionDraft(nextText);
               };
               const gradingSummary = (() => {
-                const parts: string[] = [];
-                if (autoPredictionRequired) {
-                  parts.push(
-                    activeGoalId === "change-impact"
-                      ? t("Impact prediction F1 >= 70%", "Dự đoán ảnh hưởng F1 >= 70%")
-                      : t("Root-cause diagnosis F1 >= 70%", "Chẩn đoán nguyên nhân gốc F1 >= 70%"),
-                  );
-                }
+                const parts: string[] = [
+                  t("Lecturer grades (pass > 5/10)", "Giảng viên chấm (đạt > 5/10)"),
+                ];
                 if (activeScaleTargets.length > 0) {
                   parts.push(
                     activeScaleTargets.map((item) => `${item.service} >= ${item.count}x`).join(", "),
@@ -6816,7 +7019,7 @@ export function LiveStudioWorkbench({
                 ) {
                   parts.push(`p95 <= ${maxP95Draft}ms`);
                 }
-                return parts.length > 0 ? parts.join(" · ") : null;
+                return parts.join(" · ");
               })();
 
               const goalTargetSvc = authoringTargetService ?? "";
@@ -8125,7 +8328,7 @@ export function LiveStudioWorkbench({
                           {t("Traffic & Rules", "API tạo tải nền & Luật chơi")}
                         </p>
 
-                        {/* Background Probe Endpoints (collapsed by default — auto-picked by target services) */}
+                        {/* Background Probe Endpoints (collapsed by default — auto-picked by full-cluster set cover) */}
                         {(() => {
                           const endpointOptions =
                             hasSelectedEndpoint || !baselineDraft
@@ -8136,31 +8339,113 @@ export function LiveStudioWorkbench({
                           const primaryEp = endpointOptions.find((ep) => ep.path === primaryPath);
                           const primaryEpLabel = primaryEp ? primaryEp.label : `GET ${primaryPath}`;
                           const extraEpCount = Math.max(0, baselinePathsDraft.length - 1);
+                          const allTopologyServices = Array.from(
+                            new Set([
+                              ...data.services,
+                              ...staticEdgesForBlast.flatMap((e) => [e.from, e.to]),
+                            ].filter(Boolean)),
+                          );
+                          const activePriorityTargets = [
+                            ...(activeGoalTargetSvc ? [activeGoalTargetSvc] : []),
+                            ...authoring.initialStoppedServices,
+                            ...Object.keys(authoring.initialCpuLimits ?? {}),
+                          ];
+                          const liveCoverage = evaluateEndpointCoverage({
+                            selectedPaths: baselinePathsDraft,
+                            endpointOptions,
+                            services: allTopologyServices,
+                            edges: staticEdgesForBlast,
+                          });
+                          const optimalCover = smartPickCoveringEndpoints({
+                            endpointOptions,
+                            services: allTopologyServices,
+                            edges: staticEdgesForBlast,
+                            targetServices: activePriorityTargets,
+                            maxEndpoints: 4,
+                          });
+                          const isOptimalCoverage =
+                            liveCoverage.totalServices > 0 &&
+                            liveCoverage.coveredServices.length >= optimalCover.coveredServices.length;
+                          const canAutoCoverMore =
+                            !authoring.frozen &&
+                            optimalCover.paths.length > 0 &&
+                            liveCoverage.coveredServices.length < optimalCover.coveredServices.length;
                           return (
                             <div ref={endpointDropdownRef} className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className={`text-[11.5px] font-medium ${themeSubtleText}`}>
-                                  {t("Probe APIs", "API kiểm thử")}{" "}
-                                  <span className="font-mono text-[10.5px]">· {baselinePathsDraft.length}/4</span>
-                                </span>
-                                <button
-                                  type="button"
-                                  data-testid="studio-probe-apis-toggle"
-                                  aria-expanded={probeApisExpanded}
-                                  onClick={() => {
-                                    setProbeApisExpanded((open) => {
-                                      if (open) setEndpointMenuOpen(false);
-                                      return !open;
-                                    });
-                                  }}
-                                  className={`inline-flex items-center gap-0.5 text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 ${themeSubtleText}`}
-                                >
-                                  {probeApisExpanded ? t("Hide", "Ẩn") : t("Customize", "Tùy chỉnh")}
-                                  <ChevronDown
-                                    aria-hidden="true"
-                                    className={`size-3 transition-transform ${probeApisExpanded ? "rotate-180" : ""}`}
-                                  />
-                                </button>
+                              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex items-center gap-1.5">
+                                  <span className={`text-[11.5px] font-medium ${themeSubtleText}`}>
+                                    {t("Probe APIs", "API kiểm thử")}{" "}
+                                    <span className="font-mono text-[10.5px]">· {baselinePathsDraft.length}/4</span>
+                                  </span>
+                                  {liveCoverage.totalServices > 0 && (
+                                    <span
+                                      data-testid="studio-probe-coverage-badge"
+                                      title={
+                                        liveCoverage.uncoveredServices.length > 0
+                                          ? t(
+                                              `Uncovered: ${liveCoverage.uncoveredServices.join(", ")}`,
+                                              `Chưa phủ: ${liveCoverage.uncoveredServices.join(", ")}`,
+                                            )
+                                          : t(
+                                              "All reachable services in topology are covered by selected probe flows.",
+                                              "Các API đã chọn bao phủ toàn bộ service trong sơ đồ.",
+                                            )
+                                      }
+                                      className={`rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                                        isOptimalCoverage
+                                          ? isLight
+                                            ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                                            : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                          : isLight
+                                            ? "border-amber-300 bg-amber-50 text-amber-800"
+                                            : "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                                      }`}
+                                    >
+                                      {t(
+                                        `${liveCoverage.coveredServices.length}/${liveCoverage.totalServices} svc`,
+                                        `Phủ ${liveCoverage.coveredServices.length}/${liveCoverage.totalServices}`,
+                                      )}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  {canAutoCoverMore && (
+                                    <button
+                                      type="button"
+                                      data-testid="studio-auto-cover-apis-btn"
+                                      onClick={() => {
+                                        setBaselineDraft(optimalCover.paths[0] ?? primaryPath);
+                                        setBaselinePathsDraft(optimalCover.paths);
+                                      }}
+                                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                                        isLight
+                                          ? "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100"
+                                          : "border-sky-500/45 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25"
+                                      }`}
+                                    >
+                                      {t("Auto-cover", "Tự phủ đủ")}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid="studio-probe-apis-toggle"
+                                    aria-expanded={probeApisExpanded}
+                                    onClick={() => {
+                                      setProbeApisExpanded((open) => {
+                                        if (open) setEndpointMenuOpen(false);
+                                        return !open;
+                                      });
+                                    }}
+                                    className={`inline-flex items-center gap-0.5 text-[11px] font-medium underline underline-offset-2 transition hover:opacity-100 ${themeSubtleText}`}
+                                  >
+                                    {probeApisExpanded ? t("Hide", "Ẩn") : t("Customize", "Tùy chỉnh")}
+                                    <ChevronDown
+                                      aria-hidden="true"
+                                      className={`size-3 transition-transform ${probeApisExpanded ? "rotate-180" : ""}`}
+                                    />
+                                  </button>
+                                </div>
                               </div>
                               {probeApisExpanded && (
                               <>
@@ -8203,6 +8488,7 @@ export function LiveStudioWorkbench({
                                     const checked = baselinePathsDraft.includes(ep.path);
                                     const atMax = !checked && baselinePathsDraft.length >= 4;
                                     const isLastOne = checked && baselinePathsDraft.length <= 1;
+                                    const epCovCount = (optimalCover.coverageByPath[ep.path] ?? []).length;
                                     return (
                                       <button
                                         key={ep.path}
@@ -8212,7 +8498,7 @@ export function LiveStudioWorkbench({
                                         disabled={Boolean(authoring.frozen) || atMax || isLastOne}
                                         onClick={() => toggleBaselinePath(ep.path)}
                                         style={{ fontSize: 11.5 }}
-                                        className={`flex w-full items-center gap-2 px-2 py-1 text-left font-mono transition disabled:opacity-45 ${themeRadius} ${
+                                        className={`flex w-full items-center justify-between gap-2 px-2 py-1 text-left font-mono transition disabled:opacity-45 ${themeRadius} ${
                                           checked
                                             ? isLight
                                               ? "bg-sky-50 font-semibold text-slate-950"
@@ -8222,19 +8508,26 @@ export function LiveStudioWorkbench({
                                               : "text-slate-200 hover:bg-slate-800/80"
                                         }`}
                                       >
-                                        <span
-                                          aria-hidden="true"
-                                          className={`grid size-4 shrink-0 place-items-center rounded border text-[10px] font-bold ${
-                                            checked
-                                              ? "border-primary bg-primary text-primary-foreground"
-                                              : isLight
-                                                ? "border-slate-400 bg-white"
-                                                : "border-slate-600 bg-slate-900"
-                                          }`}
-                                        >
-                                          {checked ? <Check className="size-3" /> : null}
+                                        <span className="flex min-w-0 items-center gap-2">
+                                          <span
+                                            aria-hidden="true"
+                                            className={`grid size-4 shrink-0 place-items-center rounded border text-[10px] font-bold ${
+                                              checked
+                                                ? "border-primary bg-primary text-primary-foreground"
+                                                : isLight
+                                                  ? "border-slate-400 bg-white"
+                                                  : "border-slate-600 bg-slate-900"
+                                            }`}
+                                          >
+                                            {checked ? <Check className="size-3" /> : null}
+                                          </span>
+                                          <span className="min-w-0 truncate">{ep.label}</span>
                                         </span>
-                                        <span className="min-w-0 truncate">{ep.label}</span>
+                                        {epCovCount > 0 && (
+                                          <span className={`shrink-0 text-[10px] font-medium ${themeSubtleText}`}>
+                                            {epCovCount} svc
+                                          </span>
+                                        )}
                                       </button>
                                     );
                                   })}
@@ -8260,8 +8553,12 @@ export function LiveStudioWorkbench({
                                       disabled={authoring.frozen}
                                       data-testid="apply-smart-endpoint-btn"
                                       onClick={() => {
-                                        setBaselineDraft(smartPick.recommendedPath);
-                                        setBaselinePathsDraft([smartPick.recommendedPath]);
+                                        const nextPaths =
+                                          optimalCover.paths.length > 0
+                                            ? optimalCover.paths
+                                            : [smartPick.recommendedPath];
+                                        setBaselineDraft(nextPaths[0] ?? smartPick.recommendedPath);
+                                        setBaselinePathsDraft(nextPaths);
                                       }}
                                       className={`shrink-0 border px-2 py-0.5 text-[10.5px] font-semibold ${themeRadius} ${styleCfg.controlActiveClass}`}
                                     >
@@ -8331,29 +8628,36 @@ export function LiveStudioWorkbench({
                         )}
 
                         {/* Built-in exercise rule (no manual Blind Mode toggle — planted faults are always hidden from students until diagnosed) */}
-                        <p
-                          data-testid="studio-auto-rule-notice"
-                          className={`rounded-md border px-2 py-1.5 text-[11px] leading-snug ${
-                            isLight
-                              ? "border-slate-200 bg-slate-50 text-slate-700"
-                              : "border-slate-700/80 bg-slate-900/50 text-slate-300"
-                          }`}
-                        >
-                          {autoBlindMode
-                            ? t(
-                                "Faults stay hidden on 3D until diagnosed.",
-                                "Ẩn lỗi 3D cho đến khi SV khóa chẩn đoán.",
-                              )
-                            : activeGoalId === null && activeScaleTargets.length === 0
-                              ? t(
+                        {(autoBlindMode || (activeGoalId === null && activeScaleTargets.length === 0)) && (
+                          <p
+                            data-testid="studio-auto-rule-notice"
+                            className={`rounded-md border px-2 py-1.5 text-[11px] leading-snug ${
+                              isLight
+                                ? "border-slate-200 bg-slate-50 text-slate-700"
+                                : "border-slate-700/80 bg-slate-900/50 text-slate-300"
+                            }`}
+                          >
+                            {autoBlindMode
+                              ? activeGoalId === "recovery"
+                                ? t(
+                                    "Red 0x faults stay hidden on 3D; students inspect Logs/Traces and Start the culprit directly within budget.",
+                                    "Ẩn khối đỏ 0x trên 3D; SV tự đọc Log/Trace rồi bấm Khởi động đúng thủ phạm trong ngân sách lệnh.",
+                                  )
+                                : activeGoalId === "cpu"
+                                  ? t(
+                                      "CPU limits stay hidden on 3D; students inspect Logs/Traces and tune CPU or Scale replicas within budget to meet SLA.",
+                                      "Ẩn giới hạn CPU trên 3D; SV tự đọc Log/Trace rồi chỉnh CPU hoặc Scale replica trong ngân sách để đạt SLA.",
+                                    )
+                                  : t(
+                                      "Faults stay hidden on 3D until diagnosed.",
+                                      "Ẩn lỗi 3D cho đến khi SV khóa chẩn đoán.",
+                                    )
+                              : t(
                                   "Pick at least 1 fault or Scale target above.",
                                   "Chọn ít nhất 1 sự cố hoặc mục tiêu Scale ở trên.",
-                                )
-                              : t(
-                                  "All services start healthy · Focus on scaling.",
-                                  "Mở bài khỏe 100% · Tập trung mở rộng replica.",
                                 )}
-                        </p>
+                          </p>
+                        )}
 
                         {/* Change Budget */}
                         <div data-testid="studio-max-actions" className="space-y-1.5">
@@ -8456,7 +8760,7 @@ export function LiveStudioWorkbench({
                         </div>
 
                         {/* Cluster Scale Quota (reserve pool of extra scale pods across all services) */}
-                        {(activeGoalId === "scale" || activeGoalId === null) && (() => {
+                        {(activeGoalId === "scale" || activeGoalId === "cpu" || activeGoalId === null) && (() => {
                           const perPodCpu = data.limits?.cpus ?? 0.5;
                           const perPodMemMiB = data.limits?.memoryMiB;
                           const perPodResLabel = formatScaleQuotaResources(1, perPodCpu, perPodMemMiB);
@@ -8706,75 +9010,143 @@ export function LiveStudioWorkbench({
                         <div
                           data-testid="goal-specific-advanced"
                           data-advanced-goal={activeGoalId ?? "custom"}
-                          className={`space-y-2.5 p-2.5 ${themeBox}`}
+                          className={`space-y-2.5 p-3 ${themeBox}`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span
-                              className={`text-[11.5px] font-semibold ${isLight ? "text-slate-800" : "text-slate-200"}`}
-                            >
-                              {t("2. Auto-Check Thresholds", "2. Mốc đạt tự động")}
-                            </span>
-                            <span
-                              className={`border px-2 py-0.5 text-[10.5px] font-semibold ${themeRadius} ${goalPillClass}`}
-                            >
-                              {advancedGoalBadge}
-                            </span>
+                          <div className="space-y-0.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-[11.5px] font-semibold ${isLight ? "text-slate-800" : "text-slate-100"}`}
+                              >
+                                {t("2. Auto-Check Thresholds", "2. Mốc đạt tự động")}
+                              </span>
+                              <span
+                                className={`shrink-0 border px-2 py-0.5 text-[10px] font-semibold ${themeRadius} ${goalPillClass}`}
+                              >
+                                {advancedGoalBadge}
+                              </span>
+                            </div>
+                            <p className={`text-[10.5px] leading-snug ${themeSubtleText}`}>
+                              {t(
+                                "PASS/FAIL hint for Lecturer SpeedGrader (hidden from students).",
+                                "Gợi ý đạt/chưa đạt cho Giảng viên chấm bài (ẩn với sinh viên).",
+                              )}
+                            </p>
                           </div>
 
-                          <div data-testid="advanced-recovery" className="space-y-1">
-                            <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
-                              {t("Max Error Rate after fix", "Tỉ lệ lỗi tối đa sau khi sửa")}
-                            </span>
-                            <div className="grid grid-cols-3 gap-1.5">
+                          <div data-testid="advanced-recovery" className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className={`text-[11px] font-medium ${isLight ? "text-slate-700" : "text-slate-300"}`}>
+                                {t("Max Error Rate", "Tỉ lệ lỗi sau khi sửa")}
+                              </span>
+                              <span
+                                className={`font-mono text-[10.5px] font-semibold tabular-nums ${
+                                  maxErrDraft
+                                    ? isLight
+                                      ? "text-sky-700"
+                                      : "text-sky-300"
+                                    : themeSubtleText
+                                }`}
+                              >
+                                {maxErrDraft ? `≤ ${maxErrDraft}%` : t("Off", "Bỏ qua")}
+                              </span>
+                            </div>
+                            <div
+                              className={`grid grid-cols-3 gap-1 rounded-lg border p-1 ${
+                                isLight
+                                  ? "border-slate-200/90 bg-slate-100/80"
+                                  : "border-slate-800/90 bg-slate-950/60"
+                              }`}
+                            >
                               {(
                                 [
-                                  ["", t("Any", "Không giới hạn")],
+                                  ["", t("Off", "Bỏ qua")],
                                   ["0", "≤ 0%"],
                                   ["5", "≤ 5%"],
                                 ] as const
-                              ).map(([val, lbl]) => (
-                                <button
-                                  key={val || "any"}
-                                  type="button"
-                                  disabled={authoring.frozen}
-                                  onClick={() => {
-                                    setMaxErrDraft(val);
-                                    setP95ValidationError("");
-                                  }}
-                                  className={presetBtn(maxErrDraft === val)}
-                                >
-                                  {lbl}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-
-                          {(activeGoalId === "cpu" || activeGoalId === "scale" || activeGoalId === null) && (
-                            <div data-testid="advanced-cpu" className="space-y-1">
-                              <span className={`block text-[11px] font-medium ${themeSubtleText}`}>
-                                {t("Max p95 Latency after fix", "Độ trễ p95 tối đa sau khi sửa")}
-                              </span>
-                              <div className="grid grid-cols-3 gap-1.5">
-                                {(
-                                  [
-                                    ["", t("Any", "Không giới hạn")],
-                                    ["500", "≤ 500ms"],
-                                    ["1500", "≤ 1500ms"],
-                                  ] as const
-                                ).map(([val, lbl]) => (
+                              ).map(([val, lbl]) => {
+                                const active = maxErrDraft === val;
+                                return (
                                   <button
                                     key={val || "any"}
                                     type="button"
                                     disabled={authoring.frozen}
                                     onClick={() => {
-                                      setMaxP95Draft(val);
+                                      setMaxErrDraft(val);
                                       setP95ValidationError("");
                                     }}
-                                    className={presetBtn(maxP95Draft === val)}
+                                    className={`h-7 min-w-0 truncate rounded-md px-2 text-[11px] font-semibold tabular-nums transition disabled:opacity-45 ${
+                                      active
+                                        ? isLight
+                                          ? "bg-sky-600 text-white shadow-sm"
+                                          : "bg-sky-500/20 text-sky-200 ring-1 ring-inset ring-sky-400/50"
+                                        : isLight
+                                          ? "text-slate-600 hover:bg-white/80 hover:text-slate-900"
+                                          : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
+                                    }`}
                                   >
                                     {lbl}
                                   </button>
-                                ))}
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {(activeGoalId === "cpu" || activeGoalId === "scale" || activeGoalId === null) && (
+                            <div data-testid="advanced-cpu" className="space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className={`text-[11px] font-medium ${isLight ? "text-slate-700" : "text-slate-300"}`}>
+                                  {t("Max p95 Latency", "Độ trễ p95 sau khi sửa")}
+                                </span>
+                                <span
+                                  className={`font-mono text-[10.5px] font-semibold tabular-nums ${
+                                    maxP95Draft
+                                      ? isLight
+                                        ? "text-sky-700"
+                                        : "text-sky-300"
+                                      : themeSubtleText
+                                  }`}
+                                >
+                                  {maxP95Draft ? `≤ ${maxP95Draft}ms` : t("Off", "Bỏ qua")}
+                                </span>
+                              </div>
+                              <div
+                                className={`grid grid-cols-3 gap-1 rounded-lg border p-1 ${
+                                  isLight
+                                    ? "border-slate-200/90 bg-slate-100/80"
+                                    : "border-slate-800/90 bg-slate-950/60"
+                                }`}
+                              >
+                                {(
+                                  [
+                                    ["", t("Off", "Bỏ qua")],
+                                    ["500", "≤ 500ms"],
+                                    ["1500", "≤ 1500ms"],
+                                  ] as const
+                                ).map(([val, lbl]) => {
+                                  const active = maxP95Draft === val;
+                                  return (
+                                    <button
+                                      key={val || "any"}
+                                      type="button"
+                                      disabled={authoring.frozen}
+                                      onClick={() => {
+                                        setMaxP95Draft(val);
+                                        setP95ValidationError("");
+                                      }}
+                                      className={`h-7 min-w-0 truncate rounded-md px-2 text-[11px] font-semibold tabular-nums transition disabled:opacity-45 ${
+                                        active
+                                          ? isLight
+                                            ? "bg-sky-600 text-white shadow-sm"
+                                            : "bg-sky-500/20 text-sky-200 ring-1 ring-inset ring-sky-400/50"
+                                          : isLight
+                                            ? "text-slate-600 hover:bg-white/80 hover:text-slate-900"
+                                            : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-200"
+                                      }`}
+                                    >
+                                      {lbl}
+                                    </button>
+                                  );
+                                })}
                               </div>
                             </div>
                           )}

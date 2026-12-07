@@ -549,6 +549,269 @@ export function smartPickBaselineEndpoint(params: {
   };
 }
 
+export interface SmartEndpointCoverageResult {
+  paths: string[];
+  coveredServices: string[];
+  uncoveredServices: string[];
+  totalServices: number;
+  coverageByPath: Record<string, string[]>;
+}
+
+const GENERIC_ROUTE_SEGMENTS = new Set([
+  "api",
+  "v1",
+  "v2",
+  "v3",
+  "live",
+  "flow",
+  "overview",
+  "summary",
+  "browse",
+  "health",
+  "status",
+  "ready",
+  "metrics",
+  "get",
+  "list",
+  "all",
+  "items",
+  "sim",
+  "simulation",
+  "demo",
+]);
+
+function routeDomainTokens(path: string): string[] {
+  const raw = path
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3 && !GENERIC_ROUTE_SEGMENTS.has(tok));
+  const expanded = new Set(raw);
+  if (expanded.has("checkout")) {
+    expanded.add("order");
+    expanded.add("payment");
+    expanded.add("cart");
+  }
+  if (expanded.has("storefront")) {
+    expanded.add("catalog");
+    expanded.add("cart");
+    expanded.add("pricing");
+    expanded.add("auth");
+  }
+  if (expanded.has("product") || expanded.has("products")) {
+    expanded.add("catalog");
+    expanded.add("inventory");
+    expanded.add("pricing");
+  }
+  if (expanded.has("billing")) {
+    expanded.add("payment");
+    expanded.add("order");
+  }
+  if (expanded.has("orders")) expanded.add("order");
+  if (expanded.has("users") || expanded.has("account")) expanded.add("auth");
+  return Array.from(expanded);
+}
+
+function estimateEndpointReachableServices(
+  ep: EndpointOption,
+  allServices: readonly string[],
+  adj: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+  const serviceSet = new Set(allServices);
+  let entry = ep.service?.trim() ?? "";
+  if (entry && !serviceSet.has(entry)) {
+    const lower = entry.toLowerCase();
+    entry = allServices.find((s) => s.toLowerCase() === lower) ?? entry;
+  }
+  if (!entry) {
+    const tokens = routeDomainTokens(ep.path);
+    entry =
+      allServices.find((s) => {
+        const sl = s.toLowerCase();
+        return tokens.some((tok) => sl.includes(tok));
+      }) ?? "";
+  }
+  if (!entry) return [];
+
+  const visited = new Set<string>();
+  if (serviceSet.has(entry)) visited.add(entry);
+  const direct = Array.from(adj.get(entry) ?? []);
+  const isGateway = /gateway|edge|proxy|bff/i.test(entry);
+  let seeds: string[] = [];
+
+  if (isGateway && direct.length > 0) {
+    const tokens = routeDomainTokens(ep.path);
+    const matchedDirect =
+      tokens.length > 0
+        ? direct.filter((child) => {
+            const cl = child.toLowerCase();
+            return tokens.some((tok) => cl.includes(tok));
+          })
+        : [];
+    seeds = matchedDirect.length > 0 ? matchedDirect : direct;
+  } else {
+    seeds = [entry];
+  }
+
+  const queue: string[] = [];
+  for (const seed of seeds) {
+    if (!visited.has(seed)) {
+      if (serviceSet.has(seed)) visited.add(seed);
+      queue.push(seed);
+    } else if (seed === entry) {
+      queue.push(seed);
+    }
+  }
+  const traversed = new Set<string>(queue);
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    for (const next of adj.get(cur) ?? []) {
+      if (serviceSet.has(next)) visited.add(next);
+      if (!traversed.has(next)) {
+        traversed.add(next);
+        queue.push(next);
+      }
+    }
+  }
+  return allServices.filter((s) => visited.has(s));
+}
+
+function buildForwardAdjacency(
+  edges: ReadonlyArray<{ from: string; to: string }>,
+): Map<string, Set<string>> {
+  const adj = new Map<string, Set<string>>();
+  for (const edge of edges) {
+    if (!edge.from || !edge.to || edge.from === edge.to) continue;
+    let list = adj.get(edge.from);
+    if (!list) {
+      list = new Set<string>();
+      adj.set(edge.from, list);
+    }
+    list.add(edge.to);
+  }
+  return adj;
+}
+
+/**
+ * Evaluates which services in the topology are statically reachable by the currently selected probe endpoints.
+ */
+export function evaluateEndpointCoverage(params: {
+  selectedPaths: readonly string[];
+  endpointOptions: readonly EndpointOption[];
+  services: readonly string[];
+  edges?: ReadonlyArray<{ from: string; to: string }> | undefined;
+}): SmartEndpointCoverageResult {
+  const { selectedPaths, endpointOptions, services, edges = [] } = params;
+  const allServices = Array.from(new Set(services.filter(Boolean)));
+  const adj = buildForwardAdjacency(edges);
+  const byPath = new Map(endpointOptions.map((ep) => [ep.path, ep]));
+  const covered = new Set<string>();
+  const coverageByPath: Record<string, string[]> = {};
+  const cleaned = Array.from(new Set(selectedPaths.map((p) => p.trim()).filter(Boolean)));
+
+  for (const path of cleaned) {
+    const ep = byPath.get(path) ?? { path, label: `GET ${path}` };
+    const reached = estimateEndpointReachableServices(ep, allServices, adj);
+    coverageByPath[path] = reached;
+    for (const svc of reached) covered.add(svc);
+  }
+
+  return {
+    paths: cleaned,
+    coveredServices: allServices.filter((s) => covered.has(s)),
+    uncoveredServices: allServices.filter((s) => !covered.has(s)),
+    totalServices: allServices.length,
+    coverageByPath,
+  };
+}
+
+/**
+ * Greedy Set-Cover smart scenario selector: picks the smallest set of verified GET routes (1..maxEndpoints)
+ * that maximizes service coverage across the entire microservice topology while prioritizing targetServices.
+ */
+export function smartPickCoveringEndpoints(params: {
+  endpointOptions: readonly EndpointOption[];
+  services: readonly string[];
+  edges?: ReadonlyArray<{ from: string; to: string }> | undefined;
+  targetServices?: readonly string[] | undefined;
+  maxEndpoints?: number | undefined;
+}): SmartEndpointCoverageResult {
+  const {
+    endpointOptions,
+    services,
+    edges = [],
+    targetServices = [],
+    maxEndpoints = 4,
+  } = params;
+  const allServices = Array.from(new Set(services.filter(Boolean)));
+  const verifiedOptions = endpointOptions.filter((ep) => ep.verified);
+  const pool = verifiedOptions.length > 0 ? verifiedOptions : endpointOptions;
+
+  if (pool.length === 0) {
+    return {
+      paths: ["/health"],
+      coveredServices: [],
+      uncoveredServices: allServices,
+      totalServices: allServices.length,
+      coverageByPath: { "/health": [] },
+    };
+  }
+
+  const adj = buildForwardAdjacency(edges);
+  const targetSet = new Set(targetServices.filter(Boolean));
+  const coverageByPath: Record<string, string[]> = {};
+  for (const ep of pool) {
+    coverageByPath[ep.path] = estimateEndpointReachableServices(ep, allServices, adj);
+  }
+
+  const picked: string[] = [];
+  const pickedSet = new Set<string>();
+  const covered = new Set<string>();
+  const cap = Math.max(1, Math.min(maxEndpoints, pool.length));
+
+  while (picked.length < cap) {
+    let bestEp: EndpointOption | null = null;
+    let bestGain = -Infinity;
+
+    for (const ep of pool) {
+      if (pickedSet.has(ep.path)) continue;
+      const reached = coverageByPath[ep.path] ?? [];
+      const newlyCovered = reached.filter((s) => !covered.has(s));
+      if (picked.length > 0 && newlyCovered.length === 0) continue;
+      const newTargets = newlyCovered.filter((s) => targetSet.has(s));
+      const baseScore = scoreEndpointPath(ep.path, ep.service);
+      const gain = newTargets.length * 400 + newlyCovered.length * 100 + baseScore;
+      if (gain > bestGain) {
+        bestGain = gain;
+        bestEp = ep;
+      }
+    }
+
+    if (!bestEp) break;
+    picked.push(bestEp.path);
+    pickedSet.add(bestEp.path);
+    for (const svc of coverageByPath[bestEp.path] ?? []) covered.add(svc);
+    if (allServices.length > 0 && covered.size >= allServices.length) break;
+  }
+
+  if (picked.length === 0) {
+    const fallback = smartPickBaselineEndpoint({
+      endpointOptions,
+      targetService: targetServices[0] ?? null,
+      edges,
+      forceRecommend: true,
+    }).path;
+    picked.push(fallback);
+  }
+
+  return {
+    paths: picked,
+    coveredServices: allServices.filter((s) => covered.has(s)),
+    uncoveredServices: allServices.filter((s) => !covered.has(s)),
+    totalServices: allServices.length,
+    coverageByPath,
+  };
+}
+
 export interface StudentInstructionsParams {
   exerciseType?: ExerciseTypeKey | null | undefined;
   targetAction?: TargetChangeAction | null | undefined;
@@ -1008,10 +1271,19 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
   if (resolvedType === "CIRCUIT_BREAKER") {
     const errLimit = maxErrorRatePercent != null ? maxErrorRatePercent : 0;
     const isRootCause = predictionRequired && (predictionMode === "ROOT_CAUSE" || blindMode);
+    const isDirectBlind = Boolean(blindMode) && !predictionRequired;
     const outCount = Math.max(1, downCount);
     if (isVi) {
       const countPhraseVi = outCount > 1 ? `đủ ${outCount} service đang dừng` : "đúng service gốc đang ngừng hoạt động";
       const startPhraseVi = outCount > 1 ? `đủ ${outCount} service gặp sự cố` : "service gặp sự cố";
+      if (isDirectBlind) {
+        return [
+          `Mục tiêu: Truy vết sự cố (${outCount} service dừng 0x)${apiClause} và khôi phục hệ thống về trạng thái ổn định (tỉ lệ lỗi <= ${errLimit}%).`,
+          `1. Mở Log & OpenTelemetry Trace (trạng thái đỏ 0x trên 3D & CPU/RAM đang ẩn) để truy vết ${countPhraseVi}.`,
+          `2. Chọn đúng service nghi ngờ trên sơ đồ 3D và bấm Khởi động (START) cho ${startPhraseVi}${budgetVi} (bật nhầm service đang chạy sẽ mất 1 lượt can thiệp).`,
+          `3. Chờ telemetry ổn định (tỉ lệ lỗi <= ${errLimit}%), chụp Snapshot kết quả kèm nhận xét nguyên nhân gốc rồi bấm Kết thúc Studio nộp bài.`,
+        ].join("\n");
+      }
       const step1 = isRootCause
         ? `1. Mở Log & OpenTelemetry Trace cùng biểu đồ lỗi (trạng thái 0x trên 3D & CPU/RAM đang ẩn) để truy vết ${countPhraseVi}, chọn đúng nguyên nhân gốc và bấm Khóa chẩn đoán.`
         : `1. Quan sát các khối 3D, tỉ lệ lỗi và Log & Trace để xác định ${outCount > 1 ? `${outCount} service` : "service"} đang dừng (0x) cùng các nhánh upstream bị ảnh hưởng.`;
@@ -1023,6 +1295,14 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       ].join("\n");
     }
     const countPhraseEn = outCount > 1 ? `all ${outCount} stopped services` : "the failed service";
+    if (isDirectBlind) {
+      return [
+        `Goal: Investigate the active outage (${outCount} stopped 0x service${outCount > 1 ? "s" : ""})${apiClause} and restore healthy traffic (error rate <= ${errLimit}%).`,
+        `1. Inspect Logs and OpenTelemetry Trace Waterfall (3D 0x states & CPU/RAM are hidden) to pinpoint ${countPhraseEn}.`,
+        `2. Select each suspected service on the 3D topology and click Start directly${budgetEn} (starting an already-healthy service consumes 1 attempt).`,
+        `3. Wait for traffic to recover to <= ${errLimit}% error rate, capture a Snapshot with your root-cause note, then click Finish Studio to submit.`,
+      ].join("\n");
+    }
     const step1En = isRootCause
       ? `1. Inspect Logs, OpenTelemetry Trace Waterfall, and error charts (3D 0x states & CPU/RAM are masked) to pinpoint ${countPhraseEn}, then select and click Lock Diagnosis.`
       : `1. Inspect 3D block health, error charts, and Logs & Traces to diagnose ${countPhraseEn} (0x) and impacted callers.`;
@@ -1042,9 +1322,18 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       const loadVi = initialLoadRps && initialLoadRps > 1 ? ` dưới tải nền ${initialLoadRps} RPS` : "";
       const loadEn = initialLoadRps && initialLoadRps > 1 ? ` under ${initialLoadRps} RPS traffic` : "";
       const isRootCause = predictionRequired && (predictionMode === "ROOT_CAUSE" || blindMode);
+      const isDirectBlind = Boolean(blindMode) && !predictionRequired;
       const throttledPhraseVi = cpuCount > 1 ? `đủ ${cpuCount} service đang bị bóp CPU ngầm` : "service đang bị bóp CPU ngầm";
       const throttledPhraseEn = cpuCount > 1 ? `all ${cpuCount} CPU-throttled services` : "the CPU-throttled service";
       if (isVi) {
+        if (isDirectBlind) {
+          return [
+            `Mục tiêu: Truy vết và xử lý tắc nghẽn CPU (${cpuCount} service bị giới hạn CPU) khiến độ trễ p95 tăng cao${apiClause}${loadVi}.`,
+            `1. Mở Log & OpenTelemetry Trace Waterfall và bảng Thông số dịch vụ (nhãn giới hạn CPU & CPU/RAM trên 3D đang ẩn) để phát hiện ${throttledPhraseVi}.`,
+            `2. Cân chỉnh tài nguyên bằng cách gỡ giới hạn CPU về 100% hoặc mở rộng bản sao (Scale)${budgetVi}${quotaVi} để đưa hệ thống đạt tiêu chí (tỉ lệ lỗi <= ${errLimit}%${p95Vi}).`,
+            `3. Chờ telemetry ổn định, chụp Snapshot kết quả kèm nhận xét nguyên nhân gốc rồi bấm Kết thúc Studio nộp bài.`,
+          ].join("\n");
+        }
         const step1 = isRootCause
           ? `1. Kiểm tra bảng Thông số dịch vụ (độ trễ p95), OpenTelemetry Trace Waterfall và biểu đồ RED (chỉ số CPU/RAM & nhãn giới hạn CPU đang ẩn) để phát hiện ${throttledPhraseVi}, sau đó chọn và bấm Khóa chẩn đoán.`
           : `1. Kiểm tra biểu đồ độ trễ p95, chỉ số CPU từng container và Trace Waterfall để tìm ${cpuCount > 1 ? `${cpuCount} service` : "service"} đang bị nghẽn cổ chai CPU.`;
@@ -1221,8 +1510,8 @@ export function deriveExerciseFromLiveActions(
       }),
       summary:
         locale === "vi"
-          ? `Change Impact: ${act} ${target} (tự kiểm tra F1 >= 70%)`
-          : `Change Impact: ${act} ${target} (Auto-Check F1 >= 70%)`,
+          ? `Change Impact: ${act} ${target} (Giảng viên chấm · đạt > 5/10)`
+          : `Change Impact: ${act} ${target} (Lecturer graded · pass > 5/10)`,
     };
   }
 

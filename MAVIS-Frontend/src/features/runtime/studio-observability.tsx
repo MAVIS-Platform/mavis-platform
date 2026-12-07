@@ -1590,6 +1590,12 @@ export function StudioObservability({
     snapToGrid,
   ]);
 
+  // Zero-blackout edge continuity: preserve live 3D wires across brief OTel flush / SCALE JVM warm-up gaps (<=12s) while RUNNING.
+  const liveEdgeContinuityRef = useRef<{
+    sessionId: string;
+    byPair: Map<string, { edge: StudioThreeEdge; lastSeenMs: number }>;
+  }>({ sessionId: "", byPair: new Map() });
+
   // Shared across 2D & 3D: keep upstream impacted services highlighted amber whenever any live target is STOPPED/PAUSED, independent of node selection.
   const liveImpactedUpstream = useMemo(() => {
     if (data.executionStatus !== "RUNNING") return new Set<string>();
@@ -1830,12 +1836,18 @@ export function StudioObservability({
     );
     const isAsyncProtocol = (proto?: string | null) =>
       Boolean(proto && /(kafka|amqp|rabbit|queue|event|async|pubsub|mq|stream|sqs|sns)/i.test(proto));
+    const showLiveTelemetryEdges =
+      data.executionStatus === "RUNNING" ||
+      (data.executionStatus === "COMPLETED" && Boolean(traceId));
     const sgByPair = new Map(
-      (telemetry?.serviceGraph ?? []).map((sg) => [`${sg.client}->${sg.server}`, sg]),
+      (showLiveTelemetryEdges ? (telemetry?.serviceGraph ?? []) : []).map((sg) => [
+        `${sg.client}->${sg.server}`,
+        sg,
+      ]),
     );
-    const rawEdges = (telemetry?.interactions ?? []).filter(
-      (edge) => !traceId || edge.traceId === traceId,
-    );
+    const rawEdges = showLiveTelemetryEdges
+      ? (telemetry?.interactions ?? []).filter((edge) => !traceId || edge.traceId === traceId)
+      : [];
     const deduped = traceId
       ? rawEdges
       : [...new Map(rawEdges.map((edge) => [`${edge.fromService}->${edge.toService}`, edge])).values()];
@@ -1843,61 +1855,31 @@ export function StudioObservability({
       deduped.map((edge) => `${edge.fromService}->${edge.toService}`),
     );
     // Include live OTel serviceGraph edges (scraped every 1s) that have not yet appeared in trace file copy.
-    const sgOnlyEdges = !traceId
-      ? (telemetry?.serviceGraph ?? []).filter(
-          (sg) =>
-            sg.rps > 0 &&
-            sg.client &&
-            sg.server &&
-            sg.client !== sg.server &&
-            worldPoints.has(sg.client) &&
-            worldPoints.has(sg.server) &&
-            !observedPairs.has(`${sg.client}->${sg.server}`),
-        )
-      : [];
+    const sgOnlyEdges =
+      showLiveTelemetryEdges && !traceId
+        ? (telemetry?.serviceGraph ?? []).filter(
+            (sg) =>
+              sg.rps > 0 &&
+              sg.client &&
+              sg.server &&
+              sg.client !== sg.server &&
+              worldPoints.has(sg.client) &&
+              worldPoints.has(sg.server) &&
+              !observedPairs.has(`${sg.client}->${sg.server}`),
+          )
+        : [];
     for (const sg of sgOnlyEdges) {
       observedPairs.add(`${sg.client}->${sg.server}`);
     }
 
-    // 1-to-1 edge rendering: suppress duplicate static dashed line when live observed traffic exists for the same pair
-    for (const edge of staticEdges) {
-      if (observedPairs.has(`${edge.from}->${edge.to}`)) continue;
-      const pairKey = `${edge.from}->${edge.to}`;
-      const targetStopped =
-        replicasFor(edge.to) === 0 || Boolean(authorHighlights?.authorStoppedServices?.has(edge.to));
-      const isImpactBlastEdge = Boolean(authorHighlights?.impactEdgeKeys?.has(pairKey));
-      const isRequiredEdge = Boolean(
-        authorHighlights?.requiredTraceEdge &&
-          authorHighlights.requiredTraceEdge.from === edge.from &&
-          authorHighlights.requiredTraceEdge.to === edge.to,
-      );
-      builtEdges.push({
-        id: `static:${edge.id}`,
-        from: edge.from,
-        to: edge.to,
-        kind: isRequiredEdge || isImpactBlastEdge ? "observed" : "static",
-        color: targetStopped
-          ? "#e11d48"
-          : isImpactBlastEdge
-            ? "#f59e0b"
-            : isRequiredEdge
-              ? "#38bdf8"
-              : isLight
-                ? "#64748b"
-                : "#94a3b8",
-        dashed: !isRequiredEdge && !isImpactBlastEdge,
-        protocol: edge.protocol,
-        isAsync: isAsyncProtocol(edge.protocol),
-        label: isRequiredEdge
-          ? t("Required edge", "Đường kiểm chứng")
-          : isImpactBlastEdge
-            ? t("Impact path", "Nhánh ảnh hưởng")
-            : null,
-        isSevered: targetStopped,
-        isDegraded: isImpactBlastEdge && !targetStopped,
-      });
+    const continuity = liveEdgeContinuityRef.current;
+    const currentSessionKey = data.sessionId ?? "";
+    if (data.executionStatus !== "RUNNING" || continuity.sessionId !== currentSessionKey) {
+      continuity.sessionId = currentSessionKey;
+      continuity.byPair.clear();
     }
 
+    const liveBuiltEdges: StudioThreeEdge[] = [];
     deduped.forEach((edge, idx) => {
       const span = spansByTraceAndId.get(`${edge.traceId}:${edge.childSpanId}`);
       const sg = sgByPair.get(`${edge.fromService}->${edge.toService}`);
@@ -1952,7 +1934,7 @@ export function StudioObservability({
             ? telemetry.probe.rps
             : (telemetry?.probe?.targetRps ?? null);
       const { speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edgeRps);
-      builtEdges.push({
+      liveBuiltEdges.push({
         id: `obs:${edge.traceId}:${idx}`,
         from: edge.fromService,
         to: edge.toService,
@@ -1995,7 +1977,7 @@ export function StudioObservability({
               ? t("PAUSED", "TẠM DỪNG")
               : `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`;
       const { speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(sg.rps);
-      builtEdges.push({
+      liveBuiltEdges.push({
         id: `sg:${pairKey}:${idx}`,
         from: sg.client,
         to: sg.server,
@@ -2011,6 +1993,95 @@ export function StudioObservability({
         speedSec: rpsSpeedSec,
       });
     });
+
+    // Bridge transient empty/sparse OTel ticks (e.g. during SCALE JVM boot) for up to 12s while RUNNING.
+    if (data.executionStatus === "RUNNING" && !traceId) {
+      const nowMs = Date.now();
+      for (const liveEdge of liveBuiltEdges) {
+        continuity.byPair.set(`${liveEdge.from}->${liveEdge.to}`, {
+          edge: liveEdge,
+          lastSeenMs: nowMs,
+        });
+      }
+      for (const [pairKey, cached] of continuity.byPair.entries()) {
+        if (observedPairs.has(pairKey)) continue;
+        if (
+          nowMs - cached.lastSeenMs > 12_000 ||
+          !worldPoints.has(cached.edge.from) ||
+          !worldPoints.has(cached.edge.to)
+        ) {
+          continuity.byPair.delete(pairKey);
+          continue;
+        }
+        const targetStopped =
+          replicasFor(cached.edge.to) === 0 ||
+          Boolean(authorHighlights?.authorStoppedServices?.has(cached.edge.to));
+        const targetPaused = !targetStopped && pausedServices.has(cached.edge.to);
+        observedPairs.add(pairKey);
+        liveBuiltEdges.push(
+          targetStopped
+            ? {
+                ...cached.edge,
+                id: `hold:${pairKey}`,
+                color: "#e11d48",
+                label: t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)"),
+                isSevered: true,
+                isDegraded: false,
+              }
+            : targetPaused
+              ? {
+                  ...cached.edge,
+                  id: `hold:${pairKey}`,
+                  color: "#d97706",
+                  label: t("PAUSED", "TẠM DỪNG"),
+                  isSevered: false,
+                  isDegraded: true,
+                }
+              : { ...cached.edge, id: `hold:${pairKey}` },
+        );
+      }
+    }
+
+    // 1-to-1 edge rendering: suppress duplicate static dashed line when live observed traffic exists for the same pair
+    for (const edge of staticEdges) {
+      if (observedPairs.has(`${edge.from}->${edge.to}`)) continue;
+      const pairKey = `${edge.from}->${edge.to}`;
+      const targetStopped =
+        replicasFor(edge.to) === 0 || Boolean(authorHighlights?.authorStoppedServices?.has(edge.to));
+      const isImpactBlastEdge = Boolean(authorHighlights?.impactEdgeKeys?.has(pairKey));
+      const isRequiredEdge = Boolean(
+        authorHighlights?.requiredTraceEdge &&
+          authorHighlights.requiredTraceEdge.from === edge.from &&
+          authorHighlights.requiredTraceEdge.to === edge.to,
+      );
+      builtEdges.push({
+        id: `static:${edge.id}`,
+        from: edge.from,
+        to: edge.to,
+        kind: isRequiredEdge || isImpactBlastEdge ? "observed" : "static",
+        color: targetStopped
+          ? "#e11d48"
+          : isImpactBlastEdge
+            ? "#f59e0b"
+            : isRequiredEdge
+              ? "#38bdf8"
+              : isLight
+                ? "#64748b"
+                : "#94a3b8",
+        dashed: !isRequiredEdge && !isImpactBlastEdge,
+        protocol: edge.protocol,
+        isAsync: isAsyncProtocol(edge.protocol),
+        label: isRequiredEdge
+          ? t("Required edge", "Đường kiểm chứng")
+          : isImpactBlastEdge
+            ? t("Impact path", "Nhánh ảnh hưởng")
+            : null,
+        isSevered: targetStopped,
+        isDegraded: isImpactBlastEdge && !targetStopped,
+      });
+    }
+
+    builtEdges.push(...liveBuiltEdges);
 
     return { threeNodes: builtNodes, threeEdges: builtEdges };
   }, [
@@ -2951,10 +3022,15 @@ export function StudioObservability({
           {/* Static Dependency Edges + Observed Traffic + Interactive 2D/3D Service Blocks */}
           <g data-tour={webglActive ? undefined : "studio-services-graph"}>
           {(() => {
+            const showLiveTelemetryEdges =
+              data.executionStatus === "RUNNING" ||
+              (data.executionStatus === "COMPLETED" && Boolean(traceId));
             const observedPairs = new Set(
-              (telemetry?.interactions ?? [])
-                .filter((edge) => !traceId || edge.traceId === traceId)
-                .map((edge) => `${edge.fromService}->${edge.toService}`),
+              showLiveTelemetryEdges
+                ? (telemetry?.interactions ?? [])
+                    .filter((edge) => !traceId || edge.traceId === traceId)
+                    .map((edge) => `${edge.fromService}->${edge.toService}`)
+                : [],
             );
             return staticEdges.map((edge) => {
             const from = positions.get(edge.from);
@@ -3062,6 +3138,10 @@ export function StudioObservability({
 
           {/* Observed Live OTel Trace Edges + OTel servicegraph RED overlay */}
           {(() => {
+            const showLiveTelemetryEdges =
+              data.executionStatus === "RUNNING" ||
+              (data.executionStatus === "COMPLETED" && Boolean(traceId));
+            if (!showLiveTelemetryEdges) return null;
             const sgByPair = new Map(
               (telemetry?.serviceGraph ?? []).map((sg) => [`${sg.client}->${sg.server}`, sg]),
             );

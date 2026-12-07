@@ -196,6 +196,17 @@ export function StudioExercisePanel({
     );
   };
 
+  // Scale-Out, direct Blind Outage Recovery, and direct Blind CPU Degradation use direct Docker controls;
+  // hide this panel when there is no interactive prediction or prescribed-action widget to render.
+  if (
+    (isScaleUnderLoad || isOutageRecovery || isCpuDegradation) &&
+    !predictionRequired &&
+    !predictionLocked &&
+    prescribedList.length === 0
+  ) {
+    return null;
+  }
+
   return (
     <section
       aria-label={t("Studio Exercise", "Nhiệm vụ thực hành Studio")}
@@ -594,33 +605,6 @@ export function StudioExercisePanel({
                   "Red 0x blocks are now revealed on the 3D topology. Capture Snapshot #1 first, select each 0x service and click Start below within your Change Budget, wait for telemetry to stabilize, then capture Snapshot #2.",
                   "Các khối đỏ (0x) đã hé lộ trên sơ đồ 3D. Hãy chụp Snapshot #1 trước, chọn từng service 0x và bấm Khởi động (Start) trong ngân sách lệnh, chờ telemetry ổn định rồi chụp Snapshot #2.",
                 )}
-          </p>
-        </div>
-      ) : isScaleUnderLoad && data.executionStatus === "RUNNING" ? (
-        <div
-          data-testid="studio-scale-exercise-guide"
-          className={`space-y-1.5 rounded-lg border px-2.5 py-2 text-[11px] leading-snug ${
-            isLight
-              ? "border-sky-200 bg-sky-50/75 text-sky-900"
-              : "border-sky-500/30 bg-sky-950/35 text-sky-200"
-          }`}
-        >
-          <p className="font-semibold">
-            {typeof data.minLoadRps === "number" && data.minLoadRps >= 5
-              ? t(
-                  `Sustained load floor: >= ${data.minLoadRps} RPS (cannot be lowered)`,
-                  `Mức tải tối thiểu bắt buộc: >= ${data.minLoadRps} RPS (không được hạ thấp hơn)`,
-                )
-              : t(
-                  "Raise probe load (15–50 RPS) above to observe latency/CPU pressure first.",
-                  "Tăng tải Probe (15–50 RPS) ở bảng trên để quan sát áp lực độ trễ/CPU trước.",
-                )}
-          </p>
-          <p className="opacity-90">
-            {t(
-              "Select each target service on 3D or the list above, scale replicas (×2 / ×3) within your Change Budget & Cluster Scale Quota, wait for telemetry to stabilize, and capture Before/After Snapshots.",
-              "Chọn từng service mục tiêu trên sơ đồ 3D hoặc danh sách ở trên, nhân bản replica (×2 / ×3) trong Ngân sách & Kho mở rộng, chờ telemetry ổn định rồi chụp Snapshot Trước/Sau.",
-            )}
           </p>
         </div>
       ) : (

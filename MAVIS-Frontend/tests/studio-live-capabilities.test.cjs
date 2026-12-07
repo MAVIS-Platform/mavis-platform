@@ -2771,7 +2771,7 @@ test("Wave-2 audit fixes: timeout waterfall fallback, root-cause diagnostics tre
   assert.ok(parity.includes("Boolean(authoring) &&"));
   assert.ok(terminal.includes('entry.level !== "WARN"'));
   assert.ok(terminal.includes('t("Errors", "Lỗi")'));
-  assert.ok(panel.includes('data-testid="studio-scale-exercise-guide"'));
+  assert.ok(panel.includes("(isScaleUnderLoad || isOutageRecovery || isCpuDegradation) &&"));
   assert.ok(standalone.includes("labSessions.refetch"));
 
   // Admin, Submissions, and References Wave-2 invariants
@@ -3411,7 +3411,7 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(workbenchSrc.includes('aria-multiselectable="true"'));
   assert.ok(!workbenchSrc.includes('t("Boot load (RPS)"'), "Duplicate Boot load row in Scale-Out Step 2 must be removed");
   assert.ok(!workbenchSrc.includes('t("Require student prediction first"'), "Duplicate prediction checkbox in Change Impact Step 2 must be removed");
-  assert.ok(standaloneSrc.includes("const smartDownPaths = Array.from("));
+  assert.ok(standaloneSrc.includes("const smartDownPaths = pickCoveringPaths(nextStopped);"));
   assert.ok(workbenchSrc.includes('data-testid="hard-scale-setup"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-actions-busy-hint"'));
   assert.ok(standaloneSrc.includes('const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";'));
@@ -3942,9 +3942,9 @@ test("Scale-Out P0+P1 hardening: load floor guard, no 1-click SCALE shortcut, mu
   assert.ok(standaloneSrc.includes("initialLoadRps: 30"));
   assert.ok(standaloneSrc.includes("alreadyScaled"));
 
-  // 2. StudioExercisePanel removes 1-click SCALE shortcut & shows load-floor guide
+  // 2. StudioExercisePanel removes 1-click SCALE shortcut & omits duplicate static Scale guide (Mission Card + Probe floor pill already cover it)
   assert.ok(panelSrc.includes("isOutageRecovery || isCpuDegradation || isScaleUnderLoad"));
-  assert.ok(panelSrc.includes('data-testid="studio-scale-exercise-guide"'));
+  assert.ok(panelSrc.includes("(isScaleUnderLoad || isOutageRecovery || isCpuDegradation) &&"));
 
   // 3. Deployment table shows real per-pod CPU readings instead of hardcoded 50%/pod formula
   assert.ok(obsSrc.includes('t("Per-pod CPU", "CPU từng pod")'));
@@ -4469,4 +4469,74 @@ test("Minimalist Studio Authoring: removes redundant Prepare Visual Studio 3D ga
 
   // 10. Anti-spam guards: require post-fault Snapshot on Change Impact & genuine manual observation note (>= 15 chars, >= 3 words)
   assert.ok(workbenchSrc.includes("const needsPostImpactSnapshot =") && workbenchSrc.includes("const snapshotNoteValid ="));
+});
+
+test("Smart scenario endpoint auto-picker uses greedy set cover to cover all reachable services", () => {
+  const {
+    smartPickCoveringEndpoints,
+    evaluateEndpointCoverage,
+  } = require("../src/features/runtime/studio-authoring-helpers.ts");
+
+  const services = [
+    "api-gateway",
+    "order-service",
+    "payment-service",
+    "fraud-service",
+    "inventory-service",
+    "notification-worker",
+    "catalog-service",
+    "pricing-service",
+    "cart-service",
+    "auth-service",
+  ];
+  // Multi-branch topology where checkout covers order/payment/fraud/inventory/notification
+  // and storefront covers catalog/pricing/cart/auth.
+  const edges = [
+    { from: "api-gateway", to: "order-service" },
+    { from: "api-gateway", to: "catalog-service" },
+    { from: "api-gateway", to: "auth-service" },
+    { from: "order-service", to: "payment-service" },
+    { from: "order-service", to: "inventory-service" },
+    { from: "payment-service", to: "fraud-service" },
+    { from: "payment-service", to: "notification-worker" },
+    { from: "catalog-service", to: "pricing-service" },
+    { from: "catalog-service", to: "cart-service" },
+  ];
+  const endpointOptions = [
+    { path: "/api/v1/checkout/live-flow", label: "GET /api/v1/checkout/live-flow (api-gateway)", service: "api-gateway", verified: true },
+    { path: "/api/v1/storefront/live-flow", label: "GET /api/v1/storefront/live-flow (api-gateway)", service: "api-gateway", verified: true },
+    { path: "/api/v1/orders/overview", label: "GET /api/v1/orders/overview (api-gateway)", service: "api-gateway", verified: true },
+    { path: "/api/v1/catalog/browse", label: "GET /api/v1/catalog/browse (api-gateway)", service: "api-gateway", verified: true },
+  ];
+
+  // Single checkout route only covers 6/10 services
+  const single = evaluateEndpointCoverage({
+    selectedPaths: ["/api/v1/checkout/live-flow"],
+    endpointOptions,
+    services,
+    edges,
+  });
+  assert.equal(single.coveredServices.length, 6);
+  assert.equal(single.uncoveredServices.length, 4);
+
+  // Greedy set cover automatically selects BOTH checkout/live-flow and storefront/live-flow -> 10/10 covered, stops without redundant 3rd route
+  const covered = smartPickCoveringEndpoints({
+    endpointOptions,
+    services,
+    edges,
+    maxEndpoints: 4,
+  });
+  assert.equal(covered.coveredServices.length, 10);
+  assert.equal(covered.uncoveredServices.length, 0);
+  assert.equal(covered.paths.length, 2);
+  assert.ok(covered.paths.includes("/api/v1/checkout/live-flow"));
+  assert.ok(covered.paths.includes("/api/v1/storefront/live-flow"));
+
+  // Authoring UI exposes live coverage badge and 1-click Auto-cover button
+  const workbenchSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  assert.ok(workbenchSrc.includes('data-testid="studio-probe-coverage-badge"'));
+  assert.ok(workbenchSrc.includes('data-testid="studio-auto-cover-apis-btn"'));
 });

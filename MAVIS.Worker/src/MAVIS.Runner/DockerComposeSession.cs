@@ -564,7 +564,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 "SWAP_VERSION" => after.running >= 1 && !string.IsNullOrEmpty(imageAfter),
                 _ => before.running > 0 && after.running == item.Replicas && before.running != after.running
             };
-            if (expected && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
+            var skipReadinessForScaleDown = action == "SCALE" && item.Replicas < before.running;
+            if (expected && !skipReadinessForScaleDown && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
             {
                 expected = await WaitForServiceReadyAsync(service, ct);
                 if (expected && action == "SCALE")
@@ -592,7 +593,11 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 Metrics(before, beforeWorkload, null, null, rpsBefore, null, null, imageBefore, warmProbeBefore),
                 Metrics(after, null, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, null),
                 performedAt, expected));
-            var afterWorkload = expected && beforeWorkload is not null ? await ExecuteWorkloadAsync(ct) : null;
+            // In Interactive Studio, LiveProbe already probes the target endpoint continuously every 1s;
+            // spawning an extra docker-run curl container on SCALE/SET_LOAD/THROTTLE_CPU adds 3-8s of lag and CPU contention.
+            var useLiveProbeOnly = definition.InteractiveStudio && _probeStream is not null
+                && action is "SCALE" or "SET_LOAD" or "THROTTLE_CPU";
+            var afterWorkload = expected && beforeWorkload is not null && !useLiveProbeOnly ? await ExecuteWorkloadAsync(ct) : null;
             if (afterWorkload is not null)
                 RememberTraceSteps(afterWorkload);
             JsonNode? warmProbeAfter = null;

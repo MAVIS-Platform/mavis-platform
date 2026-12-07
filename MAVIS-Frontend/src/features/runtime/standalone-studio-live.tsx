@@ -38,6 +38,7 @@ import {
   extractRepoEndpointOptions,
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
+  smartPickCoveringEndpoints,
   type AuthorBlockChipId,
   type DeclarativeRuleInput,
   type DerivedExerciseFromDemo,
@@ -787,6 +788,14 @@ function StandaloneStudioContent() {
       targetService,
       edges: authorStaticEdges,
     }).path;
+  const pickCoveringPaths = (targetServices?: readonly string[]) =>
+    smartPickCoveringEndpoints({
+      endpointOptions,
+      services: composePoolServices,
+      edges: authorStaticEdges,
+      targetServices,
+      maxEndpoints: 4,
+    }).paths;
   const defaultBaselinePath = useMemo(() => {
     const saved = exercise.data?.baselineRequests?.[0]?.path?.trim();
     if (saved && saved !== "/") return saved;
@@ -1382,9 +1391,7 @@ function StandaloneStudioContent() {
                 }
               : undefined;
             const cpuServices = Object.keys(nextCpuLimits);
-            const smartCpuPaths = Array.from(
-              new Set(cpuServices.map((s) => pickSmartPath(s))),
-            ).slice(0, 4);
+            const smartCpuPaths = pickCoveringPaths(cpuServices);
             const hasFaults = nextStopped.length > 0 || cpuServices.length > 0;
             saveVisualExercise.mutate({
               cpuLimits: nextCpuLimits,
@@ -1732,7 +1739,8 @@ function StandaloneStudioContent() {
                   }
                 : undefined;
 
-            const smartPath = pickSmartPath(null);
+            const smartPaths = pickCoveringPaths();
+            const smartPath = smartPaths[0] ?? pickSmartPath(null);
 
             if (goalId === "change-impact") {
               const nextTopology = baseTopology((_svc, b) => ({ ...b, initiallyStopped: false }));
@@ -1755,13 +1763,13 @@ function StandaloneStudioContent() {
                 maxErrorRatePercent: "",
                 maxP95Ms: "",
                 baselinePath: smartPath,
-                baselinePaths: [smartPath],
+                baselinePaths: smartPaths,
                 allowedActions: ["PAUSE", "RESUME", "STOP", "START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CHANGE_IMPACT",
                   targetAction: null,
                   targetActions: [],
-                  baselinePaths: [smartPath],
+                  baselinePaths: smartPaths,
                   predictionRequired: true,
                   minImpactF1: 0.7,
                   locale,
@@ -1795,12 +1803,12 @@ function StandaloneStudioContent() {
                 maxErrorRatePercent: "5",
                 maxP95Ms: "",
                 baselinePath: smartPath,
-                baselinePaths: [smartPath],
+                baselinePaths: smartPaths,
                 allowedActions: ["SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "SCALE_UNDER_LOAD",
                   initialLoadRps: 30,
-                  baselinePaths: [smartPath],
+                  baselinePaths: smartPaths,
                   minReplicas: [],
                   maxErrorRatePercent: 5,
                   locale,
@@ -1818,9 +1826,9 @@ function StandaloneStudioContent() {
               saveVisualExercise.mutate({
                 exerciseType: "CIRCUIT_BREAKER",
                 blindMode: true,
-                predictionRequired: true,
+                predictionRequired: false,
                 predictionMode: "ROOT_CAUSE",
-                minImpactF1: "0.7",
+                minImpactF1: "",
                 maxActions: null,
                 maxExtraReplicas: null,
                 rules: [],
@@ -1833,13 +1841,13 @@ function StandaloneStudioContent() {
                 maxErrorRatePercent: "0",
                 maxP95Ms: "",
                 baselinePath: smartPath,
-                baselinePaths: [smartPath],
+                baselinePaths: smartPaths,
                 allowedActions: ["START"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CIRCUIT_BREAKER",
                   stoppedServices: [],
-                  baselinePaths: [smartPath],
-                  predictionRequired: true,
+                  baselinePaths: smartPaths,
+                  predictionRequired: false,
                   predictionMode: "ROOT_CAUSE",
                   blindMode: true,
                   maxErrorRatePercent: 0,
@@ -1858,9 +1866,9 @@ function StandaloneStudioContent() {
             saveVisualExercise.mutate({
               exerciseType: "CONFIG_REGRESSION",
               blindMode: true,
-              predictionRequired: true,
+              predictionRequired: false,
               predictionMode: "ROOT_CAUSE",
-              minImpactF1: "0.7",
+              minImpactF1: "",
               maxActions: null,
               maxExtraReplicas: null,
               rules: [],
@@ -1873,14 +1881,14 @@ function StandaloneStudioContent() {
               maxErrorRatePercent: "0",
               maxP95Ms: "500",
               baselinePath: smartPath,
-              baselinePaths: [smartPath],
-              allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
+              baselinePaths: smartPaths,
+              allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CONFIG_REGRESSION",
                 initialCpuLimits: {},
                 initialLoadRps: 15,
-                baselinePaths: [smartPath],
-                predictionRequired: true,
+                baselinePaths: smartPaths,
+                predictionRequired: false,
                 predictionMode: "ROOT_CAUSE",
                 blindMode: true,
                 maxErrorRatePercent: 0,
@@ -1899,9 +1907,7 @@ function StandaloneStudioContent() {
                 ? initialStoppedServices.filter((s) => s !== service)
                 : [...initialStoppedServices, service];
               const primaryDown = !isDown ? service : nextStopped[0];
-              const smartDownPaths = Array.from(
-                new Set(nextStopped.map((s) => pickSmartPath(s))),
-              ).slice(0, 4);
+              const smartDownPaths = pickCoveringPaths(nextStopped);
               const nextTopology = previewTopology
                 ? {
                     ...previewTopology,
@@ -1919,9 +1925,9 @@ function StandaloneStudioContent() {
                   ? {
                       exerciseType: "CIRCUIT_BREAKER" as const,
                       blindMode: true,
-                      predictionRequired: true,
+                      predictionRequired: false,
                       predictionMode: "ROOT_CAUSE" as const,
-                      minImpactF1: "0.7",
+                      minImpactF1: "",
                       minReplicas: [],
                       targetChangeAction: null,
                       allowedActions: ["START"],
@@ -1933,7 +1939,7 @@ function StandaloneStudioContent() {
                         exerciseType: "CIRCUIT_BREAKER",
                         stoppedServices: nextStopped,
                         baselinePaths: smartDownPaths,
-                        predictionRequired: true,
+                        predictionRequired: false,
                         predictionMode: "ROOT_CAUSE",
                         blindMode: true,
                         maxErrorRatePercent: 0,
@@ -1943,9 +1949,9 @@ function StandaloneStudioContent() {
                   : {
                       targetChangeAction: null,
                       blindMode: hasDownAfter,
-                      predictionRequired: hasDownAfter,
+                      predictionRequired: false,
                       predictionMode: hasDownAfter ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
-                      minImpactF1: hasDownAfter ? "0.7" : "",
+                      minImpactF1: "",
                     }),
                 ...(nextTopology ? { nextTopology } : {}),
               });
@@ -1969,13 +1975,9 @@ function StandaloneStudioContent() {
                 ? existingTargets.filter((item) => item.service !== service)
                 : [...existingTargets, { action: defaultAct, service }].slice(0, 6);
               const keepPredReq = exercise.data?.successCriteria?.predictionRequired ?? true;
-              const smartImpactPaths = Array.from(
-                new Set(
-                  (nextTargets.length > 0 ? nextTargets.map((item) => item.service) : [service]).map((s) =>
-                    pickSmartPath(s),
-                  ),
-                ),
-              ).slice(0, 4);
+              const smartImpactPaths = pickCoveringPaths(
+                nextTargets.length > 0 ? nextTargets.map((item) => item.service) : [service],
+              );
               saveVisualExercise.mutate({
                 exerciseType: "CHANGE_IMPACT",
                 predictionRequired: keepPredReq,
@@ -2058,15 +2060,13 @@ function StandaloneStudioContent() {
               const hasCpuAfter = cpuServices.length > 0;
               const nextLoadRps = exercise.data?.initialState?.initialLoadRps ?? 15;
               const nextMaxP95 = exercise.data?.successCriteria?.maxP95Ms ?? 500;
-              const smartCpuPaths = Array.from(
-                new Set(cpuServices.map((s) => pickSmartPath(s))),
-              ).slice(0, 4);
+              const smartCpuPaths = pickCoveringPaths(cpuServices);
               saveVisualExercise.mutate({
                 exerciseType: "CONFIG_REGRESSION",
                 blindMode: hasCpuAfter,
-                predictionRequired: hasCpuAfter,
+                predictionRequired: false,
                 predictionMode: hasCpuAfter ? "ROOT_CAUSE" : "BLAST_RADIUS",
-                minImpactF1: hasCpuAfter ? "0.7" : "",
+                minImpactF1: "",
                 targetChangeAction: null,
                 stoppedServices: [],
                 cpuLimits: nextCpuLimits,
@@ -2077,13 +2077,13 @@ function StandaloneStudioContent() {
                 ...(smartCpuPaths.length > 0
                   ? { baselinePath: smartCpuPaths[0]!, baselinePaths: smartCpuPaths }
                   : {}),
-                allowedActions: ["THROTTLE_CPU", "SET_LOAD"],
+                allowedActions: ["THROTTLE_CPU", "SCALE", "SET_LOAD"],
                 instructions: buildStudentExerciseInstructions({
                   exerciseType: "CONFIG_REGRESSION",
                   initialCpuLimits: nextCpuLimits,
                   initialLoadRps: nextLoadRps,
                   baselinePaths: smartCpuPaths,
-                  predictionRequired: hasCpuAfter,
+                  predictionRequired: false,
                   predictionMode: hasCpuAfter ? "ROOT_CAUSE" : "BLAST_RADIUS",
                   blindMode: hasCpuAfter,
                   maxErrorRatePercent: 0,
@@ -2580,8 +2580,8 @@ function StandaloneStudioContent() {
                 type="button"
                 size="sm"
                 disabled={returningToAuthor}
-                title={t("Stop playtest Docker & return to Course Builder", "Dừng phiên chạy thử & hoàn tất về Danh sách Lab")}
-                className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
+                title={t("Stop playtest Docker, save Lab & go to Course Builder", "Dừng phiên chạy thử, lưu bài Lab & sang Khung khóa học")}
+                className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-500"
                 onClick={() => {
                   void (async () => {
                     setReturningToAuthor(true);
@@ -2593,15 +2593,23 @@ function StandaloneStudioContent() {
                           .catch(() => undefined);
                       }
                       setSelectedSessionId("");
-                      router.push(returnHref);
+                      const isFrozenActiveCourse = setup.data?.status === "ACTIVE";
+                      if (!assignment || isFrozenActiveCourse) {
+                        router.push(publishHref);
+                        return;
+                      }
+                      setExportTitle(assignment.title ?? "");
+                      setExportDescription(assignment.instructions ?? "");
+                      setExportModalOpen(true);
                     } finally {
                       setReturningToAuthor(false);
                     }
                   })();
                 }}
               >
-                {t("Done · Course Builder", "Hoàn tất · Về khóa học")}
-                <ChevronRight className="ml-0.5 size-3.5" aria-hidden="true" />
+                <span className="hidden xl:inline">{t("Done · Course Builder", "Xong · Khung khóa học")}</span>
+                <span className="xl:hidden">{t("Done", "Xong")}</span>
+                <ArrowRight className="ml-1 size-3" aria-hidden="true" />
               </Button>
             </>
           )}

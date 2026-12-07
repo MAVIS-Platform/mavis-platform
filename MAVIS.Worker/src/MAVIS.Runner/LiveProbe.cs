@@ -282,7 +282,7 @@ public sealed class LiveProbeRunner
         }
         catch
         {
-            return [];
+            return scraper.HoldOnTransientError(windowSeconds);
         }
     }
 
@@ -302,8 +302,11 @@ public sealed class PrometheusServiceGraphScraper
     private readonly Dictionary<string, string> _canonicalByNormalized = new(StringComparer.Ordinal);
     private readonly HashSet<string> _canonicalExact = new(StringComparer.Ordinal);
 
-    public PrometheusServiceGraphScraper(IEnumerable<string>? canonicalServices = null)
+    private readonly int _maxStaleScrapes;
+
+    public PrometheusServiceGraphScraper(IEnumerable<string>? canonicalServices = null, int maxStaleScrapes = 6)
     {
+        _maxStaleScrapes = Math.Max(0, maxStaleScrapes);
         if (canonicalServices is null) return;
         var ambiguous = new HashSet<string>(StringComparer.Ordinal);
         foreach (var svc in canonicalServices)
@@ -343,59 +346,94 @@ public sealed class PrometheusServiceGraphScraper
         @"([a-zA-Z_][a-zA-Z0-9_]*)=""((?:\\.|[^""\\])*)""",
         RegexOptions.Compiled | RegexOptions.NonBacktracking);
 
-    private Dictionary<(string Client, string Server), EdgeCounters> _previous = new();
-    private IReadOnlyList<ServiceGraphEdgeMetrics> _lastNonEmpty = Array.Empty<ServiceGraphEdgeMetrics>();
-    private double _accumulatedWindowSeconds;
-    private int _unchangedScrapes;
+    private sealed class EdgeState
+    {
+        public EdgeCounters? Previous;
+        public ServiceGraphEdgeMetrics? LastMetric;
+        public double AccumulatedWindowSeconds;
+        public int UnchangedScrapes;
+    }
+
+    private readonly Dictionary<(string Client, string Server), EdgeState> _edgeStates = new();
 
     public IReadOnlyList<ServiceGraphEdgeMetrics> Update(string expositionText, double windowSeconds)
     {
         var current = Parse(expositionText);
         var duration = Math.Max(0.2, windowSeconds);
-        var effectiveDuration = _accumulatedWindowSeconds + duration;
         var results = new List<ServiceGraphEdgeMetrics>();
 
+        // Track staleness per edge so an async/staggered OTel batch flush on one service
+        // never wipes out active sibling edges that flush 2-5s later.
         foreach (var (key, cur) in current.OrderBy(kv => kv.Key.Client, StringComparer.Ordinal).ThenBy(kv => kv.Key.Server, StringComparer.Ordinal))
         {
-            _previous.TryGetValue(key, out var prev);
+            if (!_edgeStates.TryGetValue(key, out var state))
+            {
+                state = new EdgeState();
+                _edgeStates[key] = state;
+            }
+            var prev = state.Previous;
             var reset = prev is not null && (cur.Total < prev.Total || cur.Failed < prev.Failed);
             var deltaTotal = reset ? Math.Max(0.0, cur.Total) : Math.Max(0.0, cur.Total - (prev?.Total ?? 0.0));
             var deltaFailed = reset ? Math.Max(0.0, cur.Failed) : Math.Max(0.0, cur.Failed - (prev?.Failed ?? 0.0));
-            if (deltaTotal <= 0.0 && deltaFailed <= 0.0) continue;
 
-            var buckets = cur.ServerBuckets.Count > 0 ? cur.ServerBuckets : cur.ClientBuckets;
-            var prevBuckets = reset ? null : (cur.ServerBuckets.Count > 0 ? prev?.ServerBuckets : prev?.ClientBuckets);
-            var p95Seconds = HistogramQuantile(buckets, prevBuckets, 0.95);
-            var rps = Math.Round(deltaTotal / effectiveDuration, 2);
-            var errPerSec = Math.Round(deltaFailed / effectiveDuration, 2);
-            var errPct = deltaTotal > 0.0 ? Math.Round(100.0 * deltaFailed / deltaTotal, 2) : 0.0;
-            results.Add(new ServiceGraphEdgeMetrics(
-                key.Client, key.Server, rps, errPerSec, errPct,
-                p95Seconds is double s ? Math.Round(s * 1000.0, 2) : null));
+            if (deltaTotal > 0.0 || deltaFailed > 0.0)
+            {
+                var effectiveDuration = state.AccumulatedWindowSeconds + duration;
+                var buckets = cur.ServerBuckets.Count > 0 ? cur.ServerBuckets : cur.ClientBuckets;
+                var prevBuckets = reset ? null : (cur.ServerBuckets.Count > 0 ? prev?.ServerBuckets : prev?.ClientBuckets);
+                var p95Seconds = HistogramQuantile(buckets, prevBuckets, 0.95);
+                var rps = Math.Round(deltaTotal / effectiveDuration, 2);
+                var errPerSec = Math.Round(deltaFailed / effectiveDuration, 2);
+                var errPct = deltaTotal > 0.0 ? Math.Round(100.0 * deltaFailed / deltaTotal, 2) : 0.0;
+                var metric = new ServiceGraphEdgeMetrics(
+                    key.Client, key.Server, rps, errPerSec, errPct,
+                    p95Seconds is double s ? Math.Round(s * 1000.0, 2) : null);
+                state.Previous = cur;
+                state.LastMetric = metric;
+                state.AccumulatedWindowSeconds = 0.0;
+                state.UnchangedScrapes = 0;
+                results.Add(metric);
+                continue;
+            }
+
+            state.UnchangedScrapes++;
+            if (state.UnchangedScrapes <= _maxStaleScrapes && state.LastMetric is not null)
+            {
+                state.AccumulatedWindowSeconds += duration;
+                results.Add(state.LastMetric with { Stale = true });
+            }
+            else
+            {
+                state.Previous = cur;
+                state.LastMetric = null;
+                state.AccumulatedWindowSeconds = 0.0;
+                state.UnchangedScrapes = 0;
+            }
         }
 
-        if (results.Count > 0)
+        return results;
+    }
+
+    public IReadOnlyList<ServiceGraphEdgeMetrics> HoldOnTransientError(double windowSeconds)
+    {
+        var duration = Math.Max(0.2, windowSeconds);
+        var results = new List<ServiceGraphEdgeMetrics>();
+        foreach (var (key, state) in _edgeStates.OrderBy(kv => kv.Key.Client, StringComparer.Ordinal).ThenBy(kv => kv.Key.Server, StringComparer.Ordinal))
         {
-            _previous = current;
-            _lastNonEmpty = results;
-            _accumulatedWindowSeconds = 0.0;
-            _unchangedScrapes = 0;
-            return results;
+            if (state.LastMetric is null) continue;
+            state.UnchangedScrapes++;
+            if (state.UnchangedScrapes <= _maxStaleScrapes)
+            {
+                state.AccumulatedWindowSeconds += duration;
+                results.Add(state.LastMetric with { Stale = true });
+            }
+            else
+            {
+                state.LastMetric = null;
+                state.AccumulatedWindowSeconds = 0.0;
+                state.UnchangedScrapes = 0;
+            }
         }
-
-        // OTel Collector flushes servicegraph every 2s while LiveProbe emits every 1s:
-        // retain the latest 2s edge frame across a single non-flush tick and accumulate elapsed time.
-        _unchangedScrapes++;
-        if (_unchangedScrapes <= 2 && _lastNonEmpty.Count > 0 && current.Count > 0)
-        {
-            _accumulatedWindowSeconds += duration;
-            return _lastNonEmpty.Select(edge => edge with { Stale = true }).ToArray();
-        }
-
-        _previous = current;
-        _lastNonEmpty = Array.Empty<ServiceGraphEdgeMetrics>();
-        _accumulatedWindowSeconds = 0.0;
-        _unchangedScrapes = 0;
         return results;
     }
 

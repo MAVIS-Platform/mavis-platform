@@ -343,7 +343,7 @@ public sealed class TraceTelemetryV2Tests
     [Fact]
     public void ServiceGraphScraperHandlesCounterAndHistogramResetsAndIdleExpiry()
     {
-        var scraper = new PrometheusServiceGraphScraper(["api-gateway", "order-service"]);
+        var scraper = new PrometheusServiceGraphScraper(["api-gateway", "order-service"], maxStaleScrapes: 2);
         var first = """
             traces_service_graph_request_total{client="api-gateway",server="order-service"} 100
             traces_service_graph_request_failed_total{client="api-gateway",server="order-service"} 5
@@ -382,6 +382,37 @@ public sealed class TraceTelemetryV2Tests
         var resumedEdge = Assert.Single(scraper.Update(resumed, 1.0));
         Assert.Equal(4.0, resumedEdge.Rps);
         Assert.False(resumedEdge.Stale);
+    }
+
+    [Fact]
+    public void ServiceGraphScraperRetainsSiblingEdgesAcrossStaggeredFlushesAndTransientErrors()
+    {
+        var scraper = new PrometheusServiceGraphScraper(["api-gateway", "order-service", "cart-service"]);
+        var bothActive = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 20
+            traces_service_graph_request_total{client="order-service",server="cart-service"} 20
+            """;
+        var initial = scraper.Update(bothActive, 1.0);
+        Assert.Equal(2, initial.Count);
+
+        // Only api-gateway->order-service flushes on this tick; order-service->cart-service must stay visible as Stale.
+        var onlyGatewayFlushed = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 30
+            traces_service_graph_request_total{client="order-service",server="cart-service"} 20
+            """;
+        var staggered = scraper.Update(onlyGatewayFlushed, 1.0);
+        Assert.Equal(2, staggered.Count);
+        var gw = Assert.Single(staggered, e => e.Client == "api-gateway");
+        var cart = Assert.Single(staggered, e => e.Client == "order-service");
+        Assert.False(gw.Stale);
+        Assert.Equal(10.0, gw.Rps);
+        Assert.True(cart.Stale);
+        Assert.Equal(20.0, cart.Rps);
+
+        // Transient Prometheus scrape timeout preserves both edges as Stale instead of blinking empty.
+        var held = scraper.HoldOnTransientError(1.0);
+        Assert.Equal(2, held.Count);
+        Assert.All(held, e => Assert.True(e.Stale));
     }
 
     [Fact]
