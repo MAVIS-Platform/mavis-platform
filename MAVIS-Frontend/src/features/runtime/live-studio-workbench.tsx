@@ -455,12 +455,6 @@ export function resolveTelemetryServiceStatus({
       ? { label: "Starts Down", textClass: "text-amber-300", dotClass: "bg-amber-400" }
       : { label: "Prepared", textClass: "text-sky-300", dotClass: "bg-sky-400" };
   }
-  if (isTimedOut) {
-    return { label: "Timed Out", textClass: "text-rose-300", dotClass: "bg-rose-400" };
-  }
-  if (lastSessionFailed) {
-    return { label: "Failed", textClass: "text-rose-300", dotClass: "bg-rose-400" };
-  }
   if (executionStatus.toUpperCase() === "CANCELLED") {
     return { label: "Stopped", textClass: "text-slate-400", dotClass: "bg-slate-500" };
   }
@@ -470,10 +464,17 @@ export function resolveTelemetryServiceStatus({
   if (paused) {
     return { label: "Paused", textClass: "text-amber-300", dotClass: "bg-amber-400" };
   }
+  if (running === 0) {
+    return { label: "Down", textClass: "text-rose-300", dotClass: "bg-rose-400" };
+  }
+  if (isTimedOut) {
+    return { label: "Timed Out", textClass: "text-rose-300", dotClass: "bg-rose-400" };
+  }
+  if (lastSessionFailed) {
+    return { label: "Failed", textClass: "text-rose-300", dotClass: "bg-rose-400" };
+  }
   if (running !== undefined) {
-    return running === 0
-      ? { label: "Down", textClass: "text-rose-300", dotClass: "bg-rose-400" }
-      : { label: "Running", textClass: "text-emerald-300", dotClass: "bg-emerald-400" };
+    return { label: "Running", textClass: "text-emerald-300", dotClass: "bg-emerald-400" };
   }
   return { label: "Waiting", textClass: "text-slate-400", dotClass: "bg-slate-500" };
 }
