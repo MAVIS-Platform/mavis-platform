@@ -3793,8 +3793,9 @@ test("Standardized 4 Studio exercise forms: zero duplicate fault painter or p95 
   assert.ok(
     observabilitySrc.includes("replicasFor(edge.toService) === 0") &&
       observabilitySrc.includes("replicasFor(sg.server) === 0") &&
-      observabilitySrc.includes('t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")'),
-    "Observed & serviceGraph edges must reconcile live Docker 0x/PAUSED target state so downed targets never stay stale green",
+      observabilitySrc.includes('t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")') &&
+      observabilitySrc.includes("liveImpactedUpstream.has(name)"),
+    "Observed & serviceGraph edges must reconcile live Docker 0x/PAUSED target state and keep impacted upstream nodes highlighted regardless of selection",
   );
 
   // Change Impact live-E2E bug fixes:

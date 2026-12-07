@@ -2519,7 +2519,7 @@ function StandaloneStudioContent() {
 
       {!isAuthorMode && !studentQuizLocked && (
         <>
-          {studioModuleNav.prev && (
+          {!canManage && studioModuleNav.prev && (
             <Button
               asChild
               size="sm"
@@ -2533,7 +2533,79 @@ function StandaloneStudioContent() {
               </Link>
             </Button>
           )}
-          {studioModuleNav.next && (
+          {canManage && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={returningToAuthor}
+                title={t("Stop playtest Docker & return to 3D Author Mode", "Dừng phiên chạy thử & quay lại soạn bài 3D (Docker tắt)")}
+                className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
+                onClick={() => {
+                  void (async () => {
+                    setReturningToAuthor(true);
+                    try {
+                      const liveId = activeLabLiveOrBooting?.id || activeSessionId;
+                      if (liveId && activeLabLiveOrBooting) {
+                        await stopRuntime
+                          .mutateAsync({ sessionId: liveId, action: "cancel" })
+                          .catch(() => undefined);
+                      }
+                      setSelectedSessionId("");
+                      router.push(
+                        buildStudioLiveHref({
+                          workspaceId,
+                          assignmentId,
+                          mode: "author",
+                          returnTo: returnHref,
+                        }),
+                      );
+                    } finally {
+                      setReturningToAuthor(false);
+                    }
+                  })();
+                }}
+              >
+                {returningToAuthor ? (
+                  t("Stopping…", "Đang dừng…")
+                ) : (
+                  <>
+                    <span className="hidden 2xl:inline">{t("Back to Author", "Quay lại soạn bài")}</span>
+                    <span className="2xl:hidden">{t("Author", "Soạn bài")}</span>
+                  </>
+                )}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={returningToAuthor}
+                title={t("Stop playtest Docker & return to Course Builder", "Dừng phiên chạy thử & hoàn tất về Danh sách Lab")}
+                className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
+                onClick={() => {
+                  void (async () => {
+                    setReturningToAuthor(true);
+                    try {
+                      const liveId = activeLabLiveOrBooting?.id || activeSessionId;
+                      if (liveId && activeLabLiveOrBooting) {
+                        await stopRuntime
+                          .mutateAsync({ sessionId: liveId, action: "cancel" })
+                          .catch(() => undefined);
+                      }
+                      setSelectedSessionId("");
+                      router.push(returnHref);
+                    } finally {
+                      setReturningToAuthor(false);
+                    }
+                  })();
+                }}
+              >
+                {t("Done · Course Builder", "Hoàn tất · Về khóa học")}
+                <ChevronRight className="ml-0.5 size-3.5" aria-hidden="true" />
+              </Button>
+            </>
+          )}
+          {!canManage && studioModuleNav.next && (
             <Button
               asChild
               size="sm"
@@ -2545,49 +2617,6 @@ function StandaloneStudioContent() {
                 {t("Next", "Tiếp theo")}
                 <ChevronRight className="ml-0.5 size-3.5" aria-hidden="true" />
               </Link>
-            </Button>
-          )}
-          {canManage && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={returningToAuthor}
-              title={t("Stop playtest Docker & return to 3D Author Mode", "Dừng phiên chạy thử & quay lại soạn bài 3D (Docker tắt)")}
-              className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
-              onClick={() => {
-                void (async () => {
-                  setReturningToAuthor(true);
-                  try {
-                    const liveId = activeLabLiveOrBooting?.id || activeSessionId;
-                    if (liveId && activeLabLiveOrBooting) {
-                      await stopRuntime
-                        .mutateAsync({ sessionId: liveId, action: "cancel" })
-                        .catch(() => undefined);
-                    }
-                    setSelectedSessionId("");
-                    router.push(
-                      buildStudioLiveHref({
-                        workspaceId,
-                        assignmentId,
-                        mode: "author",
-                        returnTo: returnHref,
-                      }),
-                    );
-                  } finally {
-                    setReturningToAuthor(false);
-                  }
-                })();
-              }}
-            >
-              {returningToAuthor ? (
-                t("Stopping…", "Đang dừng…")
-              ) : (
-                <>
-                  <span className="hidden 2xl:inline">{t("Back to Author", "Quay lại soạn bài")}</span>
-                  <span className="2xl:hidden">{t("Author", "Soạn bài")}</span>
-                </>
-              )}
             </Button>
           )}
         </>
@@ -2697,20 +2726,55 @@ function StandaloneStudioContent() {
           className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
         >
           {autoStudio.error && <ErrorState error={autoStudio.error} />}
-          {visualError && (
-            <div className="flex items-center justify-between gap-3 text-xs font-medium text-destructive">
-              <span>{visualError}</span>
-              <button
-                type="button"
-                onClick={() => setVisualError("")}
-                className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
-                aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
-              >
-                ×
-              </button>
-            </div>
+          {visualError && (() => {
+            const otherActiveSession = (projectSessions.data ?? []).find(
+              (item) =>
+                item.assignmentId !== assignmentId &&
+                activeSessionStatuses.has((item.executionStatus ?? "").toUpperCase()),
+            );
+            return (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
+                <span>{visualError}</span>
+                <div className="flex items-center gap-2">
+                  {otherActiveSession && (
+                    <button
+                      type="button"
+                      disabled={stopRuntime.isPending}
+                      onClick={() => {
+                        void (async () => {
+                          await stopRuntime
+                            .mutateAsync({ sessionId: otherActiveSession.id, action: "cancel" })
+                            .catch(() => undefined);
+                          setVisualError("");
+                          void projectSessions.refetch();
+                          void labSessions.refetch();
+                        })();
+                      }}
+                      className="rounded border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-destructive/25 disabled:opacity-50"
+                    >
+                      {stopRuntime.isPending
+                        ? t("Stopping old session…", "Đang hủy phiên cũ…")
+                        : t("Stop old session", "Hủy phiên cũ")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVisualError("");
+                      startStudio.reset();
+                    }}
+                    className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
+                    aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
+                  >
+                    ×
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+          {!visualError && startStudio.error && !activeSessionId && !initialLoadError && (
+            <ErrorState error={startStudio.error} />
           )}
-          {startStudio.error && !activeSessionId && !initialLoadError && <ErrorState error={startStudio.error} />}
         </div>
       )}
 

@@ -3150,38 +3150,6 @@ export function LiveStudioWorkbench({
                   {t("running pods", "pod chạy")} · {snapshotCount}{" "}
                   {t("snapshots", "minh chứng")}
                 </p>
-                {(!authoring || !isPreviewMode || isBooting) && (
-                  <label className="block space-y-1 text-xs">
-                    <span className="font-medium text-muted-foreground">{t("Runtime session", "Phiên chạy Docker")}</span>
-                    <select
-                      aria-label="Select active or recent runtime session"
-                      value={activeSessionId}
-                      onChange={(event) => onSelectSession(event.target.value)}
-                      className={`h-8 w-full rounded-lg border px-2 text-xs ${
-                        isLight
-                          ? "border-slate-300 bg-white text-slate-900"
-                          : "border-slate-700 bg-slate-950 text-slate-100"
-                      }`}
-                    >
-                      {authoring && <option value="">Design Preview</option>}
-                      {sessions.length > 0 ? (
-                        sessions.map((session) => {
-                          const displayStatus =
-                            session.id === activeSessionId && liveData?.executionStatus
-                              ? liveData.executionStatus
-                              : (session.executionStatus ?? "SESSION");
-                          return (
-                            <option key={session.id} value={session.id}>
-                              {session.id.slice(0, 8)} · {displayStatus}
-                            </option>
-                          );
-                        })
-                      ) : (
-                        !authoring && <option value="">No live sessions</option>
-                      )}
-                    </select>
-                  </label>
-                )}
                 {showLiveSessionControls && (data.executionStatus === "RUNNING" || isBooting) && (
                   <div
                     className={`border-t pt-2 text-xs ${
@@ -3382,7 +3350,9 @@ export function LiveStudioWorkbench({
 
             {settingsPopoverOpen && (
               <div
-                className={`absolute right-0 top-full z-40 mt-2 w-72 space-y-2.5 p-3.5 ${styleCfg.floatingCardClass}`}
+                className={`absolute right-0 top-full z-40 mt-2 w-72 space-y-2.5 p-3.5 ${styleCfg.floatingCardClass} ${
+                  isLight ? "!bg-white/98" : "!bg-[#0b1222]/98"
+                }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -3436,12 +3406,17 @@ export function LiveStudioWorkbench({
                     </span>
                     <span className="font-mono text-xs text-primary">{showLeft ? "ON" : "OFF"}</span>
                   </button>
-                  {!authoring && missionHidden && (
+                  {!authoring && (
                     <button
                       type="button"
+                      aria-pressed={!missionHidden}
                       onClick={() => {
-                        setMissionHidden(false);
-                        setMissionCollapsed(false);
+                        if (missionHidden) {
+                          setMissionHidden(false);
+                          setMissionCollapsed(false);
+                        } else {
+                          setMissionHidden(true);
+                        }
                         setSettingsPopoverOpen(false);
                       }}
                       className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
@@ -3449,8 +3424,15 @@ export function LiveStudioWorkbench({
                       }`}
                     >
                       <span className="inline-flex items-center gap-2">
-                        <Target className="size-3.5 text-primary" aria-hidden="true" />
-                        {t("Show Mission Card", "Hiện thẻ đề bài")}
+                        <Target className="size-3.5" aria-hidden="true" />
+                        {t("Mission Card", "Thẻ đề bài")}
+                      </span>
+                      <span
+                        className={`font-mono text-xs font-semibold ${
+                          !missionHidden ? "text-primary" : "text-muted-foreground"
+                        }`}
+                      >
+                        {!missionHidden ? "ON" : "OFF"}
                       </span>
                     </button>
                   )}
@@ -3848,36 +3830,6 @@ export function LiveStudioWorkbench({
 
                   <button
                     type="button"
-                    title={t("Snapshots & History", "Lịch sử Snapshot")}
-                    aria-label={t("Snapshots & History", "Lịch sử Snapshot")}
-                    aria-pressed={!bottomCollapsed && tab === "snapshots"}
-                    onClick={() => {
-                      if (!bottomCollapsed && tab === "snapshots") {
-                        setBottomCollapsed(true);
-                      } else {
-                        setTab("snapshots");
-                        setBottomCollapsed(false);
-                      }
-                    }}
-                    className={`relative grid size-9 place-items-center transition ${
-                      !bottomCollapsed && tab === "snapshots"
-                        ? styleCfg.railActiveClass
-                        : styleCfg.railIdleClass
-                    }`}
-                  >
-                    <History className="size-4" aria-hidden="true" />
-                    {snapshotCount + liveReplays.length > 0 && (
-                      <span
-                        style={{ fontSize: 9, lineHeight: 1 }}
-                        className={`pointer-events-none absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
-                      >
-                        {snapshotCount + liveReplays.length}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
                     title={t("Logs & Traces", "Log & Trace")}
                     aria-label={t("Logs & Traces", "Log & Trace")}
                     aria-pressed={!bottomCollapsed && tab === "logs"}
@@ -3902,6 +3854,36 @@ export function LiveStudioWorkbench({
                         className={`pointer-events-none absolute -top-1 -right-1 rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
                       >
                         {logsAndTracesCount > 99 ? "99+" : logsAndTracesCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    title={t("Snapshots & History", "Lịch sử Snapshot")}
+                    aria-label={t("Snapshots & History", "Lịch sử Snapshot")}
+                    aria-pressed={!bottomCollapsed && tab === "snapshots"}
+                    onClick={() => {
+                      if (!bottomCollapsed && tab === "snapshots") {
+                        setBottomCollapsed(true);
+                      } else {
+                        setTab("snapshots");
+                        setBottomCollapsed(false);
+                      }
+                    }}
+                    className={`relative grid size-9 place-items-center transition ${
+                      !bottomCollapsed && tab === "snapshots"
+                        ? styleCfg.railActiveClass
+                        : styleCfg.railIdleClass
+                    }`}
+                  >
+                    <History className="size-4" aria-hidden="true" />
+                    {snapshotCount + liveReplays.length > 0 && (
+                      <span
+                        style={{ fontSize: 9, lineHeight: 1 }}
+                        className={`pointer-events-none absolute -top-1 -right-1 grid min-w-4 place-items-center rounded-full px-1 py-0.5 font-mono font-bold ${styleCfg.railBadgeClass}`}
+                      >
+                        {snapshotCount + liveReplays.length}
                       </span>
                     )}
                   </button>

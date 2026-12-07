@@ -33,6 +33,7 @@ import {
   type StudioThreeNode,
 } from "./studio-three-stage";
 import { parseMemoryMiB, summarizeServiceStats } from "./live-sandbox-parity";
+import { computeMultiTargetBlastRadius } from "./studio-authoring-helpers";
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
 
 type Studio = Response<"studioState">;
@@ -1589,6 +1590,42 @@ export function StudioObservability({
     snapToGrid,
   ]);
 
+  // Shared across 2D & 3D: keep upstream impacted services highlighted amber whenever any live target is STOPPED/PAUSED, independent of node selection.
+  const liveImpactedUpstream = useMemo(() => {
+    if (data.executionStatus !== "RUNNING") return new Set<string>();
+    const confirmed = (data.actions ?? []).filter((a) => a.status === "CONFIRMED");
+    const liveFaultedTargets: string[] = [];
+    for (const svcName of worldPoints.keys()) {
+      const liveSvc = telemetry?.services.find((item) => item.service === svcName);
+      const lastAct = [...confirmed]
+        .reverse()
+        .find(
+          (a) =>
+            a.service === svcName &&
+            (a.action === "PAUSE" ||
+              a.action === "RESUME" ||
+              a.action === "STOP" ||
+              a.action === "START"),
+        );
+      const svcPaused = lastAct?.action === "PAUSE";
+      const svcStopped = !svcPaused && liveSvc !== undefined && liveSvc.runningReplicas === 0;
+      if (svcStopped || svcPaused) liveFaultedTargets.push(svcName);
+    }
+    if (liveFaultedTargets.length === 0) return new Set<string>();
+    return new Set(
+      computeMultiTargetBlastRadius(liveFaultedTargets, [
+        ...staticEdges.map((e) => ({ from: e.from, to: e.to })),
+        ...(telemetry?.interactions ?? []).map((i) => ({
+          from: i.fromService,
+          to: i.toService,
+        })),
+        ...(telemetry?.serviceGraph ?? [])
+          .filter((sg) => sg.client && sg.server)
+          .map((sg) => ({ from: sg.client, to: sg.server })),
+      ]).upstreamImpacted,
+    );
+  }, [data.executionStatus, data.actions, worldPoints, telemetry, staticEdges]);
+
   const { threeNodes, threeEdges } = useMemo(() => {
     if (view !== "3D") {
       return { threeNodes: [] as StudioThreeNode[], threeEdges: [] as StudioThreeEdge[] };
@@ -1701,7 +1738,10 @@ export function StudioObservability({
         !isStopped && cpuPct !== null && effectivePodCpuHostPct > 0
           ? Math.min(100, Math.round((cpuPct / effectivePodCpuHostPct) * 100))
           : null;
-      const isImpactedByOutage = isAffected && selectedIsStopped && !isStopped;
+      const isImpactedByOutage =
+        !isStopped &&
+        !isPaused &&
+        (liveImpactedUpstream.has(name) || (isAffected && selectedIsStopped));
       const status = nodeStatus?.[name];
       const isAuthorImpactStop = isAuthorImpactTarget && authorImpactActionForNode === "STOP";
       const isCritical = isStopped || isAuthorImpactStop || status === "Overloaded";
@@ -1880,10 +1920,10 @@ export function StudioObservability({
           (sg !== undefined && (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250)));
       const faultLabel = span?.circuitOpen
         ? "CIRCUIT OPEN"
-        : sg && sg.errorRatePercent >= 5
-          ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
-          : httpError
-            ? `${status} ✕`
+        : httpError
+          ? `${status} ✕`
+          : sg && sg.errorRatePercent >= 5
+            ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
             : targetStopped && !hasTelemetryError
               ? t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")
               : "CALL FAILED";
@@ -3251,7 +3291,10 @@ export function StudioObservability({
               const isPaused2D = last2DLifecycle?.action === "PAUSE";
               const isStopped = !isPaused2D && live !== undefined && live.runningReplicas === 0;
               const selectedIsStopped = selected ? resolveLiveReplicas(selected) === 0 : false;
-              const isImpactedByOutage = isAffected && selectedIsStopped && !isStopped;
+              const isImpactedByOutage =
+                !isStopped &&
+                !isPaused2D &&
+                (liveImpactedUpstream.has(name) || (isAffected && selectedIsStopped));
               const depthScale = view === "3D" ? Math.max(0.86, Math.min(1.12, point.persp)) : 1;
               const scale = sculptureScale(live?.runningReplicas ?? 1) * depthScale;
               const nodeName = nodeNames?.[name] ?? name;
