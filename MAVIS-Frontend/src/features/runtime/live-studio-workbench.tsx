@@ -8340,12 +8340,15 @@ export function LiveStudioWorkbench({
                           const primaryEp = endpointOptions.find((ep) => ep.path === primaryPath);
                           const primaryEpLabel = primaryEp ? primaryEp.label : `GET ${primaryPath}`;
                           const extraEpCount = Math.max(0, baselinePathsDraft.length - 1);
-                          const allTopologyServices = Array.from(
-                            new Set([
-                              ...data.services,
-                              ...staticEdgesForBlast.flatMap((e) => [e.from, e.to]),
-                            ].filter(Boolean)),
-                          );
+                          const visibleServices = Array.from(new Set(data.services.filter(Boolean)));
+                          const allTopologyServices =
+                            visibleServices.length > 0
+                              ? visibleServices
+                              : Array.from(
+                                  new Set(
+                                    staticEdgesForBlast.flatMap((e) => [e.from, e.to]).filter(Boolean),
+                                  ),
+                                );
                           const activePriorityTargets = [
                             ...(activeGoalTargetSvc ? [activeGoalTargetSvc] : []),
                             ...authoring.initialStoppedServices,
