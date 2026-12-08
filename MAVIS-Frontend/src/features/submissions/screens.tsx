@@ -1366,23 +1366,6 @@ function SubmissionReviewContent({
             submissionId={submission.id}
             guidedLab={submission.guidedLab === true}
             studentSnapshots={submission.studentSnapshots ?? undefined}
-            studioAssistant={
-              (canReview ||
-                submission.reviewStatus === "GRADED" ||
-                submission.reviewStatus === "RETURNED") &&
-              submission.studioEvidence ? (
-                <StudioSubmissionEvidence
-                  key={`${submission.id}-assistant`}
-                  submissionId={submission.id}
-                  available
-                  mode="assistant"
-                  showGradedBreakdown={
-                    !canReview &&
-                    (submission.reviewStatus === "GRADED" || submission.reviewStatus === "RETURNED")
-                  }
-                />
-              ) : undefined
-            }
             reviseHref={
               !canReview && submission.workspaceId && submission.assignmentId
                 ? `/lab?workspace=${encodeURIComponent(submission.workspaceId)}&assignment=${encodeURIComponent(submission.assignmentId)}&step=3`

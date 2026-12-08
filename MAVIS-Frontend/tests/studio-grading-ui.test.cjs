@@ -131,7 +131,7 @@ test("Lecturer Submission Review keeps Student Submission ungraded and scores on
   assert.match(screens, /<details className="rounded-xl border bg-card px-4 py-3 text-xs">/);
   assert.doesNotMatch(screens, /<details open/);
   assert.match(screens, /mode="media"/);
-  assert.match(screens, /mode="assistant"/);
+  assert.doesNotMatch(screens, /mode="assistant"/);
   assert.match(studioEvidence, /mode = "full"/);
   assert.match(frozen, /technicalOnly\?: boolean/);
 
