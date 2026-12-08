@@ -1079,7 +1079,7 @@ export function LabWorkspace() {
     >
       {workspace && lab && (
         <div className="space-y-3">
-          <header className="mavis-hero-surface space-y-3 px-4 py-3.5 text-white sm:px-5">
+          <header className="mavis-hero-surface space-y-3 px-4 py-3.5 text-white sm:px-5" data-tour="student-lab-header">
             <div className="flex items-center justify-between gap-3">
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden text-xs text-sky-100">
                 <Link
@@ -2298,18 +2298,22 @@ function StepContent({
             <>
               <section
                 id="lab-static-workspace"
+                data-tour="student-lab-workspace"
                 className="scroll-mt-36 space-y-4 rounded-xl border bg-card p-4 sm:p-5"
                 aria-label={t("Architecture workspace", "Không gian kiến trúc")}
               >
-                <ModuleAuditLensBar
-                  lens={adaptedLens}
-                  activeView={inlineC4View}
-                  activeChipId={activeLensChipId}
-                  focusEnabled={lensFocusEnabled}
-                  onToggleFocus={() => setLensFocusEnabled((prev) => !prev)}
-                  onSelectChip={handleSelectLensChip}
-                />
+                <div data-tour="student-lab-lens">
+                  <ModuleAuditLensBar
+                    lens={adaptedLens}
+                    activeView={inlineC4View}
+                    activeChipId={activeLensChipId}
+                    focusEnabled={lensFocusEnabled}
+                    onToggleFocus={() => setLensFocusEnabled((prev) => !prev)}
+                    onSelectChip={handleSelectLensChip}
+                  />
+                </div>
                 <div
+                  data-tour="student-lab-views"
                   className="flex flex-wrap gap-2"
                   role="tablist"
                   aria-label={t("Architecture views", "Góc nhìn kiến trúc")}
@@ -2395,7 +2399,10 @@ function StepContent({
                           impactHighlight={svgImpactHighlight}
                         />
                       </div>
-                      <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+                      <aside
+                        data-tour="student-lab-inspector"
+                        className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+                      >
                         <div className="space-y-3">
                           <ElementDetailsPanel
                             model={activeModel}
@@ -2473,7 +2480,10 @@ function StepContent({
                         lensFocusEdgeIds={lensFocusEdgeIdList}
                       />
                     </div>
-                    <aside className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto">
+                    <aside
+                      data-tour="student-lab-inspector"
+                      className="min-w-0 xl:sticky xl:top-20 xl:max-h-[calc(100vh-6rem)] xl:overflow-y-auto"
+                    >
                       <div className="space-y-3">
                         <ElementDetailsPanel
                           model={activeModel}
@@ -2587,6 +2597,7 @@ function StepContent({
           {requiresRuntime && !liveStudioVerified && !preview && studentContextLoading ? (
             <LoadingState label={t("Loading submission status…", "Đang tải trạng thái bài nộp…")} />
           ) : requiresRuntime && !liveStudioVerified && !preview ? (
+            <div data-tour="student-submit-gate">
             <DetailPanel
               title={t("Studio practice required", "Hoàn thành phiên thực hành MAVIS Studio")}
             >
@@ -2602,6 +2613,7 @@ function StepContent({
                 </Link>
               </Button>
             </DetailPanel>
+            </div>
           ) : !preview && labMode !== "LEGACY" ? (
             <LabSubmissionV2
               workspaceId={workspaceId}
@@ -2729,7 +2741,10 @@ function StepContent({
         </div>
       )}
 
-      <div className="mt-6 flex items-center justify-between gap-4 rounded-xl border bg-card p-3 shadow-xs sm:p-4">
+      <div
+        data-tour="student-lab-footer"
+        className="mt-6 flex items-center justify-between gap-4 rounded-xl border bg-card p-3 shadow-xs sm:p-4"
+      >
         <Button asChild size="sm" variant="outline" title={modulePrevNav.label}>
           <Link href={modulePrevNav.href}>
             <ChevronLeft className="mr-1 h-4 w-4 shrink-0" aria-hidden="true" />

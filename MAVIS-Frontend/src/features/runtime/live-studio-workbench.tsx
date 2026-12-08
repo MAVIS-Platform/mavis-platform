@@ -782,6 +782,25 @@ export function LiveStudioWorkbench({
     // Reclaim 3D canvas height whenever the bottom drawer opens.
     if (!bottomCollapsed) setMissionCollapsed(true);
   }, [bottomCollapsed]);
+  useEffect(() => {
+    const onExternalTourStep = (event: Event) => {
+      const stepId = (event as CustomEvent<{ stepId?: string | null }>).detail?.stepId ?? null;
+      setTelemetryPopoverOpen(false);
+      setStylePopoverOpen(false);
+      setSettingsPopoverOpen(false);
+      if (stepId === "studio-author-builder" || stepId === "studio-inspector") {
+        setRightCardMode("service");
+        setShowRight(true);
+      } else if (stepId === "studio-mission") {
+        setMissionHidden(false);
+        setMissionCollapsed(false);
+      } else if (stepId === "studio-dock") {
+        setBottomCollapsed(true);
+      }
+    };
+    window.addEventListener("mavis:studio-tour-step", onExternalTourStep);
+    return () => window.removeEventListener("mavis:studio-tour-step", onExternalTourStep);
+  }, []);
   const leftAsideRef = useRef<HTMLElement>(null);
   const bottomDrawerRef = useRef<HTMLDivElement>(null);
   const rightCardRef = useRef<HTMLElement>(null);

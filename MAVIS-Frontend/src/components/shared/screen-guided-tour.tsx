@@ -342,11 +342,25 @@ export function ScreenSpotlightOverlay({
   stepIndex,
   onStepChange,
   surfaceTheme,
+  chapterLabel,
+  notice,
+  onPrevChapter,
+  onNextChapter,
+  nextChapterLabel,
+  onOpenHub,
+  disableSpotlight = false,
 }: {
   tour: ScreenTourDefinition;
   stepIndex: number;
   onStepChange: (next: number | null) => void;
   surfaceTheme?: "light" | "dark" | undefined;
+  chapterLabel?: string | undefined;
+  notice?: string | undefined;
+  onPrevChapter?: (() => void) | undefined;
+  onNextChapter?: (() => void) | undefined;
+  nextChapterLabel?: string | undefined;
+  onOpenHub?: (() => void) | undefined;
+  disableSpotlight?: boolean | undefined;
 }) {
   const { t } = useLocale();
   const id = useId();
@@ -356,6 +370,7 @@ export function ScreenSpotlightOverlay({
   const [rect, setRect] = useState<TargetRect | null>(null);
   const [viewport, setViewport] = useState({ width: 1280, height: 800 });
   const [cardHeight, setCardHeight] = useState(190);
+  const scrolledForStepRef = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     const el = cardRef.current;
@@ -369,18 +384,29 @@ export function ScreenSpotlightOverlay({
     const observer = new ResizeObserver(syncHeight);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [stepIndex, viewport.width, viewport.height]);
+  }, [stepIndex, tour.id, notice, viewport.width, viewport.height]);
 
   useEffect(() => {
     if (!currentStep || typeof window === "undefined") return;
 
+    const stepKey = `${tour.id}:${currentStep.id}`;
+    scrolledForStepRef.current = null;
     let rafId = 0;
+
     const measure = () => {
       setViewport({ width: window.innerWidth, height: window.innerHeight });
+      if (disableSpotlight) {
+        setRect(null);
+        return;
+      }
       const el = findBestTargetElement(currentStep.selectors);
       if (!el) {
         setRect(null);
         return;
+      }
+      if (scrolledForStepRef.current !== stepKey) {
+        scrolledForStepRef.current = stepKey;
+        scrollTargetIntoSpotlightView(el);
       }
       const r = el.getBoundingClientRect();
       const pad = 6;
@@ -394,13 +420,11 @@ export function ScreenSpotlightOverlay({
     };
 
     const scrollAndMeasure = () => {
-      const tabBtn = document.querySelector<HTMLElement>(`[data-tour-tab="${currentStep.id}"]`);
-      if (tabBtn && typeof tabBtn.click === "function") {
-        tabBtn.click();
-      }
-      const targetEl = findBestTargetElement(currentStep.selectors);
-      if (targetEl) {
-        scrollTargetIntoSpotlightView(targetEl);
+      if (!disableSpotlight) {
+        const tabBtn = document.querySelector<HTMLElement>(`[data-tour-tab="${currentStep.id}"]`);
+        if (tabBtn && typeof tabBtn.click === "function") {
+          tabBtn.click();
+        }
       }
       measure();
     };
@@ -413,8 +437,19 @@ export function ScreenSpotlightOverlay({
     scrollAndMeasure();
     const timer1 = window.setTimeout(scrollAndMeasure, 60);
     const timer2 = window.setTimeout(scheduleMeasure, 180);
+    const timer3 = window.setTimeout(scheduleMeasure, 450);
     window.addEventListener("resize", scheduleMeasure, { passive: true });
     window.addEventListener("scroll", scheduleMeasure, { capture: true, passive: true });
+
+    let mutationObserver: MutationObserver | null = null;
+    if (!disableSpotlight && typeof MutationObserver !== "undefined" && document.body) {
+      mutationObserver = new MutationObserver(() => {
+        if (scrolledForStepRef.current !== stepKey) {
+          scheduleMeasure();
+        }
+      });
+      mutationObserver.observe(document.body, { childList: true, subtree: true });
+    }
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -423,10 +458,12 @@ export function ScreenSpotlightOverlay({
       } else if (event.key === "ArrowRight") {
         event.preventDefault();
         if (stepIndex + 1 < total) onStepChange(stepIndex + 1);
+        else if (onNextChapter) onNextChapter();
         else onStepChange(null);
-      } else if (event.key === "ArrowLeft" && stepIndex > 0) {
+      } else if (event.key === "ArrowLeft") {
         event.preventDefault();
-        onStepChange(stepIndex - 1);
+        if (stepIndex > 0) onStepChange(stepIndex - 1);
+        else if (onPrevChapter) onPrevChapter();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -435,18 +472,20 @@ export function ScreenSpotlightOverlay({
       cancelAnimationFrame(rafId);
       window.clearTimeout(timer1);
       window.clearTimeout(timer2);
+      window.clearTimeout(timer3);
+      mutationObserver?.disconnect();
       window.removeEventListener("resize", scheduleMeasure);
       window.removeEventListener("scroll", scheduleMeasure, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [currentStep, stepIndex, total, onStepChange]);
+  }, [currentStep, disableSpotlight, onNextChapter, onPrevChapter, onStepChange, stepIndex, total, tour.id]);
 
   if (!currentStep) return null;
 
   const isLast = stepIndex + 1 >= total;
   const isLightSurface = surfaceTheme === "light";
   const isDarkSurface = surfaceTheme === "dark";
-  const cardWidth = Math.min(340, viewport.width - 32);
+  const cardWidth = Math.min(368, viewport.width - 24);
   const margin = 12;
   const gap = 14;
   const clampLeft = (value: number) =>
@@ -532,6 +571,37 @@ export function ScreenSpotlightOverlay({
               : "border-primary/40 bg-popover text-popover-foreground"
         }`}
       >
+        {(chapterLabel || onOpenHub) && (
+          <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2">
+            <span
+              className={`truncate text-[11px] font-semibold ${
+                isLightSurface
+                  ? "text-slate-600"
+                  : isDarkSurface
+                    ? "text-slate-300"
+                    : "text-muted-foreground"
+              }`}
+            >
+              {chapterLabel ?? ""}
+            </span>
+            {onOpenHub && (
+              <button
+                type="button"
+                onClick={onOpenHub}
+                className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  isLightSurface
+                    ? "text-blue-600 hover:bg-slate-100"
+                    : isDarkSurface
+                      ? "text-sky-400 hover:bg-slate-800"
+                      : "text-primary hover:bg-muted"
+                }`}
+              >
+                {t("All chapters", "Danh mục")}
+              </button>
+            )}
+          </div>
+        )}
+
         <div className="flex items-center justify-between gap-2">
           <p
             className={`text-xs font-semibold ${
@@ -571,6 +641,21 @@ export function ScreenSpotlightOverlay({
             ))}
           </div>
         </div>
+
+        {notice && (
+          <p
+            role="status"
+            className={`rounded-lg border px-2.5 py-1.5 text-[11px] leading-4 ${
+              isLightSurface
+                ? "border-amber-200 bg-amber-50 text-amber-900"
+                : isDarkSurface
+                  ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
+                  : "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200"
+            }`}
+          >
+            {notice}
+          </p>
+        )}
 
         <h3
           id={`${id}-tour-title`}
@@ -615,7 +700,7 @@ export function ScreenSpotlightOverlay({
             {t("Skip tour", "Bỏ qua")}
           </Button>
           <div className="flex items-center gap-2">
-            {stepIndex > 0 && (
+            {(stepIndex > 0 || Boolean(onPrevChapter)) && (
               <Button
                 type="button"
                 variant="outline"
@@ -627,7 +712,10 @@ export function ScreenSpotlightOverlay({
                       ? "border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700"
                       : undefined
                 }
-                onClick={() => onStepChange(stepIndex - 1)}
+                onClick={() => {
+                  if (stepIndex > 0) onStepChange(stepIndex - 1);
+                  else onPrevChapter?.();
+                }}
               >
                 {t("Back", "Quay lại")}
               </Button>
@@ -643,11 +731,19 @@ export function ScreenSpotlightOverlay({
                     : undefined
               }
               onClick={() => {
-                if (isLast) onStepChange(null);
-                else onStepChange(stepIndex + 1);
+                if (isLast) {
+                  if (onNextChapter) onNextChapter();
+                  else onStepChange(null);
+                } else {
+                  onStepChange(stepIndex + 1);
+                }
               }}
             >
-              {isLast ? t("Finish tour", "Xong hướng dẫn") : t("Next", "Tiếp tục")}
+              {isLast
+                ? onNextChapter
+                  ? (nextChapterLabel ?? t("Next chapter", "Phần tiếp theo"))
+                  : t("Finish tour", "Xong hướng dẫn")
+                : t("Next", "Tiếp tục")}
             </Button>
           </div>
         </div>

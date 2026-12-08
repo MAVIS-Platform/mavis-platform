@@ -242,6 +242,7 @@ export function ProfileDetails({ user }: { user: User }) {
   return (
     <>
       <section
+        data-tour="profile-hero"
         aria-label={t("Social profile header", "Ảnh bìa và đại diện")}
         className="overflow-hidden rounded-2xl border bg-card shadow-sm"
       >
@@ -318,6 +319,7 @@ export function ProfileDetails({ user }: { user: User }) {
         className="grid min-w-0 gap-4 sm:gap-6 lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start"
       >
         <section
+          data-tour="profile-summary"
           aria-label={t("Profile summary")}
           className="min-w-0 overflow-hidden rounded-2xl border bg-card p-4 shadow-sm sm:p-5 [overflow-wrap:anywhere] lg:col-start-2 lg:row-start-1"
         >
@@ -385,6 +387,7 @@ export function ProfileDetails({ user }: { user: User }) {
           )}
 
           <section
+            data-tour="profile-info"
             aria-labelledby="profile-information"
             className="min-w-0 rounded-2xl border bg-card p-4 shadow-sm sm:p-6 [overflow-wrap:anywhere]"
           >
@@ -398,6 +401,7 @@ export function ProfileDetails({ user }: { user: User }) {
                 type="button"
                 variant="outline"
                 size="sm"
+                data-tour="profile-password-btn"
                 className="w-full gap-2 sm:w-auto"
                 disabled={api.mode !== "backend" || update.isPending || !user.name.trim()}
                 onClick={() => setPasswordDialogOpen(true)}

@@ -353,6 +353,7 @@ export function StudentCourseSyllabus({
       if (targetMod) {
         setSelectedItemId("");
         setSelectedModuleId(targetMod.id);
+        setActiveTab("player");
         setPracticePanel("none");
       }
     }
@@ -671,7 +672,10 @@ export function StudentCourseSyllabus({
             <h2 className="mt-1 text-base font-semibold">{workspace.name}</h2>
           </div>
 
-          <nav aria-label={t("Course material", "Nội dung khóa học")}>
+          <nav
+            data-tour="student-roadmap-modules"
+            aria-label={t("Course material", "Nội dung khóa học")}
+          >
             <p className="mb-2 text-sm font-semibold">
               {t("Course Material", "Nội dung khóa học")}
             </p>
@@ -717,7 +721,11 @@ export function StudentCourseSyllabus({
             )}
           </nav>
 
-          <nav className="border-t pt-4" aria-label={t("Course resources", "Tiện ích khóa học")}>
+          <nav
+            data-tour="student-roadmap-resources"
+            className="border-t pt-4"
+            aria-label={t("Course resources", "Tiện ích khóa học")}
+          >
             <div className="space-y-1">
               <button
                 type="button"
@@ -775,6 +783,7 @@ export function StudentCourseSyllabus({
           </section>
         )}
         {!isLearningWorkspace && (
+          <div data-tour="student-roadmap-hero">
           <section className="mavis-hero-surface p-6 text-white">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <Button
@@ -858,6 +867,7 @@ export function StudentCourseSyllabus({
               </div>
             )}
           </section>
+          </div>
         )}
 
         <div className="min-w-0 space-y-6">
@@ -911,7 +921,10 @@ export function StudentCourseSyllabus({
                     {t("Labs completed", "Lab đã hoàn thành")}
                   </span>
                 </div>
-                <div className="mt-3 divide-y divide-border overflow-hidden rounded-xl border bg-background">
+                <div
+                  data-tour="student-roadmap-lessons"
+                  className="mt-3 divide-y divide-border overflow-hidden rounded-xl border bg-background"
+                >
                   {courseContentModule.items
                     .filter((item) => resolveModuleFlowKind(item) !== "MODULE_SUBMIT")
                     .map((item) => {
@@ -1031,6 +1044,7 @@ export function StudentCourseSyllabus({
                     return (
                       <div
                         key={submitItem.id}
+                        data-tour="student-roadmap-submit"
                         className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3.5"
                       >
                         <div className="min-w-0 flex-1 space-y-1">
@@ -1107,7 +1121,10 @@ export function StudentCourseSyllabus({
             activeModule &&
             activeItem && (
               <div className="min-w-0 space-y-4 pb-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+                <div
+                  data-tour="student-lesson-topbar"
+                  className="flex flex-wrap items-center justify-between gap-3"
+                >
                   <Button
                     type="button"
                     variant="outline"
@@ -1186,7 +1203,10 @@ export function StudentCourseSyllabus({
                     </SheetContent>
                   </Sheet>
                 </div>
-                <section className="min-w-0 space-y-6 rounded-2xl border bg-card p-5 shadow-sm sm:p-6">
+                <section
+                  data-tour="student-lesson-body"
+                  className="min-w-0 space-y-6 rounded-2xl border bg-card p-5 shadow-sm sm:p-6"
+                >
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1264,7 +1284,10 @@ export function StudentCourseSyllabus({
                         </div>
 
                         {(!session.data?.user?.role || session.data.user.role === "student") && (
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5">
+                          <div
+                            data-tour="student-lesson-complete"
+                            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5"
+                          >
                             <div className="min-w-0">
                               <p className="text-sm font-semibold text-foreground">
                                 {isTheoryCompleted(activeItem.id)
@@ -1475,7 +1498,10 @@ export function StudentCourseSyllabus({
                       />
                     )}
 
-                  <div className="flex items-center justify-between gap-4 border-t pt-4">
+                  <div
+                    data-tour="student-lesson-nav"
+                    className="flex items-center justify-between gap-4 border-t pt-4"
+                  >
                     <Button
                       type="button"
                       size="sm"
@@ -1895,7 +1921,10 @@ function StandaloneInteractiveDiagramPanel({
       )}
 
       {onToggleCompleted && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5">
+        <div
+          data-tour="student-lesson-complete"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 px-4 py-3.5"
+        >
           <div className="min-w-0">
             <p className="text-sm font-semibold text-foreground">
               {completed

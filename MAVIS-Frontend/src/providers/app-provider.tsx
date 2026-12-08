@@ -9,6 +9,7 @@ import { MockAdapter, type MockScenario } from "@/lib/api/mock-adapter";
 import type { ApiAdapter } from "@/lib/api/contracts";
 import { normalizeError } from "@/lib/errors/api-error";
 import { createSessionRecovery } from "@/lib/auth/session-recovery";
+import { StudentGuidedTourProvider } from "@/components/shared/student-guided-tour";
 import { ApiContext, SelectionContext } from "./app-context";
 export function AppProvider({
   children,
@@ -89,7 +90,7 @@ function UrlSelection({ mode, children }: { mode: "mock" | "backend"; children: 
         setWorkspaceId: (value) => select("workspace", value),
       }}
     >
-      {children}
+      <StudentGuidedTourProvider>{children}</StudentGuidedTourProvider>
     </SelectionContext.Provider>
   );
 }

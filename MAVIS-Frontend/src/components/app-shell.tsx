@@ -20,6 +20,7 @@ import { AppearanceSelector } from "@/components/appearance-selector";
 import { LocaleSwitchButton, useLocale } from "@/lib/i18n/locale-context";
 import { MavisLogo } from "@/components/mavis-logo";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { StudentTourMenuItem, StudentTourTrigger } from "@/components/shared/student-guided-tour";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -673,6 +674,7 @@ function ShellChrome({
               />
             )}
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              {!live && role === "student" && <StudentTourTrigger />}
               <LocaleSwitchButton />
               <AppearanceSelector />
               <NotificationBell />
@@ -730,6 +732,7 @@ function ShellChrome({
                           {t("My Profile", "Hồ sơ của tôi")}
                         </Link>
                       </DropdownMenuItem>
+                      {role === "student" && <StudentTourMenuItem />}
                       {apiMode === "mock" && (
                         <DropdownMenuItem asChild>
                           <Link href="/login">Choose sample role</Link>

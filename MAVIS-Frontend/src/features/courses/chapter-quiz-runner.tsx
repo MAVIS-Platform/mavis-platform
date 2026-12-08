@@ -681,8 +681,14 @@ function QuizLanding({
 }) {
   const { t } = useLocale();
   return (
-    <section className="mx-auto mt-6 max-w-[850px] overflow-hidden rounded-2xl border bg-background shadow-xs">
-      <div className="bg-sky-50 px-6 py-8 dark:bg-sky-950/30 sm:px-8">
+    <section
+      data-tour="student-quiz-runner"
+      className="mx-auto mt-6 max-w-[850px] overflow-hidden rounded-2xl border bg-background shadow-xs"
+    >
+      <div
+        data-tour="student-quiz-header"
+        className="bg-sky-50 px-6 py-8 dark:bg-sky-950/30 sm:px-8"
+      >
         <Badge
           variant="outline"
           className="border-sky-200 bg-background/80 text-sky-800 dark:border-sky-800 dark:text-sky-200"
@@ -771,8 +777,14 @@ function QuizTaking({
   const remainingCount = Math.max(questions.length - answeredCount, 0);
   const allAnswered = answeredCount === questions.length;
   return (
-    <section className="mx-auto mt-6 max-w-[850px] pb-10">
-      <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
+    <section
+      data-tour="student-quiz-runner"
+      className="mx-auto mt-6 max-w-[850px] pb-10"
+    >
+      <header
+        data-tour="student-quiz-header"
+        className="flex flex-wrap items-start justify-between gap-4 border-b pb-5"
+      >
         <div className="min-w-0">
           <Badge variant="outline">{t("Graded quiz", "Bài kiểm tra tính điểm")}</Badge>
           {!hideTitle && <h2 className="mt-2 text-2xl font-bold tracking-tight">{title}</h2>}
@@ -969,8 +981,14 @@ function QuizResult({
       }).format(new Date(submittedAt))
     : t("Just now", "Vừa xong");
   return (
-    <section className="mx-auto mt-6 max-w-[850px] overflow-hidden rounded-2xl border bg-background shadow-xs">
-      <div className="bg-sky-50 px-6 py-8 dark:bg-sky-950/30 sm:px-8">
+    <section
+      data-tour="student-quiz-runner"
+      className="mx-auto mt-6 max-w-[850px] overflow-hidden rounded-2xl border bg-background shadow-xs"
+    >
+      <div
+        data-tour="student-quiz-header"
+        className="bg-sky-50 px-6 py-8 dark:bg-sky-950/30 sm:px-8"
+      >
         <Badge
           variant="outline"
           className="border-sky-200 bg-background/80 text-sky-800 dark:border-sky-800 dark:text-sky-200"

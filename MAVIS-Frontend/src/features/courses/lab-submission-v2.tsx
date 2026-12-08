@@ -177,7 +177,10 @@ export function LabSubmissionV2({
   const effectiveDescription = studioInstructions?.trim() || essayPrompt?.trim() || "";
 
   const studioPracticeSummary = studio && (effectiveDescription || smartPlan || confirmedActions.length > 0) && (
-    <div className="space-y-2.5 rounded-xl border bg-muted/20 p-3.5 text-xs">
+    <div
+      data-tour="student-submit-summary"
+      className="space-y-2.5 rounded-xl border bg-muted/20 p-3.5 text-xs"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
@@ -265,7 +268,7 @@ export function LabSubmissionV2({
   );
 
   const visualMediaGallery = capturedSnapshots.length > 0 && (
-    <div className="space-y-2.5">
+    <div data-tour="student-submit-media" className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
           <Camera className="size-4 text-primary" aria-hidden="true" />
@@ -338,7 +341,10 @@ export function LabSubmissionV2({
             )}
 
             {submittedAnswer && (
-              <div className="space-y-1.5 rounded-md border bg-background/95 p-3 text-xs">
+              <div
+                data-tour="student-submit-editor"
+                className="space-y-1.5 rounded-md border bg-background/95 p-3 text-xs"
+              >
                 <p className="font-semibold text-muted-foreground">
                   {t("Your submitted written assignment", "Bài làm tự luận đã nộp")}
                 </p>
@@ -356,7 +362,10 @@ export function LabSubmissionV2({
                     ? activeReview.snapshotGrades
                     : [];
                 return (
-                <div className="space-y-2 rounded-md border bg-background p-3 text-xs">
+                <div
+                  data-tour="student-submit-actions"
+                  className="space-y-2 rounded-md border bg-background p-3 text-xs"
+                >
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={needsRevision ? "warning" : "success"}>
                       {needsRevision
@@ -516,7 +525,7 @@ export function LabSubmissionV2({
 
           {visualMediaGallery}
 
-          <label className="block space-y-1.5 text-sm">
+          <label data-tour="student-submit-editor" className="block space-y-1.5 text-sm">
             <span className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-semibold text-foreground">
                 {studio
@@ -633,7 +642,10 @@ export function LabSubmissionV2({
             </p>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div
+            data-tour="student-submit-actions"
+            className="flex flex-wrap items-center justify-between gap-2 pt-1"
+          >
             <div className="text-xs text-muted-foreground">
               <span>
                 {answer.trim().length} {t("characters", "ký tự")}

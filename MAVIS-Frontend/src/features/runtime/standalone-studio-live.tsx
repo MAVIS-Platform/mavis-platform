@@ -2888,7 +2888,10 @@ function StandaloneStudioContent() {
             </Button>
           </div>
         ) : studentQuizLocked ? (
-          <div className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
+          <div
+            data-tour="studio-quiz-gate"
+            className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm"
+          >
             <Lock className="mx-auto size-7 text-amber-500" aria-hidden="true" />
             <h1 className="text-base font-semibold text-foreground">
               {t("Runtime access required", "Cần điều kiện truy cập Runtime")}

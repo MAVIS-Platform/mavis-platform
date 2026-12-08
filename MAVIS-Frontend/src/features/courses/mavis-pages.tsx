@@ -189,9 +189,20 @@ function CourseCard({
   );
 }
 
-function PageTitle({ title, description }: { title: string; description?: string }) {
+function PageTitle({
+  title,
+  description,
+  tourId,
+}: {
+  title: string;
+  description?: string;
+  tourId?: string;
+}) {
   return (
-    <section className="rounded-2xl border border-border bg-gradient-to-br from-sky-50 via-card to-indigo-50/70 px-6 py-7 shadow-[var(--shadow-low)] dark:from-slate-900 dark:via-slate-900 dark:to-sky-950/60 sm:px-8">
+    <section
+      {...(tourId ? { "data-tour": tourId } : {})}
+      className="rounded-2xl border border-border bg-gradient-to-br from-sky-50 via-card to-indigo-50/70 px-6 py-7 shadow-[var(--shadow-low)] dark:from-slate-900 dark:via-slate-900 dark:to-sky-950/60 sm:px-8"
+    >
       <h1 className="text-3xl font-bold tracking-tight text-foreground">{title}</h1>
       {description && (
         <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{description}</p>
@@ -301,9 +312,14 @@ export function MavisHomePage() {
     <MavisShell>
       <div className="space-y-8">
         <PageTitle
+          tourId="student-home-welcome"
           title={`${t("Welcome back", "Chào mừng bạn trở lại")}${session.data?.user?.name ? `, ${session.data.user.name}` : ""}`}
         />
-        <section aria-labelledby="site-announcements" className="space-y-4">
+        <section
+          aria-labelledby="site-announcements"
+          data-tour="student-home-announcements"
+          className="space-y-4"
+        >
           <div className="flex items-center justify-between gap-3">
             <div>
               <h2 id="site-announcements" className="text-xl font-semibold">
@@ -355,7 +371,11 @@ export function MavisHomePage() {
             </Button>
           )}
         </section>
-        <section aria-labelledby="search-courses" className="space-y-3">
+        <section
+          aria-labelledby="search-courses"
+          data-tour="student-home-search"
+          className="space-y-3"
+        >
           <h2 id="search-courses" className="text-xl font-semibold">
             {t("Search Courses", "Tìm kiếm khóa học")}
           </h2>
@@ -423,7 +443,11 @@ export function MavisHomePage() {
             </div>
           )}
         </section>
-        <section aria-labelledby="my-courses-preview" className="space-y-4">
+        <section
+          aria-labelledby="my-courses-preview"
+          data-tour="student-home-courses"
+          className="space-y-4"
+        >
           <div className="flex items-end justify-between gap-3">
             <div>
               <h2 id="my-courses-preview" className="text-xl font-semibold">
@@ -612,12 +636,20 @@ export function MavisCoursesPage() {
                 {t("Overview of your enrolled courses.", "Tổng quan các khóa học bạn đã ghi danh.")}
               </p>
             </div>
-            <Button type="button" onClick={() => setPasskeyOpen(true)} className="gap-1.5">
+            <Button
+              type="button"
+              data-tour="student-courses-passkey"
+              onClick={() => setPasskeyOpen(true)}
+              className="gap-1.5"
+            >
               <KeyRound className="size-4" aria-hidden="true" />
               {t("Enter Class code", "Nhập mã lớp")}
             </Button>
           </div>
-          <div className="mt-5 flex flex-wrap items-end gap-3 md:flex-nowrap">
+          <div
+            data-tour="student-courses-controls"
+            className="mt-5 flex flex-wrap items-end gap-3 md:flex-nowrap"
+          >
             <label className="grid min-w-0 flex-1 gap-1 text-sm font-medium md:min-w-64">
               {t("Search Courses", "Tìm kiếm khóa học")}
               <div className="relative">
@@ -688,7 +720,11 @@ export function MavisCoursesPage() {
             </div>
           </div>
         </section>
-        <section aria-labelledby="enrolled-courses" className="space-y-4">
+        <section
+          aria-labelledby="enrolled-courses"
+          data-tour="student-courses-list"
+          className="space-y-4"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 id="enrolled-courses" className="text-xl font-semibold">
@@ -890,6 +926,7 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
         />
         <section
           aria-labelledby="course-search"
+          data-tour="student-catalog-filters"
           className="rounded-2xl border bg-card p-4 shadow-[var(--shadow-low)]"
         >
           <h2 id="course-search" className="sr-only">
@@ -1018,7 +1055,11 @@ export function AllCoursesPage({ initialQuery = "" }: { initialQuery?: string })
             </div>
           )}
         </section>
-        <section aria-labelledby="all-courses" className="space-y-4">
+        <section
+          aria-labelledby="all-courses"
+          data-tour="student-catalog-grid"
+          className="space-y-4"
+        >
           <div className="flex items-end justify-between">
             <div>
               <h2 id="all-courses" className="text-xl font-semibold">

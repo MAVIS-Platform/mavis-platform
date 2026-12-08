@@ -143,7 +143,10 @@ function MySubmissions() {
   const workspace = workspaces.data?.find((item) => item.id === (urlWorkspaceId || workspaceId));
   const list = (
     <div className="min-w-0 space-y-4">
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+      <header
+        data-tour="student-submissions-header"
+        className="flex flex-wrap items-center justify-between gap-3 border-b pb-4"
+      >
         <div>
           <div className="mb-2">
             {workspace ? (
@@ -169,9 +172,12 @@ function MySubmissions() {
               </Button>
             )}
           </div>
-          <h1 className="text-xl font-semibold tracking-tight">
-            {t("Submissions & Grades", "Bài nộp & Điểm")}
-          </h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight">
+              {t("Submissions & Grades", "Bài nộp & Điểm")}
+            </h1>
+            <ScreenHelpTrigger screenId="student-submissions" />
+          </div>
           <p className="mt-1 text-sm text-muted-foreground">
             {t(
               "Track your Lab submission dossiers, Lecturer grades, and published feedback.",
@@ -202,6 +208,7 @@ function MySubmissions() {
           )}
         </div>
       </header>
+      <div data-tour="student-submissions-table">
       <RequestState
         query={query}
         empty={!rows.length}
@@ -371,6 +378,7 @@ function MySubmissions() {
           />
         )}
       </RequestState>
+      </div>
     </div>
   );
   return workspace ? (
@@ -1285,20 +1293,23 @@ function SubmissionReviewContent({
         }
       >
         <section id="review" className="min-w-0 scroll-mt-24 space-y-5">
-          {essayPrompt && (
-            <DetailPanel title={t("Assignment Requirements", "Yêu cầu bài tập")}>
-              <MarkdownPreview markdown={essayPrompt} />
-            </DetailPanel>
-          )}
+          <div data-tour="sr-evidence" className="space-y-5">
+            {essayPrompt && (
+              <DetailPanel title={t("Assignment Requirements", "Yêu cầu bài tập")}>
+                <MarkdownPreview markdown={essayPrompt} />
+              </DetailPanel>
+            )}
 
-          <StudioSubmissionEvidence
-            key={submission.id}
-            submissionId={submission.id}
-            available={Boolean(submission.studioEvidence)}
-            mode="media"
-          />
+            <StudioSubmissionEvidence
+              key={submission.id}
+              submissionId={submission.id}
+              available={Boolean(submission.studioEvidence)}
+              mode="media"
+            />
+          </div>
 
-          <DetailPanel title={t("Student Submission", "Bài nộp của sinh viên")}>
+          <div data-tour="sr-written">
+            <DetailPanel title={t("Student Submission", "Bài nộp của sinh viên")}>
             {essayPrompt && (
               <p className="text-xs text-muted-foreground">
                 {t(
@@ -1332,6 +1343,7 @@ function SubmissionReviewContent({
             )}
 
           </DetailPanel>
+          </div>
 
           {submission.diagramLayout && (
             <details className="rounded-xl border bg-card px-4 py-3 text-xs">
@@ -1348,7 +1360,7 @@ function SubmissionReviewContent({
           )}
         </section>
 
-        <aside className="min-w-0 lg:sticky lg:top-20">
+        <aside data-tour="sr-grading" className="min-w-0 lg:sticky lg:top-20">
           <GradingPanel
             key={submission.id}
             submissionId={submission.id}

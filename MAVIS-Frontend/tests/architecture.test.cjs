@@ -6650,6 +6650,9 @@ test("Screen Guided Tour catalog covers all 28 screens with bilingual EN/VI step
     "src/features/architecture/architecture-diagrams.tsx",
     "src/features/runtime/screens.tsx",
     "src/features/runtime/backend.tsx",
+    "src/features/submissions/screens.tsx",
+    "src/features/notifications/inbox.tsx",
+    "src/features/profile/profile.tsx",
     "src/components/shared/screen-guided-tour.tsx",
   ]
     .map((f) => fs.readFileSync(path.join(root, f), "utf8"))

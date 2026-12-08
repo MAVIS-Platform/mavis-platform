@@ -1412,60 +1412,72 @@ export const SCREEN_TOUR_CATALOG = {
   "submission-review": {
     id: "submission-review",
     title: {
-      en: "Submission Details & Review — Simple Guide",
-      vi: "Chi tiết Bài nộp & Chấm điểm — Hướng dẫn đơn giản",
+      en: "Submission Details & Review — Guide",
+      vi: "Chi tiết Bài nộp & Đánh giá — Hướng dẫn",
     },
     subtitle: {
-      en: "Inspect the frozen snapshot, architecture graph, diagrams, runtime evidence, and grading feedback for a submitted assignment.",
-      vi: "Xem lại nguyên vẹn bản chụp mã nguồn, bản đồ kiến trúc, sơ đồ, bằng chứng chạy thử Runtime và bảng chấm điểm của bài nộp.",
+      en: "Inspect assignment requirements, frozen Studio snapshots/videos, your written response, and Lecturer grades & feedback.",
+      vi: "Xem lại yêu cầu bài tập, ảnh chụp/video minh chứng Studio đã đóng băng, bài làm tự luận cùng điểm số và nhận xét từ Giảng viên.",
     },
     cards: [
       {
         badge: "1",
         title: {
-          en: "Frozen Architecture Artifacts",
-          vi: "Hồ sơ Kiến trúc Đóng băng",
+          en: "Verified Studio Evidence & Downloads",
+          vi: "Minh chứng Studio & Tải Snapshot",
         },
         description: {
-          en: "Switch tabs to inspect the submitted Graph, Diagrams, and Runtime traces exactly as they were when submitted.",
-          vi: "Chuyển qua lại giữa các tab để xem Bản đồ, Sơ đồ và kết quả Runtime đúng như lúc sinh viên bấm nộp.",
+          en: "Review frozen snapshots, video recordings, and signed receipts captured during your 3D Studio Live session, and download them anytime.",
+          vi: "Kiểm tra ảnh chụp, video quay màn hình và biên nhận có chữ ký từ phiên 3D Studio Live, đồng thời có thể tải về bất cứ lúc nào.",
         },
       },
       {
         badge: "2",
         title: {
-          en: "Score & Lecturer Feedback",
-          vi: "Điểm số & Nhận xét từ Giảng viên",
+          en: "Grades, Rubric Feedback & Revision",
+          vi: "Điểm số, Nhận xét & Chỉnh sửa",
         },
         description: {
-          en: "Lecturers record draft scores and publish feedback; students view their published grade and comments here.",
-          vi: "Giảng viên nhập điểm và công bố nhận xét; sinh viên xem điểm chính thức và lời khuyên sửa bài tại đây.",
+          en: "Check your 10-scale score, per-snapshot rubric breakdown, and Lecturer comments. If revision is requested, click Revise to update and resubmit.",
+          vi: "Xem điểm thang 10, điểm chi tiết từng mục minh chứng và lời nhận xét. Nếu bài cần chỉnh sửa, bấm Sửa & nộp lại để cập nhật.",
         },
       },
     ],
     steps: [
       {
-        id: "sr-artifacts",
-        selectors: ["main section", "main"],
+        id: "sr-evidence",
+        selectors: ['[data-tour="sr-evidence"]', "main section", "main"],
         title: {
-          en: "1. Submitted Architecture & Runtime Evidence",
-          vi: "1. Xem Hồ sơ Kiến trúc & Bằng chứng Runtime đã nộp",
+          en: "1. Assignment Prompt & Verified Studio Media",
+          vi: "1. Yêu cầu bài tập & Minh chứng Studio",
         },
         description: {
-          en: "Explore the read-only architecture graph, C4/UML diagrams, and runtime execution results attached to this submission.",
-          vi: "Kiểm tra chi tiết bản đồ kiến trúc, các sơ đồ C4/UML và bằng chứng chạy thử được đính kèm trong bài nộp này.",
+          en: "Review the assignment requirements alongside all frozen Studio snapshots, recorded videos, and downloadable verified evidence.",
+          vi: "Xem lại đề bài cùng toàn bộ ảnh chụp Studio, video thực hành và bằng chứng đã xác minh có thể phóng to hoặc tải xuống.",
+        },
+      },
+      {
+        id: "sr-written",
+        selectors: ['[data-tour="sr-written"]', "main section", "main"],
+        title: {
+          en: "2. Written Response & Technical Artifacts",
+          vi: "2. Bài làm tự luận & Sơ đồ đính kèm",
+        },
+        description: {
+          en: "Read your submitted written explanations and inspect any optional frozen architecture diagram files attached to the dossier.",
+          vi: "Đọc lại toàn bộ nội dung tự luận đã nộp và mở xem các tệp sơ đồ kiến trúc kỹ thuật đính kèm (nếu có).",
         },
       },
       {
         id: "sr-grading",
-        selectors: ["main form", "main aside", "main"],
+        selectors: ['[data-tour="sr-grading"]', "main aside", "main form", "main"],
         title: {
-          en: "2. Evaluation & Grading Panel",
-          vi: "2. Khung Đánh giá, Điểm số & Nhận xét",
+          en: "3. Lecturer Grade, Feedback & Revise Action",
+          vi: "3. Điểm số, Nhận xét Giảng viên & Nộp lại",
         },
         description: {
-          en: "Review the rubric score and written feedback (or save/publish grades if you are the lecturer).",
-          vi: "Xem điểm số và nhận xét chi tiết cho bài nộp (hoặc nhập điểm và công bố kết quả nếu bạn là giảng viên).",
+          en: "Track grading status, per-snapshot scores (> 5.0 / 10 required per item), and written feedback. If returned for revision, jump back to Step 3 to resubmit.",
+          vi: "Theo dõi trạng thái chấm, điểm từng mục (> 5.0 / 10 mỗi mục để đạt) và nhận xét của Giảng viên. Nếu cần sửa, bấm nút chỉnh sửa để nộp lại.",
         },
       },
     ],
@@ -1924,76 +1936,92 @@ export const SCREEN_TOUR_CATALOG = {
   profile: {
     id: "profile",
     title: {
-      en: "My Profile — Simple Guide",
-      vi: "Hồ sơ Cá nhân — Hướng dẫn đơn giản",
+      en: "My Profile & Account Security — Guide",
+      vi: "Hồ sơ Cá nhân & Bảo mật tài khoản — Hướng dẫn",
     },
     subtitle: {
-      en: "View your account summary statistics, update your display name, and manage your password security.",
-      vi: "Xem thống kê hoạt động tài khoản của bạn, cập nhật họ tên hiển thị và đổi mật khẩu bảo mật.",
+      en: "Customize your profile photo, view learning statistics, set your preferred EN/VI language, and update your account password.",
+      vi: "Cập nhật ảnh đại diện, xem thống kê học tập, chọn ngôn ngữ EN/VI mặc định và đổi mật khẩu bảo vệ tài khoản.",
     },
     cards: [
       {
         badge: "1",
         title: {
-          en: "Personal Info & Activity Counters",
-          vi: "Thông tin Cá nhân & Thống kê Hoạt động",
+          en: "Avatar Studio & Personal Info",
+          vi: "Ảnh đại diện & Thông tin cá nhân",
         },
         description: {
-          en: "Check your role, email, project count, and update your full name anytime.",
-          vi: "Xem vai trò tài khoản, email, tổng số dự án đã tạo và cập nhật tên hiển thị của bạn.",
+          en: "Click your avatar camera button to upload or crop a photo, edit your full name, and save your preferred interface language.",
+          vi: "Bấm nút máy ảnh trên ảnh đại diện để tải hoặc cắt ảnh, sửa họ tên hiển thị và lưu ngôn ngữ giao diện ưa thích.",
         },
       },
       {
         badge: "2",
         title: {
-          en: "Account Password Security",
-          vi: "Đổi mật khẩu Bảo mật",
+          en: "Activity Overview & Password Security",
+          vi: "Thống kê hoạt động & Đổi mật khẩu",
         },
         description: {
-          en: "Change your password safely using the dedicated Account Security form.",
-          vi: "Thay đổi mật khẩu đăng nhập an toàn ngay tại khung Bảo mật tài khoản bên dưới.",
+          en: "Copy your Account ID, check joined classes & submissions, and update your password securely via the Change Password dialog.",
+          vi: "Sao chép mã tài khoản, xem số lớp đã tham gia/bài đã nộp và đổi mật khẩu an toàn qua hộp thoại Đổi mật khẩu.",
         },
       },
     ],
     steps: [
       {
-        id: "prof-summary",
+        id: "prof-hero",
         selectors: [
-          'section[aria-label*="Profile"]',
-          'section[aria-label*="Hồ sơ"]',
+          '[data-tour="profile-hero"]',
+          'section[aria-label*="Social profile"]',
           "main section",
         ],
         title: {
-          en: "1. Account Summary & Statistics",
-          vi: "1. Tóm tắt Tài khoản & Số liệu thống kê",
+          en: "1. Profile Banner & Avatar Studio",
+          vi: "1. Ảnh đại diện & Thông tin xác minh",
         },
         description: {
-          en: "Shows your current role, email address, and total projects, services, workspaces, and submissions.",
-          vi: "Hiển thị vai trò, email của bạn cùng tổng số dự án, dịch vụ, lớp học và bài nộp.",
+          en: "Click the camera icon on your avatar to upload, zoom/crop, or remove your profile photo. Your verified email and Student role badge are shown beside it.",
+          vi: "Bấm biểu tượng máy ảnh trên ảnh đại diện để tải ảnh lên, căn chỉnh hoặc gỡ ảnh. Email đã xác minh và vai trò Sinh viên hiển thị ngay bên cạnh.",
+        },
+      },
+      {
+        id: "prof-summary",
+        selectors: [
+          '[data-tour="profile-summary"]',
+          'section[aria-label*="Profile summary"]',
+          "main section",
+        ],
+        title: {
+          en: "2. Account Overview, ID & Learning Stats",
+          vi: "2. Tổng quan tài khoản & Thống kê học tập",
+        },
+        description: {
+          en: "Copy your unique Account ID in one click and review your live counters for projects, joined classes, and submitted Labs.",
+          vi: "Sao chép nhanh mã định danh tài khoản và theo dõi số dự án, số lớp học đã tham gia cùng tổng số bài Lab đã nộp.",
         },
       },
       {
         id: "prof-info",
-        selectors: ["#profile-full-name", "main form"],
+        selectors: ['[data-tour="profile-info"]', "#profile-full-name", "main form"],
         title: {
-          en: "2. Update Personal Display Name",
-          vi: "2. Cập nhật Họ và tên hiển thị",
+          en: "3. Edit Full Name & Preferred Language",
+          vi: "3. Cập nhật Họ tên & Ngôn ngữ ưu tiên",
         },
         description: {
-          en: "Edit your full name and click Save Changes to update how your name appears across projects and classes.",
-          vi: "Nhập tên mới và bấm Lưu thay đổi để cập nhật tên hiển thị của bạn trong các dự án và lớp học.",
+          en: "Update your display name or switch your saved default language between English and Tiếng Việt, then click Save Changes.",
+          vi: "Chỉnh sửa họ tên hiển thị hoặc chọn ngôn ngữ mặc định giữa English và Tiếng Việt, sau đó bấm Lưu thay đổi.",
         },
       },
       {
         id: "prof-security",
-        selectors: ["#current-password", "main form:last-of-type"],
+        selectors: ['[data-tour="profile-password-btn"]', '[data-tour="profile-info"]', "main form"],
         title: {
-          en: "3. Change Account Password",
-          vi: "3. Đổi mật khẩu bảo mật",
+          en: "4. Change Account Password",
+          vi: "4. Đổi mật khẩu bảo mật",
         },
         description: {
-          en: "Enter your current password and a new strong password to keep your account secure.",
-          vi: "Nhập mật khẩu hiện tại và mật khẩu mới để bảo vệ an toàn cho tài khoản của bạn.",
+          en: "Click Change Password to open the security dialog, enter your current password, and set a new password (6–100 characters).",
+          vi: "Bấm nút Đổi mật khẩu để mở hộp thoại bảo mật, nhập mật khẩu hiện tại và đặt mật khẩu mới (từ 6 đến 100 ký tự).",
         },
       },
     ],
@@ -2002,60 +2030,72 @@ export const SCREEN_TOUR_CATALOG = {
   notifications: {
     id: "notifications",
     title: {
-      en: "Notifications — Simple Guide",
-      vi: "Hộp thư Thông báo — Hướng dẫn đơn giản",
+      en: "Notifications Center — Guide",
+      vi: "Trung tâm Thông báo — Hướng dẫn",
     },
     subtitle: {
-      en: "Stay updated when your static code scans finish, runtime sessions complete, or lecturers publish assignment grades.",
-      vi: "Nhận thông báo tức thời khi quá trình quét code hoàn tất, phiên chạy thử Runtime xong, hoặc khi giảng viên công bố điểm bài tập.",
+      en: "Stay updated when new Labs are published, deadlines approach, or lecturers grade and comment on your submissions.",
+      vi: "Nhận cập nhật tức thời khi có bài Lab mới, nhắc hạn nộp bài, hoặc khi giảng viên chấm điểm và gửi nhận xét cho bài nộp của bạn.",
     },
     cards: [
       {
         badge: "1",
         title: {
-          en: "Filter Unread & Mark as Read",
-          vi: "Lọc thư chưa đọc & Đánh dấu đã đọc",
+          en: "Unread Filter & Activity Categories",
+          vi: "Lọc chưa đọc & Phân loại hoạt động",
         },
         description: {
-          en: "Switch between All notifications and Unread only, or mark all notifications as read with one click.",
-          vi: "Chuyển đổi giữa xem Tất cả hoặc Chỉ xem thông báo chưa đọc, và đánh dấu đã đọc toàn bộ chỉ với 1 cú bấm.",
+          en: "Switch between All and Unread notifications, filter by Classes, Labs, Submissions, or Account, and mark everything read in one click.",
+          vi: "Chuyển nhanh giữa Tất cả và Chưa đọc, lọc theo Lớp học, Bài tập & Lab, Bài nộp & nhận xét, hoặc đánh dấu đã đọc toàn bộ.",
         },
       },
       {
         badge: "2",
         title: {
           en: "One-Click Jump to Destination",
-          vi: "Bấm để đi thẳng tới kết quả",
+          vi: "Mở thẳng bài tập hoặc kết quả chấm",
         },
         description: {
-          en: "Click any notification item to jump directly to the completed analysis, runtime session, or graded submission.",
-          vi: "Bấm vào nội dung thông báo để mở thẳng tới dự án vừa phân tích xong hoặc bài tập vừa có điểm.",
+          en: "Click any notification to automatically mark it read and jump straight to the relevant class, Lab, or graded submission dossier.",
+          vi: "Bấm vào bất kỳ thông báo nào để tự động đánh dấu đã đọc và đi thẳng tới lớp học, bài Lab hoặc chi tiết bài nộp vừa có điểm.",
         },
       },
     ],
     steps: [
       {
-        id: "notif-controls",
-        selectors: ["main button", "main"],
+        id: "notif-summary",
+        selectors: ['[data-tour="notif-summary"]', "main"],
         title: {
-          en: "1. Unread Filter & Mark All as Read",
-          vi: "1. Bộ lọc Chưa đọc & Đánh dấu tất cả đã đọc",
+          en: "1. Unread Counter & Mark All as Read",
+          vi: "1. Số thông báo chưa đọc & Đánh dấu tất cả",
         },
         description: {
-          en: "Filter your inbox to focus on new alerts or clear your unread badge.",
-          vi: "Lọc nhanh các thông báo mới chưa xem hoặc bấm đánh dấu đã đọc tất cả.",
+          en: "Monitor your unread count (auto-refreshes every 25 seconds) and clear all unread badges in one click with Mark all as read.",
+          vi: "Theo dõi số lượng thông báo chưa đọc (tự động làm mới sau mỗi 25 giây) và bấm Đánh dấu tất cả đã đọc để dọn sạch hộp thư.",
+        },
+      },
+      {
+        id: "notif-controls",
+        selectors: ['[data-tour="notif-filters"]', "main"],
+        title: {
+          en: "2. Filter Unread & Activity Category",
+          vi: "2. Lọc theo trạng thái & Loại hoạt động",
+        },
+        description: {
+          en: "Toggle between All notifications and Unread only, or filter by Workspaces, Assignments, Submissions & feedback, and Account access.",
+          vi: "Chuyển giữa Tất cả thông báo và Chưa đọc, hoặc chọn lọc riêng theo Lớp học, Bài tập & Lab, Bài nộp & nhận xét hay Quyền truy cập.",
         },
       },
       {
         id: "notif-list",
-        selectors: ["main ul", "main section", "main"],
+        selectors: ['[data-tour="notif-list"]', "main ul", "main section", "main"],
         title: {
-          en: "2. Notification Feed & Direct Links",
-          vi: "2. Danh sách Thông báo & Liên kết mở nhanh",
+          en: "3. Notification Feed & Direct Links",
+          vi: "3. Danh sách Thông báo & Mở nhanh kết quả",
         },
         description: {
-          en: "Click a notification to mark it read and navigate to the linked project or assignment.",
-          vi: "Bấm vào từng thông báo để xem chi tiết và chuyển thẳng tới màn hình kết quả tương ứng.",
+          en: "Duplicate alerts are grouped cleanly. Click any notification row to mark it read and jump straight to the linked course or graded submission.",
+          vi: "Các thông báo trùng lặp được gom gọn. Bấm vào từng dòng để đánh dấu đã đọc và mở ngay màn hình lớp học hoặc điểm số tương ứng.",
         },
       },
     ],
@@ -2134,19 +2174,23 @@ export const SCREEN_TOUR_CATALOG = {
       },
       {
         id: "studio-dock",
-        selectors: ['[data-tour="studio-command-dock"]'],
+        selectors: ['[data-tour="studio-command-dock"]', '[data-tour="studio-quiz-gate"]'],
         title: {
-          en: "4. Run Docker, Snapshot & Finish",
-          vi: "4. Chạy Docker, Chụp Snapshot & Kết thúc",
+          en: "4. Run Docker, Capture Snapshot/Video & Seal Receipt",
+          vi: "4. Chạy Docker, Chụp Snapshot/Quay Video & Đóng gói biên nhận",
         },
         description: {
-          en: "Click Run to boot real Docker containers. While live, capture Before/After evidence Snapshots, then click Finish Studio to seal your receipt for grading.",
-          vi: "Bấm Chạy Docker để khởi chạy hệ thống thật. Khi đang chạy, chụp Snapshot Trước/Sau làm bằng chứng, rồi bấm Kết thúc Studio để đóng gói biên nhận nộp bài.",
+          en: "Click Run to boot real Docker containers. Capture Before/After Snapshots or record a Video as evidence, then click Finish Studio to seal your signed receipt for grading.",
+          vi: "Bấm Chạy Docker để khởi chạy hệ thống thật. Chụp Snapshot Trước/Sau hoặc quay Video làm bằng chứng, rồi bấm Kết thúc Studio để đóng gói biên nhận có chữ ký nộp bài.",
         },
       },
       {
         id: "studio-inspector",
-        selectors: ['[data-tour="studio-service-inspector"]', '[data-tour="studio-tool-services"]'],
+        selectors: [
+          '[data-tour="studio-service-inspector"]',
+          '[data-tour="studio-tool-services"]',
+          '[data-tour="studio-quiz-gate"]',
+        ],
         title: {
           en: "5. Service Controls & Telemetry",
           vi: "5. Điều khiển Service & Thông số",
@@ -2158,14 +2202,14 @@ export const SCREEN_TOUR_CATALOG = {
       },
       {
         id: "studio-tool-rail",
-        selectors: ['[data-tour="studio-tool-rail"]'],
+        selectors: ['[data-tour="studio-tool-rail"]', '[data-tour="studio-quiz-gate"]'],
         title: {
-          en: "6. Left Quick Panel Rail",
-          vi: "6. Thanh chuyển nhanh bảng công cụ",
+          en: "6. Quick Panel Rail & Telemetry/Logs/Traces Drawer",
+          vi: "6. Thanh bảng công cụ & Ngăn Telemetry / Logs / Traces",
         },
         description: {
-          en: "Toggle panels from top to bottom: Lab Mission, Service Controls, Snapshots (when running), and the bottom Telemetry / Logs & Traces drawer.",
-          vi: "Bật/tắt nhanh từ trên xuống: Mục tiêu Lab, Điều khiển Service, Lịch sử Snapshot (khi đang chạy) và ngăn Thông số / Log & Trace bên dưới.",
+          en: "Toggle panels from top to bottom: Lab Mission, Service Controls, Snapshots & Comparison, and the bottom drawer with RED Charts, Live Container Logs, OpenTelemetry Traces, and Terminal.",
+          vi: "Bật/tắt nhanh: Mục tiêu Lab, Điều khiển Service, Lịch sử & So sánh Snapshot, cùng ngăn bên dưới gồm Biểu đồ RED, Nhật ký Container, Trace OpenTelemetry và Terminal.",
         },
       },
       {
@@ -2364,6 +2408,793 @@ export const SCREEN_TOUR_CATALOG = {
       },
     ],
   },
+
+  "student-home": {
+    id: "student-home",
+    title: {
+      en: "Student Home & Navigation — Guide",
+      vi: "Trang chủ Sinh viên & Điều hướng — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Start from your learning dashboard: read administrator announcements, search enrolled classes, and jump straight into your courses.",
+      vi: "Khởi đầu từ bảng điều khiển học tập: xem thông báo hệ thống, tìm nhanh lớp đã ghi danh và quay lại bài học đang dang dở.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Global Top Bar & Preferences",
+          vi: "Thanh điều hướng & Tùy chỉnh nhanh",
+        },
+        description: {
+          en: "Switch between Home, My Courses, and All Courses, toggle EN/VI language or Dark/Light theme, check notifications, and manage your profile.",
+          vi: "Chuyển nhanh giữa Trang chủ, Khóa học của tôi và Tất cả khóa học; đổi ngôn ngữ EN/VI, giao diện Sáng/Tối, xem thông báo và hồ sơ.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Announcements & Quick Resume",
+          vi: "Thông báo hệ thống & Tiếp tục học",
+        },
+        description: {
+          en: "Read pinned platform updates, filter your enrolled classes by name/code/lecturer, and click Continue learning on any course card.",
+          vi: "Theo dõi cập nhật được ghim từ quản trị viên, tìm lớp theo tên/mã lớp/giảng viên và bấm Tiếp tục học ngay trên thẻ lớp.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-home-nav",
+        selectors: [
+          '[data-tour="student-top-nav"]',
+          'header nav[aria-label="MAVIS"]',
+          'header nav[aria-label="MAVIS mobile"]',
+          "header",
+        ],
+        title: {
+          en: "1. Student Portal Navigation",
+          vi: "1. Thanh điều hướng Cổng Sinh viên",
+        },
+        description: {
+          en: "Switch effortlessly between Home (announcements & quick access), My Courses (enrolled classes & passkey join), and All Courses (public catalog).",
+          vi: "Chuyển nhanh giữa Trang chủ (thông báo & truy cập nhanh), Khóa học của tôi (lớp đã ghi danh & nhập mã lớp) và Tất cả khóa học (danh mục khóa học).",
+        },
+      },
+      {
+        id: "student-home-tools",
+        selectors: ['[data-tour="student-header-tools"]', "header"],
+        title: {
+          en: "2. Guide, Language (EN/VI), Theme, Notifications & Profile",
+          vi: "2. Hướng dẫn, Ngôn ngữ EN/VI, Sáng/Tối, Thông báo & Hồ sơ",
+        },
+        description: {
+          en: "Open this Guided Tour anytime, switch between English and Tiếng Việt, toggle Dark/Light theme, inspect unread notifications, or open My Profile and Sign out.",
+          vi: "Mở lại Hướng dẫn bất kỳ lúc nào, đổi giao diện Anh/Việt, chuyển chế độ Sáng/Tối, mở chuông thông báo chưa đọc hoặc vào Hồ sơ cá nhân / Đăng xuất.",
+        },
+      },
+      {
+        id: "student-home-welcome",
+        selectors: ['[data-tour="student-home-welcome"]', "main section"],
+        title: {
+          en: "3. Personalized Learning Dashboard",
+          vi: "3. Không gian học tập cá nhân",
+        },
+        description: {
+          en: "Your Student Home brings together platform-wide notices and quick shortcuts to every class you are enrolled in.",
+          vi: "Trang chủ Sinh viên tập hợp mọi thông báo quan trọng của nền tảng và lối tắt vào toàn bộ lớp học bạn đang theo học.",
+        },
+      },
+      {
+        id: "student-home-announcements",
+        selectors: ['[data-tour="student-home-announcements"]', "main section"],
+        title: {
+          en: "4. Site Announcements",
+          vi: "4. Thông báo hệ thống",
+        },
+        description: {
+          en: "Stay informed about lab environment updates, maintenance schedules, and pinned priority notices from MAVIS administrators.",
+          vi: "Cập nhật thông tin môi trường thực hành Lab 3D, lịch bảo trì và các thông báo quan trọng được ghim từ quản trị viên MAVIS.",
+        },
+      },
+      {
+        id: "student-home-search",
+        selectors: ['[data-tour="student-home-search"]', "main form"],
+        title: {
+          en: "5. Search Enrolled Classes",
+          vi: "5. Tìm kiếm khóa học đã ghi danh",
+        },
+        description: {
+          en: "Filter your enrolled courses instantly by course name, class code, or lecturer — or follow the link to search across All Courses.",
+          vi: "Lọc tức thì các lớp bạn đã tham gia theo tên khóa học, mã lớp hoặc tên giảng viên — hoặc bấm liên kết để tìm trong Tất cả khóa học.",
+        },
+      },
+      {
+        id: "student-home-courses",
+        selectors: ['[data-tour="student-home-courses"]', "main section:last-of-type"],
+        title: {
+          en: "6. My Courses Preview & Continue Learning",
+          vi: "6. Khóa học của tôi & Tiếp tục học",
+        },
+        description: {
+          en: "Click Continue learning on any course card to jump directly into its roadmap, or click View all to manage all enrolled classes and enter a new class code.",
+          vi: "Bấm Tiếp tục học trên thẻ khóa học để mở ngay lộ trình học tập, hoặc bấm Xem tất cả để quản lý toàn bộ lớp học và nhập mã lớp mới.",
+        },
+      },
+    ],
+  },
+
+  "student-courses": {
+    id: "student-courses",
+    title: {
+      en: "My Courses & Passkey Enrollment — Guide",
+      vi: "Khóa học của tôi & Ghi danh bằng mã lớp — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Join new classes using your lecturer's Passkey, filter active or archived courses, and customize how your enrolled classes are displayed.",
+      vi: "Tham gia lớp học mới bằng mã Passkey của giảng viên, lọc khóa học đang học hoặc đã lưu trữ và tùy chỉnh chế độ hiển thị.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Join Class via Passkey",
+          vi: "Ghi danh bằng Mã lớp (Passkey)",
+        },
+        description: {
+          en: "Click Enter Class code and paste the Passkey shared by your lecturer to unlock that class's syllabus, quizzes, and 3D Studio labs.",
+          vi: "Bấm Nhập mã lớp và điền Passkey do giảng viên cung cấp để mở khóa lộ trình bài học, trắc nghiệm và phòng Lab 3D Studio của lớp.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Search, Sort, Layout & Archive Filter",
+          vi: "Tìm kiếm, Sắp xếp, Thẻ/Danh sách & Lưu trữ",
+        },
+        description: {
+          en: "Search enrolled classes, sort A–Z or Z–A, switch between Card and List views, and switch between Active and Archived semesters.",
+          vi: "Tìm nhanh lớp đã học, sắp xếp A–Z/Z–A, chuyển đổi giữa dạng Thẻ và Danh sách, đồng thời xem lại các khóa đã lưu trữ.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-courses-passkey",
+        selectors: ['[data-tour="student-courses-passkey"]', "main section"],
+        title: {
+          en: "1. Enter Class Code (Passkey Enrollment)",
+          vi: "1. Nhập mã lớp (Ghi danh Passkey)",
+        },
+        description: {
+          en: "Click Enter Class code to open the enrollment modal and submit the Passkey provided by your lecturer. You will be enrolled into the class immediately.",
+          vi: "Bấm Nhập mã lớp để mở hộp thoại ghi danh và nhập mã Passkey của giảng viên. Bạn sẽ được thêm vào lớp học ngay lập tức.",
+        },
+      },
+      {
+        id: "student-courses-controls",
+        selectors: ['[data-tour="student-courses-controls"]', "main section"],
+        title: {
+          en: "2. Search, Sort & Card/List Display",
+          vi: "2. Tìm kiếm, Sắp xếp & Kiểu hiển thị Thẻ/Danh sách",
+        },
+        description: {
+          en: "Filter your classes by name, code, or lecturer, sort alphabetically (A–Z / Z–A), and toggle between Card grid and compact List view.",
+          vi: "Lọc lớp theo tên, mã lớp hoặc giảng viên, sắp xếp theo bảng chữ cái (A–Z / Z–A) và chuyển đổi giữa giao diện Thẻ hoặc Danh sách gọn.",
+        },
+      },
+      {
+        id: "student-courses-list",
+        selectors: ['[data-tour="student-courses-list"]', "main section:last-of-type"],
+        title: {
+          en: "3. Active / Archived Courses & Continue Learning",
+          vi: "3. Lớp Đang học / Đã lưu trữ & Tiếp tục học",
+        },
+        description: {
+          en: "Switch between Active and Archived courses (when available), check member counts, and click Continue learning to open the Course Roadmap.",
+          vi: "Chuyển giữa lớp Đang học và Đã lưu trữ (nếu có), xem số thành viên và bấm Tiếp tục học để vào Lộ trình khóa học.",
+        },
+      },
+    ],
+  },
+
+  "student-all-courses": {
+    id: "student-all-courses",
+    title: {
+      en: "All Courses Catalog — Guide",
+      vi: "Danh mục Tất cả khóa học — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Explore all published MAVIS courses, filter by technology track or difficulty level, and enroll with a class code.",
+      vi: "Khám phá toàn bộ khóa học đang mở trên MAVIS, lọc theo chủ đề công nghệ hoặc cấp độ và ghi danh bằng mã lớp.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Topic, Difficulty & Sort Filters",
+          vi: "Lọc theo Chủ đề, Cấp độ & Sắp xếp",
+        },
+        description: {
+          en: "Narrow down courses by Java & Spring, C# & .NET, or Microservices & C4, plus Beginner / Intermediate / Advanced levels.",
+          vi: "Lọc nhanh theo nhóm Java & Spring, C# & .NET hoặc Microservices & C4, kết hợp cấp độ Cơ bản / Trung cấp / Nâng cao.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Inspect & Enroll in One Click",
+          vi: "Xem tổng quan & Ghi danh nhanh",
+        },
+        description: {
+          en: "Check lab counts, lecturer name, and topic badges on each card — click Enroll to enter a Passkey or Continue learning if already joined.",
+          vi: "Xem số bài Lab, giảng viên phụ trách và nhãn chủ đề — bấm Ghi danh để nhập mã lớp hoặc Tiếp tục học nếu bạn đã tham gia.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-catalog-filters",
+        selectors: ['[data-tour="student-catalog-filters"]', "main section"],
+        title: {
+          en: "1. Search & Multi-Facet Course Filters",
+          vi: "1. Tìm kiếm & Bộ lọc đa tiêu chí",
+        },
+        description: {
+          en: "Search by course name, code, or lecturer, filter by Topic (Java & Spring, C# & .NET, Microservices & C4) and Level (Beginner/Intermediate/Advanced), or sort by Newest / A–Z.",
+          vi: "Tìm theo tên khóa học, mã lớp hoặc giảng viên; lọc theo Chủ đề (Java & Spring, C# & .NET, Microservices & C4), Cấp độ (Cơ bản/Trung cấp/Nâng cao) và sắp xếp Mới nhất / A–Z.",
+        },
+      },
+      {
+        id: "student-catalog-grid",
+        selectors: ['[data-tour="student-catalog-grid"]', "main section:last-of-type"],
+        title: {
+          en: "2. Course Cards, Lab Count & Enrollment",
+          vi: "2. Danh sách khóa học, Số bài Lab & Ghi danh",
+        },
+        description: {
+          en: "Each card shows topic/level badges, description, Lab count, and lecturer. Click Enroll to join with a Passkey, or Continue learning for classes you already joined.",
+          vi: "Mỗi thẻ hiển thị chủ đề, cấp độ, mô tả, số bài Lab và giảng viên. Bấm Ghi danh để nhập Passkey hoặc Tiếp tục học với lớp đã tham gia.",
+        },
+      },
+    ],
+  },
+
+  "student-roadmap": {
+    id: "student-roadmap",
+    title: {
+      en: "Course Roadmap & Syllabus — Guide",
+      vi: "Lộ trình Khóa học & Giáo trình — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Follow your structured course modules step by step: read theory, explore interactive diagrams, pass quiz gates, practice in 3D Studio Live, and submit your work.",
+      vi: "Học theo từng chương tuần tự: đọc lý thuyết, xem sơ đồ tương tác, vượt qua bài Quiz, thực hành trên 3D Studio Live và nộp bài cho giảng viên.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Structured Module Progression",
+          vi: "Lộ trình học theo từng Module",
+        },
+        description: {
+          en: "Track overall Lab completion in the banner, pick modules from the left sidebar, and follow unlocked items in order.",
+          vi: "Theo dõi thanh tiến độ hoàn thành ở đầu trang, chọn Module ở thanh bên trái và học lần lượt từng hoạt động đã mở khóa.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Grades & Study Materials",
+          vi: "Điểm số & Tài liệu học tập",
+        },
+        description: {
+          en: "Switch to Grades anytime to inspect your submissions and scores, or open Study Materials for supplemental references.",
+          vi: "Chuyển nhanh sang tab Điểm số để xem trạng thái bài nộp và điểm chấm, hoặc mở Tài liệu học tập để tham khảo thêm.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-roadmap-hero",
+        selectors: ['[data-tour="student-roadmap-hero"]', "main section"],
+        title: {
+          en: "1. Course Banner, Progress Bar & Continue Learning",
+          vi: "1. Thông tin Lớp học, Thanh tiến độ & Tiếp tục học",
+        },
+        description: {
+          en: "Shows class code, instructor, overall Lab completion percentage, and a one-click Continue learning button that jumps right to your next active Lab.",
+          vi: "Hiển thị mã lớp, giảng viên phụ trách, thanh tiến độ hoàn thành bài Lab và nút Tiếp tục học để nhảy thẳng vào bài Lab tiếp theo.",
+        },
+      },
+      {
+        id: "student-roadmap-modules",
+        selectors: ['[data-tour="student-roadmap-modules"]', "main aside"],
+        title: {
+          en: "2. Module Navigation Sidebar",
+          vi: "2. Thanh chọn Module (Chương học)",
+        },
+        description: {
+          en: "Browse every published Module in the course. Click any module to display its theory readings, interactive diagrams, quizzes, and hands-on Labs.",
+          vi: "Xem toàn bộ các Module đã công bố trong khóa học. Bấm vào từng Module để mở danh sách bài đọc, sơ đồ tương tác, Quiz và bài Lab tương ứng.",
+        },
+      },
+      {
+        id: "student-roadmap-resources",
+        selectors: ['[data-tour="student-roadmap-resources"]', "main aside"],
+        title: {
+          en: "3. Course Grades & Study Materials",
+          vi: "3. Xem Điểm số & Tài liệu học tập",
+        },
+        description: {
+          en: "Switch to Grades to track all submissions, grading outcomes, and feedback in this class, or open Study Materials to browse reference guides.",
+          vi: "Mở mục Điểm số để theo dõi toàn bộ bài nộp và nhận xét trong lớp này, hoặc mở Tài liệu học tập để tra cứu kiến thức bổ trợ.",
+        },
+      },
+      {
+        id: "student-roadmap-lessons",
+        selectors: ['[data-tour="student-roadmap-lessons"]', "main section"],
+        title: {
+          en: "4. Module Activities, Quiz Gates & Prerequisite Locks",
+          vi: "4. Danh sách bài học, Cổng Quiz & Điều kiện mở khóa",
+        },
+        description: {
+          en: "Work through Reading, Interactive Diagrams, Quiz, and Hands-on Lab items in sequence. Locked badges explain exactly which Quiz or prior Lab unlocks the next step.",
+          vi: "Hoàn thành lần lượt Lý thuyết, Sơ đồ tương tác, Trắc nghiệm (Quiz) và Thực hành Lab. Nhãn Đang khóa sẽ ghi rõ bài Quiz hoặc Lab trước cần đạt để mở khóa.",
+        },
+      },
+      {
+        id: "student-roadmap-submit",
+        selectors: ['[data-tour="student-roadmap-submit"]', '[data-tour="student-roadmap-lessons"]', "main"],
+        title: {
+          en: "5. Written Assignment & Module Submission",
+          vi: "5. Bài tập tự luận & Nộp bài cuối Module",
+        },
+        description: {
+          en: "After finishing your Lab practice, open this card to write your summary reflection, attach verified Studio snapshots, and submit — or view your submitted dossier.",
+          vi: "Sau khi thực hành Lab xong, mở khung này để viết bài tổng hợp tự luận, đính kèm ảnh/video Studio đã xác minh và nộp bài — hoặc bấm Xem bài đã nộp.",
+        },
+      },
+    ],
+  },
+
+  "student-lesson": {
+    id: "student-lesson",
+    title: {
+      en: "Theory Reading & Interactive Diagrams — Guide",
+      vi: "Đọc Lý thuyết & Sơ đồ Tương tác — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Read structured theory lessons, explore interactive C1–C3 and dependency diagrams, mark items complete, and navigate cleanly through the module.",
+      vi: "Đọc bài giảng lý thuyết trình bày rõ ràng, tương tác trực tiếp với sơ đồ kiến trúc C1–C3/đồ thị phụ thuộc, đánh dấu hoàn thành và chuyển bài liền mạch.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Distraction-Free Reader & Module TOC",
+          vi: "Khung đọc tập trung & Mục lục Module",
+        },
+        description: {
+          en: "Focus on Markdown theory or interactive diagrams, and open the Contents drawer anytime to jump between items in the module.",
+          vi: "Tập trung đọc tài liệu Markdown hoặc khám phá sơ đồ kiến trúc, mở ngăn Mục lục bất kỳ lúc nào để chuyển nhanh giữa các bài trong Module.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Progress Tracking & Next Step",
+          vi: "Lưu tiến độ đọc & Chuyển bài kế tiếp",
+        },
+        description: {
+          en: "Click Mark as completed when done reading, then use Previous / Next to advance straight to the Module Quiz or Hands-on Lab.",
+          vi: "Bấm Đánh dấu đã hoàn thành sau khi học xong, sau đó dùng nút Trước / Tiếp theo để đi thẳng sang bài Quiz hoặc bài Lab.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-lesson-topbar",
+        selectors: ['[data-tour="student-lesson-topbar"]', "main"],
+        title: {
+          en: "1. Back to Course & Module Contents (TOC)",
+          vi: "1. Quay lại Khóa học & Mục lục Module",
+        },
+        description: {
+          en: "Return to the full Course Roadmap anytime, or click Contents to open the slide-out drawer listing every lesson, quiz, and lab in this module.",
+          vi: "Quay về Lộ trình khóa học bất kỳ lúc nào, hoặc bấm Mục lục để mở thanh danh sách toàn bộ bài đọc, Quiz và Lab của Module hiện tại.",
+        },
+      },
+      {
+        id: "student-lesson-body",
+        selectors: ['[data-tour="student-lesson-body"]', "main section"],
+        title: {
+          en: "2. Theory Content & Interactive Architecture Diagrams",
+          vi: "2. Nội dung Lý thuyết & Sơ đồ Kiến trúc Tương tác",
+        },
+        description: {
+          en: "Read formatted Markdown theory with code examples and formulas. For Interactive Diagram items, switch between C1, C2, C3, and Dependency Graph and click any node to inspect details.",
+          vi: "Đọc bài giảng Markdown kèm ví dụ mã nguồn và công thức. Với mục Sơ đồ tương tác, bạn có thể đổi góc nhìn C1, C2, C3, Đồ thị phụ thuộc và bấm vào từng khối để xem chi tiết.",
+        },
+      },
+      {
+        id: "student-lesson-complete",
+        selectors: ['[data-tour="student-lesson-complete"]', '[data-tour="student-lesson-body"]', "main"],
+        title: {
+          en: "3. Mark Lesson Completed",
+          vi: "3. Đánh dấu đã hoàn thành bài học",
+        },
+        description: {
+          en: "Click Mark as completed to save your reading checkmark in the syllabus and keep track of which lessons you have finished.",
+          vi: "Bấm Đánh dấu đã hoàn thành để lưu trạng thái đã đọc xong trên lộ trình khóa học và dễ dàng theo dõi tiến độ của bạn.",
+        },
+      },
+      {
+        id: "student-lesson-nav",
+        selectors: ['[data-tour="student-lesson-nav"]', "main section"],
+        title: {
+          en: "4. Sequential Previous / Next Navigation",
+          vi: "4. Điều hướng Trước / Tiếp theo",
+        },
+        description: {
+          en: "Move directly to the previous or next item in the module. If the next step is locked, complete the required Quiz or prior Lab first.",
+          vi: "Chuyển trực tiếp sang bài trước hoặc bài kế tiếp trong Module. Nếu bài sau đang khóa, hãy hoàn thành bài Quiz hoặc Lab yêu cầu trước đó.",
+        },
+      },
+    ],
+  },
+
+  "student-quiz": {
+    id: "student-quiz",
+    title: {
+      en: "Module Quiz & Quiz Gate — Guide",
+      vi: "Bài Trắc nghiệm (Quiz) & Cổng mở khóa Lab — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Test your conceptual understanding with timed quizzes, review instant feedback, and pass the required threshold to unlock Hands-on Studio Labs.",
+      vi: "Kiểm tra kiến thức bằng bài trắc nghiệm có bấm giờ, xem kết quả chấm tức thì và vượt ngưỡng điểm đạt để mở khóa bài thực hành 3D Studio.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Timed Quiz & Instant Grading",
+          vi: "Làm bài bấm giờ & Chấm điểm ngay",
+        },
+        description: {
+          en: "Answer single-choice, multi-choice, or true/false questions within the countdown timer and submit to see your score right away.",
+          vi: "Trả lời câu hỏi một lựa chọn, nhiều lựa chọn hoặc Đúng/Sai trong thời gian quy định và bấm nộp để xem điểm ngay lập tức.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Quiz Gate & Unlimited Retakes",
+          vi: "Mở khóa Studio Live & Làm lại bài",
+        },
+        description: {
+          en: "Passing the threshold (typically >= 70%) unlocks MAVIS Studio Live and submission. You can retake the quiz anytime to improve your mastery.",
+          vi: "Đạt mức điểm quy định (thường >= 70%) sẽ mở khóa MAVIS Studio Live và nộp bài. Bạn có thể bấm Làm lại để cải thiện kết quả.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-quiz-header",
+        selectors: ['[data-tour="student-quiz-header"]', '[data-tour="student-lesson-body"]', "main"],
+        title: {
+          en: "1. Quiz Overview, Pass Threshold & Countdown Timer",
+          vi: "1. Thông tin bài Quiz, Điểm đạt & Đồng hồ đếm ngược",
+        },
+        description: {
+          en: "Check the number of questions, required pass percentage (e.g. >= 70%), your latest attempt status, and the countdown timer once you start.",
+          vi: "Xem số lượng câu hỏi, ngưỡng điểm cần đạt (ví dụ >= 70%), trạng thái lượt làm gần nhất và đồng hồ đếm ngược sau khi bắt đầu.",
+        },
+      },
+      {
+        id: "student-quiz-runner",
+        selectors: ['[data-tour="student-quiz-runner"]', '[data-tour="student-lesson-body"]', "main"],
+        title: {
+          en: "2. Answer Questions, Submit & Unlock Studio Live",
+          vi: "2. Chọn đáp án, Nộp bài & Mở khóa thực hành",
+        },
+        description: {
+          en: "Click Start Quiz, select answers for every question, and submit. Passing immediately unlocks the next Hands-on Studio Lab; if not passed yet, review explanations and click Retake Quiz.",
+          vi: "Bấm Bắt đầu làm bài, chọn đáp án và nộp bài. Khi đạt ngưỡng, bài Lab 3D Studio tiếp theo sẽ tự động mở khóa; nếu chưa đạt, hãy xem giải thích và bấm Làm lại.",
+        },
+      },
+      {
+        id: "student-quiz-nav",
+        selectors: ['[data-tour="student-lesson-nav"]', "main"],
+        title: {
+          en: "3. Advance to Hands-on Lab",
+          vi: "3. Chuyển sang bài thực hành Lab",
+        },
+        description: {
+          en: "Once unlocked, click Next below or open Contents to jump straight into Static Studio and MAVIS 3D Studio Live.",
+          vi: "Sau khi mở khóa, bấm Tiếp theo ở cuối trang hoặc mở Mục lục để đi thẳng vào Static Studio và MAVIS 3D Studio Live.",
+        },
+      },
+    ],
+  },
+
+  "student-lab-static": {
+    id: "student-lab-static",
+    title: {
+      en: "Lab Step 1: Static Studio, C1–C3 & AI Tutor — Guide",
+      vi: "Lab Bước 1: Static Studio, Sơ đồ C1–C3 & Trợ lý AI — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Inspect the real analyzed codebase architecture before touching Docker: explore C1–C3 diagrams, Dependency Graph, 3E source evidence, Reverse-BFS change impact, and MAVIS AI Tutor.",
+      vi: "Khảo sát kiến trúc mã nguồn thật trước khi chạy Docker: xem sơ đồ C1–C3, Đồ thị phụ thuộc, bằng chứng mã nguồn 3E, tác động lan truyền Reverse-BFS và hỏi Trợ lý MAVIS AI.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "C1–C3 Diagrams, Dependency Graph & Audit Lens",
+          vi: "Sơ đồ C1–C3, Đồ thị phụ thuộc & Bộ lọc trọng tâm",
+        },
+        description: {
+          en: "Use quick focus chips in the Audit Lens, switch between C1/C2/C3 and Service Dependency Graph, and export diagrams when needed.",
+          vi: "Dùng chip tiêu điểm trên thanh Audit Lens, chuyển đổi giữa C1/C2/C3 với Đồ thị phụ thuộc Service và xuất sơ đồ khi cần.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "3E Evidence, Reverse-BFS Impact & MAVIS AI",
+          vi: "Bằng chứng 3E, Tác động Reverse-BFS & Trợ lý AI",
+        },
+        description: {
+          en: "Click any service or link to inspect real AST source code evidence, compute upstream Reverse-BFS blast radius, and ask MAVIS AI grounded questions.",
+          vi: "Bấm vào bất kỳ service hay kết nối nào để đọc trích đoạn mã nguồn thật, chạy phân tích lan truyền Reverse-BFS và hỏi Trợ lý MAVIS AI dựa trên mã nguồn.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-lab-header",
+        selectors: ['[data-tour="student-lab-header"]', "main header", "main"],
+        title: {
+          en: "1. Lab Header, Module TOC, Switcher & Submissions",
+          vi: "1. Thanh đầu bài Lab, Mục lục, Chuyển Lab & Bài nộp",
+        },
+        description: {
+          en: "Return to your course, open the Module Contents drawer, switch between unlocked Labs in this class, or jump directly to Submissions & Grades.",
+          vi: "Quay lại khóa học, mở ngăn Mục lục Module, chuyển nhanh giữa các bài Lab đã mở khóa hoặc mở trang Bài nộp & Điểm.",
+        },
+      },
+      {
+        id: "student-lab-lens",
+        selectors: ['[data-tour="student-lab-lens"]', '[data-tour="student-lab-views"]', "main"],
+        title: {
+          en: "2. Module Audit Lens & Focus Chips",
+          vi: "2. Bộ lọc Trọng tâm Module (Audit Lens)",
+        },
+        description: {
+          en: "Click guided focus chips to spotlight the exact services, boundaries, and dependencies relevant to this module's learning objective.",
+          vi: "Bấm các chip tiêu điểm gợi ý để tự động tô sáng đúng các service, ranh giới và phụ thuộc trọng tâm của bài học này.",
+        },
+      },
+      {
+        id: "student-lab-views",
+        selectors: ['[data-tour="student-lab-views"]', "main"],
+        title: {
+          en: "3. Switch C1 Context, C2 Container, C3 Component & Dependency Graph",
+          vi: "3. Chuyển đổi góc nhìn C1, C2, C3 & Đồ thị phụ thuộc",
+        },
+        description: {
+          en: "Zoom from high-level System Context (C1) to Containers (C2), internal Service Components (C3), or the interactive Service Dependency Graph.",
+          vi: "Phóng sâu từ Toàn cảnh hệ thống (C1) đến Container (C2), Thành phần nội bộ (C3) hoặc Đồ thị phụ thuộc Service tương tác.",
+        },
+      },
+      {
+        id: "student-lab-canvas",
+        selectors: [
+          '[data-tour="diagram-canvas"]',
+          '[data-tour="graph-canvas"]',
+          '[data-tour="student-lab-workspace"]',
+          "main",
+        ],
+        title: {
+          en: "4. Interactive Architecture Canvas & Export",
+          vi: "4. Khung sơ đồ tương tác & Xuất sơ đồ",
+        },
+        description: {
+          en: "Pan, zoom, click any node or edge to inspect it, double-click a container to drill into C3 Components, and export SVG/PNG diagrams from the viewport bar.",
+          vi: "Kéo, phóng to/thu nhỏ, bấm vào khối hoặc mũi tên để kiểm tra, bấm sâu vào service để xem C3 Component và xuất sơ đồ từ thanh công cụ khung nhìn.",
+        },
+      },
+      {
+        id: "student-lab-inspector",
+        selectors: ['[data-tour="student-lab-inspector"]', '[data-tour="student-lab-workspace"]', "main"],
+        title: {
+          en: "5. 3E Element Inspector, Reverse-BFS Impact & MAVIS AI Tutor",
+          vi: "5. Bảng kiểm tra 3E, Tác động Reverse-BFS & Trợ lý MAVIS AI",
+        },
+        description: {
+          en: "Switch tabs in the right panel: Overview (3E summary), Relationships (upstream/downstream & Reverse-BFS blast radius), Evidence (real source code snippets), and AI Assistant (ask grounded architecture questions).",
+          vi: "Chuyển các tab bên phải: Tổng quan 3E, Mối quan hệ & tác động lan truyền Reverse-BFS, Bằng chứng mã nguồn thật (Evidence) và Trợ lý MAVIS AI (hỏi đáp bám sát mã nguồn).",
+        },
+      },
+      {
+        id: "student-lab-footer",
+        selectors: ['[data-tour="student-lab-footer"]', "main"],
+        title: {
+          en: "6. Proceed to 3D Studio Live or Submission",
+          vi: "6. Chuyển sang 3D Studio Live hoặc Nộp bài",
+        },
+        description: {
+          en: "Once you understand the static architecture and impact hypothesis, click Next to open MAVIS 3D Studio Live (or Step 3 Submission for theory-only labs).",
+          vi: "Khi đã nắm rõ kiến trúc tĩnh và giả thuyết tác động, bấm Tiếp theo để sang phòng thực hành 3D Studio Live (hoặc sang Bước 3 Nộp bài với Lab lý thuyết).",
+        },
+      },
+    ],
+  },
+
+  "student-lab-submit": {
+    id: "student-lab-submit",
+    title: {
+      en: "Lab Step 3: Written Assignment & Submission — Guide",
+      vi: "Lab Bước 3: Bài tập tự luận & Nộp bài — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Verify your attached 3D Studio evidence and snapshots, write your engineering reflection, submit to your lecturer, and track grades or revise if needed.",
+      vi: "Kiểm tra lại bằng chứng và ảnh/video đã chụp từ 3D Studio, viết bài tự luận phân tích, bấm nộp cho giảng viên và xem điểm hoặc sửa bài khi cần.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Verified Studio Evidence & Media Gallery",
+          vi: "Bằng chứng Studio & Bộ ảnh/Video minh chứng",
+        },
+        description: {
+          en: "Confirmed Docker actions, locked predictions, and every captured Snapshot or Video from Studio Live are automatically attached for grading.",
+          vi: "Các thao tác Docker đã xác nhận, dự đoán đã khóa cùng toàn bộ Ảnh Snapshot & Video từ Studio Live được đính kèm tự động vào bài nộp.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Auto-Saved Draft, Submit & Revise",
+          vi: "Tự lưu nháp, Nộp bài & Chỉnh sửa",
+        },
+        description: {
+          en: "Your written response auto-saves locally as you type. After grading, inspect per-snapshot scores (> 5.0 / 10 required) or click Revise and resubmit.",
+          vi: "Bài tự luận tự động lưu nháp trên trình duyệt khi bạn gõ. Sau khi giảng viên chấm, xem điểm từng mục (> 5.0 / 10 để đạt) hoặc bấm Sửa & nộp lại.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-submit-summary",
+        selectors: ['[data-tour="student-submit-summary"]', '[data-tour="student-submit-gate"]', "#lab-submit", "main"],
+        title: {
+          en: "1. Practice Summary & Verified Studio Receipt",
+          vi: "1. Tóm tắt thực hành & Biên nhận Studio",
+        },
+        description: {
+          en: "Review the Lab prompt, confirmed Docker actions you executed, and any locked blind diagnosis or impact prediction attached to this submission.",
+          vi: "Kiểm tra đề bài, danh sách thao tác Docker đã xác nhận và chẩn đoán/dự đoán đã khóa được gắn tự động vào hồ sơ nộp bài.",
+        },
+      },
+      {
+        id: "student-submit-media",
+        selectors: [
+          '[data-tour="student-submit-media"]',
+          '[data-tour="student-submit-summary"]',
+          '[data-tour="student-submit-gate"]',
+          "#lab-submit",
+        ],
+        title: {
+          en: "2. Captured Snapshots & Videos Gallery",
+          vi: "2. Bộ sưu tập Ảnh Snapshot & Video thực hành",
+        },
+        description: {
+          en: "Click any captured snapshot to zoom full screen and inspect your evidence before submitting — or click Open Studio to add more media.",
+          vi: "Bấm vào từng ảnh minh chứng để phóng to kiểm tra trước khi nộp — hoặc bấm Mở lại Studio để chụp thêm ảnh/quay thêm video.",
+        },
+      },
+      {
+        id: "student-submit-editor",
+        selectors: [
+          '[data-tour="student-submit-editor"]',
+          '[data-tour="student-submit-gate"]',
+          "#lab-submit",
+          "main",
+        ],
+        title: {
+          en: "3. Written Assignment Response (Auto-Saved)",
+          vi: "3. Khung viết Bài tự luận (Tự động lưu nháp)",
+        },
+        description: {
+          en: "Explain your root-cause findings, observed telemetry changes, and architectural trade-offs. Your text is auto-saved locally so you never lose progress.",
+          vi: "Trình bày phân tích nguyên nhân gốc, thay đổi telemetry quan sát được và nhận định kiến trúc. Nội dung tự động lưu nháp để tránh mất dữ liệu.",
+        },
+      },
+      {
+        id: "student-submit-actions",
+        selectors: [
+          '[data-tour="student-submit-actions"]',
+          '[data-tour="student-submit-gate"]',
+          "#lab-submit",
+          "main",
+        ],
+        title: {
+          en: "4. Submit, Track Lecturer Grade & Resubmit",
+          vi: "4. Nộp bài, Xem điểm Giảng viên & Nộp lại",
+        },
+        description: {
+          en: "Click Submit to freeze your dossier for grading. Once graded, your 10-scale score, per-snapshot breakdown, and Revise button (if requested) appear right here.",
+          vi: "Bấm Nộp bài để gửi hồ sơ đóng băng cho giảng viên chấm. Khi có điểm, điểm thang 10, điểm từng minh chứng và nút Sửa & nộp lại (nếu cần) sẽ hiển thị ngay tại đây.",
+        },
+      },
+    ],
+  },
+
+  "student-submissions": {
+    id: "student-submissions",
+    title: {
+      en: "My Submissions & Grades — Guide",
+      vi: "Bài nộp & Điểm số của tôi — Hướng dẫn",
+    },
+    subtitle: {
+      en: "Monitor every Lab dossier you have submitted across all enrolled classes, filter by class, and open full graded reviews.",
+      vi: "Theo dõi toàn bộ hồ sơ bài Lab bạn đã nộp trên mọi lớp học, lọc theo lớp và mở xem chi tiết nhận xét cùng minh chứng đã đóng băng.",
+    },
+    cards: [
+      {
+        badge: "1",
+        title: {
+          en: "Filter by Class & Track Status",
+          vi: "Lọc theo Lớp & Trạng thái chấm",
+        },
+        description: {
+          en: "Use the Class filter to narrow down submissions and instantly see Pending, Pass, or Needs revision badges alongside 10-scale grades.",
+          vi: "Dùng bộ lọc Lớp học để xem riêng từng môn và theo dõi nhanh trạng thái Chờ chấm, Đạt hoặc Cần chỉnh sửa kèm điểm thang 10.",
+        },
+      },
+      {
+        badge: "2",
+        title: {
+          en: "Open Full Dossier & Download Evidence",
+          vi: "Mở Hồ sơ chi tiết & Tải minh chứng",
+        },
+        description: {
+          en: "Click any Lab row or View dossier to inspect frozen Studio snapshots, download verified evidence, read lecturer feedback, or revise your work.",
+          vi: "Bấm vào tên bài Lab hoặc nút Xem hồ sơ để kiểm tra ảnh/video đã đóng băng, tải xuống minh chứng, đọc nhận xét giảng viên hoặc sửa bài.",
+        },
+      },
+    ],
+    steps: [
+      {
+        id: "student-submissions-header",
+        selectors: ['[data-tour="student-submissions-header"]', "main header", "main"],
+        title: {
+          en: "1. Class Filter & Back Navigation",
+          vi: "1. Bộ lọc Lớp học & Quay lại",
+        },
+        description: {
+          en: "Filter your submissions by a specific enrolled class or view all classes at once, and jump back to your class roadmap or My Courses anytime.",
+          vi: "Lọc danh sách bài nộp theo từng lớp học cụ thể hoặc xem tất cả cùng lúc, và quay lại lộ trình lớp hoặc Khóa học của tôi bất kỳ lúc nào.",
+        },
+      },
+      {
+        id: "student-submissions-table",
+        selectors: ['[data-tour="student-submissions-table"]', "main table", "main"],
+        title: {
+          en: "2. Submissions List, Scores & View Dossier",
+          vi: "2. Bảng Bài nộp, Điểm thang 10 & Xem hồ sơ",
+        },
+        description: {
+          en: "Each row shows the Lab, mode, grading status, 10-scale score, Pass / Needs revision badge, and submission date. Click View dossier to inspect full feedback and downloadable snapshots.",
+          vi: "Mỗi dòng hiển thị tên bài Lab, chế độ, trạng thái chấm, điểm thang 10, nhãn Đạt / Cần chỉnh sửa và ngày nộp. Bấm Xem hồ sơ để xem nhận xét chi tiết và tải ảnh minh chứng.",
+        },
+      },
+    ],
+  },
 } satisfies Record<string, ScreenTourDefinition>;
 
 const CATALOG_MAP: Record<string, ScreenTourDefinition> = SCREEN_TOUR_CATALOG;
@@ -2373,6 +3204,22 @@ const TITLE_TO_SCREEN_ID: Record<string, string> = {
   "studio-live-author": "studio-live-author",
   "studio live": "studio-live",
   "mavis live": "studio-live",
+  "student-home": "student-home",
+  home: "student-home",
+  "student-courses": "student-courses",
+  "my courses": "student-courses",
+  "student-all-courses": "student-all-courses",
+  "all courses": "student-all-courses",
+  "student-roadmap": "student-roadmap",
+  "course roadmap": "student-roadmap",
+  "student-lesson": "student-lesson",
+  "student-quiz": "student-quiz",
+  "student-lab-static": "student-lab-static",
+  "lab workspace": "student-lab-static",
+  "student-lab-submit": "student-lab-submit",
+  "student-submissions": "student-submissions",
+  "submissions & grades": "student-submissions",
+  "my grades & submissions": "student-submissions",
   overview: "overview",
   "my projects": "overview",
   "import project source": "import",

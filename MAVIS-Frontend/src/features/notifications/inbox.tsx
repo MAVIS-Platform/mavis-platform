@@ -403,7 +403,10 @@ export function NotificationCenter() {
   }, [q.data]);
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div
+        data-tour="notif-summary"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
         <p className="text-sm text-muted-foreground">
           {q.isError
             ? t("Inbox unavailable", "Hộp thư tạm thời không khả dụng")
@@ -428,7 +431,10 @@ export function NotificationCenter() {
           </Button>
         )}
       </div>
-      <div className="flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4">
+      <div
+        data-tour="notif-filters"
+        className="flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4"
+      >
         {!lecturer && (
           <div className="flex gap-1">
             {[false, true].map((v) => (
@@ -474,7 +480,11 @@ export function NotificationCenter() {
           </p>
         )}
       </div>
-      <section className="overflow-hidden rounded-xl border bg-card" aria-busy={q.isFetching}>
+      <section
+        data-tour="notif-list"
+        className="overflow-hidden rounded-xl border bg-card"
+        aria-busy={q.isFetching}
+      >
         {q.isPending ? (
           <p role="status" className="p-5 text-sm">
             {t("Loading notifications…", "Đang tải thông báo…")}

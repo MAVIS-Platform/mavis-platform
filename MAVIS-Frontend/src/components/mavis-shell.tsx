@@ -13,6 +13,7 @@ import { LocaleSwitchButton, useLocale } from "@/lib/i18n/locale-context";
 import { useApi, useApiMutation, useSession } from "@/hooks/use-api";
 import { roleLabels, type AppRole } from "@/lib/navigation";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { StudentTourMenuItem, StudentTourTrigger } from "@/components/shared/student-guided-tour";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -68,7 +69,11 @@ function MavisChrome({ children }: { children: ReactNode }) {
             <MavisLogo compact className="size-9 rounded-lg" />
             <span>MAVIS</span>
           </Link>
-          <nav aria-label="MAVIS" className="ml-3 hidden h-full items-center gap-1 md:flex">
+          <nav
+            aria-label="MAVIS"
+            data-tour="student-top-nav"
+            className="ml-3 hidden h-full items-center gap-1 md:flex"
+          >
             {links.map(({ href, label, icon: Icon }) => {
               const active = pathname === href;
               return (
@@ -94,7 +99,8 @@ function MavisChrome({ children }: { children: ReactNode }) {
               );
             })}
           </nav>
-          <div className="ml-auto flex items-center gap-0.5">
+          <div data-tour="student-header-tools" className="ml-auto flex items-center gap-0.5">
+            <StudentTourTrigger />
             <LocaleSwitchButton />
             <AppearanceSelector />
             <NotificationBell />
@@ -150,6 +156,7 @@ function MavisChrome({ children }: { children: ReactNode }) {
                     {t("My Profile", "Hồ sơ của tôi")}
                   </Link>
                 </DropdownMenuItem>
+                <StudentTourMenuItem />
                 {api.mode === "mock" && (
                   <DropdownMenuItem asChild>
                     <Link href="/login">Choose sample role</Link>
