@@ -83,7 +83,7 @@ export function SocialSignIn({
   const [googleReady, setGoogleReady] = useState(false);
   const [googleFailed, setGoogleFailed] = useState(false);
   const [googleEngaged, setGoogleEngaged] = useState(false);
-  const [googleMountRequested, setGoogleMountRequested] = useState(false);
+  const [googleMountRequested, setGoogleMountRequested] = useState(true);
   const [githubPending, setGithubPending] = useState(false);
 
   useEffect(() => {
@@ -206,7 +206,7 @@ export function SocialSignIn({
   const googleEnabled = Boolean(config?.googleClientId);
   const githubEnabled = Boolean(config?.githubClientId);
   const busy = googleLogin.isPending || githubPending;
-  const showGoogleOverlay = googleEngaged && !googleFailed;
+  const showGoogleOverlay = (googleEngaged || googleReady) && !googleFailed;
 
   const engageGoogle = () => {
     setGoogleMountRequested(true);
