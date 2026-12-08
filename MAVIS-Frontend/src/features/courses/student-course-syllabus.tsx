@@ -808,12 +808,6 @@ export function StudentCourseSyllabus({
             </div>
             <div className="max-w-2xl space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <Badge
-                  variant="outline"
-                  className="border-white/25 bg-white/15 font-mono text-xs text-white"
-                >
-                  {workspace.code || t("CLASS", "LỚP")}
-                </Badge>
                 <span className="tabular-nums text-xs font-medium text-sky-100">
                   {summary.totalLabs > 0
                     ? `${summary.completedLabs}/${summary.totalLabs} ${t("completed", "bài đã xong")} (${summary.completionPercent}%)`
