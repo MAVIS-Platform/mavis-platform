@@ -1091,7 +1091,7 @@ export function ElementDetailsPanel({
     { id: "overview", label: t("Overview", "Tổng quan") },
     { id: "relationships", label: t("Issues & Impact", "Lỗi & Tác động") },
     { id: "evidence", label: t("Evidence", "Bằng chứng") },
-    { id: "ai", label: t("✨ Ask AI", "✨ Hỏi AI") },
+    { id: "ai", label: t("Ask AI", "Hỏi AI") },
   ];
   const visibleTab = detailTabs.some((tab) => tab.id === currentTab)
     ? currentTab
