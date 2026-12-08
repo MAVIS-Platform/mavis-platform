@@ -622,17 +622,28 @@ public sealed class TraceTelemetryV2Tests
             endpoints["payment"] = new Uri("http://payment:8082");
             var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":10,"errorRatePercent":100.0,"p95Ms":840.0}}"""]);
+            using var probeCts = new CancellationTokenSource();
             var warmProbe = Task.Run(async () =>
             {
-                await handler.CommandDelivered;
-                // The runner waits for a frame observed at least 1.5 seconds after the
-                // action.  Emit after that boundary rather than racing the action itself.
-                await Task.Delay(2000);
-                onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":0,"errorRatePercent":0.0,"p95Ms":42.5}}"""]);
+                await docker.ReadinessChecked.WaitAsync(probeCts.Token);
+                // Continuous post-recovery LiveProbe stream so CI jitter never misses WaitForWarmProbeAfterAsync's window.
+                while (!probeCts.IsCancellationRequested)
+                {
+                    await Task.Delay(250, probeCts.Token);
+                    onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":0,"errorRatePercent":0.0,"p95Ms":42.5}}"""]);
+                }
             });
 
-            var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
-            await warmProbe;
+            IReadOnlyList<RuntimeInfrastructureActionResult> actions;
+            try
+            {
+                actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+            }
+            finally
+            {
+                probeCts.Cancel();
+                try { await warmProbe; } catch (OperationCanceledException) { }
+            }
 
             var started = Assert.Single(actions);
             Assert.True(started.Confirmed);
@@ -702,6 +713,9 @@ public sealed class TraceTelemetryV2Tests
     private sealed class StartRecoveryStudioDocker(ILineStreamHandle stream, int initialRunning = 0) : IDockerCommands
     {
         private int _running = initialRunning;
+        private readonly TaskCompletionSource _readinessChecked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task ReadinessChecked => _readinessChecked.Task;
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
         {
@@ -725,6 +739,7 @@ public sealed class TraceTelemetryV2Tests
 
         public Task<DockerCommandResult> RunWithInputAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, string input, CancellationToken ct)
         {
+            _readinessChecked.TrySetResult();
             var outcome = new HttpScenarioOutcome("s1", "Passed",
                 [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 9)]);
             var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
