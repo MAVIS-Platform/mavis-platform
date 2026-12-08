@@ -319,7 +319,6 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
                 className="w-full"
                 onClick={() => openWithRepo(repo.url)}
               >

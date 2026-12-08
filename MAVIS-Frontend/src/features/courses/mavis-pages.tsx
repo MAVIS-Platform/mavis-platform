@@ -13,7 +13,16 @@ import {
   replaceBrowserUrl,
   resolveBackHrefFromScopes,
 } from "@/lib/list-return-state";
-import { ArrowLeft, ArrowRight, KeyRound, List, Search, TableProperties, X } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  KeyRound,
+  List,
+  Megaphone,
+  Search,
+  TableProperties,
+  X,
+} from "lucide-react";
 import { useApiQuery, useSession } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -130,6 +139,17 @@ function priorityLabel(priority: string, t: Translate) {
   }
 }
 
+function announcementPriorityClass(priority: string) {
+  switch (priority) {
+    case "HIGH":
+      return "border-amber-200 bg-amber-50 text-amber-800";
+    case "URGENT":
+      return "border-red-200 bg-red-50 text-red-700";
+    default:
+      return "border-slate-200 bg-slate-100 text-slate-600";
+  }
+}
+
 function courseHref(workspaceId: string, returnTo?: string | null) {
   return appendReturnTo(`/roadmap?workspace=${encodeURIComponent(workspaceId)}`, returnTo);
 }
@@ -193,19 +213,53 @@ function PageTitle({
   title,
   description,
   tourId,
+  variant = "default",
 }: {
   title: string;
   description?: string;
   tourId?: string;
+  variant?: "default" | "welcome";
 }) {
+  const isWelcome = variant === "welcome";
   return (
     <section
       {...(tourId ? { "data-tour": tourId } : {})}
-      className="rounded-2xl border border-border bg-gradient-to-br from-sky-50 via-card to-indigo-50/70 px-6 py-7 shadow-[var(--shadow-low)] dark:from-slate-900 dark:via-slate-900 dark:to-sky-950/60 sm:px-8"
+      className={cn(
+        "rounded-2xl border px-6 py-7 sm:px-8",
+        isWelcome
+          ? "relative isolate overflow-hidden border-[#BFDBFE] bg-[linear-gradient(120deg,_#EFF6FF_0%,_#E0EAFF_55%,_#EEF2FF_100%)] shadow-[0_10px_30px_rgba(37,99,235,0.10)] dark:border-sky-900 dark:bg-[linear-gradient(120deg,_#0F172A_0%,_#172554_55%,_#1E1B4B_100%)]"
+          : "border-border bg-gradient-to-br from-sky-50 via-card to-indigo-50/70 shadow-[var(--shadow-low)] dark:from-slate-900 dark:via-slate-900 dark:to-sky-950/60",
+      )}
     >
-      <h1 className="text-3xl font-bold tracking-tight text-foreground">{title}</h1>
+      {isWelcome && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-12 -top-20 h-48 w-48 rounded-full bg-blue-300/35 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-24 left-1/3 h-36 w-56 rounded-full bg-indigo-200/50 blur-3xl"
+          />
+        </>
+      )}
+      <h1
+        className={cn(
+          "text-3xl font-bold tracking-tight",
+          isWelcome ? "relative text-[#172B4D] dark:text-slate-100" : "text-foreground",
+        )}
+      >
+        {title}
+      </h1>
       {description && (
-        <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">{description}</p>
+        <p
+          className={cn(
+            "mt-2 max-w-2xl text-sm leading-6",
+            isWelcome ? "relative text-slate-600 dark:text-slate-300" : "text-muted-foreground",
+          )}
+        >
+          {description}
+        </p>
       )}
     </section>
   );
@@ -313,6 +367,7 @@ export function MavisHomePage() {
       <div className="space-y-8">
         <PageTitle
           tourId="student-home-welcome"
+          variant="welcome"
           title={`${t("Welcome back", "Chào mừng bạn trở lại")}${session.data?.user?.name ? `, ${session.data.user.name}` : ""}`}
         />
         <section
@@ -322,7 +377,13 @@ export function MavisHomePage() {
         >
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h2 id="site-announcements" className="text-xl font-semibold">
+              <h2
+                id="site-announcements"
+                className="flex items-center gap-2 text-xl font-semibold text-[#172B4D] dark:text-slate-100"
+              >
+                <span className="inline-flex size-8 items-center justify-center rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] text-blue-700 dark:border-sky-900 dark:bg-sky-950/60 dark:text-sky-300">
+                  <Megaphone className="size-4" aria-hidden="true" />
+                </span>
                 {t("Site Announcements", "Thông báo hệ thống")}
               </h2>
               <p className="text-sm text-muted-foreground">
@@ -338,13 +399,26 @@ export function MavisHomePage() {
               <div className="grid gap-3">
                 {(showAllAnnouncements ? announcements.data : announcements.data.slice(0, 4)).map(
                   (item) => (
-                    <article key={item.id} className="rounded-xl border bg-card p-4">
+                    <article
+                      key={item.id}
+                      className="rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] p-4 shadow-sm transition-shadow hover:shadow-md dark:border-sky-900 dark:bg-sky-950/30"
+                    >
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-semibold">{item.title}</h3>
-                        {item.pinned && <Badge>{t("Pinned", "Đã ghim")}</Badge>}
-                        <Badge variant="outline">{priorityLabel(item.priority, t)}</Badge>
+                        <h3 className="font-semibold text-[#172B4D] dark:text-slate-100">
+                          {item.title}
+                        </h3>
+                        {item.pinned && (
+                          <Badge className="border-[#BFDBFE] bg-blue-100 text-blue-700 dark:border-sky-800 dark:bg-sky-900/60 dark:text-sky-200">
+                            {t("Pinned", "Đã ghim")}
+                          </Badge>
+                        )}
+                        <Badge className={announcementPriorityClass(item.priority)}>
+                          {priorityLabel(item.priority, t)}
+                        </Badge>
                       </div>
-                      <p className="mt-2 text-sm leading-6 text-muted-foreground">{item.content}</p>
+                      <p className="mt-2 text-sm leading-6 text-[#475569] dark:text-slate-300">
+                        {item.content}
+                      </p>
                     </article>
                   ),
                 )}
