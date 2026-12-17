@@ -190,3 +190,38 @@ test("SocialSignIn uses singleton GSI script, validates google.accounts.id metho
   assert.match(src, /data-no-translate/);
   assert.doesNotMatch(src, /pointer-events-none sr-only/, "Must not use sr-only on GSI iframe container");
 });
+
+
+test("C06: loginDestination preserves all 7 extra workspace routes and GitHub callback error preserves next path", async (t) => {
+  const { loginDestination } = require("../src/lib/auth/login-destination.ts");
+  const api = { mode: "backend", execute: async () => [] };
+  for (const routePath of [
+    "/lab",
+    "/studio",
+    "/studio-live",
+    "/assignments",
+    "/lab-authoring",
+    "/theory-library",
+    "/interactive-diagrams",
+  ]) {
+    assert.equal(await loginDestination(routePath, "lecturer", api), routePath);
+  }
+
+  withEnv(t, { MAVIS_BACKEND_MODE: "backend" });
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { code: 503, errorCode: "AUTH_OAUTH_PROVIDER_UNAVAILABLE", message: "GitHub down" },
+      { status: 503 },
+    ),
+  );
+  const statePayload = JSON.stringify({ state: "csrf-next", next: "/studio-live?workspace=w1" });
+  const req = new NextRequest(
+    "http://localhost:3000/api/auth/github/callback?code=gh-code&state=csrf-next",
+    { headers: { cookie: `mavis_oauth_state=${encodeURIComponent(statePayload)}` } },
+  );
+  const res = await githubCallbackRoute.GET(req);
+  assert.equal(res.status, 302);
+  const loc = new URL(res.headers.get("location"));
+  assert.equal(loc.searchParams.get("oauthError"), "AUTH_OAUTH_PROVIDER_UNAVAILABLE");
+  assert.equal(loc.searchParams.get("next"), "/studio-live?workspace=w1");
+});

@@ -16,8 +16,11 @@ function statesMatch(expected: string, actual: string) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function redirectToLoginError(origin: string, code: string) {
-  const response = NextResponse.redirect(`${origin}/login?oauthError=${encodeURIComponent(code)}`, {
+function redirectToLoginError(origin: string, code: string, nextPath?: string | null) {
+  const safeNext = nextPath ? safeLoginRedirect(nextPath) : null;
+  const qs = new URLSearchParams({ oauthError: code });
+  if (safeNext) qs.set("next", safeNext);
+  const response = NextResponse.redirect(`${origin}/login?${qs.toString()}`, {
     status: 302,
     headers: { "Cache-Control": "no-store" },
   });
@@ -58,22 +61,22 @@ export async function GET(request: NextRequest) {
     return redirectToLoginError(origin, "AUTH_OAUTH_FAILED");
   }
 
-  try {
-    const redirectUri = `${origin}/api/auth/github/callback`;
-    const auth = await signIn({ code, redirectUri }, request.signal, "github");
     const safeNext = typeof stored.next === "string" ? safeLoginRedirect(stored.next) : null;
-    const destination = safeNext ?? defaultLoginDestination(auth.session.user.role);
+    try {
+      const redirectUri = `${origin}/api/auth/github/callback`;
+      const auth = await signIn({ code, redirectUri }, request.signal, "github");
+      const destination = safeNext ?? defaultLoginDestination(auth.session.user.role);
 
-    const response = NextResponse.redirect(`${origin}${destination}`, {
-      status: 302,
-      headers: { "Cache-Control": "no-store" },
-    });
-    const secure = origin.startsWith("https://");
-    response.cookies.delete(githubStateCookieName);
-    applySessionCookies(response, auth.token, auth.refreshToken, secure);
-    return response;
-  } catch (error) {
-    const code = error instanceof ApiError && error.code ? error.code : "AUTH_OAUTH_FAILED";
-    return redirectToLoginError(origin, code);
+      const response = NextResponse.redirect(`${origin}${destination}`, {
+        status: 302,
+        headers: { "Cache-Control": "no-store" },
+      });
+      const secure = origin.startsWith("https://");
+      response.cookies.delete(githubStateCookieName);
+      applySessionCookies(response, auth.token, auth.refreshToken, secure);
+      return response;
+    } catch (error) {
+      const errorCode = error instanceof ApiError && error.code ? error.code : "AUTH_OAUTH_FAILED";
+      return redirectToLoginError(origin, errorCode, safeNext);
+    }
   }
-}

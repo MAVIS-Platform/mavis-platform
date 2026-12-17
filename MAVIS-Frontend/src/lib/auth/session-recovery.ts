@@ -21,6 +21,11 @@ export function createSessionRecovery(client: QueryClient, api: ApiAdapter) {
         const session = await api.execute("session", {});
         if (client.getQueryData(["api", "session", {}]) !== previous) return;
         if (!session.user) {
+          try {
+            window.sessionStorage?.setItem("mavis.sessionExpired", "1");
+          } catch {
+            // ignore storage errors
+          }
           await client.cancelQueries({ predicate: (q) => q.queryKey[1] !== "session" });
           client.removeQueries({ predicate: (q) => q.queryKey[1] !== "session" });
         }

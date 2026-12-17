@@ -89,6 +89,14 @@ public class GithubOAuthClient {
                     .build();
 
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 429) {
+                log.warn("GitHub token exchange rate-limited (HTTP 429)");
+                throw new AuthException(AuthErrorCode.AUTH_RATE_LIMIT);
+            }
+            if (response.statusCode() >= 500) {
+                log.warn("GitHub token exchange upstream unavailable (HTTP {})", response.statusCode());
+                throw new AuthException(AuthErrorCode.AUTH_OAUTH_PROVIDER_UNAVAILABLE);
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 log.warn("GitHub token exchange returned HTTP {}", response.statusCode());
                 throw new AuthException(AuthErrorCode.AUTH_OAUTH_FAILED);
@@ -102,6 +110,10 @@ public class GithubOAuthClient {
             return token;
         } catch (AuthException ex) {
             throw ex;
+        } catch (java.io.IOException | InterruptedException ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.warn("GitHub token exchange unavailable ({})", ex.getClass().getSimpleName());
+            throw new AuthException(AuthErrorCode.AUTH_OAUTH_PROVIDER_UNAVAILABLE);
         } catch (Exception ex) {
             log.warn("GitHub token exchange failed ({})", ex.getClass().getSimpleName());
             throw new AuthException(AuthErrorCode.AUTH_OAUTH_FAILED);
@@ -141,6 +153,14 @@ public class GithubOAuthClient {
                     .GET()
                     .build();
             HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() == 429) {
+                log.warn("GitHub API {} rate-limited (HTTP 429)", url);
+                throw new AuthException(AuthErrorCode.AUTH_RATE_LIMIT);
+            }
+            if (response.statusCode() >= 500) {
+                log.warn("GitHub API {} upstream unavailable (HTTP {})", url, response.statusCode());
+                throw new AuthException(AuthErrorCode.AUTH_OAUTH_PROVIDER_UNAVAILABLE);
+            }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 log.warn("GitHub API {} returned HTTP {}", url, response.statusCode());
                 throw new AuthException(AuthErrorCode.AUTH_OAUTH_FAILED);
@@ -148,6 +168,10 @@ public class GithubOAuthClient {
             return objectMapper.readTree(response.body());
         } catch (AuthException ex) {
             throw ex;
+        } catch (java.io.IOException | InterruptedException ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            log.warn("GitHub API request unavailable ({})", ex.getClass().getSimpleName());
+            throw new AuthException(AuthErrorCode.AUTH_OAUTH_PROVIDER_UNAVAILABLE);
         } catch (Exception ex) {
             log.warn("GitHub API request failed ({})", ex.getClass().getSimpleName());
             throw new AuthException(AuthErrorCode.AUTH_OAUTH_FAILED);

@@ -21,9 +21,21 @@ export async function loginDestination(next: string | null, role: AppRole, api: 
     [...globalNavigation[role], ...projectNavigation, ...lecturerWorkspaceNavigation].some(
       (group) => group.items.some((item) => item.href === path),
     ) ||
-    ["/home", "/all-courses", "/profile", "/notifications", "/references", "/import"].includes(
-      path,
-    ) ||
+    [
+      "/home",
+      "/all-courses",
+      "/profile",
+      "/notifications",
+      "/references",
+      "/import",
+      "/lab",
+      "/studio",
+      "/studio-live",
+      "/assignments",
+      "/lab-authoring",
+      "/theory-library",
+      "/interactive-diagrams",
+    ].includes(path) ||
     /^\/submissions\/[^/]+$/.test(path);
   if (!known || (path.startsWith("/administration/") && role !== "admin")) return fallback;
   try {

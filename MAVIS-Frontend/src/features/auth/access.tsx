@@ -17,7 +17,20 @@ function LoginRedirect() {
   useEffect(() => {
     const query = params.toString();
     const next = safeLoginRedirect(`${pathname}${query ? `?${query}` : ""}${window.location.hash}`);
-    router.replace(next ? `/login?next=${encodeURIComponent(next)}` : "/login");
+    let expired = false;
+    try {
+      if (window.sessionStorage?.getItem("mavis.sessionExpired") === "1") {
+        expired = true;
+        window.sessionStorage.removeItem("mavis.sessionExpired");
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const qs = new URLSearchParams();
+    if (expired) qs.set("expired", "1");
+    if (next) qs.set("next", next);
+    const suffix = qs.toString();
+    router.replace(suffix ? `/login?${suffix}` : "/login");
   }, [pathname, params, router]);
   return (
     <div className="mx-auto max-w-lg p-8">

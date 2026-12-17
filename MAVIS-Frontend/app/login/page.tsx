@@ -211,6 +211,17 @@ export default function LoginPage() {
               </div>
             );
           })()}
+          {params.get("expired") === "1" && (
+            <div
+              role="alert"
+              className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-3 text-sm text-amber-950 dark:text-amber-200"
+            >
+              {t(
+                "Your session expired due to inactivity. Sign in again to return to your previous page.",
+                "Phiên đăng nhập của bạn đã hết hạn sau thời gian không hoạt động. Vì lý do bảo mật, hệ thống đã đăng xuất. Vui lòng đăng nhập lại để quay đúng trang đang làm việc.",
+              )}
+            </div>
+          )}
           {(params.get("signedOut") === "1" ||
             params.get("verified") === "1" ||
             params.get("reset") === "1") && (

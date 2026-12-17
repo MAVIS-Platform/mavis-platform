@@ -82,6 +82,7 @@ export function SocialSignIn({
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [googleReady, setGoogleReady] = useState(false);
   const [googleFailed, setGoogleFailed] = useState(false);
+  const [configFailed, setConfigFailed] = useState(false);
   const [googleEngaged, setGoogleEngaged] = useState(false);
   const [googleMountRequested, setGoogleMountRequested] = useState(true);
   const [githubPending, setGithubPending] = useState(false);
@@ -89,7 +90,10 @@ export function SocialSignIn({
   useEffect(() => {
     let live = true;
     void fetch("/api/auth-config")
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((value: AuthConfig) => {
         if (!live) return;
         setConfig({
@@ -100,6 +104,7 @@ export function SocialSignIn({
       .catch(() => {
         if (live) {
           setConfig({ googleClientId: null, githubClientId: null });
+          setConfigFailed(true);
           setGoogleFailed(true);
         }
       });
@@ -313,12 +318,17 @@ export function SocialSignIn({
         </p>
       )}
       {googleLogin.isError && <ErrorState error={googleLogin.error} />}
-      {googleFailed && googleEnabled && (
+      {googleFailed && (googleEnabled || configFailed) && (
         <p role="alert" className="text-center text-xs text-destructive">
-          {t(
-            "Google sign-in could not load. Use GitHub or email sign-in.",
-            "Không thể tải nút Google. Hãy dùng GitHub hoặc email.",
-          )}
+          {configFailed
+            ? t(
+                "Could not load third-party sign-in configuration. Please retry or sign in with email.",
+                "Không thể tải cấu hình đăng nhập bên thứ ba. Vui lòng thử lại hoặc đăng nhập bằng email.",
+              )
+            : t(
+                "Google sign-in could not load. Use GitHub or email sign-in.",
+                "Không thể tải nút Google. Hãy dùng GitHub hoặc email.",
+              )}
         </p>
       )}
     </div>
