@@ -42,41 +42,81 @@ public class AdminRuntimeController {
   var target = settings.integrations().stream()
           .filter(i -> i.id().equals(id))
           .findFirst()
-          .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Integration not found"));
+          .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "INTEGRATION_NOT_FOUND", "Integration not found"));
   long started = System.nanoTime();
   boolean reachable;
   String status;
+  String probeCode;
+  Integer httpStatus = null;
   String message;
   if ("github".equals(id)) {
    try {
-    var client = java.net.http.HttpClient.newBuilder()
-            .connectTimeout(java.time.Duration.ofSeconds(3))
-            .build();
-    var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://api.github.com"))
-            .timeout(java.time.Duration.ofSeconds(3))
-            .method("HEAD", java.net.http.HttpRequest.BodyPublishers.noBody())
-            .header("User-Agent", "MAVIS-Admin-Probe")
-            .build();
-    int code = client.send(req, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
-    reachable = code >= 200 && code < 500;
-    status = reachable ? "REACHABLE" : "DEGRADED";
-    message = "GitHub API responded HTTP " + code;
+    int code = probeGitHubHttpStatus();
+    httpStatus = code;
+    if (code >= 200 && code < 300) {
+     reachable = true; status = "REACHABLE"; probeCode = "OK";
+     message = "GitHub API responded HTTP " + code;
+    } else if (code == 401 || code == 403) {
+     reachable = false; status = "AUTH_INVALID_KEY"; probeCode = "AUTH_INVALID_KEY";
+     message = "GitHub API rejected credentials (HTTP " + code + ").";
+    } else if (code == 402) {
+     reachable = false; status = "QUOTA_EXCEEDED"; probeCode = "QUOTA_EXCEEDED";
+     message = "GitHub API quota exceeded (HTTP 402).";
+    } else if (code == 429) {
+     reachable = false; status = "RATE_LIMITED"; probeCode = "RATE_LIMITED";
+     message = "GitHub API rate limit exceeded (HTTP 429).";
+    } else {
+     reachable = false; status = "DEGRADED"; probeCode = "UPSTREAM_UNAVAILABLE";
+     message = "GitHub API responded HTTP " + code;
+    }
    } catch (Exception ex) {
-    reachable = false;
-    status = "UNREACHABLE";
+    reachable = false; status = "UNREACHABLE"; probeCode = "UPSTREAM_UNAVAILABLE";
     message = "GitHub API probe failed: " + ex.getClass().getSimpleName();
    }
   } else if ("gemini-ai".equals(id)) {
-   reachable = keys.hasValidKey();
-   status = reachable ? "CONFIGURED" : "NOT_CONFIGURED";
-   message = reachable
-           ? "Gemini API credentials configured and ready."
-           : "Gemini API key is not configured on this server.";
+   if (!keys.hasValidKey()) {
+    reachable = false; status = "NOT_CONFIGURED"; probeCode = "NOT_CONFIGURED";
+    message = "Gemini API key is not configured on this server.";
+   } else {
+    Optional<String> resolvedKey = keys.resolveApiKey();
+    if (resolvedKey == null || resolvedKey.isEmpty()) {
+     reachable = true; status = "CONFIGURED"; probeCode = "OK";
+     message = "Gemini API credentials configured and ready.";
+    } else {
+     try {
+      int code = probeGeminiHttpStatus(resolvedKey.get());
+      httpStatus = code;
+      if (code >= 200 && code < 300) {
+       reachable = true; status = "CONFIGURED"; probeCode = "OK";
+       message = "Gemini API credentials verified (HTTP " + code + ").";
+      } else if (code == 401 || code == 403) {
+       reachable = false; status = "AUTH_INVALID_KEY"; probeCode = "AUTH_INVALID_KEY";
+       message = "Gemini API rejected the configured key (HTTP " + code + ").";
+      } else if (code == 402) {
+       reachable = false; status = "QUOTA_EXCEEDED"; probeCode = "QUOTA_EXCEEDED";
+       message = "Gemini API quota exceeded (HTTP 402).";
+      } else if (code == 429) {
+       reachable = false; status = "RATE_LIMITED"; probeCode = "RATE_LIMITED";
+       message = "Gemini API rate limit exceeded (HTTP 429).";
+      } else {
+       reachable = false; status = "DEGRADED"; probeCode = "UPSTREAM_UNAVAILABLE";
+       message = "Gemini API responded HTTP " + code + ".";
+      }
+     } catch (Exception ex) {
+      reachable = false; status = "UNREACHABLE"; probeCode = "UPSTREAM_UNAVAILABLE";
+      message = "Gemini API probe failed: " + ex.getClass().getSimpleName();
+     }
+    }
+   }
   } else if ("otel-collector".equals(id)) {
    if (queueCoordinator != null) {
     var health = queueCoordinator.getRuntimeHealth();
-    reachable = !"UNAVAILABLE".equalsIgnoreCase(health.surveyReadiness());
-    status = health.surveyReadiness();
+    String readiness = Objects.toString(health.surveyReadiness(), "UNAVAILABLE");
+    reachable = "READY".equalsIgnoreCase(readiness);
+    status = readiness;
+    probeCode = reachable ? "OK"
+            : ("BLOCKED".equalsIgnoreCase(readiness) ? "DOCKER_BLOCKED"
+            : ("DEGRADED".equalsIgnoreCase(readiness) ? "DEGRADED" : "UPSTREAM_UNAVAILABLE"));
     message = health.maxActiveSessions() <= 0
             ? "Runner " + health.runnerMode() + " (" + health.effectiveOciRuntime()
                 + ") · active " + health.activeSessions()
@@ -85,26 +125,52 @@ public class AdminRuntimeController {
                 + ") · slots " + health.activeSessions() + "/" + health.maxActiveSessions()
                 + " · queue " + health.queuedSessions() + "/" + health.maxQueuedSessions();
    } else {
-    reachable = false;
-    status = "UNAVAILABLE";
+    reachable = false; status = "UNAVAILABLE"; probeCode = "UPSTREAM_UNAVAILABLE";
     message = "RuntimeQueueCoordinator unavailable on this node.";
    }
   } else {
-   reachable = false;
-   status = "UNVERIFIED";
+   reachable = false; status = "UNVERIFIED"; probeCode = "UPSTREAM_UNAVAILABLE";
    message = "No live probe configured for integration " + id;
   }
   long latencyMs = Math.max(1L, (System.nanoTime() - started) / 1_000_000L);
-  record("TEST_INTEGRATION", "INTEGRATION", id, Map.of("reachable", reachable, "status", status, "latencyMs", latencyMs));
-  return ApiResponse.success(Map.of(
-          "id", target.id(),
-          "name", target.name(),
-          "enabled", target.enabled(),
-          "reachable", reachable,
-          "status", status,
-          "latencyMs", latencyMs,
-          "message", message,
-          "checkedAt", OffsetDateTime.now().toString()));
+  record("TEST_INTEGRATION", "INTEGRATION", id, Map.of("reachable", reachable, "status", status, "probeCode", probeCode, "latencyMs", latencyMs));
+  Map<String, Object> out = new LinkedHashMap<>();
+  out.put("id", target.id());
+  out.put("name", target.name());
+  out.put("enabled", target.enabled());
+  out.put("reachable", reachable);
+  out.put("status", status);
+  out.put("probeCode", probeCode);
+  if (httpStatus != null) out.put("httpStatus", httpStatus);
+  out.put("latencyMs", latencyMs);
+  out.put("message", message);
+  out.put("checkedAt", OffsetDateTime.now().toString());
+  return ApiResponse.success(out);
+ }
+
+ protected int probeGitHubHttpStatus() throws Exception {
+  var client = java.net.http.HttpClient.newBuilder()
+          .connectTimeout(java.time.Duration.ofSeconds(3))
+          .build();
+  var req = java.net.http.HttpRequest.newBuilder(java.net.URI.create("https://api.github.com"))
+          .timeout(java.time.Duration.ofSeconds(3))
+          .method("HEAD", java.net.http.HttpRequest.BodyPublishers.noBody())
+          .header("User-Agent", "MAVIS-Admin-Probe")
+          .build();
+  return client.send(req, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
+ }
+
+ protected int probeGeminiHttpStatus(String apiKey) throws Exception {
+  var client = java.net.http.HttpClient.newBuilder()
+          .connectTimeout(java.time.Duration.ofSeconds(5))
+          .build();
+  var req = java.net.http.HttpRequest.newBuilder(
+          java.net.URI.create("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"))
+          .timeout(java.time.Duration.ofSeconds(5))
+          .header("x-goog-api-key", apiKey)
+          .GET()
+          .build();
+  return client.send(req, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
  }
  @GetMapping({"/profiles","/runner-profiles"}) public ApiResponse<?> profiles(){policy.requireSystemAdmin();return ApiResponse.success(settings.profiles());}
  @PatchMapping({"/profiles/{id}","/runner-profiles/{id}"}) public ApiResponse<?> profile(@PathVariable String id,@Valid @RequestBody ProfileUpdate r){policy.requireSystemAdmin();return ApiResponse.success(settings.updateProfile(id,r.enabled(),r.expectedRevision(),r.memoryMiB(),r.cpus(),r.timeoutSeconds(),n->record("CONFIGURE_RUNNER_PROFILE","RUNNER_PROFILE",id,Map.of("enabled",n.enabled(),"revision",n.revision(),"memoryMiB",n.memoryMiB(),"cpus",n.cpus(),"timeoutSeconds",n.timeoutSeconds()))));}
@@ -187,11 +253,15 @@ public class AdminRuntimeController {
   policy.requireSystemAdmin();
   RuntimeSession session = sessions.findById(sessionId)
           .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Runtime session not found"));
-  String previousStatus = session.getExecutionStatus();
+  String previousStatus = Objects.toString(session.getExecutionStatus(), "UNKNOWN");
+  boolean alreadyTerminal = Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEOUT")
+          .contains(previousStatus.toUpperCase(Locale.ROOT));
   RuntimeSessionResponseDTO stopped = runtime.stopSession(sessionId);
-  audit.recordAuditLog("ADMIN_FORCE_STOP_RUNTIME_SESSION", "RUNTIME_SESSION", sessionId,
-          Map.of("previousStatus", Objects.toString(previousStatus, "UNKNOWN"),
-                  "newStatus", Objects.toString(stopped.getExecutionStatus(), "UNKNOWN")));
+  if (!alreadyTerminal) {
+   audit.recordAuditLog("ADMIN_FORCE_STOP_RUNTIME_SESSION", "RUNTIME_SESSION", sessionId,
+           Map.of("previousStatus", previousStatus,
+                   "newStatus", Objects.toString(stopped.getExecutionStatus(), "UNKNOWN")));
+  }
   return ApiResponse.success("Đã gửi yêu cầu dừng phiên Runtime", stopped);
  }
  @GetMapping("/runtime-health")

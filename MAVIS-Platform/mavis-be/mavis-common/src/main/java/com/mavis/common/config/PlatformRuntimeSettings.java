@@ -17,15 +17,19 @@ public class PlatformRuntimeSettings {
  public synchronized List<Integration> integrations(){return List.copyOf(integrations.values());}
  public synchronized List<Profile> profiles(){return List.copyOf(profiles.values());}
  public synchronized boolean enabled(String id){return integration(id).enabled();}
- private Integration integration(String id){var item=integrations.get(id);if(item==null)throw new BusinessException(ErrorCode.NOT_FOUND);return item;}
- public synchronized Profile profile(String id){var p=profiles.get(id);if(p==null)throw new BusinessException(ErrorCode.BAD_REQUEST,"Unknown execution profile");return p;}
+ private Integration integration(String id){var item=integrations.get(id);if(item==null)throw new BusinessException(ErrorCode.NOT_FOUND,"INTEGRATION_NOT_FOUND","Integration not found");return item;}
+ public synchronized Profile profile(String id){var p=profiles.get(id);if(p==null)throw new BusinessException(ErrorCode.NOT_FOUND,"RUNTIME_PROFILE_NOT_FOUND","Unknown execution profile");return p;}
  public void requireIntegration(String id){if(!enabled(id))throw new BusinessException(ErrorCode.FORBIDDEN,"Integration is disabled");}
  public Profile requireProfile(String id){var p=profile(id);if(!p.enabled())throw new BusinessException(ErrorCode.FORBIDDEN,"Execution profile is disabled");return p;}
- public synchronized Integration updateIntegration(String id,boolean enabled,int expected,Consumer<Integration> audit){var old=integration(id);if(old.revision()!=expected)throw new BusinessException(ErrorCode.CONFLICT);var next=new Integration(id,old.name(),enabled,expected+1);audit.accept(next);integrations.put(id,next);return next;}
+ public synchronized Integration updateIntegration(String id,boolean enabled,int expected,Consumer<Integration> audit){var old=integration(id);if(old.revision()!=expected)throw new BusinessException(ErrorCode.CONFLICT,"INTEGRATION_CONFLICT","Integration revision conflict");var next=new Integration(id,old.name(),enabled,expected+1);audit.accept(next);integrations.put(id,next);return next;}
  public synchronized Profile updateProfile(String id,boolean enabled,int expected,Integer memory,Double cpus,Integer timeout,Consumer<Profile> audit){
-  var old=profile(id);if(old.revision()!=expected)throw new BusinessException(ErrorCode.CONFLICT);
+  var old=profile(id);if(old.revision()!=expected)throw new BusinessException(ErrorCode.CONFLICT,"RUNTIME_PROFILE_CONFLICT","Runtime profile revision conflict");
   int m=memory==null?old.memoryMiB():memory,t=timeout==null?old.timeoutSeconds():timeout;double c=cpus==null?old.cpus():cpus;
-  if(m<64||m>2048||!Double.isFinite(c)||c<=0||c>4||t<1||t>300)throw new BusinessException(ErrorCode.BAD_REQUEST,"Runner limits outside supported range");
+  Map<String,String> fieldErrors=new LinkedHashMap<>();
+  if(m<64||m>2048)fieldErrors.put("memoryMiB","Memory limit must be between 64 and 2048 MiB.");
+  if(!Double.isFinite(c)||c<=0||c>4)fieldErrors.put("cpus","CPU limit must be between 0.01 and 4 cores.");
+  if(t<1||t>300)fieldErrors.put("timeoutSeconds","Timeout must be between 1 and 300 seconds.");
+  if(!fieldErrors.isEmpty())throw new BusinessException(ErrorCode.BAD_REQUEST,"RUNTIME_PROFILE_BOUNDS_INVALID","Runner limits outside supported range").withFieldErrors(fieldErrors);
   var next=new Profile(id,old.name(),enabled,expected+1,m,c,t);audit.accept(next);profiles.put(id,next);return next;
  }
 }

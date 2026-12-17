@@ -11,6 +11,7 @@ import {
 } from "@/lib/list-return-state";
 import {
   Activity,
+  AlertTriangle,
   ArrowUpRight,
   CheckCircle2,
   Clock,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import { summarizeJobModel } from "@/lib/navigation/admin-job-review";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
+import { ApiError } from "@/lib/errors/api-error";
 import { DataTable, DetailPanel, StatusBadge, SummaryCard } from "@/components/shared/data";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { RequestState, ErrorState } from "@/components/shared/request-state";
@@ -49,6 +51,7 @@ export function Accounts() {
   const createAcc = useApiMutation("createAccount");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [createError, setCreateError] = useState("");
   const createFormRef = useRef<HTMLDivElement>(null);
   const createNameRef = useRef<HTMLInputElement>(null);
   const [fullName, setFullName] = useState("");
@@ -88,7 +91,24 @@ export function Accounts() {
   };
   const submitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim() || !email.trim() || password.trim().length < 8) return;
+    setCreateError("");
+    if (!fullName.trim()) {
+      setCreateError(t("Enter the user's full name.", "Vui lòng nhập họ và tên người dùng."));
+      return;
+    }
+    if (!email.trim()) {
+      setCreateError(t("Enter an email address.", "Vui lòng nhập địa chỉ email."));
+      return;
+    }
+    if (!password.trim() || password.trim().length < 8) {
+      setCreateError(
+        t(
+          "Password cannot be blank or spaces only (minimum 8 characters).",
+          "Mật khẩu không được để trống hoặc chỉ gồm khoảng trắng (tối thiểu 8 ký tự).",
+        ),
+      );
+      return;
+    }
     try {
       await createAcc.mutateAsync({
         fullName: fullName.trim(),
@@ -99,6 +119,7 @@ export function Accounts() {
       setFullName("");
       setEmail("");
       setPassword("");
+      setCreateError("");
       setShowCreate(false);
     } catch {
       /* ErrorState displays message */
@@ -169,7 +190,11 @@ export function Accounts() {
           size="sm"
           variant={showCreate ? "outline" : "default"}
           className={showCreate ? undefined : "bg-emerald-600 text-white hover:bg-emerald-700"}
-          onClick={() => setShowCreate((open) => !open)}
+          onClick={() => {
+            createAcc.reset();
+            setCreateError("");
+            setShowCreate((open) => !open);
+          }}
         >
           {showCreate ? (
             <X className="mr-1 size-4" aria-hidden="true" />
@@ -226,6 +251,11 @@ export function Accounts() {
               </Button>
             </div>
           </form>
+          {createError && (
+            <p role="alert" className="mt-2 text-xs font-medium text-destructive">
+              {createError}
+            </p>
+          )}
           {createAcc.error && <ErrorState error={createAcc.error} />}
           </DetailPanel>
         </div>
@@ -510,24 +540,35 @@ export function Integrations() {
               <DetailPanel key={item.id} title={t(item.name)}>
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={item.enabled ? t("Enabled", "Đang bật") : t("Disabled", "Đang tắt")} />
-                  {tested && (
-                    <StatusBadge
-                      status={
-                        tested.status?.toUpperCase() === "DEGRADED"
-                          ? `${t("Degraded", "Suy giảm")} · ${tested.latencyMs}ms`
-                          : tested.reachable
-                            ? `${t("Connected", "Kết nối tốt")} · ${tested.latencyMs}ms`
-                            : `${t("Unreachable", "Không kết nối được")} · ${tested.status}`
-                      }
-                      variant={
-                        tested.status?.toUpperCase() === "DEGRADED"
-                          ? "warning"
-                          : tested.reachable
-                            ? "success"
-                            : "warning"
-                      }
-                    />
-                  )}
+                  {tested && (() => {
+                    const pCode = (tested.probeCode ?? tested.status ?? "").toUpperCase();
+                    const isAuthFail = pCode === "AUTH_INVALID_KEY";
+                    const isQuotaFail = pCode === "QUOTA_EXCEEDED";
+                    const isRateLimit = pCode === "RATE_LIMITED";
+                    const isDockerBlocked = pCode === "DOCKER_BLOCKED";
+                    const isNotConfig = pCode === "NOT_CONFIGURED";
+                    const label = tested.reachable
+                      ? `${t("Connected", "Kết nối tốt")} · ${tested.latencyMs}ms`
+                      : isAuthFail
+                        ? `${t("Invalid API key (401)", "Sai khóa xác thực (401)")}`
+                        : isQuotaFail
+                          ? `${t("Quota exceeded (402)", "Hết hạn mức (402)")}`
+                          : isRateLimit
+                            ? `${t("Rate limited (429)", "Giới hạn tần suất (429)")}`
+                            : isDockerBlocked
+                              ? t("Docker blocked", "Docker đang dừng")
+                              : isNotConfig
+                                ? t("Not configured", "Chưa cấu hình khóa")
+                                : pCode === "DEGRADED"
+                                  ? `${t("Degraded", "Suy giảm")} · ${tested.latencyMs}ms`
+                                  : `${t("Unreachable", "Mất kết nối")} · ${tested.status}`;
+                    const variant = tested.reachable
+                      ? "success"
+                      : isAuthFail || isQuotaFail || isDockerBlocked
+                        ? "destructive"
+                        : "warning";
+                    return <StatusBadge status={label} variant={variant} />;
+                  })()}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {t("Revision", "Phiên bản")} {item.revision} ·{" "}
@@ -545,8 +586,38 @@ export function Integrations() {
                       : t("Connection not verified.", "Chưa xác minh kết nối.")}
                 </p>
                 {tested && (
-                  <p role="status" className="rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs text-foreground">
-                    {tested.message}
+                  <p role={tested.reachable ? "status" : "alert"} className="rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs text-foreground">
+                    {tested.reachable
+                      ? tested.message
+                      : tested.probeCode === "AUTH_INVALID_KEY"
+                        ? t(
+                            "The configured API key or token is invalid or revoked. Update credentials and re-test.",
+                            "Khóa API hiện tại không hợp lệ hoặc đã bị thu hồi nên dịch vụ từ chối xác thực. Hãy cập nhật khóa mới trong cấu hình môi trường rồi kiểm tra lại.",
+                          )
+                        : tested.probeCode === "QUOTA_EXCEEDED"
+                          ? t(
+                              "Provider account quota is exhausted (HTTP 402). Top up billing or check plan limits.",
+                              "Tài khoản tích hợp đã hết hạn mức sử dụng (HTTP 402). Hãy kiểm tra gói cước hoặc nạp thêm hạn mức.",
+                            )
+                          : tested.probeCode === "RATE_LIMITED"
+                            ? t(
+                                "Provider temporarily rate-limited the probe (HTTP 429). Wait a moment and retry.",
+                                "Nhà cung cấp đang tạm giới hạn tần suất kiểm tra (HTTP 429). Vui lòng đợi ít giây rồi kiểm tra lại.",
+                              )
+                            : tested.probeCode === "DOCKER_BLOCKED"
+                              ? t(
+                                  "Docker runtime is stopped or unreachable on the Runner host. Start Docker or check Runner heartbeat.",
+                                  "Dịch vụ Docker trên máy chủ Runner đang ngừng hoặc không phản hồi. Hãy kiểm tra trạng thái Runner trước khi thử lại.",
+                                )
+                              : tested.probeCode === "NOT_CONFIGURED"
+                                ? t(
+                                    "Service credentials are not configured on this server yet.",
+                                    "Chưa cấu hình khóa kết nối cho dịch vụ này trên máy chủ.",
+                                  )
+                                : t(
+                                    "Service or Runner host is temporarily unreachable. Verify connectivity and retry.",
+                                    "Dịch vụ ngoài hoặc máy chủ Runner hiện không thể kết nối. Hãy kiểm tra mạng và bấm Kiểm tra lại.",
+                                  )}
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
@@ -559,7 +630,9 @@ export function Integrations() {
                   >
                     {probingId === item.id
                       ? t("Testing…", "Đang kiểm tra…")
-                      : t("Test connection", "Kiểm tra kết nối")}
+                      : tested && !tested.reachable
+                        ? t("Re-test", "Kiểm tra lại")
+                        : t("Test connection", "Kiểm tra kết nối")}
                   </Button>
                   <Button
                     type="button"
@@ -657,6 +730,7 @@ export function AdminStudioSetup() {
   const runtimeHealth = useApiQuery("adminRuntimeHealth", {}, { refreshMs: 30000 });
   const sweepOrphans = useApiMutation("adminSweepOrphans");
   const [tab, setTab] = useState<"profiles" | "sessions">("profiles");
+  const [savedProfileId, setSavedProfileId] = useState<string | null>(null);
 
   const rt = runtimeHealth.data;
   const readiness = rt?.surveyReadiness;
@@ -822,15 +896,28 @@ export function AdminStudioSetup() {
 
       {sweepOrphans.data && (
         <div
-          role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-medium text-emerald-700 dark:text-emerald-300"
+          role={sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER" ? "alert" : "status"}
+          className={`flex items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium ${
+            sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER"
+              ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+              : "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+          }`}
         >
-          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+          {sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER" ? (
+            <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
           <span>
-            {t(
-              `Sweep completed: ${sweepOrphans.data.orphansRemoved} orphan stack(s) removed${sweepOrphans.data.diskPruned ? " · stale cache pruned" : ""}.`,
-              `Đã dọn dẹp xong: xóa ${sweepOrphans.data.orphansRemoved} stack mồ côi${sweepOrphans.data.diskPruned ? " · đã giải phóng bộ đệm ổ đĩa" : ""}.`,
-            )}
+            {sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER"
+              ? t(
+                  "Remote Worker mode is active: local orphan sweep was skipped because containers run on a separate Runner host.",
+                  "Hệ thống đang chạy chế độ Remote Worker: bỏ qua quét container cục bộ do Docker đang chạy trên máy chủ Runner riêng.",
+                )
+              : t(
+                  `Sweep completed: ${sweepOrphans.data.orphansRemoved} orphan stack(s) removed${sweepOrphans.data.diskPruned ? " · stale cache pruned" : ""}.`,
+                  `Đã dọn dẹp xong: xóa ${sweepOrphans.data.orphansRemoved} stack mồ côi${sweepOrphans.data.diskPruned ? " · đã giải phóng bộ đệm ổ đĩa" : ""}.`,
+                )}
           </span>
         </div>
       )}
@@ -907,7 +994,13 @@ export function AdminStudioSetup() {
         <RequestState query={q} empty={!profiles.length}>
           <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
             {profiles.map((p) => (
-              <ProfileForm key={p.id + ":" + p.revision} item={p} />
+              <ProfileForm
+                key={p.id + ":" + p.revision}
+                item={p}
+                savedRecently={savedProfileId === p.id}
+                onSaved={() => setSavedProfileId(p.id)}
+                onReload={() => void q.refetch()}
+              />
             ))}
           </div>
         </RequestState>
@@ -923,6 +1016,7 @@ export function RuntimeProfiles() {
     requestedTab === "profiles" || requestedTab === "sessions" ? requestedTab : null;
   const q = useApiQuery("profiles", {}, { enabled: legacyTab === "profiles" });
   const runtimeHealth = useApiQuery("adminRuntimeHealth", {}, { refreshMs: 30000 });
+  const [savedProfileId, setSavedProfileId] = useState<string | null>(null);
   return (
     <div className="space-y-5">
       <AdminCommandHeader
@@ -975,7 +1069,13 @@ export function RuntimeProfiles() {
           <RequestState query={q} empty={!q.data?.length}>
             <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border/80 bg-card shadow-xs">
               {q.data?.map((p) => (
-                <ProfileForm key={p.id + ":" + p.revision} item={p} />
+                <ProfileForm
+                  key={p.id + ":" + p.revision}
+                  item={p}
+                  savedRecently={savedProfileId === p.id}
+                  onSaved={() => setSavedProfileId(p.id)}
+                  onReload={() => void q.refetch()}
+                />
               ))}
             </div>
           </RequestState>
@@ -989,16 +1089,28 @@ export function RuntimeProfiles() {
     </div>
   );
 }
-function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
+function ProfileForm({
+  item,
+  savedRecently = false,
+  onSaved,
+  onReload,
+}: {
+  item: Response<"profiles">[number];
+  savedRecently?: boolean;
+  onSaved?: () => void;
+  onReload?: () => void;
+}) {
   const { t } = useLocale();
   const save = useApiMutation("configureProfile");
   const initialMemory = item.memoryMiB ?? 256;
   const initialCpus = item.cpus ?? 1;
   const initialTimeout = item.timeoutSeconds ?? 120;
   const [enabled, setEnabled] = useState(item.enabled);
-  const [memory, setMemory] = useState(initialMemory);
-  const [cpus, setCpus] = useState(initialCpus);
-  const [timeout, setTimeout] = useState(initialTimeout);
+  const [memoryInput, setMemoryInput] = useState(String(initialMemory));
+  const [cpusInput, setCpusInput] = useState(String(initialCpus));
+  const [timeoutInput, setTimeoutInput] = useState(String(initialTimeout));
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState("");
 
   const meta = PROFILE_METADATA[item.id] ?? PROFILE_METADATA[item.name];
   const displayTitle = meta ? t(meta.titleEn, meta.titleVi) : prettifyProfileName(item.name);
@@ -1008,25 +1120,70 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
         "Container execution limits for Studio Live sandbox sessions.",
         "Giới hạn tài nguyên container cho các phiên Studio Live.",
       );
+  const parsedMemory = Number(memoryInput);
+  const parsedCpus = Number(cpusInput);
+  const parsedTimeout = Number(timeoutInput);
   const dirty =
     enabled !== item.enabled ||
-    memory !== initialMemory ||
-    cpus !== initialCpus ||
-    timeout !== initialTimeout;
+    memoryInput !== String(initialMemory) ||
+    cpusInput !== String(initialCpus) ||
+    timeoutInput !== String(initialTimeout);
+
+  const serverFieldErrors =
+    save.error instanceof ApiError && save.error.fieldErrors ? save.error.fieldErrors : {};
+  const mergedFieldErrors = { ...serverFieldErrors, ...fieldErrors };
+  const isConflict =
+    save.error instanceof ApiError &&
+    (save.error.status === 409 || save.error.code === "RUNTIME_PROFILE_CONFLICT");
 
   return (
     <form
       className={`px-5 py-4 transition-colors hover:bg-muted/20 ${!enabled ? "opacity-75" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate({
-          profileId: item.id,
-          expectedRevision: item.revision,
-          enabled,
-          memoryMiB: memory,
-          cpus,
-          timeoutSeconds: timeout,
-        });
+        save.reset();
+        const nextErrors: Record<string, string> = {};
+        if (!memoryInput.trim() || !Number.isInteger(parsedMemory) || parsedMemory < 64 || parsedMemory > 2048) {
+          nextErrors["memoryMiB"] = t(
+            "RAM must be a whole number between 64 and 2048 MiB.",
+            "RAM phải là số nguyên trong khoảng 64–2048 MiB.",
+          );
+        }
+        if (!cpusInput.trim() || !Number.isFinite(parsedCpus) || parsedCpus < 0.01 || parsedCpus > 4) {
+          nextErrors["cpus"] = t(
+            "CPU must be between 0.01 and 4 cores.",
+            "CPU phải nằm trong khoảng 0.01–4 nhân.",
+          );
+        }
+        if (!timeoutInput.trim() || !Number.isInteger(parsedTimeout) || parsedTimeout < 1 || parsedTimeout > 300) {
+          nextErrors["timeoutSeconds"] = t(
+            "Timeout must be between 1 and 300 seconds.",
+            "Thời gian chờ phải từ 1–300 giây.",
+          );
+        }
+        if (Object.keys(nextErrors).length > 0) {
+          setFieldErrors(nextErrors);
+          setFormError(
+            t(
+              "Profile limits must stay within supported bounds (RAM 64–2048 MiB, CPU 0.01–4, Timeout 1–300s). Fix the highlighted field(s).",
+              "Giới hạn cấu hình phải nằm trong khung an toàn (RAM 64–2048 MiB, CPU 0.01–4, Timeout 1–300 giây). Hãy chỉnh lại ô đang báo đỏ.",
+            ),
+          );
+          return;
+        }
+        setFieldErrors({});
+        setFormError("");
+        save.mutate(
+          {
+            profileId: item.id,
+            expectedRevision: item.revision,
+            enabled,
+            memoryMiB: parsedMemory,
+            cpus: parsedCpus,
+            timeoutSeconds: parsedTimeout,
+          },
+          { onSuccess: () => onSaved?.() },
+        );
       }}
     >
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.25fr)_auto_auto] lg:items-center">
@@ -1079,9 +1236,14 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
                 min={64}
                 max={2048}
                 required
+                aria-invalid={mergedFieldErrors["memoryMiB"] ? true : undefined}
                 className="h-8 font-mono text-xs tabular-nums"
-                value={memory}
-                onChange={(e) => setMemory(Number(e.target.value))}
+                value={memoryInput}
+                onChange={(e) => {
+                  setMemoryInput(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, memoryMiB: "" }));
+                  setFormError("");
+                }}
               />
             </label>
 
@@ -1096,9 +1258,14 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
                 max={4}
                 step={0.01}
                 required
+                aria-invalid={mergedFieldErrors["cpus"] ? true : undefined}
                 className="h-8 font-mono text-xs tabular-nums"
-                value={cpus}
-                onChange={(e) => setCpus(Number(e.target.value))}
+                value={cpusInput}
+                onChange={(e) => {
+                  setCpusInput(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, cpus: "" }));
+                  setFormError("");
+                }}
               />
             </label>
 
@@ -1112,9 +1279,14 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
                 min={1}
                 max={300}
                 required
+                aria-invalid={mergedFieldErrors["timeoutSeconds"] ? true : undefined}
                 className="h-8 font-mono text-xs tabular-nums"
-                value={timeout}
-                onChange={(e) => setTimeout(Number(e.target.value))}
+                value={timeoutInput}
+                onChange={(e) => {
+                  setTimeoutInput(e.target.value);
+                  setFieldErrors((prev) => ({ ...prev, timeoutSeconds: "" }));
+                  setFormError("");
+                }}
               />
             </label>
           </div>
@@ -1125,18 +1297,20 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
           >
             {PROFILE_PRESETS.map((preset) => {
               const active =
-                memory === preset.memoryMiB &&
-                cpus === preset.cpus &&
-                timeout === preset.timeoutSeconds;
+                parsedMemory === preset.memoryMiB &&
+                parsedCpus === preset.cpus &&
+                parsedTimeout === preset.timeoutSeconds;
               return (
                 <button
                   key={preset.id}
                   type="button"
                   title={`${preset.memoryMiB} MiB · ${preset.cpus} vCPU · ${preset.timeoutSeconds}s`}
                   onClick={() => {
-                    setMemory(preset.memoryMiB);
-                    setCpus(preset.cpus);
-                    setTimeout(preset.timeoutSeconds);
+                    setMemoryInput(String(preset.memoryMiB));
+                    setCpusInput(String(preset.cpus));
+                    setTimeoutInput(String(preset.timeoutSeconds));
+                    setFieldErrors({});
+                    setFormError("");
                   }}
                   className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
@@ -1164,14 +1338,17 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
               disabled={save.isPending}
               onClick={() => {
                 setEnabled(item.enabled);
-                setMemory(initialMemory);
-                setCpus(initialCpus);
-                setTimeout(initialTimeout);
+                setMemoryInput(String(initialMemory));
+                setCpusInput(String(initialCpus));
+                setTimeoutInput(String(initialTimeout));
+                setFieldErrors({});
+                setFormError("");
+                save.reset();
               }}
             >
               <RotateCcw className="size-3.5" aria-hidden="true" />
             </Button>
-          ) : save.isSuccess ? (
+          ) : save.isSuccess || savedRecently ? (
             <span
               role="status"
               className="inline-flex items-center gap-1 pr-1 text-xs font-medium text-emerald-600 dark:text-emerald-400"
@@ -1193,9 +1370,17 @@ function ProfileForm({ item }: { item: Response<"profiles">[number] }) {
         </div>
       </div>
 
-      {save.error && (
+      {formError && (
+        <p role="alert" className="mt-3 text-xs font-medium text-destructive">
+          {formError}
+        </p>
+      )}
+      {save.error && !formError && (
         <div className="mt-3">
-          <ErrorState error={save.error} />
+          <ErrorState
+            error={save.error}
+            onRetry={isConflict && onReload ? onReload : undefined}
+          />
         </div>
       )}
     </form>
@@ -1241,6 +1426,42 @@ export function PlatformUsage() {
       </AdminToolbar>
       <RequestState query={q}>
         <div className="space-y-5">
+          {(q.data?.status === "UNAVAILABLE" ||
+            providers.some(
+              (p) =>
+                p.providerStatusCode === "AUTH_FAILED" ||
+                p.providerStatusCode === "QUOTA_EXCEEDED" ||
+                p.providerStatusCode === "RATE_LIMITED" ||
+                p.providerStatusCode === "UNAVAILABLE",
+            )) && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-900 dark:text-amber-200"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+                <span>
+                  {q.data?.status === "UNAVAILABLE"
+                    ? t(
+                        "Usage telemetry storage is temporarily unavailable. Check backend storage and retry.",
+                        "Không thể đọc dữ liệu thống kê AI từ cơ sở dữ liệu lúc này. Vui lòng kiểm tra lưu trữ và bấm Thử đồng bộ lại.",
+                      )
+                    : t(
+                        "Could not sync live quota from OpenAI/Gemini (invalid key, quota limit, or upstream outage). Locally recorded MAVIS token usage below remains available.",
+                        "Không thể đồng bộ hạn mức trực tiếp từ OpenAI/Gemini do khóa quản trị không hợp lệ hoặc dịch vụ tạm gián đoạn. Số liệu token ghi nhận cục bộ vẫn đang hiển thị bình thường.",
+                      )}
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => void q.refetch()}
+              >
+                {t("Retry sync", "Thử đồng bộ lại")}
+              </Button>
+            </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-3">
             <SummaryCard
               label={t("Input tokens", "Token đầu vào")}

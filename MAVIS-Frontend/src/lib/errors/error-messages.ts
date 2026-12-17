@@ -940,6 +940,74 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Điều kiện tiên quyết phải là các bài Lab đã được xuất bản trong cùng lớp học này.",
     en: publicErrors.LAB_PREREQUISITE_INVALID,
   },
+  ANNOUNCEMENT_NOT_FOUND: {
+    vi: "Thông báo hệ thống bạn chọn không còn tồn tại hoặc đã bị xóa trước đó. Vui lòng làm mới danh sách để cập nhật.",
+    en: publicErrors.ANNOUNCEMENT_NOT_FOUND,
+  },
+  ANNOUNCEMENT_SCHEDULE_INVALID: {
+    vi: "Thời điểm hẹn công bố thông báo phải nằm ở tương lai. Hãy chọn lại ngày giờ hợp lệ hoặc để trống nếu muốn công bố ngay.",
+    en: publicErrors.ANNOUNCEMENT_SCHEDULE_INVALID,
+  },
+  ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH: {
+    vi: "Thời điểm hết hạn thông báo phải diễn ra sau thời điểm công bố. Vui lòng chỉnh lại ngày hết hạn rồi lưu lại.",
+    en: publicErrors.ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH,
+  },
+  ANNOUNCEMENT_WORKSPACE_REQUIRED: {
+    vi: "Khi chọn gửi thông báo theo lớp học, bạn cần chọn ít nhất một lớp học nhận thông báo.",
+    en: publicErrors.ANNOUNCEMENT_WORKSPACE_REQUIRED,
+  },
+  ANNOUNCEMENT_WORKSPACE_NOT_FOUND: {
+    vi: "Một hoặc nhiều lớp học đã chọn không còn tồn tại trên hệ thống. Vui lòng tải lại danh sách và chọn lại.",
+    en: publicErrors.ANNOUNCEMENT_WORKSPACE_NOT_FOUND,
+  },
+  ANNOUNCEMENT_STATUS_INVALID: {
+    vi: "Trạng thái thông báo không hợp lệ. Vui lòng chọn một bộ lọc trạng thái được hỗ trợ.",
+    en: publicErrors.ANNOUNCEMENT_STATUS_INVALID,
+  },
+  ANNOUNCEMENT_FIELD_INVALID: {
+    vi: "Giá trị mức ưu tiên, đối tượng hoặc trạng thái thông báo chưa hợp lệ. Hãy kiểm tra lại các trường thông tin.",
+    en: publicErrors.ANNOUNCEMENT_FIELD_INVALID,
+  },
+  ADMIN_SELF_LOCK_FORBIDDEN: {
+    vi: "Bạn không thể tự khóa tài khoản Quản trị viên đang đăng nhập để tránh mất quyền quản trị hệ thống. Nếu cần thay đổi, hãy nhờ một Quản trị viên khác thực hiện.",
+    en: publicErrors.ADMIN_SELF_LOCK_FORBIDDEN,
+  },
+  ADMIN_SELF_DEMOTE_FORBIDDEN: {
+    vi: "Bạn không thể tự hạ vai trò quản trị của chính tài khoản đang đăng nhập. Hãy nhờ một Quản trị viên khác thực hiện thao tác này.",
+    en: publicErrors.ADMIN_SELF_DEMOTE_FORBIDDEN,
+  },
+  ADMIN_INVALID_ROLE: {
+    vi: "Vai trò được chọn không hợp lệ. Chỉ hỗ trợ Sinh viên, Giảng viên hoặc Quản trị viên hệ thống.",
+    en: publicErrors.ADMIN_INVALID_ROLE,
+  },
+  ADMIN_INVALID_STATUS: {
+    vi: "Trạng thái tài khoản yêu cầu không hợp lệ. Chỉ hỗ trợ Hoạt động, Bị khóa hoặc Chờ kích hoạt.",
+    en: publicErrors.ADMIN_INVALID_STATUS,
+  },
+  ADMIN_USER_NOT_FOUND: {
+    vi: "Tài khoản người dùng này không còn tồn tại trên hệ thống. Hãy làm mới danh sách tài khoản.",
+    en: publicErrors.ADMIN_USER_NOT_FOUND,
+  },
+  RUNTIME_PROFILE_NOT_FOUND: {
+    vi: "Không tìm thấy hồ sơ thực thi Runtime được chọn. Hãy làm mới trang Cấu hình Studio để tải danh sách mới nhất.",
+    en: publicErrors.RUNTIME_PROFILE_NOT_FOUND,
+  },
+  RUNTIME_PROFILE_BOUNDS_INVALID: {
+    vi: "Thông số giới hạn tài nguyên vượt khung an toàn (RAM 64–2048 MiB, CPU 0.01–4 nhân, Timeout 1–300 giây). Vui lòng chỉnh lại các ô đang báo đỏ.",
+    en: publicErrors.RUNTIME_PROFILE_BOUNDS_INVALID,
+  },
+  RUNTIME_PROFILE_CONFLICT: {
+    vi: "Hồ sơ thực thi này vừa được cập nhật từ phiên quản trị khác. Hãy bấm Tải lại bản mới nhất trước khi lưu lại thay đổi.",
+    en: publicErrors.RUNTIME_PROFILE_CONFLICT,
+  },
+  INTEGRATION_NOT_FOUND: {
+    vi: "Không tìm thấy tích hợp bạn yêu cầu. Vui lòng làm mới trang để tải danh sách tích hợp hiện tại.",
+    en: publicErrors.INTEGRATION_NOT_FOUND,
+  },
+  INTEGRATION_CONFLICT: {
+    vi: "Cấu hình tích hợp này vừa thay đổi ở phiên khác. Vui lòng tải lại trạng thái mới nhất rồi bật/tắt lại.",
+    en: publicErrors.INTEGRATION_CONFLICT,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

@@ -272,11 +272,21 @@ class AdminPortalServiceImplTest {
 
         assertThatThrownBy(() -> adminPortalService.changeUserStatus(userId, "LOCKED"))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("Không thể tự khóa");
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStableCode()).isEqualTo("ADMIN_SELF_LOCK_FORBIDDEN"));
 
         assertThatThrownBy(() -> adminPortalService.changeUserRole(userId, "STUDENT"))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("Không thể tự hạ quyền");
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStableCode()).isEqualTo("ADMIN_SELF_DEMOTE_FORBIDDEN"));
+
+        var blankPwReq = new com.mavis.platform.admin.dto.AdminCreateUserRequest(
+                "blankpw@mavis.edu.vn", "Blank Pw", "        ", "STUDENT");
+        assertThatThrownBy(() -> adminPortalService.createUser(blankPwReq))
+                .isInstanceOf(BusinessException.class);
+
+        when(roleRepository.findByCode("UNKNOWN_ROLE")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> adminPortalService.changeUserRole(UUID.randomUUID(), "UNKNOWN_ROLE"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStableCode()).isEqualTo("ADMIN_INVALID_ROLE"));
 
         verify(userRepository, never()).save(any());
     }

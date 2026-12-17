@@ -332,6 +332,40 @@ export const publicErrors = {
     "The change-impact analysis Worker is temporarily unavailable. Static dependency estimation is shown; please retry shortly.",
   IMPACT_MODEL_INCOMPLETE:
     "The selected model version or target service is not ready for change-impact analysis yet.",
+  ANNOUNCEMENT_NOT_FOUND:
+    "This system announcement no longer exists or has already been removed. Refresh the list to view current announcements.",
+  ANNOUNCEMENT_SCHEDULE_INVALID:
+    "Scheduled publish date must be set in the future. Choose a valid upcoming date and time.",
+  ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH:
+    "Expiration time must be strictly after the publish time. Update the expiration date and save again.",
+  ANNOUNCEMENT_WORKSPACE_REQUIRED:
+    "Select at least one target class when targeting a workspace announcement.",
+  ANNOUNCEMENT_WORKSPACE_NOT_FOUND:
+    "One or more selected classes no longer exist. Refresh your selection and try again.",
+  ANNOUNCEMENT_STATUS_INVALID:
+    "The requested announcement status filter is invalid. Choose a supported status.",
+  ANNOUNCEMENT_FIELD_INVALID:
+    "Announcement priority, audience, or status value is not supported. Review the form fields and try again.",
+  ADMIN_SELF_LOCK_FORBIDDEN:
+    "You cannot lock or deactivate your own signed-in administrator account. Have another administrator manage your account if needed.",
+  ADMIN_SELF_DEMOTE_FORBIDDEN:
+    "You cannot remove administrator permissions from your own signed-in account. Have another administrator change your role.",
+  ADMIN_INVALID_ROLE:
+    "The selected user role is invalid. Choose Student, Lecturer, or System Admin.",
+  ADMIN_INVALID_STATUS:
+    "The requested account status is invalid. Choose Active, Locked, or Pending Verification.",
+  ADMIN_USER_NOT_FOUND:
+    "This user account no longer exists. Refresh the user directory to confirm.",
+  RUNTIME_PROFILE_NOT_FOUND:
+    "This runtime execution profile could not be found. Refresh the Studio Setup page to load valid profiles.",
+  RUNTIME_PROFILE_BOUNDS_INVALID:
+    "Resource limits must stay within supported bounds (Memory 64–2048 MiB, CPU 0.01–4 cores, Timeout 1–300 seconds).",
+  RUNTIME_PROFILE_CONFLICT:
+    "Another administrator updated this execution profile while you were editing it. Reload the latest version before saving.",
+  INTEGRATION_NOT_FOUND:
+    "This integration setting could not be found. Refresh the page to load configured integrations.",
+  INTEGRATION_CONFLICT:
+    "This integration configuration was updated by another session. Reload the latest state before toggling again.",
 } as const;
 export type PublicErrorCode = keyof typeof publicErrors;
 // Match only reviewed business messages. Arbitrary upstream text can contain secrets.

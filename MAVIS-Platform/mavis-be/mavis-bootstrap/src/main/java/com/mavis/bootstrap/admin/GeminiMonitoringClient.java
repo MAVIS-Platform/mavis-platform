@@ -37,6 +37,7 @@ public class GeminiMonitoringClient {
             default -> "";
         };
         if (projectId == null || !projectId.matches("[a-z0-9][a-z0-9-]{0,61}[a-z0-9]") || tokenFile == null || tokenFile.isBlank() || prefix.isBlank()) {
+            result.put("providerStatusCode", "NOT_CONFIGURED");
             result.put("providerDataMessage", "Gemini Monitoring requires a Cloud project, quota tier and refreshed OAuth token file with monitoring.read access.");
             return remember(result);
         }
@@ -57,24 +58,38 @@ public class GeminiMonitoringClient {
                 calls.add(http.sendAsync(req,HttpResponse.BodyHandlers.ofString()));
             }
             CompletableFuture.allOf(calls.toArray(CompletableFuture[]::new)).handle((v,e)->null).join();
-            List<Map<String,Object>> samples = new ArrayList<>(); boolean partial = false;
+            List<Map<String,Object>> samples = new ArrayList<>(); boolean partial = false; String errorStatusCode = null;
             for (int i=0;i<calls.size();i++) {
                 try {
                     HttpResponse<String> response = calls.get(i).join();
-                    if (response.statusCode()!=200) { partial=true; continue; }
+                    if (response.statusCode()!=200) {
+                        partial=true;
+                        if (errorStatusCode == null) {
+                            errorStatusCode = response.statusCode() == 401 || response.statusCode() == 403 ? "AUTH_FAILED"
+                                    : (response.statusCode() == 402 ? "QUOTA_EXCEEDED"
+                                    : (response.statusCode() == 429 ? "RATE_LIMITED" : "UNAVAILABLE"));
+                        }
+                        continue;
+                    }
                     JsonNode json = mapper.readTree(response.body());
                     if (!json.path("nextPageToken").asText("").isEmpty()) partial=true;
                     List<Map<String,Object>> found = parseSamples(json, metrics.get(i));
                     if (found.isEmpty()) partial=true;
                     samples.addAll(found);
-                } catch (Exception e) { partial=true; }
+                } catch (Exception e) { partial=true; if (errorStatusCode == null) errorStatusCode = "UNAVAILABLE"; }
             }
-            if (samples.isEmpty()) result.put("providerDataMessage", "Gemini Monitoring returned no quota samples or access was denied; check project, tier, IAM and token expiry.");
-            else {
+            if (samples.isEmpty()) {
+                result.put("providerStatusCode", errorStatusCode != null ? errorStatusCode : "UNAVAILABLE");
+                result.put("providerDataMessage", "Gemini Monitoring returned no quota samples or access was denied; check project, tier, IAM and token expiry.");
+            } else {
                 result.put("geminiQuota",Map.of("scope","project","samples",samples,"partial",partial));
+                result.put("providerStatusCode", errorStatusCode != null ? errorStatusCode : "OK");
                 result.put("providerDataMessage", "Cloud Monitoring samples can be delayed; usage samples are interval deltas, not remaining quota."+(partial?" Some metrics are unavailable.":""));
             }
-        } catch (Exception e) { result.put("providerDataMessage", "Gemini Monitoring unavailable; check OAuth token file, project and IAM."); }
+        } catch (Exception e) {
+            result.put("providerStatusCode", "UNAVAILABLE");
+            result.put("providerDataMessage", "Gemini Monitoring unavailable; check OAuth token file, project and IAM.");
+        }
         return remember(result);
     }
     private Map<String,Object> remember(Map<String,Object> result) {

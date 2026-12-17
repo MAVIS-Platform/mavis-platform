@@ -69,13 +69,14 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         accessPolicyService.requireSystemAdmin();
         if (request == null || request.getEmail() == null || request.getEmail().isBlank()
                 || request.getFullName() == null || request.getFullName().isBlank()
-                || request.getPassword() == null || request.getPassword().length() < 8
+                || request.getPassword() == null || request.getPassword().isBlank() || request.getPassword().length() < 8
                 || request.getRoleCode() == null || request.getRoleCode().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Thông tin tạo tài khoản không hợp lệ");
         }
         String normalizedEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
         if (userRepository.existsByEmail(normalizedEmail)) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Email đã tồn tại trong hệ thống: " + normalizedEmail);
+            throw new BusinessException(ErrorCode.CONFLICT, "ACCOUNT_EMAIL_EXISTS",
+                    "Email đã tồn tại trong hệ thống: " + normalizedEmail);
         }
         String normalizedRole = request.getRoleCode().trim().toUpperCase(Locale.ROOT);
         if ("ADMIN".equals(normalizedRole)) {
@@ -83,7 +84,8 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         }
         String finalRoleCode = normalizedRole;
         Role role = roleRepository.findByCode(finalRoleCode)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy vai trò: " + finalRoleCode));
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_INVALID_ROLE",
+                        "Không tìm thấy vai trò: " + finalRoleCode));
 
         PasswordEncoder encoder = passwordEncoder != null ? passwordEncoder : new BCryptPasswordEncoder();
         User created = User.builder()
@@ -111,19 +113,20 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         log.info("Admin đổi trạng thái người dùng userId: {}, newStatus: {}", userId, newStatus);
 
         if (newStatus == null || !ALLOWED_STATUSES.contains(newStatus.trim().toUpperCase())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST,
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_INVALID_STATUS",
                     "Trạng thái không hợp lệ. Chỉ chấp nhận các giá trị: " + ALLOWED_STATUSES);
         }
 
         String normalizedStatus = newStatus.trim().toUpperCase();
         User actor = accessPolicyService.requireCurrentActiveUser();
         if (actor != null && userId != null && userId.equals(actor.getId()) && !"ACTIVE".equals(normalizedStatus)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST,
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_SELF_LOCK_FORBIDDEN",
                     "Không thể tự khóa hoặc vô hiệu hóa tài khoản quản trị đang đăng nhập");
         }
 
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy người dùng với ID: " + userId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "ADMIN_USER_NOT_FOUND",
+                        "Không tìm thấy người dùng với ID: " + userId));
 
         String oldStatus = user.getStatus();
         user.setStatus(normalizedStatus);
@@ -148,21 +151,27 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         log.info("Admin đổi vai trò người dùng userId: {}, newRoleCode: {}", userId, newRoleCode);
 
         if (newRoleCode == null || newRoleCode.isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Mã vai trò mới không được để trống");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_INVALID_ROLE", "Mã vai trò mới không được để trống");
         }
 
         String normalizedRoleCode = newRoleCode.trim().toUpperCase();
+        if ("ADMIN".equals(normalizedRoleCode)) {
+            normalizedRoleCode = "SYSTEM_ADMIN";
+        }
         User actor = accessPolicyService.requireCurrentActiveUser();
         if (actor != null && userId != null && userId.equals(actor.getId()) && !"SYSTEM_ADMIN".equals(normalizedRoleCode)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST,
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_SELF_DEMOTE_FORBIDDEN",
                     "Không thể tự hạ quyền tài khoản quản trị đang đăng nhập");
         }
 
-        Role role = roleRepository.findByCode(normalizedRoleCode)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy vai trò với mã: " + normalizedRoleCode));
+        final String lookupRole = normalizedRoleCode;
+        Role role = roleRepository.findByCode(lookupRole)
+                .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_INVALID_ROLE",
+                        "Không tìm thấy vai trò với mã: " + lookupRole));
 
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy người dùng với ID: " + userId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "ADMIN_USER_NOT_FOUND",
+                        "Không tìm thấy người dùng với ID: " + userId));
 
         String oldRole = user.getRole() != null ? user.getRole().getCode() : "NONE";
         user.setRole(role);

@@ -122,4 +122,70 @@ class AdminRuntimeControllerTest {
         verify(policy).requireSystemAdmin();
         verifyNoInteractions(sessionsRepo);
     }
+
+    @Test
+    void testIntegrationClassifiesAuthQuotaRateLimitAndDockerBlockedAccurately() {
+        var policy = mock(AccessPolicyService.class);
+        var settings = new PlatformRuntimeSettings();
+        var audit = mock(AuditLogService.class);
+        var keys = mock(ApiKeyProvider.class);
+        when(keys.hasValidKey()).thenReturn(true);
+        when(keys.resolveApiKey()).thenReturn(java.util.Optional.of("fake-gemini-key"));
+
+        var statuses = new java.util.concurrent.atomic.AtomicReference<Map<String, Integer>>(
+                Map.of("github", 401, "gemini", 429));
+        var controller = new AdminRuntimeController(
+                policy, settings, audit, keys,
+                mock(JobRepository.class), mock(RuntimeSessionRepository.class), mock(RuntimeSessionService.class)) {
+            @Override
+            protected int probeGitHubHttpStatus() {
+                return statuses.get().get("github");
+            }
+            @Override
+            protected int probeGeminiHttpStatus(String apiKey) {
+                return statuses.get().get("gemini");
+            }
+        };
+
+        @SuppressWarnings("unchecked")
+        var gh401 = (Map<String, Object>) controller.testIntegration("github").getData();
+        assertEquals(Boolean.FALSE, gh401.get("reachable"));
+        assertEquals("AUTH_INVALID_KEY", gh401.get("probeCode"));
+        assertEquals(401, gh401.get("httpStatus"));
+
+        @SuppressWarnings("unchecked")
+        var gem429 = (Map<String, Object>) controller.testIntegration("gemini-ai").getData();
+        assertEquals(Boolean.FALSE, gem429.get("reachable"));
+        assertEquals("RATE_LIMITED", gem429.get("probeCode"));
+
+        statuses.set(Map.of("github", 402, "gemini", 200));
+        @SuppressWarnings("unchecked")
+        var gh402 = (Map<String, Object>) controller.testIntegration("github").getData();
+        assertEquals(Boolean.FALSE, gh402.get("reachable"));
+        assertEquals("QUOTA_EXCEEDED", gh402.get("probeCode"));
+
+        @SuppressWarnings("unchecked")
+        var gemOk = (Map<String, Object>) controller.testIntegration("gemini-ai").getData();
+        assertEquals(Boolean.TRUE, gemOk.get("reachable"));
+        assertEquals("OK", gemOk.get("probeCode"));
+    }
+
+    @Test
+    void forceStopSkipsDuplicateAuditWhenSessionAlreadyTerminal() {
+        var policy = mock(AccessPolicyService.class);
+        var audit = mock(AuditLogService.class);
+        var sessionsRepo = mock(RuntimeSessionRepository.class);
+        var runtime = mock(RuntimeSessionService.class);
+        UUID sessionId = UUID.randomUUID();
+        when(sessionsRepo.findById(sessionId)).thenReturn(java.util.Optional.of(
+                RuntimeSession.builder().id(sessionId).executionStatus("COMPLETED").build()));
+        when(runtime.stopSession(sessionId)).thenReturn(
+                RuntimeSessionResponseDTO.builder().id(sessionId).executionStatus("COMPLETED").build());
+
+        var controller = new AdminRuntimeController(
+                policy, new PlatformRuntimeSettings(), audit, mock(ApiKeyProvider.class),
+                mock(JobRepository.class), sessionsRepo, runtime);
+        controller.forceStopSession(sessionId);
+        verify(audit, never()).recordAuditLog(anyString(), anyString(), any(), anyMap());
+    }
 }

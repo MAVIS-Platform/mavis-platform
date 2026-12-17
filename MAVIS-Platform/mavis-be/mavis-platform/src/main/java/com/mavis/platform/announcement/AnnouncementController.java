@@ -2,16 +2,16 @@ package com.mavis.platform.announcement;
 
 import com.mavis.common.dto.ApiResponse;
 import com.mavis.common.entity.User;
+import com.mavis.common.exception.BusinessException;
+import com.mavis.common.exception.ErrorCode;
 import com.mavis.common.security.AccessPolicyService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
-import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -169,7 +169,7 @@ public class AnnouncementController {
     public ApiResponse<Void> delete(@PathVariable UUID id) {
         access.requireSystemAdmin();
         if (jdbc.update("DELETE FROM announcements WHERE id = ?", id) == 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Announcement not found");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "ANNOUNCEMENT_NOT_FOUND", "Announcement not found");
         }
         return ApiResponse.success(null);
     }
@@ -207,32 +207,53 @@ public class AnnouncementController {
     private static String optionalStatus(String value) {
         if (value == null || value.isBlank()) return null;
         String normalized = value.trim().toUpperCase(Locale.ROOT);
-        if (!STATUSES.contains(normalized)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid status");
+        if (!STATUSES.contains(normalized)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_STATUS_INVALID", "Invalid status");
+        }
         return normalized;
     }
 
     private static Normalized normalize(AnnouncementRequest request, boolean publishing) {
         String priority = required(PRIORITIES, request.priority(), "NORMAL");
         String audience = required(AUDIENCES, request.audienceType(), "ALL");
-        OffsetDateTime publishAt = request.publishAt();
-        OffsetDateTime expireAt = request.expireAt();
-        if (expireAt != null && publishAt != null && !expireAt.isAfter(publishAt)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Expiration must follow publication");
-        }
-        List<UUID> workspaces = request.workspaceIds() == null ? List.of() : request.workspaceIds().stream().distinct().toList();
-        if (audience.equals("WORKSPACE") && workspaces.isEmpty()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Workspace audience requires at least one workspace");
-        }
         String status = request.status() == null || request.status().isBlank()
                 ? "DRAFT" : required(STATUSES, request.status(), "DRAFT");
         if (publishing && status.equals("DRAFT")) status = "PUBLISHED";
+        OffsetDateTime publishAt = request.publishAt();
+        OffsetDateTime expireAt = request.expireAt();
+        if ("PUBLISHED".equals(status) && publishAt == null) {
+            publishAt = OffsetDateTime.now();
+        }
+        if ("SCHEDULED".equals(status) && (publishAt == null || !publishAt.isAfter(OffsetDateTime.now()))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_SCHEDULE_INVALID",
+                    "Scheduled publish time must be in the future.")
+                    .withFieldErrors(Map.of("publishAt", "Scheduled publish time must be in the future."));
+        }
+        if ("DRAFT".equals(status) && publishAt != null && publishAt.isBefore(OffsetDateTime.now().minusMinutes(2))) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_SCHEDULE_INVALID",
+                    "Publish time cannot be in the past.")
+                    .withFieldErrors(Map.of("publishAt", "Publish time cannot be in the past."));
+        }
+        if (expireAt != null && publishAt != null && !expireAt.isAfter(publishAt)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH",
+                    "Expiration must follow publication.")
+                    .withFieldErrors(Map.of("expireAt", "Expiration must follow publication."));
+        }
+        List<UUID> workspaces = request.workspaceIds() == null ? List.of() : request.workspaceIds().stream().distinct().toList();
+        if (audience.equals("WORKSPACE") && workspaces.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_WORKSPACE_REQUIRED",
+                    "Workspace audience requires at least one workspace.")
+                    .withFieldErrors(Map.of("workspaceIds", "Select at least one class workspace."));
+        }
         return new Normalized(request.title().trim(), request.content().trim(), priority, status, audience,
                 Boolean.TRUE.equals(request.pinned()), publishAt, expireAt, workspaces);
     }
 
     private static String required(Set<String> allowed, String value, String fallback) {
         String result = value == null || value.isBlank() ? fallback : value.trim().toUpperCase(Locale.ROOT);
-        if (!allowed.contains(result)) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid announcement value");
+        if (!allowed.contains(result)) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_FIELD_INVALID", "Invalid announcement value");
+        }
         return result;
     }
 
@@ -240,7 +261,8 @@ public class AnnouncementController {
         jdbc.update("DELETE FROM announcement_workspaces WHERE announcement_id = ?", id);
         for (UUID workspaceId : workspaceIds) {
             if (jdbc.queryForObject("SELECT count(*) FROM workspaces WHERE id = ?", Long.class, workspaceId) == 0) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Workspace not found");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_WORKSPACE_NOT_FOUND", "Workspace not found")
+                        .withFieldErrors(Map.of("workspaceIds", "Selected workspace does not exist."));
             }
             jdbc.update("INSERT INTO announcement_workspaces (announcement_id, workspace_id) VALUES (?, ?)", id, workspaceId);
         }
@@ -248,7 +270,7 @@ public class AnnouncementController {
 
     private void ensureExists(UUID id) {
         if (jdbc.queryForObject("SELECT count(*) FROM announcements WHERE id = ?", Long.class, id) == 0) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Announcement not found");
+            throw new BusinessException(ErrorCode.NOT_FOUND, "ANNOUNCEMENT_NOT_FOUND", "Announcement not found");
         }
     }
 

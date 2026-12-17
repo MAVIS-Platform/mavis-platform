@@ -35,7 +35,7 @@ import {
   DataTable,
 } from "@/components/shared/data";
 import { ErrorState, RequestState } from "@/components/shared/request-state";
-import { Pagination } from "@/components/shared/forms";
+import { ConfirmDialog, Pagination } from "@/components/shared/forms";
 
 export function AdminToolbar({
   children,
@@ -266,6 +266,16 @@ export function AdminCommandHeader({
         )}
       </section>
 
+      {(health.isError || counts.isError) && (
+        <ErrorState
+          error={health.error ?? counts.error}
+          onRetry={() => {
+            if (health.isError) void health.refetch();
+            if (counts.isError) void counts.refetch();
+          }}
+        />
+      )}
+
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="mavis-card-hover rounded-2xl border border-t-4 border-t-primary bg-card p-4 shadow-sm">
           <p className="text-xs font-medium text-muted-foreground">
@@ -415,7 +425,17 @@ export function SystemHealth() {
                     <div className="flex items-center justify-between gap-2">
                       <Icon className="size-5 text-muted-foreground" />
                       <StatusBadge
-                        status={c.status === "UP" ? t("Healthy", "Khỏe mạnh") : c.status.toLowerCase()}
+                        status={
+                          c.status === "UP"
+                            ? t("Healthy", "Khỏe mạnh")
+                            : c.status === "WARNING"
+                              ? t("Warning", "Cảnh báo")
+                              : c.status === "DOWN"
+                                ? t("Down", "Ngừng hoạt động")
+                                : c.status === "DISABLED"
+                                  ? t("Disabled", "Đang tắt")
+                                  : t("Unknown", "Chưa xác định")
+                        }
                         variant={
                           c.status === "UP"
                             ? "success"
@@ -708,6 +728,10 @@ export function AdminRuntimeSummary() {
   const searchParams = useSearchParams();
   const q = useApiQuery("runtimeReadSessions", { projectId: "*" }, { refreshMs: 30000 });
   const forceStop = useApiMutation("forceStopRuntimeSession");
+  const [confirmStopTarget, setConfirmStopTarget] = useState<{
+    id: string;
+    scenarioName?: string | null;
+  } | null>(null);
   const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1));
   const syncRuntimeUrl = (nextPage: number) => {
     const nextUrl = buildUrlWithParams(pathname, searchParams, { page: nextPage }, { page: 1 });
@@ -786,8 +810,9 @@ export function AdminRuntimeSummary() {
             <SummaryCard
               label={t("Cleanup needs review", "Cần kiểm tra dọn dẹp")}
               value={
-                rows.filter((r) => ["FAILED", "PENDING", "INCOMPLETE"].includes(r.cleanupStatus))
-                  .length
+                rows.filter((r) =>
+                  ["FAILED", "PENDING", "INCOMPLETE", "UNCONFIRMED"].includes(r.cleanupStatus),
+                ).length
               }
             />
           </div>
@@ -839,16 +864,8 @@ export function AdminRuntimeSummary() {
                         variant="destructive"
                         disabled={forceStop.isPending}
                         onClick={() => {
-                          if (
-                            window.confirm(
-                              t(
-                                `Force-stop runtime session ${r.id.slice(0, 8)} (${r.scenarioName ?? "session"})?`,
-                                `Dừng khẩn cấp phiên Runtime ${r.id.slice(0, 8)} (${r.scenarioName ?? "phiên"})?`,
-                              ),
-                            )
-                          ) {
-                            forceStop.mutate({ sessionId: r.id });
-                          }
+                          forceStop.reset();
+                          setConfirmStopTarget({ id: r.id, scenarioName: r.scenarioName });
                         }}
                       >
                         {t("Force Stop", "Dừng khẩn cấp")}
@@ -876,6 +893,29 @@ export function AdminRuntimeSummary() {
           </Notice>
         </div>
       </RequestState>
+      <ConfirmDialog
+        open={Boolean(confirmStopTarget)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmStopTarget(null);
+        }}
+        title={t("Force-stop runtime session?", "Dừng khẩn cấp phiên Runtime?")}
+        description={t(
+          `Session ${confirmStopTarget?.id.slice(0, 8) ?? ""} (${confirmStopTarget?.scenarioName ?? "session"}) will be terminated and its containers cleaned up.`,
+          `Phiên Runtime ${confirmStopTarget?.id.slice(0, 8) ?? ""} (${confirmStopTarget?.scenarioName ?? "phiên"}) sẽ bị dừng ngay lập tức và dọn dẹp container.`,
+        )}
+        pending={forceStop.isPending}
+        error={forceStop.error ? <ErrorState error={forceStop.error} /> : undefined}
+        onConfirm={() => {
+          if (confirmStopTarget) {
+            forceStop.mutate(
+              { sessionId: confirmStopTarget.id },
+              {
+                onSuccess: () => setConfirmStopTarget(null),
+              },
+            );
+          }
+        }}
+      />
     </div>
   );
 }

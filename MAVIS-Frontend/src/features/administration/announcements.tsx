@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { DateTimePicker } from "@/components/shared/date-time-picker";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/shared/forms";
 import { ErrorState, RequestState } from "@/components/shared/request-state";
 import { formatLocalizedDateTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -72,11 +73,14 @@ const emptyForm = {
 function localDateTime(value: string | null) {
   if (!value) return "";
   const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
   return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
-function iso(value: string) {
-  return value ? new Date(value).toISOString() : null;
+function iso(value: string): string | null {
+  if (!value.trim()) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 export function AdminAnnouncements() {
@@ -85,6 +89,12 @@ export function AdminAnnouncements() {
   const [status, setStatus] = useState<Status | undefined>();
   const [editingId, setEditingId] = useState<string>();
   const [form, setForm] = useState(emptyForm);
+  const [fieldErrors, setFieldErrors] = useState<{
+    publishAt?: string | undefined;
+    expireAt?: string | undefined;
+  }>({});
+  const [formError, setFormError] = useState("");
+  const [deleteTarget, setDeleteTarget] = useState<Announcement | null>(null);
   const announcements = useApiQuery("adminAnnouncements", { search, status });
   const create = useApiMutation("createAnnouncement");
   const update = useApiMutation("updateAnnouncement");
@@ -95,12 +105,25 @@ export function AdminAnnouncements() {
   const actionError =
     create.error || update.error || publish.error || unpublish.error || remove.error;
 
+  function clearMutationErrors() {
+    create.reset();
+    update.reset();
+    publish.reset();
+    unpublish.reset();
+    remove.reset();
+    setFieldErrors({});
+    setFormError("");
+  }
+
   function reset() {
     setEditingId(undefined);
     setForm(emptyForm);
+    setFieldErrors({});
+    setFormError("");
   }
 
   function edit(item: Announcement) {
+    clearMutationErrors();
     setEditingId(item.id);
     setForm({
       title: item.title,
@@ -116,15 +139,55 @@ export function AdminAnnouncements() {
 
   function submit(event: React.FormEvent) {
     event.preventDefault();
+    clearMutationErrors();
+    const nextErrors: { publishAt?: string; expireAt?: string } = {};
+    if (!form.title.trim() || !form.content.trim()) {
+      setFormError(
+        t(
+          "Enter both announcement title and content before saving.",
+          "Vui lòng nhập đầy đủ tiêu đề và nội dung thông báo trước khi lưu.",
+        ),
+      );
+      return;
+    }
+    const publishIso = iso(form.publishAt);
+    if (form.publishAt.trim() && !publishIso) {
+      nextErrors.publishAt = t(
+        "Publish date and time is invalid.",
+        "Ngày giờ công bố không đúng định dạng hợp lệ.",
+      );
+    } else if (publishIso && new Date(publishIso).getTime() < Date.now() - 120_000) {
+      nextErrors.publishAt = t(
+        "Scheduled publish time cannot be in the past. Choose a future time or clear it.",
+        "Thời điểm hẹn công bố không được nằm ở quá khứ. Hãy chọn thời điểm trong tương lai hoặc xóa trống để đăng ngay.",
+      );
+    }
+    const expireIso = iso(form.expireAt);
+    if (form.expireAt.trim() && !expireIso) {
+      nextErrors.expireAt = t(
+        "Expiration date and time is invalid.",
+        "Ngày giờ hết hạn không đúng định dạng hợp lệ.",
+      );
+    } else if (expireIso && publishIso && new Date(expireIso).getTime() <= new Date(publishIso).getTime()) {
+      nextErrors.expireAt = t(
+        "Expiration time must be strictly after the publish time.",
+        "Thời điểm hết hạn phải diễn ra sau thời điểm công bố. Vui lòng chọn lại ngày giờ hợp lệ.",
+      );
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setFormError(nextErrors.publishAt ?? nextErrors.expireAt ?? "");
+      return;
+    }
     const payload = {
-      title: form.title,
-      content: form.content,
+      title: form.title.trim(),
+      content: form.content.trim(),
       priority: form.priority,
       status: "DRAFT" as const,
       audienceType: form.audienceType,
       pinned: form.pinned,
-      publishAt: iso(form.publishAt),
-      expireAt: iso(form.expireAt),
+      publishAt: publishIso,
+      expireAt: expireIso,
       workspaceIds: [],
     };
     if (editingId) {
@@ -217,15 +280,35 @@ export function AdminAnnouncements() {
               {t("Publish at", "Thời điểm công bố")}
               <DateTimePicker
                 value={form.publishAt}
-                onValueChange={(publishAt) => setForm((current) => ({ ...current, publishAt }))}
+                onValueChange={(publishAt) => {
+                  setForm((current) => ({ ...current, publishAt }));
+                  if (fieldErrors.publishAt) {
+                    setFieldErrors((prev) => ({ ...prev, publishAt: undefined }));
+                  }
+                }}
               />
+              {fieldErrors.publishAt && (
+                <span role="alert" className="text-xs font-normal text-destructive">
+                  {fieldErrors.publishAt}
+                </span>
+              )}
             </label>
             <label className="grid gap-1.5 text-sm font-medium">
               {t("Expires at", "Thời điểm hết hạn")}
               <DateTimePicker
                 value={form.expireAt}
-                onValueChange={(expireAt) => setForm((current) => ({ ...current, expireAt }))}
+                onValueChange={(expireAt) => {
+                  setForm((current) => ({ ...current, expireAt }));
+                  if (fieldErrors.expireAt) {
+                    setFieldErrors((prev) => ({ ...prev, expireAt: undefined }));
+                  }
+                }}
               />
+              {fieldErrors.expireAt && (
+                <span role="alert" className="text-xs font-normal text-destructive">
+                  {fieldErrors.expireAt}
+                </span>
+              )}
             </label>
           </div>
           <label className="flex items-center gap-2 text-sm font-medium">
@@ -253,9 +336,14 @@ export function AdminAnnouncements() {
             )}
           </div>
         </form>
-        {actionError && (
+        {formError && (
+          <p role="alert" className="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
+            {formError}
+          </p>
+        )}
+        {actionError && !formError && (
           <div className="mt-4">
-            <ErrorState error={actionError} />
+            <ErrorState error={actionError} onRetry={() => clearMutationErrors()} />
           </div>
         )}
       </section>
@@ -333,7 +421,10 @@ export function AdminAnnouncements() {
                           size="sm"
                           variant="outline"
                           disabled={unpublish.isPending}
-                          onClick={() => unpublish.mutate({ announcementId: item.id })}
+                          onClick={() => {
+                            clearMutationErrors();
+                            unpublish.mutate({ announcementId: item.id });
+                          }}
                         >
                           <Undo2 className="size-4" />
                           {t("Unpublish", "Gỡ công bố")}
@@ -342,7 +433,10 @@ export function AdminAnnouncements() {
                         <Button
                           size="sm"
                           disabled={publish.isPending}
-                          onClick={() => publish.mutate({ announcementId: item.id })}
+                          onClick={() => {
+                            clearMutationErrors();
+                            publish.mutate({ announcementId: item.id });
+                          }}
                         >
                           <Send className="size-4" />
                           {t("Publish", "Công bố")}
@@ -353,12 +447,8 @@ export function AdminAnnouncements() {
                         variant="destructive"
                         disabled={remove.isPending}
                         onClick={() => {
-                          if (
-                            window.confirm(
-                              t(`Delete “${item.title}”?`, `Xóa thông báo “${item.title}”?`),
-                            )
-                          )
-                            remove.mutate({ announcementId: item.id });
+                          clearMutationErrors();
+                          setDeleteTarget(item);
                         }}
                       >
                         <Trash2 className="size-4" />
@@ -379,6 +469,32 @@ export function AdminAnnouncements() {
           )}
         </RequestState>
       </section>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={t("Delete announcement?", "Xóa thông báo hệ thống?")}
+        description={t(
+          `Announcement “${deleteTarget?.title ?? ""}” will be permanently removed and hidden from all users.`,
+          `Thông báo “${deleteTarget?.title ?? ""}” sẽ bị xóa vĩnh viễn và không còn hiển thị với người dùng.`,
+        )}
+        pending={remove.isPending}
+        error={remove.error ? <ErrorState error={remove.error} /> : undefined}
+        onConfirm={() => {
+          if (deleteTarget) {
+            remove.mutate(
+              { announcementId: deleteTarget.id },
+              {
+                onSuccess: () => {
+                  if (editingId === deleteTarget.id) reset();
+                  setDeleteTarget(null);
+                },
+              },
+            );
+          }
+        }}
+      />
     </div>
   );
 }

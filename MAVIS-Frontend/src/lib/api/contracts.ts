@@ -1464,6 +1464,8 @@ export const contracts = {
       enabled: z.boolean(),
       reachable: z.boolean(),
       status: z.string(),
+      probeCode: z.string().optional(),
+      httpStatus: z.number().optional(),
       latencyMs: z.number(),
       message: z.string(),
       checkedAt: z.string(),
@@ -1538,6 +1540,7 @@ export const contracts = {
             .nullable()
             .optional(),
           providerDataMessage: z.string().nullable().optional(),
+          providerStatusCode: z.string().nullable().optional(),
           providerDataUpdatedAt: z.string().nullable().optional(),
           providerUsage: z
             .object({
@@ -1641,6 +1644,7 @@ export const contracts = {
   adminSweepOrphans: contract(
     nothing,
     z.object({
+      status: z.string().optional(),
       orphansRemoved: z.number(),
       diskPruned: z.boolean(),
       health: z.record(z.string(), z.unknown()).optional(),

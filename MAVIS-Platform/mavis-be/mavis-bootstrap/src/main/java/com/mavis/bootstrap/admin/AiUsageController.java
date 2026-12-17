@@ -115,10 +115,12 @@ public class AiUsageController {
 
     private void enrichOpenAi(Map<String,Object> item) {
         if (adminKey == null || adminKey.isBlank() || projectId == null || !projectId.matches("proj_[A-Za-z0-9_-]{1,120}")) {
+            item.put("providerStatusCode", "NOT_CONFIGURED");
             item.put("providerDataMessage", "OpenAI project limits and costs require OPENAI_ADMIN_KEY and OPENAI_PROJECT_ID.");
             return;
         }
         List<String> errors = new ArrayList<>();
+        String detectedStatusCode = null;
         Instant now = Instant.now();
         Instant monthStart = now.atZone(ZoneOffset.UTC).withDayOfMonth(1).toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant();
         try {
@@ -132,6 +134,7 @@ public class AiUsageController {
                 count = Math.addExact(count, entry.path("num_model_requests").longValue());
             }
             item.put("providerUsage", Map.of("scope","project","inputTokens",input,"outputTokens",output,"requestCount",count,"startTime",monthStart.toString(),"endTime",now.toString()));
+        } catch (ProviderHttpException e) { detectedStatusCode = classifyProviderStatus(e.statusCode, detectedStatusCode); errors.add("project usage unavailable");
         } catch (Exception e) { errors.add("project usage unavailable"); }
         try {
             JsonNode response = getOpenAi("/organization/projects/" + projectId + "/rate_limits?limit=100");
@@ -142,6 +145,7 @@ public class AiUsageController {
                     models.add(Map.of("model",m.path("model").asText(),"requestsPerMinute",m.path("max_requests_per_1_minute").asLong(),"tokensPerMinute",m.path("max_tokens_per_1_minute").asLong()));
             }
             item.put("limits",Map.of("scope","project","models",models));
+        } catch (ProviderHttpException e) { detectedStatusCode = classifyProviderStatus(e.statusCode, detectedStatusCode); errors.add("project rate limits unavailable");
         } catch (Exception e) { errors.add("project rate limits unavailable"); }
         try {
             Instant start = monthStart;
@@ -156,16 +160,29 @@ public class AiUsageController {
             }
             if (currency != null) item.put("cost", Map.of("scope","project","amount",amount,"currency",currency,"startTime",start.toString(),"endTime",now.toString()));
             else errors.add("project costs returned no currency data");
+        } catch (ProviderHttpException e) { detectedStatusCode = classifyProviderStatus(e.statusCode, detectedStatusCode); errors.add("project costs unavailable");
         } catch (Exception e) { errors.add("project costs unavailable"); }
+        item.put("providerStatusCode", errors.isEmpty() ? "OK" : (detectedStatusCode != null ? detectedStatusCode : "UNAVAILABLE"));
         item.put("providerDataMessage", errors.isEmpty() ? "Provider project data; balance unavailable." : String.join("; ", errors));
     }
     private JsonNode getOpenAi(String path) throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("https://api.openai.com/v1" + path))
                 .header("Authorization", "Bearer " + adminKey).timeout(Duration.ofSeconds(6)).GET().build();
         HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) throw new IllegalStateException("Provider request failed");
+        if (response.statusCode() != 200) throw new ProviderHttpException(response.statusCode());
         JsonNode root = mapper.readTree(response.body());
         if (!root.path("data").isArray()) throw new IllegalStateException("Invalid provider response");
         return root;
+    }
+    private static String classifyProviderStatus(int httpStatus, String current) {
+        if (current != null) return current;
+        if (httpStatus == 401 || httpStatus == 403) return "AUTH_FAILED";
+        if (httpStatus == 402) return "QUOTA_EXCEEDED";
+        if (httpStatus == 429) return "RATE_LIMITED";
+        return "UNAVAILABLE";
+    }
+    private static final class ProviderHttpException extends RuntimeException {
+        final int statusCode;
+        ProviderHttpException(int statusCode) { super("Provider HTTP " + statusCode); this.statusCode = statusCode; }
     }
 }

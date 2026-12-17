@@ -12,6 +12,7 @@ import {
 } from "@/features/administration/screens";
 import { SystemHealth, AdminRuntimeSummary } from "@/features/administration/operations";
 import { AdminAnnouncements } from "@/features/administration/announcements";
+import { RequireSession } from "@/features/auth/access";
 import { RuntimeSessions } from "@/features/runtime/screens";
 import { StudioWorkbench } from "@/features/runtime/studio-workbench";
 import type { ComponentType } from "react";
@@ -39,7 +40,13 @@ export default async function AdminPage({ params }: { params: Promise<{ screen: 
   if (screen === "ai-usage") redirect("/administration/profiles");
   const config = screens[screen];
   if (!config) notFound();
-  if (screen === "studio") return <StudioWorkbench />;
+  if (screen === "studio") {
+    return (
+      <RequireSession permission="admin:manage">
+        <StudioWorkbench />
+      </RequireSession>
+    );
+  }
   const Screen = config.component;
   const hasAdminBanner = ["health", "users", "studio-setup", "profiles", "audit"].includes(screen);
   return (
