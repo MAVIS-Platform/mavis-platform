@@ -93,7 +93,18 @@ public class CurrentUserController {
         // Verify before mutating the managed entity, so a rejected password changes nothing.
         if (request.newPassword() != null) {
             if (request.currentPassword() == null || !passwords.matches(request.currentPassword(), user.getPasswordHash())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "Current password is incorrect");
+                throw new BusinessException(
+                        ErrorCode.BAD_REQUEST,
+                        "PROFILE_CURRENT_PASSWORD",
+                        "Current password is incorrect")
+                        .withFieldErrors(java.util.Map.of("currentPassword", "Current password is incorrect"));
+            }
+            if (passwords.matches(request.newPassword(), user.getPasswordHash())) {
+                throw new BusinessException(
+                        ErrorCode.BAD_REQUEST,
+                        "PROFILE_PASSWORD_SAME_AS_CURRENT",
+                        "New password must differ from current password")
+                        .withFieldErrors(java.util.Map.of("newPassword", "New password must differ from current password"));
             }
             user.setPasswordHash(passwords.encode(request.newPassword()));
         }
@@ -123,23 +134,34 @@ public class CurrentUserController {
     public ApiResponse<CurrentUser> uploadAvatar(@RequestParam("file") MultipartFile file) {
         var user = accessPolicy.requireCurrentActiveUser();
         if (file == null || file.isEmpty()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Please select an image file to upload.");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "AVATAR_EMPTY_OR_CORRUPT", "Please select an image file to upload.");
         }
         if (file.getSize() > MAX_AVATAR_BYTES) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Avatar image must be 2 MB or smaller.");
+            throw new BusinessException(
+                    ErrorCode.PAYLOAD_TOO_LARGE,
+                    "AVATAR_TOO_LARGE",
+                    "Avatar image must be 2 MB or smaller.")
+                    .withDetails(java.util.Map.of("maxMb", 2));
         }
         byte[] bytes;
         try {
             bytes = file.getBytes();
         } catch (IOException ex) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Could not read uploaded image.");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "AVATAR_EMPTY_OR_CORRUPT", "Could not read uploaded image.");
         }
         if (bytes.length == 0 || bytes.length > MAX_AVATAR_BYTES) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Avatar image must be between 1 byte and 2 MB.");
+            throw new BusinessException(
+                    ErrorCode.PAYLOAD_TOO_LARGE,
+                    "AVATAR_TOO_LARGE",
+                    "Avatar image must be between 1 byte and 2 MB.")
+                    .withDetails(java.util.Map.of("maxMb", 2));
         }
         String ext = detectImageExtension(bytes);
         if (ext == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Only PNG, JPEG, or WebP images are supported.");
+            throw new BusinessException(
+                    ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                    "AVATAR_UNSUPPORTED_FORMAT",
+                    "Only PNG, JPEG, or WebP images are supported.");
         }
         try {
             Files.createDirectories(avatarRoot);
@@ -221,7 +243,10 @@ public class CurrentUserController {
         boolean safeHttp = lower.startsWith("https://") || lower.startsWith("http://");
         boolean safeInternal = lower.startsWith("/api/backend/auth/avatars/");
         if (!safeHttp && !safeInternal) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Avatar URL must use http(s) or an uploaded MAVIS avatar path.");
+            throw new BusinessException(
+                    ErrorCode.BAD_REQUEST,
+                    "PROFILE_AVATAR_URL_INVALID",
+                    "Avatar URL must use http(s) or an uploaded MAVIS avatar path.");
         }
     }
 

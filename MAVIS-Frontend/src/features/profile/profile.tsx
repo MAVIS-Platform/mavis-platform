@@ -76,7 +76,7 @@ export function Profile() {
         <ErrorState error={session.error} onRetry={() => void session.refetch()} />
       ) : session.data?.user ? (
         <ProfileDetails
-          key={`${session.data.user.id}:${locale === "vi" ? "vi" : "en"}`}
+          key={session.data.user.id}
           user={session.data.user}
         />
       ) : (
@@ -172,7 +172,7 @@ export function ProfileDetails({ user }: { user: User }) {
   const { t, locale, setLocale } = useLocale();
   const activeLocale: "en" | "vi" = locale === "vi" ? "vi" : "en";
   const api = useApi();
-  const update = useApiMutation("updateProfile");
+  const update = useApiMutation("updateProfile", { suppressToast: true });
   const [fullName, setFullName] = useState(user.name);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl ?? "");
   const [preferredLocale, setPreferredLocale] = useState<"en" | "vi">(
@@ -654,7 +654,7 @@ export function ChangePasswordForm({
   disabled?: boolean;
 }) {
   const { t } = useLocale();
-  const update = useApiMutation("updateProfile");
+  const update = useApiMutation("updateProfile", { suppressToast: true });
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -700,8 +700,12 @@ export function ChangePasswordForm({
       setNotice("Password changed successfully.");
       onSuccess();
     } catch (error) {
-      if (normalizeError(error).code === "PROFILE_CURRENT_PASSWORD")
+      const normalized = normalizeError(error);
+      if (normalized.code === "PROFILE_CURRENT_PASSWORD") {
         setErrors({ current: getLocalizedErrorMessage(error), next: "", confirm: "" });
+      } else if (normalized.code === "PROFILE_PASSWORD_SAME_AS_CURRENT") {
+        setErrors({ current: "", next: getLocalizedErrorMessage(error), confirm: "" });
+      }
     } finally {
       inFlight.current = false;
       onBusyChange(false);
@@ -756,9 +760,11 @@ export function ChangePasswordForm({
           {t("Use 6–100 characters.")}
         </p>
       </fieldset>
-      {update.error && normalizeError(update.error).code !== "PROFILE_CURRENT_PASSWORD" && (
-        <ErrorState error={update.error} />
-      )}
+      {update.error &&
+        normalizeError(update.error).code !== "PROFILE_CURRENT_PASSWORD" &&
+        normalizeError(update.error).code !== "PROFILE_PASSWORD_SAME_AS_CURRENT" && (
+          <ErrorState error={update.error} />
+        )}
       {notice && (
         <p
           role="status"
@@ -789,7 +795,7 @@ export function ChangePasswordForm({
         <Button
           type="submit"
           className="h-11 w-full sm:w-auto"
-          disabled={update.isPending || disabled || !valid}
+          disabled={update.isPending || disabled}
         >
           {update.isPending && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
           {t(update.isPending ? "Saving…" : "Save Changes")}

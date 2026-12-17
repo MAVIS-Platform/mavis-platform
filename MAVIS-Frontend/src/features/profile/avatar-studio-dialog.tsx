@@ -13,7 +13,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/shared/user-avatar";
+import { ConfirmDialog } from "@/components/shared/forms";
+import { ApiError, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { usePathname, useRouter } from "next/navigation";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const PREVIEW_SIZE = 240;
@@ -42,7 +46,10 @@ export function AvatarStudioDialog({
   disabled?: boolean;
   onAvatarUpdated: (nextAvatarUrl: string | null) => void;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const router = useRouter();
+  const pathname = usePathname();
+  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -115,6 +122,7 @@ export function AvatarStudioDialog({
     if (!file) return;
     setError("");
     if (!ACCEPTED_TYPES.includes(file.type)) {
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setError(
         t(
           "Please choose a PNG, JPEG, or WebP image.",
@@ -124,6 +132,7 @@ export function AvatarStudioDialog({
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setError(
         t(
           "Image is larger than 2 MB. Please choose a smaller photo.",
@@ -149,6 +158,7 @@ export function AvatarStudioDialog({
     };
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       setError(t("Could not decode the selected image.", "Không thể đọc tệp ảnh đã chọn."));
     };
     img.src = objectUrl;
@@ -221,6 +231,44 @@ export function AvatarStudioDialog({
     throw new Error(t("Could not encode cropped image.", "Không thể nén ảnh đại diện."));
   };
 
+  const requestAvatarMutation = async (method: "POST" | "DELETE", body?: FormData) => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      throw new ApiError("network");
+    }
+    let res: Response;
+    try {
+      res = await fetch("/api/backend/auth/me/avatar", {
+        method,
+        ...(body ? { body } : {}),
+        credentials: "same-origin",
+        cache: "no-store",
+        signal: AbortSignal.timeout(30000),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "TimeoutError") {
+        throw new ApiError("timeout", 408);
+      }
+      throw new ApiError("network");
+    }
+    const payload = (await res.json().catch(() => null)) as {
+      errorCode?: unknown;
+      code?: unknown;
+      message?: unknown;
+      data?: { avatarUrl?: string | null };
+    } | null;
+    if (res.status === 401) {
+      const next = pathname ? `?expired=1&next=${encodeURIComponent(pathname)}` : "?expired=1";
+      router.replace(`/login${next}`);
+      throw new ApiError("unauthorized", 401, "AUTH_UNAUTHORIZED");
+    }
+    if (!res.ok) {
+      const mappedCode = publicErrorCode(payload?.errorCode ?? payload?.code);
+      const base = fromStatus(res.status);
+      throw new ApiError(base.kind, res.status, mappedCode ?? base.code);
+    }
+    return payload?.data?.avatarUrl ?? null;
+  };
+
   const saveUploadedPhoto = async () => {
     if (!loaded || uploading || removing || disabled) return;
     setUploading(true);
@@ -229,31 +277,14 @@ export function AvatarStudioDialog({
       const { blob, filename } = await renderCroppedBlob(loaded);
       const formData = new FormData();
       formData.append("file", blob, filename);
-      const res = await fetch("/api/backend/auth/me/avatar", {
-        method: "POST",
-        body: formData,
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        message?: string;
-        data?: { avatarUrl?: string | null };
-      };
-      if (!res.ok) {
-        throw new Error(
-          payload.message ||
-            t("Failed to upload profile photo.", "Không thể tải ảnh đại diện lên máy chủ."),
-        );
-      }
-      const nextUrl = payload.data?.avatarUrl ?? null;
+      const nextUrl = await requestAvatarMutation("POST", formData);
       await queryClient.invalidateQueries({ queryKey: ["api", "session"] });
       await queryClient.invalidateQueries({ queryKey: ["api", "workspaces"] });
       onAvatarUpdated(nextUrl);
       onOpenChange(false);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : t("Could not upload profile photo.", "Không thể tải ảnh đại diện lên."),
-      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setError(getLocalizedErrorMessage(err, locale === "vi" ? "vi" : "en"));
     } finally {
       setUploading(false);
     }
@@ -264,23 +295,15 @@ export function AvatarStudioDialog({
     setRemoving(true);
     setError("");
     try {
-      const res = await fetch("/api/backend/auth/me/avatar", { method: "DELETE" });
-      const payload = (await res.json().catch(() => ({}))) as { message?: string };
-      if (!res.ok) {
-        throw new Error(
-          payload.message || t("Failed to remove profile photo.", "Không thể xóa ảnh đại diện."),
-        );
-      }
+      await requestAvatarMutation("DELETE");
       await queryClient.invalidateQueries({ queryKey: ["api", "session"] });
       await queryClient.invalidateQueries({ queryKey: ["api", "workspaces"] });
+      setConfirmRemoveOpen(false);
       onAvatarUpdated(null);
       onOpenChange(false);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : t("Could not remove profile photo.", "Không thể xóa ảnh đại diện."),
-      );
+      setConfirmRemoveOpen(false);
+      setError(getLocalizedErrorMessage(err, locale === "vi" ? "vi" : "en"));
     } finally {
       setRemoving(false);
     }
@@ -289,6 +312,7 @@ export function AvatarStudioDialog({
   const busy = uploading || removing;
 
   return (
+    <>
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -436,7 +460,7 @@ export function AvatarStudioDialog({
                 size="sm"
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                 disabled={busy || disabled}
-                onClick={() => void removeCurrentPhoto()}
+                onClick={() => setConfirmRemoveOpen(true)}
               >
                 {removing ? (
                   <LoaderCircle className="mr-1.5 size-3.5 animate-spin" aria-hidden="true" />
@@ -466,5 +490,19 @@ export function AvatarStudioDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={confirmRemoveOpen}
+      onOpenChange={(next) => {
+        if (!removing) setConfirmRemoveOpen(next);
+      }}
+      title={t("Remove profile photo?", "Xóa ảnh đại diện?")}
+      description={t(
+        "Your avatar will revert to your account initials.",
+        "Ảnh đại diện sẽ quay về chữ cái viết tắt tên tài khoản của bạn.",
+      )}
+      pending={removing}
+      onConfirm={() => void removeCurrentPhoto()}
+    />
+    </>
   );
 }

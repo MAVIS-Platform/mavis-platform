@@ -63,12 +63,19 @@ class CurrentUserAvatarTest {
         // Spoofed SVG pretending to be PNG must be rejected by magic-byte inspection.
         var fakeSvg = new MockMultipartFile("file", "evil.png", "image/png", "<svg onload=alert(1)/>".getBytes());
         var rejected = assertThrows(BusinessException.class, () -> controller.uploadAvatar(fakeSvg));
-        assertEquals(ErrorCode.BAD_REQUEST, rejected.getErrorCode());
+        assertEquals(ErrorCode.UNSUPPORTED_MEDIA_TYPE, rejected.getErrorCode());
+        assertEquals("AVATAR_UNSUPPORTED_FORMAT", rejected.getStableCode());
+
+        var oversized = new MockMultipartFile("file", "big.png", "image/png", new byte[2 * 1024 * 1024 + 1]);
+        var tooLarge = assertThrows(BusinessException.class, () -> controller.uploadAvatar(oversized));
+        assertEquals(ErrorCode.PAYLOAD_TOO_LARGE, tooLarge.getErrorCode());
+        assertEquals("AVATAR_TOO_LARGE", tooLarge.getStableCode());
 
         // Unsafe javascript: URL in profile update must be rejected.
         var badUrlReq = new CurrentUserController.UpdateProfileRequest("Coursera Learner", null, null, "javascript:alert(1)", "en", null);
         var urlRejected = assertThrows(BusinessException.class, () -> controller.update(badUrlReq));
         assertEquals(ErrorCode.BAD_REQUEST, urlRejected.getErrorCode());
+        assertEquals("PROFILE_AVATAR_URL_INVALID", urlRejected.getStableCode());
 
         // Deleting avatar clears avatarUrl and returns 404 when fetched afterward.
         var deleted = controller.deleteAvatar();

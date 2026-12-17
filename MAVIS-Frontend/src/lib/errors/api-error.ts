@@ -59,6 +59,16 @@ export const publicErrors = {
   SUBMISSION_RUNTIME_REQUIRED:
     "This assignment requires a completed (PASSED) Runtime Trace session on the same source snapshot.",
   PROFILE_CURRENT_PASSWORD: "Current password is incorrect. Please try again.",
+  PROFILE_PASSWORD_SAME_AS_CURRENT:
+    "New password must differ from your current password. Choose a different password.",
+  PROFILE_AVATAR_URL_INVALID:
+    "Avatar URL must start with http(s) or use an uploaded MAVIS avatar path.",
+  AVATAR_TOO_LARGE:
+    "Avatar image exceeds the 2 MB size limit. Choose a smaller photo and try again.",
+  AVATAR_UNSUPPORTED_FORMAT:
+    "Only PNG, JPEG, or WebP image files are supported for avatars.",
+  AVATAR_EMPTY_OR_CORRUPT:
+    "The selected image file is empty or unreadable. Choose a valid photo.",
   SUBMISSION_DIAGRAM: "Save a diagram for this exact model version before submitting.",
   REFERENCE_MODEL:
     "This published snapshot has no matching model version. Ask the lecturer to finish the reference analysis.",

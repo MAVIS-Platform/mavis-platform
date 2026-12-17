@@ -288,6 +288,26 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Mật khẩu hiện tại bạn nhập chưa chính xác. Vì lý do bảo mật, hệ thống chưa thể cập nhật mật khẩu mới. Vui lòng nhập lại đúng mật khẩu đang sử dụng.",
     en: publicErrors.PROFILE_CURRENT_PASSWORD,
   },
+  PROFILE_PASSWORD_SAME_AS_CURRENT: {
+    vi: "Mật khẩu mới không được trùng với mật khẩu hiện tại. Hãy chọn một mật khẩu khác để tăng tính bảo mật.",
+    en: publicErrors.PROFILE_PASSWORD_SAME_AS_CURRENT,
+  },
+  PROFILE_AVATAR_URL_INVALID: {
+    vi: "Đường dẫn ảnh đại diện không hợp lệ. Chỉ chấp nhận liên kết http(s) công khai hoặc ảnh tải lên trực tiếp qua MAVIS.",
+    en: publicErrors.PROFILE_AVATAR_URL_INVALID,
+  },
+  AVATAR_TOO_LARGE: {
+    vi: "Ảnh đại diện vượt quá giới hạn tối đa 2 MB. Vui lòng chọn ảnh có dung lượng nhỏ hơn hoặc nén lại trước khi tải lên.",
+    en: publicErrors.AVATAR_TOO_LARGE,
+  },
+  AVATAR_UNSUPPORTED_FORMAT: {
+    vi: "Định dạng ảnh đại diện chưa được hỗ trợ. Hệ thống chỉ nhận tệp ảnh PNG, JPEG hoặc WebP hợp lệ.",
+    en: publicErrors.AVATAR_UNSUPPORTED_FORMAT,
+  },
+  AVATAR_EMPTY_OR_CORRUPT: {
+    vi: "Tệp ảnh bạn chọn bị rỗng hoặc không đọc được nội dung ảnh hợp lệ. Vui lòng chọn một tệp ảnh khác.",
+    en: publicErrors.AVATAR_EMPTY_OR_CORRUPT,
+  },
   SUBMISSION_DIAGRAM: {
     vi: "Chưa có sơ đồ nào được lưu cho đúng phiên bản mô hình này. Vui lòng mở mục Sơ đồ, lưu bản vẽ kiến trúc hiện tại rồi thực hiện nộp bài lại.",
     en: publicErrors.SUBMISSION_DIAGRAM,
