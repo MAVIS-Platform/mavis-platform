@@ -24,4 +24,56 @@ class GlobalExceptionHandlerTest {
   assertEquals(413,handler.handleUploadTooLarge(new org.springframework.web.multipart.MaxUploadSizeExceededException(100)).getStatusCode().value());
   assertNotNull(handler.handleMalformedRequest(new IllegalArgumentException()));
  }
+
+ @Test void businessExceptionsMap402403429RetryAfterAndStructuredFields() {
+  var handler = new GlobalExceptionHandler();
+  var aiQuota = handler.handleBusinessException(new BusinessException(ErrorCode.INSUFFICIENT_AI_CREDITS));
+  assertEquals(402, aiQuota.getStatusCode().value());
+  assertEquals("INSUFFICIENT_AI_CREDITS", aiQuota.getBody().getErrorCode());
+  assertNotNull(aiQuota.getBody().getTraceId());
+
+  var projectLimit = handler.handleBusinessException(new BusinessException(ErrorCode.PROJECT_LIMIT_EXCEEDED));
+  assertEquals(403, projectLimit.getStatusCode().value());
+  assertEquals("PROJECT_LIMIT_EXCEEDED", projectLimit.getBody().getErrorCode());
+
+  var rateLimited = handler.handleBusinessException(
+          new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "AUTH_RATE_LIMIT", "Thao tác quá nhanh")
+                  .withDetails(java.util.Map.of("retryAfterSeconds", 45))
+                  .withFieldErrors(java.util.Map.of("otpCode", "Đợi 45 giây")));
+  assertEquals(429, rateLimited.getStatusCode().value());
+  assertEquals("45", rateLimited.getHeaders().getFirst("Retry-After"));
+  assertEquals("AUTH_RATE_LIMIT", rateLimited.getBody().getErrorCode());
+  assertEquals("Đợi 45 giây", rateLimited.getBody().getFieldErrors().get("otpCode"));
+ }
+
+ @Test void newHandlersPreserveStatusAndHideInternalJavaMessages() {
+  var handler = new GlobalExceptionHandler();
+  var statusEx = handler.handleResponseStatusException(
+          new org.springframework.web.server.ResponseStatusException(
+                  org.springframework.http.HttpStatus.NOT_FOUND, "Missing item"));
+  assertEquals(404, statusEx.getStatusCode().value());
+  assertEquals("NOT_FOUND", statusEx.getBody().getErrorCode());
+
+  var notFound = handler.handleNoSuchElementException(new java.util.NoSuchElementException("secret internal key"));
+  assertEquals(404, notFound.getCode());
+  assertEquals("NOT_FOUND", notFound.getErrorCode());
+
+  var badArg = handler.handleBadArgumentException(new IllegalArgumentException("No enum constant Foo.BAR"));
+  assertEquals(400, badArg.getCode());
+  assertFalse(badArg.getMessage().contains("Foo.BAR"));
+
+  var bindEx = new org.springframework.validation.MapBindingResult(java.util.Map.of("title", ""), "courseForm");
+  bindEx.addError(new org.springframework.validation.FieldError("courseForm", "title", "Tên lớp là bắt buộc"));
+  var validationResp = handler.handleValidationException(new org.springframework.validation.BindException(bindEx));
+  assertEquals("VALIDATION_ERROR", validationResp.getErrorCode());
+  assertEquals("Tên lớp là bắt buộc", validationResp.getFieldErrors().get("title"));
+
+  var unavailable = handler.handleUpstreamUnavailable(
+          new org.springframework.web.client.ResourceAccessException("I/O error", new java.net.ConnectException("refused")));
+  assertEquals(503, unavailable.getStatusCode().value());
+
+  var timedOut = handler.handleUpstreamUnavailable(
+          new org.springframework.web.client.ResourceAccessException("I/O timeout", new java.net.SocketTimeoutException("read timed out")));
+  assertEquals(504, timedOut.getStatusCode().value());
+ }
 }

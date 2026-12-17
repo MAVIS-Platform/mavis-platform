@@ -88,11 +88,25 @@ public class NotificationController {
     }
     private static String nullableUuid(Object value){return value==null?null:value.toString();}
     @ExceptionHandler(ResponseStatusException.class)
-    ResponseEntity<?> status(ResponseStatusException error){return ResponseEntity.status(error.getStatusCode()).body(Map.of("code",error.getStatusCode().value(),"message","Notification request unavailable"));}
+    ResponseEntity<com.mavis.common.dto.ApiResponse<Void>> status(ResponseStatusException error) {
+        int code = error.getStatusCode().value();
+        String errorCode = code == 404 ? "NOTIFICATION_NOT_FOUND" : "NOTIFICATION_INVALID_REQUEST";
+        String message = error.getReason() != null && !error.getReason().isBlank()
+                ? error.getReason()
+                : "Notification request unavailable";
+        return ResponseEntity.status(error.getStatusCode())
+                .body(com.mavis.common.dto.ApiResponse.error(code, errorCode, message));
+    }
     @ExceptionHandler({jakarta.validation.ConstraintViolationException.class,org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class,
             org.springframework.web.bind.MethodArgumentNotValidException.class,
             org.springframework.http.converter.HttpMessageNotReadableException.class})
-    ResponseEntity<?> invalid(){return ResponseEntity.badRequest().body(Map.of("code",400,"message","Invalid notification request"));}
+    ResponseEntity<com.mavis.common.dto.ApiResponse<Void>> invalid() {
+        return ResponseEntity.badRequest().body(com.mavis.common.dto.ApiResponse.error(
+                400, "NOTIFICATION_INVALID_REQUEST", "Invalid notification request"));
+    }
     @ExceptionHandler(DataAccessException.class)
-    ResponseEntity<?> unavailable(){return ResponseEntity.status(503).body(Map.of("code",503,"message","Notification storage unavailable"));}
+    ResponseEntity<com.mavis.common.dto.ApiResponse<Void>> unavailable() {
+        return ResponseEntity.status(503).body(com.mavis.common.dto.ApiResponse.error(
+                503, "NOTIFICATION_STORAGE_UNAVAILABLE", "Notification storage unavailable"));
+    }
 }

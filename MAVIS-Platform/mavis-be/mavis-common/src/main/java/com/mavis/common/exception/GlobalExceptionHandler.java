@@ -29,50 +29,155 @@ public class GlobalExceptionHandler {
         HttpStatus status;
         if (code == 401) {
             status = HttpStatus.UNAUTHORIZED;
-        } else if (code == 403) {
+        } else if (code == 402 || code == 4003) {
+            status = HttpStatus.PAYMENT_REQUIRED;
+        } else if (code == 403 || code == 4002) {
             status = HttpStatus.FORBIDDEN;
         } else if (code == 404) {
             status = HttpStatus.NOT_FOUND;
+        } else if (code == 405) {
+            status = HttpStatus.METHOD_NOT_ALLOWED;
         } else if (code == 409) {
             status = HttpStatus.CONFLICT;
+        } else if (code == 413) {
+            status = HttpStatus.PAYLOAD_TOO_LARGE;
+        } else if (code == 415) {
+            status = HttpStatus.UNSUPPORTED_MEDIA_TYPE;
         } else if (code == 422) {
             status = HttpStatus.UNPROCESSABLE_ENTITY;
         } else if (code == 429) {
             status = HttpStatus.TOO_MANY_REQUESTS;
+        } else if (code == 502) {
+            status = HttpStatus.BAD_GATEWAY;
+        } else if (code == 503) {
+            status = HttpStatus.SERVICE_UNAVAILABLE;
+        } else if (code == 504) {
+            status = HttpStatus.GATEWAY_TIMEOUT;
         } else if (code >= 500) {
             status = HttpStatus.INTERNAL_SERVER_ERROR;
         } else {
             status = HttpStatus.BAD_REQUEST;
         }
-        ApiResponse<Void> body = ApiResponse.error(ex.getErrorCode(), ex.getMessage());
-        if (ex instanceof AuthException auth) body.setErrorCode(auth.getAuthErrorCode().name());
-        else if (ex.getStableCode() != null) body.setErrorCode(ex.getStableCode());
-        return org.springframework.http.ResponseEntity.status(status).body(body);
+        String resolvedCode = ex instanceof AuthException auth
+                ? auth.getAuthErrorCode().name()
+                : (ex.getStableCode() != null && !ex.getStableCode().isBlank()
+                        ? ex.getStableCode()
+                        : ex.getErrorCode().name());
+        ApiResponse<Void> body = ApiResponse.error(
+                ex.getErrorCode().getCode(),
+                resolvedCode,
+                ex.getMessage(),
+                ex.getFieldErrors(),
+                ex.getDetails(),
+                newTraceId());
+        org.springframework.http.ResponseEntity.BodyBuilder responseBuilder =
+                org.springframework.http.ResponseEntity.status(status);
+        if (status == HttpStatus.TOO_MANY_REQUESTS && ex.getDetails() != null) {
+            Object retryAfter = ex.getDetails().get("retryAfterSeconds");
+            if (retryAfter instanceof Number number && number.longValue() > 0) {
+                responseBuilder.header("Retry-After", String.valueOf(number.longValue()));
+            }
+        }
+        return responseBuilder.body(body);
     }
 
     /**
-     * Bắt lỗi Validate Form (Khi dùng @Valid ở DTO)
+     * Bắt lỗi Validate Form (Khi dùng @Valid hoặc BindException)
      */
-    @ExceptionHandler(MethodArgumentNotValidException.class)
+    @ExceptionHandler(org.springframework.validation.BindException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ApiResponse<Void> handleValidationException(MethodArgumentNotValidException ex) {
-        if (ex.getParameter().getContainingClass().getPackageName().contains(".auth.")) {
-            AuthErrorCode code = ex.getBindingResult().getFieldErrors().stream()
-                    .anyMatch(field -> field.getField().equals("newPassword") || field.getField().equals("password"))
-                    ? AuthErrorCode.AUTH_PASSWORD_POLICY : AuthErrorCode.AUTH_INPUT_INVALID;
-            ApiResponse<Void> body = ApiResponse.error(code.getStatus(), code.getMessage());
-            body.setErrorCode(code.name());
-            return body;
+    public ApiResponse<Void> handleValidationException(org.springframework.validation.BindException ex) {
+        java.util.Map<String, String> fieldErrors = new java.util.LinkedHashMap<>();
+        for (FieldError fieldError : ex.getBindingResult().getFieldErrors()) {
+            String message = fieldError.getDefaultMessage();
+            if (message != null && !message.isBlank()) {
+                fieldErrors.putIfAbsent(fieldError.getField(), message);
+            }
         }
-        // Gom tất cả các lỗi của các field lại thành 1 string duy nhất
+        boolean isAuthEndpoint = ex instanceof MethodArgumentNotValidException manve
+                && manve.getParameter().getContainingClass().getPackageName().contains(".auth.");
+        if (isAuthEndpoint) {
+            boolean isLoginRequest = ex.getBindingResult().getObjectName().toLowerCase().contains("login");
+            boolean passwordPolicyViolation = !isLoginRequest && ex.getBindingResult().getFieldErrors().stream()
+                    .anyMatch(field -> ("newPassword".equals(field.getField()) || "password".equals(field.getField()))
+                            && !"NotBlank".equals(field.getCode())
+                            && !"NotNull".equals(field.getCode()));
+            AuthErrorCode code = passwordPolicyViolation
+                    ? AuthErrorCode.AUTH_PASSWORD_POLICY
+                    : AuthErrorCode.AUTH_INPUT_INVALID;
+            return ApiResponse.error(
+                    code.getStatus().getCode(),
+                    code.name(),
+                    code.getMessage(),
+                    fieldErrors,
+                    null,
+                    newTraceId());
+        }
         List<String> errors = ex.getBindingResult().getFieldErrors()
                 .stream()
                 .map(FieldError::getDefaultMessage)
+                .filter(msg -> msg != null && !msg.isBlank())
                 .collect(Collectors.toList());
 
-        String errorMessage = String.join(", ", errors);
+        String errorMessage = errors.isEmpty()
+                ? ErrorCode.BAD_REQUEST.getMessage()
+                : String.join(", ", errors);
         log.warn("Validation Exception: {}", errorMessage);
-        return ApiResponse.error(ErrorCode.BAD_REQUEST, errorMessage);
+        return ApiResponse.error(
+                ErrorCode.BAD_REQUEST.getCode(),
+                "VALIDATION_ERROR",
+                errorMessage,
+                fieldErrors,
+                null,
+                newTraceId());
+    }
+
+    @ExceptionHandler(org.springframework.web.method.annotation.HandlerMethodValidationException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<Void> handleMethodValidationException(
+            org.springframework.web.method.annotation.HandlerMethodValidationException ex) {
+        java.util.Map<String, String> fieldErrors = new java.util.LinkedHashMap<>();
+        ex.getParameterValidationResults().forEach(result -> {
+            String paramName = result.getMethodParameter().getParameterName();
+            String key = (paramName == null || paramName.isBlank()) ? "request" : paramName;
+            result.getResolvableErrors().stream()
+                    .map(err -> err.getDefaultMessage())
+                    .filter(msg -> msg != null && !msg.isBlank())
+                    .findFirst()
+                    .ifPresent(msg -> fieldErrors.putIfAbsent(key, msg));
+        });
+        return ApiResponse.error(
+                ErrorCode.BAD_REQUEST.getCode(),
+                "VALIDATION_ERROR",
+                ErrorCode.BAD_REQUEST.getMessage(),
+                fieldErrors,
+                null,
+                newTraceId());
+    }
+
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public org.springframework.http.ResponseEntity<ApiResponse<Void>> handleResponseStatusException(
+            org.springframework.web.server.ResponseStatusException ex) {
+        int statusCode = ex.getStatusCode().value();
+        ErrorCode mapped = mapHttpStatusToErrorCode(statusCode);
+        String reason = ex.getReason();
+        String safeMessage = (reason == null || reason.isBlank()) ? mapped.getMessage() : reason;
+        log.warn("ResponseStatusException ({}): {}", statusCode, safeMessage);
+        return org.springframework.http.ResponseEntity.status(ex.getStatusCode())
+                .body(ApiResponse.error(statusCode, mapped.name(), safeMessage, null, null, newTraceId()));
+    }
+
+    @ExceptionHandler(java.util.NoSuchElementException.class)
+    @ResponseStatus(HttpStatus.NOT_FOUND)
+    public ApiResponse<Void> handleNoSuchElementException(java.util.NoSuchElementException ex) {
+        log.warn("Resource not found: {}", ex.getMessage());
+        return ApiResponse.error(
+                ErrorCode.NOT_FOUND.getCode(),
+                ErrorCode.NOT_FOUND.name(),
+                ErrorCode.NOT_FOUND.getMessage(),
+                null,
+                null,
+                newTraceId());
     }
 
     /**
@@ -115,22 +220,42 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(org.springframework.web.HttpMediaTypeNotSupportedException.class)
     public org.springframework.http.ResponseEntity<ApiResponse<Void>> handleContentType(org.springframework.web.HttpMediaTypeNotSupportedException ex) {
         return org.springframework.http.ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
-                .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Unsupported request content type"));
+                .body(ApiResponse.error(
+                        ErrorCode.UNSUPPORTED_MEDIA_TYPE.getCode(),
+                        ErrorCode.UNSUPPORTED_MEDIA_TYPE.name(),
+                        ErrorCode.UNSUPPORTED_MEDIA_TYPE.getMessage(),
+                        null,
+                        null,
+                        newTraceId()));
     }
 
-    @ExceptionHandler({org.springframework.http.converter.HttpMessageNotReadableException.class,
+    @ExceptionHandler({org.springframework.http.converter.HttpMessageConversionException.class,
             org.springframework.web.bind.MissingServletRequestParameterException.class,
+            org.springframework.web.bind.MissingRequestHeaderException.class,
             org.springframework.web.multipart.support.MissingServletRequestPartException.class,
             org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public ApiResponse<Void> handleMalformedRequest(Exception ex) {
-        return ApiResponse.error(ErrorCode.BAD_REQUEST);
+        log.warn("Malformed request: {}", ex.getMessage());
+        return ApiResponse.error(
+                ErrorCode.BAD_REQUEST.getCode(),
+                ErrorCode.BAD_REQUEST.name(),
+                ErrorCode.BAD_REQUEST.getMessage(),
+                null,
+                null,
+                newTraceId());
     }
 
     @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
     public org.springframework.http.ResponseEntity<ApiResponse<Void>> handleUploadTooLarge(org.springframework.web.multipart.MaxUploadSizeExceededException ex) {
         return org.springframework.http.ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
-                .body(ApiResponse.error(ErrorCode.BAD_REQUEST, "Archive exceeds the 100 MB upload limit"));
+                .body(ApiResponse.error(
+                        ErrorCode.PAYLOAD_TOO_LARGE.getCode(),
+                        ErrorCode.PAYLOAD_TOO_LARGE.name(),
+                        "Tệp tải lên vượt quá giới hạn 100 MB. Vui lòng chọn tệp nhẹ hơn.",
+                        null,
+                        java.util.Map.of("maxMb", 100),
+                        newTraceId()));
     }
 
     @ExceptionHandler({
@@ -144,26 +269,121 @@ public class GlobalExceptionHandler {
         return ApiResponse.error(ErrorCode.CONFLICT, "Dữ liệu đang được cập nhật hoặc có ràng buộc liên quan. Vui lòng tải lại và thử lại.");
     }
 
-    @ExceptionHandler({
-            IllegalArgumentException.class,
-            jakarta.validation.ConstraintViolationException.class
-    })
+    @ExceptionHandler(jakarta.validation.ConstraintViolationException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
-    public ApiResponse<Void> handleBadArgumentException(Exception ex) {
-        log.warn("Bad Argument / Constraint Violation: {}", ex.getMessage());
-        return ApiResponse.error(ErrorCode.BAD_REQUEST, ex.getMessage());
+    public ApiResponse<Void> handleConstraintViolationException(jakarta.validation.ConstraintViolationException ex) {
+        java.util.Map<String, String> fieldErrors = new java.util.LinkedHashMap<>();
+        ex.getConstraintViolations().forEach(violation -> {
+            String path = violation.getPropertyPath() != null ? violation.getPropertyPath().toString() : "request";
+            int dot = path.lastIndexOf('.');
+            String field = dot >= 0 ? path.substring(dot + 1) : path;
+            String message = violation.getMessage();
+            if (message != null && !message.isBlank()) {
+                fieldErrors.putIfAbsent(field, message);
+            }
+        });
+        log.warn("Constraint Violation: {}", ex.getMessage());
+        return ApiResponse.error(
+                ErrorCode.BAD_REQUEST.getCode(),
+                "VALIDATION_ERROR",
+                ErrorCode.BAD_REQUEST.getMessage(),
+                fieldErrors,
+                null,
+                newTraceId());
     }
 
-    @ExceptionHandler(org.springframework.web.context.request.async.AsyncRequestNotUsableException.class)
-    public void handleClientDisconnect(org.springframework.web.context.request.async.AsyncRequestNotUsableException ex) {
-        log.debug("Client disconnected before response completed: {}", ex.getMessage());
+    @ExceptionHandler(IllegalArgumentException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public ApiResponse<Void> handleBadArgumentException(IllegalArgumentException ex) {
+        log.warn("Bad Argument: {}", ex.getMessage());
+        return ApiResponse.error(
+                ErrorCode.BAD_REQUEST.getCode(),
+                ErrorCode.BAD_REQUEST.name(),
+                ErrorCode.BAD_REQUEST.getMessage(),
+                null,
+                null,
+                newTraceId());
+    }
+
+    @ExceptionHandler(org.springframework.web.client.ResourceAccessException.class)
+    public org.springframework.http.ResponseEntity<ApiResponse<Void>> handleUpstreamUnavailable(
+            org.springframework.web.client.ResourceAccessException ex) {
+        boolean isTimeout = hasCause(ex, java.net.SocketTimeoutException.class);
+        ErrorCode errorCode = isTimeout ? ErrorCode.GATEWAY_TIMEOUT : ErrorCode.SERVICE_UNAVAILABLE;
+        HttpStatus status = isTimeout ? HttpStatus.GATEWAY_TIMEOUT : HttpStatus.SERVICE_UNAVAILABLE;
+        log.warn("Upstream ResourceAccessException ({}): {}", status.value(), ex.getMessage());
+        return org.springframework.http.ResponseEntity.status(status)
+                .body(ApiResponse.error(errorCode.getCode(), errorCode.name(), errorCode.getMessage(), null, null, newTraceId()));
+    }
+
+    @ExceptionHandler(org.springframework.web.client.RestClientResponseException.class)
+    public org.springframework.http.ResponseEntity<ApiResponse<Void>> handleUpstreamBadGateway(
+            org.springframework.web.client.RestClientResponseException ex) {
+        log.warn("Upstream RestClientResponseException (status={}): {}", ex.getStatusCode().value(), ex.getMessage());
+        return org.springframework.http.ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(ApiResponse.error(
+                        ErrorCode.BAD_GATEWAY.getCode(),
+                        ErrorCode.BAD_GATEWAY.name(),
+                        ErrorCode.BAD_GATEWAY.getMessage(),
+                        null,
+                        null,
+                        newTraceId()));
+    }
+
+    @ExceptionHandler({
+            org.springframework.web.context.request.async.AsyncRequestNotUsableException.class,
+            org.springframework.web.context.request.async.AsyncRequestTimeoutException.class
+    })
+    public void handleClientDisconnect(Exception ex) {
+        log.debug("Async/SSE stream closed or timed out: {}", ex.getMessage());
     }
 
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)
     public ApiResponse<Void> handleGlobalException(Exception ex) {
+        String traceId = newTraceId();
         // Lỗi hệ thống nghiêm trọng, in log error thay vì log warn
-        log.error("Unhandled Exception: ", ex);
-        return ApiResponse.error(ErrorCode.INTERNAL_SERVER_ERROR);
+        log.error("Unhandled Exception [{}]: ", traceId, ex);
+        return ApiResponse.error(
+                ErrorCode.INTERNAL_SERVER_ERROR.getCode(),
+                ErrorCode.INTERNAL_SERVER_ERROR.name(),
+                ErrorCode.INTERNAL_SERVER_ERROR.getMessage(),
+                null,
+                null,
+                traceId);
+    }
+
+    private static String newTraceId() {
+        return "req-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    private static boolean hasCause(Throwable ex, Class<? extends Throwable> type) {
+        Throwable cursor = ex;
+        while (cursor != null) {
+            if (type.isInstance(cursor)) {
+                return true;
+            }
+            cursor = cursor.getCause();
+        }
+        return false;
+    }
+
+    private static ErrorCode mapHttpStatusToErrorCode(int status) {
+        return switch (status) {
+            case 401 -> ErrorCode.UNAUTHORIZED;
+            case 402 -> ErrorCode.PAYMENT_REQUIRED;
+            case 403 -> ErrorCode.FORBIDDEN;
+            case 404 -> ErrorCode.NOT_FOUND;
+            case 405 -> ErrorCode.METHOD_NOT_ALLOWED;
+            case 409 -> ErrorCode.CONFLICT;
+            case 413 -> ErrorCode.PAYLOAD_TOO_LARGE;
+            case 415 -> ErrorCode.UNSUPPORTED_MEDIA_TYPE;
+            case 422 -> ErrorCode.UNPROCESSABLE_ENTITY;
+            case 429 -> ErrorCode.TOO_MANY_REQUESTS;
+            case 502 -> ErrorCode.BAD_GATEWAY;
+            case 503 -> ErrorCode.SERVICE_UNAVAILABLE;
+            case 504 -> ErrorCode.GATEWAY_TIMEOUT;
+            default -> status >= 500 ? ErrorCode.INTERNAL_SERVER_ERROR : ErrorCode.BAD_REQUEST;
+        };
     }
 }

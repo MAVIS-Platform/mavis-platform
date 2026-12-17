@@ -173,6 +173,7 @@ public class CurrentUserController {
 
     @GetMapping("/api/v1/auth/avatars/{userId}")
     public ResponseEntity<Resource> getAvatar(@PathVariable UUID userId) {
+        accessPolicy.requireCurrentActiveUser();
         for (String ext : AVATAR_EXTENSIONS) {
             Path file = resolveSafeAvatarPath(userId, ext);
             if (Files.isRegularFile(file)) {

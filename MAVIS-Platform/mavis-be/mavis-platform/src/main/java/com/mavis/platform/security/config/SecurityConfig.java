@@ -41,8 +41,19 @@ public class SecurityConfig {
         http
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .csrf(AbstractHttpConfigurer::disable)
-            .exceptionHandling(errors -> errors.authenticationEntryPoint((request, response, error) -> response.sendError(401)))
+            .exceptionHandling(errors -> errors
+                    .authenticationEntryPoint((request, response, error) -> writeSecurityError(
+                            response,
+                            401,
+                            "AUTH_UNAUTHORIZED",
+                            "Phiên đăng nhập đã hết hạn hoặc chưa xác thực. Vui lòng đăng nhập lại."))
+                    .accessDeniedHandler((request, response, error) -> writeSecurityError(
+                            response,
+                            403,
+                            "ACCESS_DENIED",
+                            "Bạn không có quyền thực hiện thao tác hoặc truy cập tài nguyên này.")))
             .authorizeHttpRequests(auth -> {
+                auth.requestMatchers("/api/v1/auth/avatars/**").authenticated();
                 auth.requestMatchers(
                         "/api/v1/auth/**",
                         "/api/v1/internal/ai-usage",
@@ -84,5 +95,21 @@ public class SecurityConfig {
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
         return source;
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper SECURITY_ERROR_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
+
+    private static void writeSecurityError(
+            jakarta.servlet.http.HttpServletResponse response,
+            int status,
+            String errorCode,
+            String message) throws java.io.IOException {
+        response.setStatus(status);
+        response.setCharacterEncoding(java.nio.charset.StandardCharsets.UTF_8.name());
+        response.setContentType("application/json;charset=UTF-8");
+        com.mavis.common.dto.ApiResponse<Void> body =
+                com.mavis.common.dto.ApiResponse.error(status, errorCode, message);
+        SECURITY_ERROR_MAPPER.writeValue(response.getWriter(), body);
     }
 }

@@ -35,7 +35,22 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         if (authHeader != null && authHeader.startsWith("Bearer ")
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
-            Claims claims = jwtUtil.activeClaims(authHeader.substring(7));
+            Claims claims;
+            try {
+                claims = jwtUtil.activeClaims(authHeader.substring(7));
+            } catch (org.springframework.dao.DataAccessException ex) {
+                response.setStatus(503);
+                response.setCharacterEncoding(java.nio.charset.StandardCharsets.UTF_8.name());
+                response.setContentType("application/json;charset=UTF-8");
+                com.mavis.common.dto.ApiResponse<Void> body = com.mavis.common.dto.ApiResponse.error(
+                        503,
+                        "SERVICE_UNAVAILABLE",
+                        "Dịch vụ xác thực đang tạm gián đoạn. Vui lòng thử lại sau ít giây.");
+                new com.fasterxml.jackson.databind.ObjectMapper()
+                        .findAndRegisterModules()
+                        .writeValue(response.getWriter(), body);
+                return;
+            }
             if (claims != null && claims.getSubject() != null) {
                 String role = claims.get("role", String.class);
                 String userId = claims.get("userId", String.class);

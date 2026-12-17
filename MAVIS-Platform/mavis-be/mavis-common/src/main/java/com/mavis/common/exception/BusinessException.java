@@ -6,6 +6,22 @@ import lombok.Getter;
 public class BusinessException extends RuntimeException {
     private final ErrorCode errorCode;
     private final String stableCode;
+    private java.util.Map<String, String> fieldErrors;
+    private java.util.Map<String, Object> details;
+
+    public BusinessException withFieldErrors(java.util.Map<String, String> fieldErrors) {
+        if (fieldErrors != null && !fieldErrors.isEmpty()) {
+            this.fieldErrors = new java.util.LinkedHashMap<>(fieldErrors);
+        }
+        return this;
+    }
+
+    public BusinessException withDetails(java.util.Map<String, Object> details) {
+        if (details != null && !details.isEmpty()) {
+            this.details = new java.util.LinkedHashMap<>(details);
+        }
+        return this;
+    }
 
     public BusinessException(ErrorCode errorCode) {
         super(errorCode.getMessage());
