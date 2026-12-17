@@ -720,6 +720,118 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Lớp học chưa có cấu trúc khóa học hoàn chỉnh nên chưa thể kích hoạt. Hãy mở mục Soạn khóa học để thêm ít nhất một chương và một bài học.",
     en: publicErrors.COURSE_ROADMAP_REQUIRED,
   },
+  COURSE_PUBLISH_CHECKLIST_FAILED: {
+    vi: "Khóa học vẫn còn mục chưa đạt điều kiện xuất bản. Vui lòng hoàn thiện từng mục được liệt kê trong danh sách kiểm tra trước khi xuất bản lại.",
+    en: publicErrors.COURSE_PUBLISH_CHECKLIST_FAILED,
+  },
+  COURSE_ALREADY_PUBLISHED: {
+    vi: "Nội dung khóa học này giống hệt phiên bản đã xuất bản gần nhất nên chưa cần tạo bản mới. Hãy chỉnh sửa nội dung trước khi xuất bản.",
+    en: publicErrors.COURSE_ALREADY_PUBLISHED,
+  },
+  COURSE_ACTIVE_READ_ONLY: {
+    vi: "Nội dung khóa học đang ở trạng thái đã xuất bản nên không thể sửa trực tiếp. Hãy tạo bản nháp mới hoặc tạm ngưng lớp học trước khi chỉnh sửa.",
+    en: publicErrors.COURSE_ACTIVE_READ_ONLY,
+  },
+  COURSE_ESSAY_INVALID: {
+    vi: "Một bài tự luận (Essay) trong lộ trình đang thiếu đề bài hoặc thiếu bảng tiêu chí chấm (Rubric). Hãy mở mục Essay để bổ sung đầy đủ.",
+    en: publicErrors.COURSE_ESSAY_INVALID,
+  },
+  COURSE_ITEM_CONTENT_INVALID: {
+    vi: "Một nội dung học tập trong lộ trình có dữ liệu cấu hình chưa hợp lệ. Hãy mở lại mục đó và lưu lại trước khi xuất bản.",
+    en: publicErrors.COURSE_ITEM_CONTENT_INVALID,
+  },
+  QUIZ_INVALID: {
+    vi: "Bộ câu hỏi Quiz chưa đầy đủ hoặc có câu bị thiếu nội dung, thiếu phương án hoặc chưa chọn đáp án đúng. Vui lòng kiểm tra các ô đánh dấu đỏ.",
+    en: publicErrors.QUIZ_INVALID,
+  },
+  EMPTY_FILE: {
+    vi: "Tệp tải lên đang bị trống. Vui lòng chọn một tệp có nội dung hợp lệ để nhập.",
+    en: publicErrors.EMPTY_FILE,
+  },
+  FILE_TOO_LARGE: {
+    vi: "Tệp lý thuyết vượt quá giới hạn dung lượng 20 MB cho phép. Hãy chia nhỏ chương hoặc nén tệp trước khi nhập lại.",
+    en: publicErrors.FILE_TOO_LARGE,
+  },
+  UNSUPPORTED_FILE_TYPE: {
+    vi: "Định dạng tệp chưa được hỗ trợ. Hệ thống chỉ nhận tệp PDF, DOCX, PPTX, Markdown (.md) hoặc văn bản (.txt).",
+    en: publicErrors.UNSUPPORTED_FILE_TYPE,
+  },
+  FILE_READ_FAILED: {
+    vi: "Không thể đọc dữ liệu từ tệp bạn vừa chọn. Tệp có thể bị lỗi hoặc đang bị khóa bởi ứng dụng khác; hãy kiểm tra và thử lại.",
+    en: publicErrors.FILE_READ_FAILED,
+  },
+  PDF_EMPTY: {
+    vi: "Tệp PDF bạn chọn không có trang nội dung nào để trích xuất. Vui lòng kiểm tra lại tệp nguồn.",
+    en: publicErrors.PDF_EMPTY,
+  },
+  PDF_NO_TEXT_LAYER: {
+    vi: "Tệp PDF này chỉ chứa hình ảnh scan và không có lớp văn bản để trích xuất. Hãy dùng PDF có thể bôi đen chữ hoặc chuyển sang .docx / .md.",
+    en: publicErrors.PDF_NO_TEXT_LAYER,
+  },
+  INVALID_PDF: {
+    vi: "Không thể giải mã tệp PDF vừa tải lên do tệp bị hỏng hoặc có mật khẩu bảo vệ. Hãy bỏ mật khẩu hoặc xuất lại file PDF chuẩn.",
+    en: publicErrors.INVALID_PDF,
+  },
+  INVALID_DOCX: {
+    vi: "Tệp Word (.docx) không hợp lệ hoặc bị hỏng cấu trúc. Hãy lưu lại tệp từ Word dưới dạng .docx chuẩn rồi nhập lại.",
+    en: publicErrors.INVALID_DOCX,
+  },
+  INVALID_URL: {
+    vi: "Đường dẫn URL chưa đúng định dạng http:// hoặc https://. Vui lòng dán lại đường dẫn web đầy đủ.",
+    en: publicErrors.INVALID_URL,
+  },
+  INVALID_URL_SCHEME: {
+    vi: "Hệ thống chỉ cho phép nhập đường dẫn bắt đầu bằng http:// hoặc https://. Các giao thức khác không được hỗ trợ.",
+    en: publicErrors.INVALID_URL_SCHEME,
+  },
+  BLOCKED_HOST: {
+    vi: "Đường dẫn này trỏ tới địa chỉ nội bộ hoặc máy chủ riêng nên bị chặn vì lý do bảo mật. Hãy sử dụng liên kết trang web công khai.",
+    en: publicErrors.BLOCKED_HOST,
+  },
+  URL_UNREACHABLE: {
+    vi: "Không thể kết nối hoặc phân giải tên miền của đường dẫn URL này. Hãy kiểm tra lại đường dẫn hoặc thử lại sau.",
+    en: publicErrors.URL_UNREACHABLE,
+  },
+  TOO_MANY_REDIRECTS: {
+    vi: "Đường dẫn URL chuyển hướng quá nhiều lần nên không thể đọc nội dung. Hãy dán liên kết đích cuối cùng của tài liệu.",
+    en: publicErrors.TOO_MANY_REDIRECTS,
+  },
+  URL_FETCH_FAILED: {
+    vi: "Không tải được nội dung từ đường dẫn URL do trang đích từ chối truy cập hoặc gặp lỗi máy chủ. Hãy tải file về máy rồi nhập trực tiếp.",
+    en: publicErrors.URL_FETCH_FAILED,
+  },
+  URL_CONTENT_EMPTY: {
+    vi: "Không trích xuất được nội dung văn bản từ đường dẫn này (trang có thể yêu cầu đăng nhập hoặc render bằng JavaScript). Hãy copy nội dung hoặc dùng file PDF/MD.",
+    en: publicErrors.URL_CONTENT_EMPTY,
+  },
+  THEORY_ASSET_INVALID: {
+    vi: "Tiêu đề, nội dung hoặc thuộc tính của bài lý thuyết chưa hợp lệ hoặc vượt quá giới hạn ký tự. Vui lòng kiểm tra lại trước khi lưu.",
+    en: publicErrors.THEORY_ASSET_INVALID,
+  },
+  THEORY_STYLE_INVALID: {
+    vi: "Phong cách hiển thị lý thuyết đã chọn không hợp lệ. Hãy chọn lại một kiểu định dạng được hỗ trợ.",
+    en: publicErrors.THEORY_STYLE_INVALID,
+  },
+  LAB_BUNDLE_INVALID: {
+    vi: "Tệp JSON bạn chọn không đúng chuẩn gói bài Lab của MAVIS hoặc phiên bản không tương thích. Hãy kiểm tra lại tệp đã xuất.",
+    en: publicErrors.LAB_BUNDLE_INVALID,
+  },
+  LAB_IMPORT_INVALID_JSON: {
+    vi: "Tệp tải lên không đúng định dạng JSON hợp lệ. Hãy chọn đúng tệp cấu hình Lab định dạng .json.",
+    en: publicErrors.LAB_IMPORT_INVALID_JSON,
+  },
+  LAB_IMPORT_TOO_LARGE: {
+    vi: "Tệp cấu hình Lab vượt quá dung lượng tối đa 5 MB. Vui lòng rút gọn nội dung trong gói hoặc tách bớt bài lý thuyết.",
+    en: publicErrors.LAB_IMPORT_TOO_LARGE,
+  },
+  LAB_PREREQUISITE_CYCLE: {
+    vi: "Thiết lập điều kiện tiên quyết này tạo ra vòng lặp phụ thuộc giữa các bài Lab. Hãy bỏ chọn một liên kết để đảm bảo thứ tự học hợp lý.",
+    en: publicErrors.LAB_PREREQUISITE_CYCLE,
+  },
+  LAB_PREREQUISITE_INVALID: {
+    vi: "Điều kiện tiên quyết phải là các bài Lab đã được xuất bản trong cùng lớp học này.",
+    en: publicErrors.LAB_PREREQUISITE_INVALID,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

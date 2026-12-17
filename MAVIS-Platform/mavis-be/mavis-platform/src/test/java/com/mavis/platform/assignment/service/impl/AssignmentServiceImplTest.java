@@ -333,8 +333,9 @@ class AssignmentServiceImplTest {
 
         assertThatThrownBy(() -> assignmentService.deleteAssignment(aId))
                 .isInstanceOf(BusinessException.class)
-                .hasMessageContaining("Không thể xóa đề bài tập đã có sinh viên nộp bài (BR-14)")
-                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST);
+                .hasMessageContaining("Không thể xóa đề bài tập đã có sinh viên nộp bài")
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "ASSIGNMENT_HAS_SUBMISSIONS".equals(((BusinessException) ex).getStableCode()));
 
         verify(assignmentRepository, never()).delete(any());
     }

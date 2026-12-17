@@ -839,7 +839,7 @@ export function LabTheorySection({
                                       source: linkedAsset.source || "LECTURER",
                                     }),
                                   },
-                                ).catch(() => undefined);
+                                );
                               }
                             })
                           }

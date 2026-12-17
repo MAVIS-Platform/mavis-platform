@@ -66,6 +66,8 @@ import {
 } from "@/components/ui/dialog";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { ApiError } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { api } from "@/lib/mainflow-api";
 import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
@@ -487,12 +489,53 @@ function collectPublishIssues(
           t(`${itemLabel} is missing Theory content.`, `${itemLabel} chưa có nội dung Theory.`),
         );
       }
+      if (
+        item.type === "ESSAY" &&
+        ((typeof item.content?.["prompt"] !== "string" || !item.content["prompt"].trim()) ||
+          (typeof item.content?.["rubric"] !== "string" || !item.content["rubric"].trim()))
+      ) {
+        issues.push(
+          t(
+            `${itemLabel} is missing the Essay prompt or grading rubric.`,
+            `${itemLabel} chưa có đề bài hoặc tiêu chí chấm tự luận.`,
+          ),
+        );
+      }
       if (item.type === "QUIZ" && !item.assignmentId) {
         const questions = item.content?.["questions"];
         if (!Array.isArray(questions) || questions.length === 0) {
           issues.push(
             t(`${itemLabel} has no Quiz questions.`, `${itemLabel} chưa có câu hỏi Quiz.`),
           );
+        } else {
+          for (let qIndex = 0; qIndex < questions.length; qIndex += 1) {
+            const raw = questions[qIndex] as Record<string, unknown> | null;
+            const prompt = typeof raw?.["prompt"] === "string" ? raw["prompt"].trim() : "";
+            const options = Array.isArray(raw?.["options"]) ? raw["options"] : [];
+            const validOptions =
+              options.length >= 2 &&
+              options.every((opt) => typeof opt === "string" && opt.trim().length > 0);
+            const qType = typeof raw?.["type"] === "string" ? raw["type"] : "SINGLE_CHOICE";
+            const correctOption = raw?.["correctOption"];
+            const correctOptions = raw?.["correctOptions"];
+            const hasCorrect =
+              qType === "MULTI_CHOICE"
+                ? Array.isArray(correctOptions) &&
+                  correctOptions.some(
+                    (idx) => typeof idx === "number" && idx >= 0 && idx < options.length,
+                  )
+                : typeof correctOption === "number" &&
+                  correctOption >= 0 &&
+                  correctOption < options.length;
+            if (!prompt || !validOptions || !hasCorrect) {
+              issues.push(
+                t(
+                  `${itemLabel}: Question #${qIndex + 1} needs prompt, options, and a correct answer.`,
+                  `${itemLabel}: Câu hỏi #${qIndex + 1} cần đầy đủ nội dung, lựa chọn và đáp án đúng.`,
+                ),
+              );
+            }
+          }
         }
       }
       if (["STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"].includes(item.type)) {
@@ -1232,7 +1275,7 @@ export function CourseBuilder({
   canCreateModules?: boolean;
   onFooterActionChange?: (action: ReactNode | null) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const params = useSearchParams();
   const intent = params?.get("intent") ?? null;
   const isArrangeStep = params?.get("flowStep") === "arrange";
@@ -1624,14 +1667,26 @@ export function CourseBuilder({
           );
         },
         onError: (cause) => {
-          const message =
-            cause instanceof Error
-              ? t(cause.message)
-              : t(
-                  "The Course could not be published. Review the highlighted issues and try again.",
-                  "Không thể công bố khóa học. Hãy kiểm tra các lỗi được hiển thị và thử lại.",
-                );
-          setPublishIssues([message]);
+          const checklist =
+            cause instanceof ApiError &&
+            cause.details &&
+            Array.isArray((cause.details as { checklist?: unknown }).checklist)
+              ? ((cause.details as { checklist: unknown[] }).checklist
+                  .map((entry) => {
+                    if (typeof entry === "string") return entry;
+                    if (entry && typeof entry === "object" && "message" in entry) {
+                      return String((entry as { message: unknown }).message);
+                    }
+                    return "";
+                  })
+                  .filter(Boolean) as string[])
+              : [];
+          const message = getLocalizedErrorMessage(cause, locale);
+          if (checklist.length > 0) {
+            setPublishIssues(checklist);
+          } else {
+            setPublishIssues([message]);
+          }
           setPublishErrorOpen(true);
         },
       },
@@ -1784,10 +1839,7 @@ export function CourseBuilder({
         toast.success(t(`${label} added to the milestone.`, `Đã thêm ${label} vào mốc.`));
       },
       onError: (cause) => {
-        const message =
-          cause instanceof Error
-            ? cause.message
-            : t("Could not add this content. Try again.", "Không thể thêm nội dung. Hãy thử lại.");
+        const message = getLocalizedErrorMessage(cause, locale);
         setAddContentError(message);
         toast.error(message);
       },
@@ -1855,7 +1907,7 @@ export function CourseBuilder({
       content: contentFromDraft(draft),
     };
     if (draft.description.trim()) body.description = draft.description.trim();
-    if (draft.assignmentId && draft.type !== "STATIC_LAB") body.assignmentId = draft.assignmentId;
+    if (draft.assignmentId) body.assignmentId = draft.assignmentId;
     course.updateItem.mutate(body, {
       onSuccess: () => {
         setEditingItem(null);
@@ -1863,13 +1915,7 @@ export function CourseBuilder({
         toast.success(t("Learning content updated.", "Đã cập nhật nội dung học."));
       },
       onError: (cause) => {
-        const message =
-          cause instanceof Error
-            ? cause.message
-            : t(
-                "Could not update this content. Try again.",
-                "Không thể cập nhật nội dung. Hãy thử lại.",
-              );
+        const message = getLocalizedErrorMessage(cause, locale);
         setEditContentError(message);
         toast.error(message);
       },

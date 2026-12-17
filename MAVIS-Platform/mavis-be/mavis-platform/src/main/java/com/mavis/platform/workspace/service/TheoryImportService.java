@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -115,13 +116,14 @@ public class TheoryImportService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "EMPTY_FILE", "Choose a non-empty file to import.");
         }
         if (file.getSize() > MAX_FILE_BYTES) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "FILE_TOO_LARGE",
-                    "File exceeds the 20 MB import limit. For large PDFs, upload the chapter or split pages first.");
+            throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE, "FILE_TOO_LARGE",
+                    "File exceeds the 20 MB import limit. For large PDFs, upload the chapter or split pages first.")
+                    .withDetails(Map.of("maxMb", 20));
         }
         String fileName = file.getOriginalFilename() == null ? "lesson.txt" : file.getOriginalFilename().trim();
         String ext = extensionOf(fileName);
         if (!SUPPORTED_EXTENSIONS.contains(ext)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "UNSUPPORTED_FILE_TYPE",
+            throw new BusinessException(ErrorCode.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_FILE_TYPE",
                     "Unsupported file type. Upload PDF, DOCX, PPTX, Markdown (.md), or text (.txt).");
         }
         byte[] bytes;
@@ -158,7 +160,7 @@ public class TheoryImportService {
             String docTitle = doc.title() != null ? doc.title().trim() : "";
             String markdown = htmlToMarkdown(doc);
             if (markdown.trim().length() < 40) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "URL_CONTENT_EMPTY",
+                throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "URL_CONTENT_EMPTY",
                         "Could not extract readable text from this URL (it may require sign-in or client-side JS rendering).");
             }
             String title = docTitle.isBlank() ? deriveUrlTitle(finalUri, markdown) : truncateTitle(docTitle);
@@ -213,7 +215,7 @@ public class TheoryImportService {
         try (PDDocument doc = Loader.loadPDF(bytes)) {
             int totalPages = doc.getNumberOfPages();
             if (totalPages <= 0) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "PDF_EMPTY", "The PDF file has no pages.");
+                throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "PDF_EMPTY", "The PDF file has no pages.");
             }
             int start = pageFrom == null ? 1 : Math.max(1, Math.min(pageFrom, totalPages));
             int capEnd = Math.min(totalPages, start + MAX_PDF_PAGES_PER_IMPORT - 1);
@@ -231,7 +233,7 @@ public class TheoryImportService {
             stripper.setEndPage(end);
             String text = stripper.getText(doc);
             if (text == null || text.trim().length() < 20) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "PDF_NO_TEXT_LAYER",
+                throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "PDF_NO_TEXT_LAYER",
                         "This PDF has no selectable text layer (likely scanned images). Use a text-based PDF or paste the content directly.");
             }
 

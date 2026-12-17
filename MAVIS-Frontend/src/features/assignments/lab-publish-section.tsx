@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { ErrorState } from "@/components/shared/request-state";
 import { CourseSetupPanel } from "@/features/courses/course-setup";
 import {
   PublishCourseLab,
@@ -163,6 +164,10 @@ export function LabPublishSection({
             </li>
           ))}
         </ul>
+
+        {hasStudio && studioProjectId && readiness.isError && (
+          <ErrorState error={readiness.error} onRetry={() => void readiness.refetch()} />
+        )}
 
         {hasStudio && studioProjectId && readiness.data?.readinessGrade && (
           <div className="space-y-2.5 rounded-lg border bg-muted/30 p-3.5 text-xs">

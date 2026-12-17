@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -349,15 +350,49 @@ public class CourseQuizService {
         return List.copyOf(normalized);
     }
 
+    private static List<Question> normalizeQuestionsWithFieldErrors(List<Question> questions, Map<String, String> fieldErrors) {
+        if (questions == null) return List.of();
+        List<Question> normalized = new ArrayList<>(questions.size());
+        for (int index = 0; index < questions.size(); index++) {
+            try {
+                normalized.add(normalizeQuestion(questions.get(index), index));
+            } catch (BusinessException ex) {
+                Question raw = questions.get(index);
+                String qKey = "questions[" + index + "]";
+                if (raw == null || !bounded(raw.prompt(), 1_000)) {
+                    fieldErrors.put(qKey + ".prompt", "Question " + (index + 1) + " prompt is required");
+                }
+                List<String> opts = raw == null ? null : raw.options();
+                if (opts == null || opts.size() < 2 || opts.size() > 8
+                        || opts.stream().anyMatch(o -> !bounded(o, 500))) {
+                    fieldErrors.put(qKey + ".options", "Question " + (index + 1) + " options must have 2-8 non-empty entries");
+                }
+                fieldErrors.putIfAbsent(qKey, "Question " + (index + 1) + " is incomplete or invalid");
+            }
+        }
+        return List.copyOf(normalized);
+    }
+
     private record RequestParts(String lesson, int threshold, List<Question> questions) {}
 
     private RequestParts validateRequest(Publish request) {
+        Map<String, String> fieldErrors = new java.util.LinkedHashMap<>();
         int threshold = request == null || request.passPercent() == null ? 70 : request.passPercent();
-        if (request == null || threshold < 1 || threshold > 100 || !bounded(request.lesson(), 20_000)
-                || request.questions() == null || request.questions().isEmpty() || request.questions().size() > 50) {
-            throw invalid();
+        if (threshold < 1 || threshold > 100) {
+            fieldErrors.put("passPercent", "Pass percent must be between 1 and 100");
         }
-        return new RequestParts(request.lesson().trim(), threshold, normalizeQuestions(request.questions()));
+        if (request == null || !bounded(request.lesson(), 20_000)) {
+            fieldErrors.put("lesson", "Quiz lesson summary is required");
+        }
+        if (request == null || request.questions() == null || request.questions().isEmpty() || request.questions().size() > 50) {
+            fieldErrors.put("questions", "Quiz must contain 1 to 50 questions");
+        }
+        List<Question> normalized = request == null ? List.of() : normalizeQuestionsWithFieldErrors(request.questions(), fieldErrors);
+        if (!fieldErrors.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "QUIZ_INVALID", "Invalid course Quiz or answers")
+                    .withFieldErrors(fieldErrors);
+        }
+        return new RequestParts(request.lesson().trim(), threshold, normalized);
     }
 
     private Assignment labForAuthoring(UUID workspaceId, UUID assignmentId) {
@@ -365,11 +400,14 @@ public class CourseQuizService {
     }
 
     private Assignment labForAuthoring(UUID workspaceId, UUID assignmentId, boolean lock) {
-        return (lock ? assignments.findLockedById(assignmentId) : assignments.findById(assignmentId))
-                .filter(value -> workspaceId.equals(value.getWorkspace().getId()))
-                .filter(value -> "ACTIVE".equals(value.getWorkspace().getStatus()))
+        Assignment lab = (lock ? assignments.findLockedById(assignmentId) : assignments.findById(assignmentId))
+                .filter(value -> value.getWorkspace() != null && workspaceId.equals(value.getWorkspace().getId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND,
                         "Active Course Lab not found"));
+        if ("ARCHIVED".equalsIgnoreCase(lab.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Workspace is archived");
+        }
+        return lab;
     }
 
     private Assignment lab(UUID workspaceId, UUID assignmentId, boolean lock) {

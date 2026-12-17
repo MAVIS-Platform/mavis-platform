@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/mainflow-api";
 import { useApi } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 
 type ImportResult = {
   assignmentId: string;
@@ -35,7 +36,7 @@ export function ExportLabButton({
   assignmentId: string;
   title: string;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const client = useApi();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -54,7 +55,7 @@ export function ExportLabButton({
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(getLocalizedErrorMessage(cause, locale));
     } finally {
       setPending(false);
     }
@@ -89,7 +90,7 @@ export function ExportLabButton({
 }
 
 export function ImportLabButton({ workspaceId }: { workspaceId: string }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const client = useApi();
   const cache = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -102,6 +103,14 @@ export function ImportLabButton({ workspaceId }: { workspaceId: string }) {
     setError("");
     setResult(null);
     try {
+      if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
+        throw new Error(
+          t(
+            "Lab bundle JSON must be non-empty and up to 5 MB.",
+            "Tệp Lab bundle JSON phải có dung lượng từ 1 B đến tối đa 5 MB.",
+          ),
+        );
+      }
       let bundle: unknown;
       try {
         bundle = JSON.parse(await file.text());
@@ -120,7 +129,7 @@ export function ImportLabButton({ workspaceId }: { workspaceId: string }) {
         cache.invalidateQueries({ queryKey: ["api", "course-published", workspaceId] }),
       ]);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(getLocalizedErrorMessage(cause, locale));
     } finally {
       setPending(false);
       if (input.current) input.current.value = "";

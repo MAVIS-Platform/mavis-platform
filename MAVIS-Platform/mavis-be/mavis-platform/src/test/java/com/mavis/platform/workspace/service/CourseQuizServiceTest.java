@@ -625,4 +625,46 @@ class CourseQuizServiceTest {
         assertEquals(ErrorCode.FORBIDDEN, errRole.getErrorCode());
     }
 
+    @Test void draftAuthoringUnblockedForInactiveWorkspaceAndReturnsFieldErrors() {
+        var workspaceId = UUID.randomUUID();
+        var labId = UUID.randomUUID();
+        var assignments = mock(AssignmentRepository.class);
+        var access = mock(AccessPolicyService.class);
+        var policy = mock(CourseLabPolicy.class);
+        var jdbc = mock(JdbcTemplate.class);
+        var service = new CourseQuizService(assignments, access, policy, jdbc, new ObjectMapper());
+        var inactiveWorkspace = Workspace.builder().id(workspaceId).status("INACTIVE").build();
+        var lab = Assignment.builder().id(labId).title("Lab 1").workspace(inactiveWorkspace).build();
+        when(assignments.findById(labId)).thenReturn(Optional.of(lab));
+        when(assignments.findLockedById(labId)).thenReturn(Optional.of(lab));
+
+        // Draft authoring reaches quiz state instead of rejecting INACTIVE workspaces
+        var notPublished = assertThrows(BusinessException.class, () -> service.draft(workspaceId, labId));
+        assertEquals("QUIZ_NOT_PUBLISHED", notPublished.getStableCode());
+
+        // Archived workspace is blocked cleanly
+        var archivedLab = Assignment.builder().id(labId).title("Lab 1")
+                .workspace(Workspace.builder().id(workspaceId).status("ARCHIVED").build()).build();
+        when(assignments.findById(labId)).thenReturn(Optional.of(archivedLab));
+        var archivedEx = assertThrows(BusinessException.class, () -> service.draft(workspaceId, labId));
+        assertEquals(ErrorCode.CONFLICT, archivedEx.getErrorCode());
+        assertEquals("WORKSPACE_ARCHIVED", archivedEx.getStableCode());
+
+        // Indexed fieldErrors returned on QUIZ_INVALID
+        var badQuiz = new CourseQuizService.Publish(
+                " ",
+                120,
+                List.of(new CourseQuizService.Question(
+                        null, "", "SINGLE_CHOICE", List.of("Only one"), 2, List.of(), null, 1
+                ))
+        );
+        var ex = assertThrows(BusinessException.class, () -> service.saveDraft(workspaceId, labId, badQuiz));
+        assertEquals(ErrorCode.BAD_REQUEST, ex.getErrorCode());
+        assertEquals("QUIZ_INVALID", ex.getStableCode());
+        assertTrue(ex.getFieldErrors().containsKey("lesson"));
+        assertTrue(ex.getFieldErrors().containsKey("passPercent"));
+        assertTrue(ex.getFieldErrors().containsKey("questions[0].prompt"));
+        assertTrue(ex.getFieldErrors().containsKey("questions[0].options"));
+    }
+
 }

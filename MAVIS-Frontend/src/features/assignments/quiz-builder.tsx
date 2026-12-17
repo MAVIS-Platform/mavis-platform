@@ -33,6 +33,7 @@ import { api, ApiError } from "@/lib/mainflow-api";
 import {
   DEFAULT_PASS_PERCENT,
   emptyQuestion,
+  questionErrors,
   quizErrors,
   type QuizDraft,
   type QuizQuestion,
@@ -210,8 +211,9 @@ export function QuizBuilder({
   });
 
   const effectiveLesson = lesson.trim() || defaultTitle?.trim() || "Quiz";
-  const errors = quizErrors({ lesson: effectiveLesson, passPercent, questions });
+  const errors = quizErrors({ lesson: effectiveLesson, passPercent, questions }, locale);
   const active = questions[selected];
+  const activeErrors = active ? questionErrors(active, selected, locale) : [];
 
   const saveDraftNow = () => {
     setShowValidation(true);
@@ -477,13 +479,19 @@ export function QuizBuilder({
               {t("Add question", "Thêm câu hỏi")}
             </Button>
             <ol className="space-y-1">
-              {questions.map((question, index) => (
+              {questions.map((question, index) => {
+                const hasQuestionError = showValidation && questionErrors(question, index, locale).length > 0;
+                return (
                 <li key={index}>
                   <button
                     type="button"
                     onClick={() => setSelected(index)}
                     className={`min-w-0 w-full rounded-md border px-2 py-2 text-left text-xs ${
-                      selected === index ? "border-primary bg-primary/5" : "hover:bg-muted/50"
+                      hasQuestionError
+                        ? "border-destructive bg-destructive/5"
+                        : selected === index
+                          ? "border-primary bg-primary/5"
+                          : "hover:bg-muted/50"
                     }`}
                   >
                     <span className="block break-words font-semibold">
@@ -494,12 +502,17 @@ export function QuizBuilder({
                     </span>
                   </button>
                 </li>
-              ))}
+                );
+              })}
             </ol>
           </div>
 
           {active ? (
-            <div className="min-w-0 space-y-3 rounded-lg border p-4">
+            <div
+              className={`min-w-0 space-y-3 rounded-lg border p-4 ${
+                showValidation && activeErrors.length > 0 ? "border-destructive" : ""
+              }`}
+            >
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Badge variant="outline">#{selected + 1}</Badge>
                 <select
@@ -748,11 +761,14 @@ export function QuizBuilder({
       )}
 
       {showValidation && errors.length > 0 && (
-        <ul role="alert" className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-200">
-          {errors.slice(0, 6).map((error) => <li key={error}>{error}</li>)}
+        <ul role="alert" className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
+          {errors.map((error) => <li key={error}>{error}</li>)}
         </ul>
       )}
       {message && <p role="status" className="break-words text-sm text-success">{message}</p>}
+      {generateFromTheory.error && (
+        <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(generateFromTheory.error, locale)}</p>
+      )}
       {saveDraft.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(saveDraft.error, locale)}</p>}
       {!assetMode && publish.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(publish.error, locale)}</p>}
 

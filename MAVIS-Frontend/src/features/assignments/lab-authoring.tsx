@@ -239,13 +239,20 @@ export function LabAuthoring() {
 
   const content = (
     <div className="min-w-0">
-      {startAtRepository && !assignment ? (
-        <LabRepositoryLink
-          workspaceId={workspaceId}
-          submitting={createDraftLab.isPending}
-          onContinue={createLinkedStudioLab}
-        />
-      ) : !assignment ? (
+        {startAtRepository && !assignment ? (
+          <>
+            <LabRepositoryLink
+              workspaceId={workspaceId}
+              submitting={createDraftLab.isPending}
+              onContinue={createLinkedStudioLab}
+            />
+            {createDraftLab.error && (
+              <div className="mt-4">
+                <ErrorState error={createDraftLab.error} />
+              </div>
+            )}
+          </>
+        ) : !assignment ? (
         <>
           <button
             type="button"
@@ -290,6 +297,10 @@ export function LabAuthoring() {
       </div>
       {labList.isPending ? (
         <div className="px-4 py-6 text-sm text-muted-foreground">{t("Loading Labs…", "Đang tải Lab…")}</div>
+      ) : labList.isError ? (
+        <div className="p-4">
+          <ErrorState error={labList.error} onRetry={() => void labList.refetch()} />
+        </div>
       ) : labListItems.length === 0 ? (
         <div className="px-4 py-7 text-sm text-muted-foreground">
           {t("No Labs in the Lab List yet.", "Chưa có Lab trong danh sách Lab.")}
@@ -324,6 +335,11 @@ export function LabAuthoring() {
               )}
             </div>
           ))}
+        </div>
+      )}
+      {removeFromLabList.error && (
+        <div className="border-t p-3">
+          <ErrorState error={removeFromLabList.error} />
         </div>
       )}
     </section>
@@ -404,6 +420,7 @@ export function LabAuthoring() {
                 {t("Labs are kept in the Library; adding here only updates the Lab List.", "Lab vẫn được lưu trong Thư viện; thêm tại đây chỉ cập nhật Danh sách Lab.")}
               </p>
             </div>
+            {addToLabList.error && <ErrorState error={addToLabList.error} />}
             {visibleLibraryLabs.length === 0 ? (
               <p className="rounded-xl border border-dashed px-4 py-7 text-sm text-muted-foreground">
                 {t("No Labs match this search.", "Không tìm thấy Lab phù hợp.")}
@@ -460,7 +477,12 @@ export function LabAuthoring() {
       </Dialog>
       <ConfirmDialog
         open={Boolean(libraryLabToRemove)}
-        onOpenChange={(open) => !open && setLibraryLabToRemove(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            deleteLibraryLab.reset();
+            setLibraryLabToRemove(null);
+          }
+        }}
         title={t("Remove Lab from Library?", "Xóa Lab khỏi Thư viện?")}
         description={t(
           "This permanently removes the Lab from the Library. If it is also in the Lab List, it will be removed there as well.",

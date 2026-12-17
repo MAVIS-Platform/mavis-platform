@@ -237,10 +237,12 @@ public class AssignmentServiceImpl implements AssignmentService {
         accessPolicyService.requireWorkspaceLecturer(assignment.getWorkspace().getId());
 
         if (assignment.getLabOrder() != null) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Published Labs are part of the course roadmap");
+            throw new BusinessException(ErrorCode.CONFLICT, "ASSIGNMENT_PUBLISHED_PROTECTED",
+                    "Published Labs are part of the course roadmap");
         }
         if (submissionSnapshotRepository.existsByAssignmentId(assignmentId)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Không thể xóa đề bài tập đã có sinh viên nộp bài (BR-14)");
+            throw new BusinessException(ErrorCode.CONFLICT, "ASSIGNMENT_HAS_SUBMISSIONS",
+                    "Không thể xóa đề bài tập đã có sinh viên nộp bài");
         }
 
         assignmentRepository.delete(assignment);

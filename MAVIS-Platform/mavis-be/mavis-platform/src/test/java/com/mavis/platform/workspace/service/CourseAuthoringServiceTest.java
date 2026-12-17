@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -514,5 +515,28 @@ class CourseAuthoringServiceTest {
                 () -> service.checkInlineQuiz(workspaceId, itemId, sevenOfTen, published.version() + 9));
         assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, stale.getErrorCode());
         assertEquals("QUIZ_STALE_VERSION", stale.getStableCode());
+    }
+
+    @Test
+    void publishAggregatesAllModuleAndItemErrorsIntoChecklist() {
+        CourseModule secondModule = CourseModule.builder().id(UUID.randomUUID()).course(course)
+                .title("Second Module").position(2).build();
+        when(modules.findByCourseIdOrderByPositionAsc(course.getId())).thenReturn(List.of(module, secondModule));
+        when(items.findByModuleIdOrderByPositionAsc(moduleId)).thenReturn(List.of(
+                CourseItem.builder().id(UUID.randomUUID()).module(module).itemType("ESSAY")
+                        .title("Broken Essay").position(1)
+                        .content(JsonNodeFactory.instance.objectNode().put("prompt", "Explain")).required(true).build()));
+        when(items.findByModuleIdOrderByPositionAsc(secondModule.getId())).thenReturn(List.of());
+
+        BusinessException failed = assertThrows(BusinessException.class, () -> service.publish(workspaceId));
+        assertEquals(com.mavis.common.exception.ErrorCode.UNPROCESSABLE_ENTITY, failed.getErrorCode());
+        assertEquals("COURSE_PUBLISH_CHECKLIST_FAILED", failed.getStableCode());
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checklist = (List<Map<String, Object>>) failed.getDetails().get("checklist");
+        assertNotNull(checklist);
+        assertEquals(2, checklist.size());
+        assertEquals("COURSE_ESSAY_INVALID", checklist.get(0).get("code"));
+        assertEquals("COURSE_MODULE_EMPTY", checklist.get(1).get("code"));
+        verify(versions, never()).save(any());
     }
 }

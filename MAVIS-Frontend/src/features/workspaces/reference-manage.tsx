@@ -9,6 +9,7 @@ import { AssignmentSourcePicker, CURATED_SAMPLE_REPOS } from "@/features/assignm
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/forms";
+import { ErrorState } from "@/components/shared/request-state";
 import { useApi, useApiMutation, useApiQuery, usePermission } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
@@ -33,7 +34,7 @@ function ReferenceImportProgress({
   pending: PendingReferenceImport;
   onFinished: (jobId: string) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const job = useApiQuery("analysisJob", { jobId: pending.jobId }, { poll: true });
   const failureNotified = useRef(false);
   const [displayProgress, setDisplayProgress] = useState(1);
@@ -75,9 +76,25 @@ function ReferenceImportProgress({
   useEffect(() => {
     if (!failed || failureNotified.current) return;
     failureNotified.current = true;
-    toast.error(t("Repository analysis did not complete.", "Phân tích repository chưa hoàn tất."));
+    toast.error(
+      job.data?.message ||
+        t("Repository analysis did not complete.", "Phân tích repository chưa hoàn tất."),
+    );
     onFinished(pending.jobId);
-  }, [failed, onFinished, pending.jobId, t]);
+  }, [failed, job.data?.message, onFinished, pending.jobId, t]);
+
+  if (job.isError) {
+    return (
+      <div className="space-y-2 rounded-2xl border border-destructive/30 bg-destructive/5 p-4">
+        <ErrorState error={job.error} onRetry={() => void job.refetch()} />
+        <div className="flex justify-end">
+          <Button type="button" size="sm" variant="ghost" onClick={() => onFinished(pending.jobId)}>
+            {t("Dismiss", "Đóng")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (failed) return null;
   return (
@@ -129,7 +146,7 @@ function ReferenceProjectRow({
   project: Project;
   onDelete: (project: Project) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const versions = useApiQuery(
     "modelVersions",
     { projectId: project.id },
@@ -185,7 +202,7 @@ function ReferenceProjectRow({
 
 export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
   const allowed = usePermission("workspace:manage");
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const api = useApi();
   const cache = useQueryClient();
   const params = useSearchParams();

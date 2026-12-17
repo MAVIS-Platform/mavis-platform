@@ -247,6 +247,30 @@ class TheoryImportServiceTest {
         }
     }
 
+    @Test
+    void classifiesUnsupportedTooLargeAndScannedPdfWithDedicatedStatuses() throws Exception {
+        MockMultipartFile exe = new MockMultipartFile("file", "bad.exe", "application/octet-stream", "mz".getBytes());
+        BusinessException unsupported = assertThrows(BusinessException.class,
+                () -> service.importFile(workspaceId, exe, null, null, false, "vi"));
+        assertEquals(ErrorCode.UNSUPPORTED_MEDIA_TYPE, unsupported.getErrorCode());
+        assertEquals("UNSUPPORTED_FILE_TYPE", unsupported.getStableCode());
+
+        MockMultipartFile oversized = mock(MockMultipartFile.class);
+        when(oversized.isEmpty()).thenReturn(false);
+        when(oversized.getSize()).thenReturn(21L * 1024 * 1024);
+        BusinessException tooLarge = assertThrows(BusinessException.class,
+                () -> service.importFile(workspaceId, oversized, null, null, false, "vi"));
+        assertEquals(ErrorCode.PAYLOAD_TOO_LARGE, tooLarge.getErrorCode());
+        assertEquals("FILE_TOO_LARGE", tooLarge.getStableCode());
+        assertEquals(20, tooLarge.getDetails().get("maxMb"));
+
+        MockMultipartFile scannedPdf = new MockMultipartFile("file", "scan.pdf", "application/pdf", createPdf("   "));
+        BusinessException noText = assertThrows(BusinessException.class,
+                () -> service.importFile(workspaceId, scannedPdf, null, null, false, "vi"));
+        assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, noText.getErrorCode());
+        assertEquals("PDF_NO_TEXT_LAYER", noText.getStableCode());
+    }
+
     private static byte[] zipOf(Map<String, String> entries) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (ZipOutputStream zos = new ZipOutputStream(out)) {

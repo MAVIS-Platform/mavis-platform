@@ -27,6 +27,7 @@ import { usePermission, useSelection } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import { ConfirmDialog } from "@/components/shared/forms";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { smartFormatTheoryMarkdown } from "./theory-markdown";
 
@@ -111,6 +112,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importUrl, setImportUrl] = useState("");
   const [aiFormat, setAiFormat] = useState(true);
+  const [importError, setImportError] = useState("");
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [assetToDelete, setAssetToDelete] = useState<TheoryAsset | null>(null);
 
   const assets = useQuery({
     queryKey: ["api", "theory-assets", workspaceId],
@@ -150,7 +154,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
       setError("");
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+    onError: (cause) => setError(getLocalizedErrorMessage(cause, locale)),
   });
 
   const invalidate = () => {
@@ -183,7 +187,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       setEditTheme("coursera");
       setError("");
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+    onError: (cause) => setError(getLocalizedErrorMessage(cause, locale)),
   });
 
   const remove = useMutation({
@@ -207,10 +211,13 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     setImportOpen(false);
     setImportFile(null);
     setImportUrl("");
-    setError(result.warnings.join(" "));
+    setImportError("");
+    setError("");
+    setImportWarnings(result.warnings ?? []);
   };
   const importDocument = useMutation({
     mutationFn: async () => {
+      setImportError("");
       if (importFile) {
         if (importFile.size <= 0 || importFile.size > 20 * 1024 * 1024)
           throw new Error(t("File must be non-empty and up to 20 MB.", "File phải có dung lượng từ 1 B đến tối đa 20 MB."));
@@ -228,7 +235,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       });
     },
     onSuccess: useImportedDraft,
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+    onError: (cause) => setImportError(getLocalizedErrorMessage(cause, locale)),
   });
 
   if (!workspaceId) {
@@ -353,7 +360,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                             title: item.title,
                             body: item.body,
                             language: item.language || "vi",
-                            style: item.style || "LECTURER",
+                            style: item.style || "CUSTOM",
                             source: "IMPORT",
                           })
                         }
@@ -369,7 +376,16 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          setImportOpen(open);
+          if (!open) {
+            setImportError("");
+            importDocument.reset();
+          }
+        }}
+      >
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{t("Prepare lesson from a document or URL", "Tạo bài học từ tài liệu hoặc URL")}</DialogTitle>
@@ -404,6 +420,11 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
             <input type="checkbox" checked={aiFormat} onChange={(event) => setAiFormat(event.target.checked)} />
             <span>{t("Use AI to format the imported content", "Dùng AI để chuẩn hóa nội dung nhập")}</span>
           </label>
+          {(importError || importDocument.error) && (
+            <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+              {importError || getLocalizedErrorMessage(importDocument.error, locale)}
+            </p>
+          )}
           <DialogFooter>
             <Button type="button" variant="ghost" size="sm" onClick={() => setImportOpen(false)}>{t("Cancel", "Hủy")}</Button>
             <Button
@@ -508,6 +529,11 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+            {importWarnings.length > 0 && (
+              <p role="status" className="mr-auto rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-800 dark:text-amber-200">
+                {importWarnings.join(" ")}
+              </p>
+            )}
             {error && (
               <span role="alert" className="mr-auto text-xs text-destructive">
                 {error}
@@ -601,7 +627,10 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                     variant="ghost"
                     aria-label={t("Delete lesson", "Xoá bài học")}
                     disabled={remove.isPending}
-                    onClick={() => remove.mutate(asset.id)}
+                    onClick={() => {
+                      remove.reset();
+                      setAssetToDelete(asset);
+                    }}
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                   </Button>
@@ -616,6 +645,36 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
           {getLocalizedErrorMessage(remove.error, locale)}
         </p>
       )}
+      <ConfirmDialog
+        open={Boolean(assetToDelete)}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) {
+            setAssetToDelete(null);
+            remove.reset();
+          }
+        }}
+        title={t("Delete lesson?", "Xóa bài học?")}
+        description={t(
+          "This permanently removes this lesson from the Theory Library.",
+          "Thao tác này sẽ xóa vĩnh viễn bài học khỏi Thư viện lý thuyết.",
+        )}
+        pending={remove.isPending}
+        error={
+          remove.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {getLocalizedErrorMessage(remove.error, locale)}
+            </p>
+          ) : undefined
+        }
+        onConfirm={() => {
+          if (!assetToDelete) return;
+          remove.mutate(assetToDelete.id, {
+            onSuccess: () => setAssetToDelete(null),
+          });
+        }}
+      >
+        <p className="font-medium">{assetToDelete?.title ?? ""}</p>
+      </ConfirmDialog>
     </div>
   );
 

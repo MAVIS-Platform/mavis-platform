@@ -196,6 +196,46 @@ export const publicErrors = {
     "The Studio mission is configured, but its Docker runtime topology is not ready. Sync Docker before publishing.",
   COURSE_REFERENCE_INVALID:
     "The Lab Reference Model or pinned source is not ready for publishing.",
+  COURSE_PUBLISH_CHECKLIST_FAILED:
+    "Some modules or learning items are incomplete. Fix the highlighted checklist items before publishing.",
+  COURSE_ALREADY_PUBLISHED:
+    "This exact course content has already been published. Edit a module or item to publish a new version.",
+  COURSE_ACTIVE_READ_ONLY:
+    "Published course content cannot be edited directly. Create or open a draft revision first.",
+  COURSE_ESSAY_INVALID:
+    "An Essay item is missing its prompt or grading rubric.",
+  COURSE_ITEM_CONTENT_INVALID:
+    "A learning item has invalid or incomplete content.",
+  QUIZ_INVALID:
+    "One or more Quiz fields or questions are incomplete. Review the highlighted questions and try again.",
+  EMPTY_FILE: "The uploaded file is empty. Select a non-empty file to import.",
+  FILE_TOO_LARGE: "The uploaded file exceeds the 20 MB import limit.",
+  UNSUPPORTED_FILE_TYPE:
+    "Unsupported file type. Upload PDF, DOCX, PPTX, Markdown (.md), or text (.txt).",
+  FILE_READ_FAILED: "Could not read the uploaded file. Check the file and try again.",
+  PDF_EMPTY: "The selected PDF file contains no readable pages.",
+  PDF_NO_TEXT_LAYER:
+    "This PDF appears to be scanned images with no selectable text layer. Use a text-based PDF, DOCX, or Markdown.",
+  INVALID_PDF: "Could not parse the PDF file. The file may be corrupted or encrypted.",
+  INVALID_DOCX: "The uploaded DOCX file is invalid or damaged.",
+  INVALID_URL: "Enter a valid public http:// or https:// URL.",
+  INVALID_URL_SCHEME: "Only http:// and https:// URLs are supported.",
+  BLOCKED_HOST:
+    "Local, private, or internal network URLs are blocked for security reasons.",
+  URL_UNREACHABLE: "Could not resolve or connect to the entered URL.",
+  TOO_MANY_REDIRECTS: "The entered URL exceeded the maximum number of redirects.",
+  URL_FETCH_FAILED: "Could not download content from the entered URL.",
+  URL_CONTENT_EMPTY:
+    "Could not extract readable text from this URL (it may require sign-in or client-side rendering).",
+  THEORY_ASSET_INVALID: "The theory lesson title, content, or metadata is invalid.",
+  THEORY_STYLE_INVALID: "The selected theory lesson style is not supported.",
+  LAB_BUNDLE_INVALID: "The selected file is not a valid MAVIS Lab bundle.",
+  LAB_IMPORT_INVALID_JSON: "The selected file does not contain valid JSON.",
+  LAB_IMPORT_TOO_LARGE: "The Lab bundle exceeds the 5 MB file limit.",
+  LAB_PREREQUISITE_CYCLE:
+    "The selected prerequisites would create a circular dependency between Labs.",
+  LAB_PREREQUISITE_INVALID:
+    "Every prerequisite must be a published Lab inside this class.",
   PAYMENT_REQUIRED:
     "System AI or resource quota has been exhausted. Please wait or contact an administrator.",
   PAYLOAD_TOO_LARGE:
@@ -382,7 +422,7 @@ export function backendErrorCode(
     return "COURSE_PAUSE_REASON_REQUIRED";
   if (status === 400 && message === "A future expected resume time is required when deactivating a class")
     return "COURSE_RESUME_TIME_FUTURE_REQUIRED";
-  if (status === 422 && message === "Create the course roadmap before activating this course")
+  if (status === 400 && message === "Create the course roadmap before activating this course")
     return "COURSE_ROADMAP_REQUIRED";
   if (status === 409 && (message === "This workspace is archived" || message === "Workspace is archived"))
     return "WORKSPACE_ARCHIVED";

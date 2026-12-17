@@ -186,7 +186,10 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
                         variant="ghost"
                         className="text-muted-foreground hover:text-destructive"
                         disabled={remove.isPending}
-                        onClick={() => setLabToRemove(lab)}
+                        onClick={() => {
+                          remove.reset();
+                          setLabToRemove(lab);
+                        }}
                       >
                         <Trash2 className="size-3.5" aria-hidden="true" />
                         <span className="sr-only">{t("Delete", "Xóa")}</span>
@@ -204,7 +207,10 @@ function LecturerAssignments({ embedded = false }: { embedded?: boolean } = {}) 
       <ConfirmDialog
         open={Boolean(labToRemove)}
         onOpenChange={(open) => {
-          if (!remove.isPending && !open) setLabToRemove(null);
+          if (!remove.isPending && !open) {
+            setLabToRemove(null);
+            remove.reset();
+          }
         }}
         title={t("Remove Lab from Library?", "Gỡ Lab khỏi thư viện?")}
         description={t(

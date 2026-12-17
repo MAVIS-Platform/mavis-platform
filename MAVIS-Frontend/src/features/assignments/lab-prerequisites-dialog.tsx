@@ -14,6 +14,7 @@ import {
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import { ErrorState } from "@/components/shared/request-state";
 import type { Assignment } from "./requirements";
 
 type LabPrerequisite = { assignmentId: string; prerequisiteAssignmentIds: string[] };
@@ -31,7 +32,7 @@ export function LabPrerequisitesDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const cache = useQueryClient();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
@@ -65,7 +66,7 @@ export function LabPrerequisitesDialog({
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
       onOpenChange(false);
     },
-    onError: (cause) => setError(cause instanceof Error ? cause.message : String(cause)),
+    onError: (cause) => setError(getLocalizedErrorMessage(cause, locale)),
   });
 
   if (!lab) return null;
@@ -88,6 +89,8 @@ export function LabPrerequisitesDialog({
 
         {prerequisites.isPending ? (
           <p className="text-sm text-muted-foreground">{t("Loading…", "Đang tải…")}</p>
+        ) : prerequisites.isError ? (
+          <ErrorState error={prerequisites.error} onRetry={() => void prerequisites.refetch()} />
         ) : candidates.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             {t("There is no other published Lab to depend on.", "Chưa có Lab nào khác đã công bố để làm điều kiện.")}
@@ -135,7 +138,11 @@ export function LabPrerequisitesDialog({
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             {t("Cancel", "Huỷ")}
           </Button>
-          <Button type="button" disabled={save.isPending} onClick={() => save.mutate()}>
+          <Button
+            type="button"
+            disabled={save.isPending || prerequisites.isPending || prerequisites.isError}
+            onClick={() => save.mutate()}
+          >
             {save.isPending ? t("Saving…", "Đang lưu…") : t("Save prerequisites", "Lưu điều kiện")}
           </Button>
         </DialogFooter>

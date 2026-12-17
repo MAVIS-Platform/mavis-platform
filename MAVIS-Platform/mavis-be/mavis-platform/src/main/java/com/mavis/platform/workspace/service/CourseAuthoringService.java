@@ -29,8 +29,10 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -318,20 +320,36 @@ public class CourseAuthoringService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Course draft not found"));
         requireDraft(course);
         List<CourseModule> courseModules = modules.findByCourseIdOrderByPositionAsc(course.getId());
-        if (courseModules.isEmpty()) throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Add at least one module before publishing");
+        if (courseModules.isEmpty()) {
+            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "COURSE_MODULE_EMPTY",
+                    "Add at least one module before publishing")
+                    .withDetails(Map.of("checklist", List.of(Map.of(
+                            "code", "COURSE_MODULE_EMPTY",
+                            "message", "Add at least one module before publishing"))));
+        }
+        List<Map<String, Object>> checklist = new ArrayList<>();
         List<ModuleView> moduleViews = courseModules.stream().map(module -> {
             List<CourseItem> moduleItems = items.findByModuleIdOrderByPositionAsc(module.getId());
-            if (moduleItems.isEmpty()) throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Every module must contain at least one learning item");
+            if (moduleItems.isEmpty()) {
+                checklist.add(checklistEntry(module, null, "COURSE_MODULE_EMPTY",
+                        "Every module must contain at least one learning item"));
+            }
             for (CourseItem item : moduleItems) {
                 if (item.getAssignmentId() != null && !assignmentBelongsToWorkspace(item.getAssignmentId(), workspaceId)) {
-                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "A course item references a Lab outside this workspace");
+                    checklist.add(checklistEntry(module, item, "COURSE_LAB_SCOPE",
+                            "A course item references a Lab outside this workspace"));
                 }
-                validateItemForPublish(item, workspaceId);
+                collectItemPublishErrors(item, module, workspaceId, checklist);
             }
             return new ModuleView(module.getId(), module.getTitle(), module.getDescription(), module.getPosition(), module.getPrerequisiteModuleId(),
                     moduleItems.stream().map(item -> new ItemView(item.getId(), item.getItemType(), item.getTitle(),
                             item.getDescription(), item.getPosition(), item.getAssignmentId(), item.getContent(), item.isRequired())).toList());
         }).toList();
+        if (!checklist.isEmpty()) {
+            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "COURSE_PUBLISH_CHECKLIST_FAILED",
+                    String.valueOf(checklist.get(0).get("message")))
+                    .withDetails(Map.of("checklist", checklist));
+        }
         JsonNode snapshot = mapper.valueToTree(new CourseSnapshot(course.getId(), workspaceId, course.getTitle(),
                 course.getDescription(), moduleViews));
         String digest = digest(snapshot);
@@ -345,7 +363,8 @@ public class CourseAuthoringService {
                 return new PublishedView(course.getId(), current.getVersion(), current.getDraftRevision(),
                         current.getSnapshotDigest(), current.getPublishedAt(), current.getSnapshot(), Set.of());
             }
-            throw new BusinessException(ErrorCode.CONFLICT, "This exact Course content has already been published");
+            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ALREADY_PUBLISHED",
+                    "This exact Course content has already been published");
         }
         User publisher = users.findById(SecurityUtils.getCurrentUserId())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Current user not found"));
@@ -362,15 +381,32 @@ public class CourseAuthoringService {
     private record CourseSnapshot(UUID courseId, UUID workspaceId, String title, String description,
                                   List<ModuleView> modules) {}
 
-    private void validateItemForPublish(CourseItem item, UUID workspaceId) {
+    private static Map<String, Object> checklistEntry(CourseModule module, CourseItem item,
+                                                      String code, String message) {
+        Map<String, Object> entry = new java.util.LinkedHashMap<>();
+        entry.put("moduleId", module.getId() != null ? module.getId().toString() : null);
+        entry.put("moduleTitle", module.getTitle());
+        entry.put("itemId", item != null && item.getId() != null ? item.getId().toString() : null);
+        entry.put("itemTitle", item != null ? item.getTitle() : null);
+        entry.put("itemType", item != null ? item.getItemType() : null);
+        entry.put("code", code);
+        entry.put("message", message);
+        return entry;
+    }
+
+    private void collectItemPublishErrors(CourseItem item, CourseModule module, UUID workspaceId,
+                                          List<Map<String, Object>> checklist) {
         JsonNode content = item.getContent();
         if (content == null || !content.isObject()) {
-            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Learning item content must be a JSON object");
+            checklist.add(checklistEntry(module, item, "COURSE_ITEM_CONTENT_INVALID",
+                    "Learning item content must be a JSON object"));
+            return;
         }
         if ("THEORY".equals(item.getItemType())) {
             JsonNode body = content.get("body");
             if (body == null || !body.isTextual() || body.asText().isBlank()) {
-                throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Theory item requires content.body");
+                checklist.add(checklistEntry(module, item, "COURSE_THEORY_CONTENT",
+                        "Theory item requires content.body"));
             }
         }
         if ("ESSAY".equals(item.getItemType())) {
@@ -378,64 +414,74 @@ public class CourseAuthoringService {
             JsonNode rubric = content.get("rubric");
             if (prompt == null || !prompt.isTextual() || prompt.asText().isBlank()
                     || rubric == null || (!rubric.isArray() && !rubric.isObject())) {
-                throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Essay item requires prompt and rubric content");
+                checklist.add(checklistEntry(module, item, "COURSE_ESSAY_INVALID",
+                        "Essay item requires prompt and rubric content"));
             }
         }
         if ("QUIZ".equals(item.getItemType()) && item.getAssignmentId() == null) {
             JsonNode questions = content.get("questions");
             if (questions == null || !questions.isArray() || questions.isEmpty()) {
-                throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,
-                        "Quiz item requires at least one inline question");
-            }
-            for (JsonNode question : questions) {
-                JsonNode prompt = question.get("prompt");
-                JsonNode options = question.get("options");
-                int optSize = options != null && options.isArray() ? options.size() : 0;
-                int correctOption = question.path("correctOption").asInt(-1);
-                JsonNode correctOptions = question.get("correctOptions");
-                boolean validMulti = correctOptions != null && correctOptions.isArray() && !correctOptions.isEmpty();
-                if (validMulti) {
-                    for (JsonNode idxNode : correctOptions) {
-                        if (!idxNode.isInt() || idxNode.asInt(-1) < 0 || idxNode.asInt(-1) >= optSize) {
-                            validMulti = false;
-                            break;
+                checklist.add(checklistEntry(module, item, "COURSE_QUIZ_EMPTY",
+                        "Quiz item requires at least one inline question"));
+            } else {
+                for (JsonNode question : questions) {
+                    JsonNode prompt = question.get("prompt");
+                    JsonNode options = question.get("options");
+                    int optSize = options != null && options.isArray() ? options.size() : 0;
+                    int correctOption = question.path("correctOption").asInt(-1);
+                    JsonNode correctOptions = question.get("correctOptions");
+                    boolean validMulti = correctOptions != null && correctOptions.isArray() && !correctOptions.isEmpty();
+                    if (validMulti) {
+                        for (JsonNode idxNode : correctOptions) {
+                            if (!idxNode.isInt() || idxNode.asInt(-1) < 0 || idxNode.asInt(-1) >= optSize) {
+                                validMulti = false;
+                                break;
+                            }
                         }
                     }
-                }
-                boolean validSingle = correctOption >= 0 && correctOption < optSize;
-                if (prompt == null || !prompt.isTextual() || prompt.asText().isBlank()
-                        || optSize < 2 || (!validSingle && !validMulti)) {
-                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,
-                            "Inline Quiz questions require a prompt, two options, and a valid answer");
+                    boolean validSingle = correctOption >= 0 && correctOption < optSize;
+                    if (prompt == null || !prompt.isTextual() || prompt.asText().isBlank()
+                            || optSize < 2 || (!validSingle && !validMulti)) {
+                        checklist.add(checklistEntry(module, item, "COURSE_QUIZ_INVALID",
+                                "Inline Quiz questions require a prompt, two options, and a valid answer"));
+                        break;
+                    }
                 }
             }
         }
         if ("QUIZ".equals(item.getItemType()) && item.getAssignmentId() != null) {
             Integer quizCount = jdbc.queryForObject("SELECT count(*) FROM course_quizzes WHERE assignment_id = ? AND version > 0", Integer.class, item.getAssignmentId());
-            if (quizCount == null || quizCount < 1) throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Quiz item must link to a Lab with a published Quiz version");
+            if (quizCount == null || quizCount < 1) {
+                checklist.add(checklistEntry(module, item, "COURSE_QUIZ_VERSION",
+                        "Quiz item must link to a Lab with a published Quiz version"));
+            }
         }
         if ("STATIC_LAB".equals(item.getItemType())) {
             if (item.getAssignmentId() == null) {
                 String refModelId = content.path("referenceModelId").asText("").trim();
                 if (refModelId.isEmpty()) {
-                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,
-                            "Interactive diagram item requires a reference model or linked Lab");
+                    checklist.add(checklistEntry(module, item, "COURSE_REFERENCE_INVALID",
+                            "Interactive diagram item requires a reference model or linked Lab"));
+                    return;
                 }
                 try {
                     UUID.fromString(refModelId);
                 } catch (IllegalArgumentException ex) {
-                    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,
-                            "Interactive diagram referenceModelId must be a valid UUID");
+                    checklist.add(checklistEntry(module, item, "COURSE_REFERENCE_INVALID",
+                            "Interactive diagram referenceModelId must be a valid UUID"));
                 }
             }
             return;
         }
         if (Set.of("IMPACT_LAB", "RUNTIME_LAB").contains(item.getItemType()) && item.getAssignmentId() == null) {
-            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Lab item must link to a published Workspace Assignment");
+            checklist.add(checklistEntry(module, item, "COURSE_LAB_LINK",
+                    "Lab item must link to a published Workspace Assignment"));
         }
-        if ("RUNTIME_LAB".equals(item.getItemType()) && !assignments.findWithDetailsById(item.getAssignmentId())
-                .map(assignment -> Boolean.TRUE.equals(assignment.getRequireRuntimeTrace())).orElse(false)) {
-            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "Runtime Lab must require a runtime trace");
+        if ("RUNTIME_LAB".equals(item.getItemType()) && item.getAssignmentId() != null
+                && !assignments.findWithDetailsById(item.getAssignmentId())
+                        .map(assignment -> Boolean.TRUE.equals(assignment.getRequireRuntimeTrace())).orElse(false)) {
+            checklist.add(checklistEntry(module, item, "COURSE_RUNTIME_REQUIRED",
+                    "Runtime Lab must require a runtime trace"));
         }
     }
 
@@ -482,10 +528,11 @@ public class CourseAuthoringService {
             return CourseDefinition.builder().workspace(workspace).title(title).description(request.description()).draftRevision(0).build();
         });
         if (course.getStatus().equals("PUBLISHED")) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Start a new draft from the published version before editing");
+            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
+                    "Start a new draft from the published version before editing");
         }
         if (course.getStatus().equals("ARCHIVED")) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Archived Course cannot be edited");
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived Course cannot be edited");
         }
         course.setTitle(title);
         course.setDescription(request.description());
@@ -771,7 +818,8 @@ public class CourseAuthoringService {
 
     private void requireDraft(CourseDefinition course) {
         if (!"DRAFT".equals(course.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Published Course content is immutable; create a new draft revision");
+            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
+                    "Published Course content is immutable; create a new draft revision");
         }
     }
 
