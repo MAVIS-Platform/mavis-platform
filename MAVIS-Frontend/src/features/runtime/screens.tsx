@@ -245,6 +245,7 @@ export function RuntimeConfiguration() {
 }
 
 function RuntimeConfigurationView({ projectId }: { projectId: string }) {
+  const { locale } = useLocale();
   const router = useRouter();
   const params = useSearchParams();
   const assignmentId = params?.get("assignment") ?? "";
@@ -284,6 +285,7 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
   const [showStep1Details, setShowStep1Details] = useState(false);
   const [showMissingKeyPrompt, setShowMissingKeyPrompt] = useState(false);
   const [step1StatusMsg, setStep1StatusMsg] = useState("");
+  const [step1StatusIsError, setStep1StatusIsError] = useState(false);
   const [isAutoBuilding, setIsAutoBuilding] = useState(false);
   const autoBuildTriggeredRef = useRef("");
 
@@ -692,6 +694,7 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
           : servicesNeedingImage;
     setIsAutoBuilding(true);
     setStep1StatusMsg("");
+    setStep1StatusIsError(false);
     const builtTotal: Record<string, string> = {};
     const errorsTotal: string[] = [];
     try {
@@ -728,12 +731,15 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
         preflight.mutate({ projectId, snapshotId });
       }
       if (errorsTotal.length > 0) {
+        setStep1StatusIsError(true);
         setStep1StatusMsg(errorsTotal.join("; "));
       } else {
+        setStep1StatusIsError(false);
         setStep1StatusMsg(`Built and digest-pinned ${count} sandbox image(s) from snapshot.`);
       }
     } catch (err) {
-      setStep1StatusMsg(err instanceof Error ? err.message : String(err));
+      setStep1StatusIsError(true);
+      setStep1StatusMsg(getLocalizedErrorMessage(err, locale));
     } finally {
       setIsAutoBuilding(false);
     }
@@ -805,6 +811,7 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
     if (effectiveModelId && effectiveSnapshotId) {
       try {
         setStep1StatusMsg("");
+    setStep1StatusIsError(false);
         const currentRev = Math.max(
           config.data?.revision ?? 0,
           readStep1Target(projectId).savedRevision ?? 0,
@@ -936,8 +943,12 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
       )}
       {step1StatusMsg && !(buildImages.isPending || isAutoBuilding) && (
         <div
-          role="status"
-          className="flex items-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/5 px-3 py-2 text-xs text-foreground"
+          role={step1StatusIsError ? "alert" : "status"}
+          className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+            step1StatusIsError
+              ? "border-destructive/40 bg-destructive/10 text-destructive font-medium"
+              : "border-sky-500/30 bg-sky-500/5 text-foreground"
+          }`}
         >
           {preflight.isPending && (
             <Loader2
@@ -1057,7 +1068,16 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
                 </div>
               )}
 
-            {preflight.isError && <ErrorState error={preflight.error} />}
+            {preflight.isError && (
+              <ErrorState
+                error={preflight.error}
+                onRetry={() => {
+                  if (projectId && snapshotId) {
+                    preflight.mutate({ projectId, snapshotId });
+                  }
+                }}
+              />
+            )}
 
             {hasCheckedPreflight && (
               <div

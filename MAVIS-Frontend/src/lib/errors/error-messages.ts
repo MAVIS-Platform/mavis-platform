@@ -620,6 +620,38 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Số lượng bản sao (Replica) chỉ được phép nằm trong khoảng từ 1 đến 3. Vui lòng chọn giá trị hợp lệ trong phạm vi cho phép.",
     en: publicErrors.REPLICA_BOUNDS_EXCEEDED,
   },
+  OBSERVATION_WINDOW_ACTIVE: {
+    vi: "Hệ thống đang trong cửa sổ quan sát 4 giây để thu thập đầy đủ chỉ số lan truyền từ thao tác vừa rồi. Vui lòng đợi vài giây rồi bấm Hoàn tất phiên Studio lại.",
+    en: publicErrors.OBSERVATION_WINDOW_ACTIVE,
+  },
+  STUDIO_TARGET_SCOPE_RESTRICTED: {
+    vi: "Bài tập này chỉ cho phép bật/tắt sự cố trên các khối dịch vụ mục tiêu đã được chỉ định. Vui lòng chọn đúng dịch vụ nằm trong nhiệm vụ của bài Lab.",
+    en: publicErrors.STUDIO_TARGET_SCOPE_RESTRICTED,
+  },
+  STUDIO_LOAD_FLOOR_RESTRICTED: {
+    vi: "Không thể giảm lưu lượng tải (RPS) xuống thấp hơn ngưỡng tối thiểu của bài thực hành này. Hãy giữ tải ở mức yêu cầu để đo đúng độ trễ.",
+    en: publicErrors.STUDIO_LOAD_FLOOR_RESTRICTED,
+  },
+  STUDIO_ACTION_IN_PROGRESS: {
+    vi: "Một thao tác Docker khác đang được thực thi trên container. Vui lòng đợi thao tác hiện tại xác nhận xong rồi mới gửi lệnh hoặc chụp Snapshot tiếp.",
+    en: publicErrors.STUDIO_ACTION_IN_PROGRESS,
+  },
+  STUDIO_SNAPSHOT_LIMIT_REACHED: {
+    vi: "Bạn đã đạt giới hạn tối đa 8 ảnh chụp Snapshot trong phiên Studio này. Hãy sử dụng các ảnh chụp đã lưu ở khung bên dưới để nộp bài.",
+    en: publicErrors.STUDIO_SNAPSHOT_LIMIT_REACHED,
+  },
+  STUDIO_TELEMETRY_NOT_READY: {
+    vi: "Hệ thống chưa nhận được khung dữ liệu telemetry đầu tiên từ container. Hãy đợi vài giây cho chỉ số thời gian thực xuất hiện rồi mới chụp ảnh Snapshot.",
+    en: publicErrors.STUDIO_TELEMETRY_NOT_READY,
+  },
+  STUDIO_SESSION_NOT_RUNNING: {
+    vi: "Phiên Studio Live này đã kết thúc, đang đóng gói hoặc không còn ở trạng thái RUNNING. Hãy khởi chạy một phiên Studio mới để tiếp tục thao tác.",
+    en: publicErrors.STUDIO_SESSION_NOT_RUNNING,
+  },
+  DOCKER_DAEMON_UNAVAILABLE: {
+    vi: "Không thể kết nối tới dịch vụ Docker trên máy chủ này để quét container tồn đọng (Docker đang tắt hoặc đang dùng Runner từ xa). Hãy kiểm tra trạng thái Runner trước khi thử lại.",
+    en: publicErrors.DOCKER_DAEMON_UNAVAILABLE,
+  },
   COURSE_MODULE_EMPTY: {
     vi: "Có một chương học chưa chứa bất kỳ bài học nào. Khóa học xuất bản không được phép có chương rỗng. Vui lòng thêm ít nhất một bài lý thuyết, Quiz hoặc Lab vào chương đó.",
     en: publicErrors.COURSE_MODULE_EMPTY,
@@ -980,6 +1012,37 @@ export function getLocalizedErrorMessage(error: unknown, locale?: ErrorLocale): 
     if (!base.includes(`${normalized.retryAfter}`)) {
       return `${base}${countdown}`;
     }
+  }
+  if (
+    (normalized.code === "RUN_COOLDOWN_ACTIVE" || normalized.code === "OBSERVATION_WINDOW_ACTIVE") &&
+    typeof normalized.details?.["retryAfterSeconds"] === "number" &&
+    normalized.details["retryAfterSeconds"] > 0
+  ) {
+    const secs = Math.ceil(normalized.details["retryAfterSeconds"]);
+    const waitNote =
+      lang === "vi" ? ` (Vui lòng đợi ${secs} giây.)` : ` (Wait ${secs}s.)`;
+    if (!base.includes(`${secs}`)) {
+      return `${base}${waitNote}`;
+    }
+  }
+  if (
+    normalized.code === "STUDIO_TARGET_SCOPE_RESTRICTED" &&
+    Array.isArray(normalized.details?.["targetServices"]) &&
+    normalized.details["targetServices"].length > 0
+  ) {
+    const list = normalized.details["targetServices"].map(String).join(", ");
+    const targetNote =
+      lang === "vi" ? ` (Dịch vụ cho phép: ${list}.)` : ` (Allowed service(s): ${list}.)`;
+    return `${base}${targetNote}`;
+  }
+  if (
+    normalized.code === "STUDIO_LOAD_FLOOR_RESTRICTED" &&
+    typeof normalized.details?.["minLoadRps"] === "number"
+  ) {
+    const floor = normalized.details["minLoadRps"];
+    const floorNote =
+      lang === "vi" ? ` (Ngưỡng tối thiểu: ${floor} RPS.)` : ` (Minimum load: ${floor} RPS.)`;
+    return `${base}${floorNote}`;
   }
   const maxMb = normalized.details?.["maxMb"];
   if (

@@ -2208,6 +2208,32 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Node name": "Tên node",
   "Double-click to rename node": "Nhấp đúp để đổi tên node",
   "Clone node · Ctrl+C then Ctrl+V": "Nhân bản node · Ctrl+C rồi Ctrl+V",
+  "Could not freeze or save Studio topology.": "Không thể khóa hoặc lưu cấu trúc Studio.",
+  "Studio Live session failed on Runner. Check diagnostics or click Run to retry.":
+    "Phiên Studio Live gặp sự cố trên máy chủ Runner. Hãy kiểm tra chẩn đoán ở Terminal hoặc bấm Chạy để mở phiên mới.",
+  "Execution profile must be a valid JSON object.":
+    "Cấu hình thực thi (Profile) phải là một đối tượng JSON hợp lệ.",
+  "Enter at least one valid HTTP step JSON object.":
+    "Vui lòng nhập ít nhất một bước kiểm thử HTTP dưới dạng JSON hợp lệ.",
+  "Create scenario": "Tạo kịch bản",
+  "Scenario execution failed; review step diagnostics and retry.":
+    "Kịch bản chạy kiểm thử thất bại; hãy kiểm tra chi tiết từng bước bên dưới và thử lại.",
+  "No scenario steps recorded for this session.":
+    "Chưa ghi nhận bước kịch bản HTTP nào cho phiên chạy này.",
+  "Session cancelled": "Phiên đã hủy",
+  "Session timed out": "Phiên hết thời gian",
+  "Scenario verification failed (HTTP expectation mismatch)":
+    "Kịch bản kiểm thử thất bại (mã phản hồi HTTP không khớp kỳ vọng)",
+  "Execution did not pass all assertions, though captured spans were preserved below.":
+    "Quá trình chạy chưa đạt toàn bộ tiêu chí kiểm thử, nhưng các span trace thu được vẫn được lưu bên dưới.",
+  "No observed trace spans were captured; no synthetic trace was generated.":
+    "Chưa thu thập được OpenTelemetry span nào; hệ thống không tự tạo trace giả lập.",
+  "Captured OpenTelemetry spans from executed steps are shown below (held non-promoted so your baseline latest model remains protected).":
+    "Các OpenTelemetry span ghi nhận được từ những bước đã chạy được hiển thị bên dưới (tạm giữ riêng để bảo vệ mô hình chuẩn hiện tại).",
+  "Because no OpenTelemetry spans were recorded, the topology below shows only the PLANNED workflow without invented latency or status.":
+    "Do chưa có OpenTelemetry span nào được ghi nhận, sơ đồ bên dưới chỉ hiển thị luồng dự kiến mà không bịa độ trễ hay trạng thái giả.",
+  "Runner Diagnostics": "Chẩn đoán từ Runner",
+  "Runtime configuration": "Cấu hình Runtime",
   ...PUBLIC_ERROR_VI_DICTIONARY,
 };
 

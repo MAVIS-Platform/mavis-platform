@@ -67,6 +67,11 @@ public class RuntimePlanningService {
  private String runnerCollectorImage;
  @Value("${mavis.runner.scenario-runner-image:}")
  private String runnerScenarioImage;
+ @Value("${mavis.runtime.user-start-cooldown-seconds:0}")
+ private long userStartCooldownSeconds = 0L;
+ @Value("${mavis.runtime.max-queued-studio-sessions:0}")
+ private int maxQueuedStudioSessions = 0;
+ private static final Set<String> ACTIVE_SESSION_STATUSES = Set.of("QUEUED", "ALLOCATED", "RUNNING", "READY_FOR_DISPATCH");
  private static final List<String> RESERVED_ENV_PREFIXES = List.of("OTEL_","JAVA_","JDK_","DOTNET_","CORECLR_","LD_","MAVIS_");
  private final java.security.SecureRandom secureRandom = new java.security.SecureRandom();
 
@@ -2181,9 +2186,39 @@ public class RuntimePlanningService {
     if(!Set.of("STOP","START","SCALE").contains(type)||service.isBlank())
      throw new BusinessException(ErrorCode.BAD_REQUEST,"Infrastructure action must target a pinned application service");
     if("SCALE".equals(type)&&(action.replicas()==null||action.replicas()<1||action.replicas()>3))
-     throw new BusinessException(ErrorCode.BAD_REQUEST,"REPLICA_BOUNDS_EXCEEDED");
+     throw new BusinessException(ErrorCode.BAD_REQUEST,"REPLICA_BOUNDS_EXCEEDED","Replicas must be between 1 and 3.");
     ObjectNode node=actionNodes.addObject().put("action",type).put("service",service);
     if(action.replicas()!=null)node.put("replicas",action.replicas());
+   }
+  }
+  if (r.interactiveStudio() && runtimeSessions != null) {
+   User actor = policy.requireCurrentActiveUser();
+   if (actor != null && actor.getId() != null) {
+    long globalUserActive = runtimeSessions.countActiveNonSimulatedByUser(actor.getId(), ACTIVE_SESSION_STATUSES);
+    if (globalUserActive >= 1) {
+     throw new BusinessException(ErrorCode.CONFLICT, "USER_ACTIVE_SESSION_LIMIT",
+             "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.");
+    }
+    if (userStartCooldownSeconds > 0) {
+     Long lastCreatedEpochSec = runtimeSessions.findLatestNonSimulatedCreatedEpochSecondsByUser(actor.getId());
+     if (lastCreatedEpochSec != null) {
+      long elapsed = java.time.Instant.now().getEpochSecond() - lastCreatedEpochSec;
+      if (elapsed >= 0 && elapsed < userStartCooldownSeconds) {
+       long remaining = userStartCooldownSeconds - elapsed;
+       throw new BusinessException(ErrorCode.CONFLICT, "RUN_COOLDOWN_ACTIVE",
+               "Please wait " + remaining + "s before starting another Studio Live session.")
+               .withDetails(Map.of("retryAfterSeconds", remaining));
+      }
+     }
+    }
+   }
+   if (maxQueuedStudioSessions > 0) {
+    long queuedSessions = runtimeSessions.countByExecutionStatusIn(Set.of("QUEUED"));
+    if (queuedSessions >= maxQueuedStudioSessions) {
+     throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
+             "The Studio Live queue is full (" + queuedSessions + " sessions waiting). Please retry in a few moments.")
+             .withDetails(Map.of("queuedSessions", queuedSessions));
+    }
    }
   }
   var pre=runtime.runComposePreflight(c.getSourceSnapshotId());

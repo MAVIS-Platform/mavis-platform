@@ -203,7 +203,7 @@ public class ComposePreflightValidator {
                 }
             } catch (Exception e) {
                 log.error("Lỗi khi phân tích cú pháp docker-compose YAML", e);
-                securityWarnings.add("Lỗi cú pháp YAML: " + e.getMessage());
+                securityWarnings.add("Lỗi cú pháp YAML trong tệp docker-compose.yml (không thể phân tích cấu trúc YAML).");
                 runnerIssues.add("docker-compose.yml could not be parsed");
                 unresolvableRunnerIssues.addAll(runnerIssues);
             }
@@ -244,7 +244,7 @@ public class ComposePreflightValidator {
             return PreflightCheckResponseDTO.builder()
                     .compatible(false)
                     .detectedServices(Collections.emptyList())
-                    .securityWarnings(List.of("Không tìm thấy file docker-compose tại đường dẫn: " + composeFile))
+                    .securityWarnings(List.of("Không tìm thấy tệp docker-compose.yml trong kho mã nguồn."))
                     .runnerIssues(new ArrayList<>(List.of("No docker-compose.yml was found; the sandbox runner needs a Compose file")))
                     .unresolvableRunnerIssues(new ArrayList<>(List.of("No docker-compose.yml was found; the sandbox runner needs a Compose file")))
                     .recommendedProfile("SPRING_BOOT_DOTNET_COMPOSE_V1")
@@ -260,7 +260,7 @@ public class ComposePreflightValidator {
             return PreflightCheckResponseDTO.builder()
                     .compatible(false)
                     .detectedServices(Collections.emptyList())
-                    .securityWarnings(List.of("Lỗi I/O khi đọc file compose: " + e.getMessage()))
+                    .securityWarnings(List.of("Không thể đọc tệp docker-compose.yml trong kho mã nguồn."))
                     .runnerIssues(new ArrayList<>(List.of("docker-compose.yml could not be read")))
                     .unresolvableRunnerIssues(new ArrayList<>(List.of("docker-compose.yml could not be read")))
                     .recommendedProfile("SPRING_BOOT_DOTNET_COMPOSE_V1")

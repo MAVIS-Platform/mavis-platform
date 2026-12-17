@@ -999,4 +999,16 @@ class ComposePreflightValidatorAutoConfigTest {
         assertThat(dto.getSeedHook().getPath()).isEqualTo("/health");
         assertThat(dto.getSeedHook().getExpectedStatus()).isEqualTo(200);
     }
+
+    @Test
+    void composePreflightSanitizesServerHostPathsAndYamlExceptions(@TempDir Path tempDir) {
+        Path missing = tempDir.resolve("secret-internal-path").resolve("docker-compose.yml");
+        PreflightCheckResponseDTO missingDto = validator.validate(missing);
+        assertThat(missingDto.isCompatible()).isFalse();
+        assertThat(missingDto.getSecurityWarnings()).noneMatch(w -> w.contains("secret-internal-path"));
+
+        PreflightCheckResponseDTO badYamlDto = validator.validate("services:\n  api: [\nunclosed");
+        assertThat(badYamlDto.isCompatible()).isFalse();
+        assertThat(badYamlDto.getSecurityWarnings()).anyMatch(w -> w.contains("YAML"));
+    }
 }

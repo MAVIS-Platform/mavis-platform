@@ -436,6 +436,61 @@ export function StudioExerciseEditor({
           ),
         );
       }
+      if (form.maxErrorRatePercent.trim()) {
+        const val = Number(form.maxErrorRatePercent);
+        if (!Number.isFinite(val) || val < 0 || val > 100) {
+          throw new Error(
+            t(
+              "Max error rate must be a number between 0 and 100.",
+              "Tỉ lệ lỗi tối đa phải là số hợp lệ trong khoảng từ 0 đến 100%.",
+            ),
+          );
+        }
+      }
+      if (form.maxP95Ms.trim()) {
+        const val = Number(form.maxP95Ms);
+        if (!Number.isFinite(val) || val <= 0 || val > 60000) {
+          throw new Error(
+            t(
+              "Max p95 latency must be a positive number (1–60000 ms).",
+              "Ngưỡng độ trễ p95 tối đa phải là số dương hợp lệ (1–60000 ms).",
+            ),
+          );
+        }
+      }
+      if (form.predictionRequired && form.minImpactF1.trim()) {
+        const val = Number(form.minImpactF1);
+        if (!Number.isFinite(val) || val < 0 || val > 1) {
+          throw new Error(
+            t(
+              "Minimum Impact F1 score must be a number between 0 and 1.",
+              "Ngưỡng điểm F1 tối thiểu phải là số hợp lệ trong khoảng 0 đến 1.",
+            ),
+          );
+        }
+      }
+      if (form.replicaService.trim() && form.replicaCount.trim()) {
+        const count = Number(form.replicaCount);
+        if (!Number.isInteger(count) || count < 1 || count > 3) {
+          throw new Error(
+            t(
+              "Required replicas must be an integer between 1 and 3.",
+              "Số replica yêu cầu phải là số nguyên từ 1 đến 3.",
+            ),
+          );
+        }
+      }
+      for (let i = 0; i < form.rules.length; i++) {
+        const ruleVal = Number(form.rules[i]!.threshold);
+        if (!Number.isFinite(ruleVal)) {
+          throw new Error(
+            t(
+              `Rule #${i + 1} threshold must be a valid number.`,
+              `Ngưỡng của tiêu chí #${i + 1} phải là số hợp lệ.`,
+            ),
+          );
+        }
+      }
       const edge =
         form.traceFrom.trim() && form.traceTo.trim()
           ? { from: form.traceFrom.trim(), to: form.traceTo.trim() }

@@ -44,7 +44,7 @@ public class RuntimeStudioService {
     public record ActionRequest(@NotNull UUID actionId,
                                 @NotNull @Pattern(regexp="START|STOP|SCALE|PAUSE|RESUME|THROTTLE_CPU|SET_LOAD|SET_ENV|SWAP_VERSION") String action,
                                 @NotBlank @Size(max=128) String service,
-                                @Min(1) @Max(3) Integer replicas,
+                                Integer replicas,
                                 @Min(10) @Max(100) Integer cpuPercent,
                                 @Min(1) @Max(50) Integer targetRps,
                                 @Size(max=64) String envKey,
@@ -70,7 +70,12 @@ public class RuntimeStudioService {
         }
     }
     public record AckRequest(@NotNull UUID actionId, @NotNull UUID sessionId, @NotBlank String resourceProject,
-                             @NotNull @Pattern(regexp="CONFIRMED|FAILED") String status, JsonNode result) {}
+                             @NotNull @Pattern(regexp="CONFIRMED|FAILED") String status, JsonNode result,
+                             @Size(max=128) String errorCode, @Size(max=500) String errorMessage) {
+        public AckRequest(UUID actionId, UUID sessionId, String resourceProject, String status, JsonNode result) {
+            this(actionId, sessionId, resourceProject, status, result, null, null);
+        }
+    }
     public record TelemetryRequest(@NotNull UUID sessionId, @NotBlank String resourceProject,
                                    @NotNull JsonNode telemetry) {}
     public record CaptureRequest(@NotBlank @Size(max=4000) String explanation,
@@ -176,7 +181,8 @@ public class RuntimeStudioService {
         JsonNode effectiveTelemetry = liveSnapshot != null ? liveSnapshot.latestTelemetry()
                 : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
         if (effectiveTelemetry == null || effectiveTelemetry.isNull())
-            throw error(ErrorCode.UNPROCESSABLE_ENTITY, "Wait for observed telemetry before capturing evidence.");
+            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "STUDIO_TELEMETRY_NOT_READY",
+                    "Wait for observed telemetry before capturing evidence.");
         if (request.observedAt() != null && !request.observedAt().equals(effectiveTelemetry.path("observedAt").asText())) {
             boolean recentFrame = request.observedAt().equals(control.path("telemetry").path("observedAt").asText());
             for (JsonNode seen : control.withArray("recentObservedAt")) recentFrame |= request.observedAt().equals(seen.asText());
@@ -185,8 +191,11 @@ public class RuntimeStudioService {
         }
         for(JsonNode action:control.withArray("actions"))
             if(java.util.Set.of("PENDING","RUNNING").contains(action.path("status").asText()))
-                throw error(ErrorCode.CONFLICT,"Wait for the action result before capturing evidence.");
-        if (control.withArray("snapshots").size() >= 8) throw error(ErrorCode.CONFLICT, "Snapshot limit reached.");
+                throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_IN_PROGRESS",
+                        "Wait for the action result before capturing evidence.");
+        if (control.withArray("snapshots").size() >= 8)
+            throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_SNAPSHOT_LIMIT_REACHED",
+                    "Snapshot limit reached.");
         // Persist the latest in-memory telemetry frame durably alongside the frozen snapshot.
         if (liveSnapshot != null) {
             control.set("telemetry", effectiveTelemetry.deepCopy());
@@ -402,7 +411,8 @@ public class RuntimeStudioService {
                             || "SET_ENV".equals(request.action()) || "SWAP_VERSION".equals(request.action()));
             if (!allowed) throw error(ErrorCode.BAD_REQUEST, "Action is not enabled for this prepared block or connection.");
         }
-        if (control.path("finishRequested").asBoolean()) throw error(ErrorCode.CONFLICT, "Studio is finishing.");
+        if (control.path("finishRequested").asBoolean())
+            throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_SESSION_NOT_RUNNING", "Studio is finishing.");
         if (isStudentActor()
                 && session.getScenarioConfig() != null
                 && session.getScenarioConfig().path("exerciseCriteria").path("predictionRequired").asBoolean(false)
@@ -421,7 +431,8 @@ public class RuntimeStudioService {
                 if (!targetServices.contains(request.service())) {
                     throw new BusinessException(ErrorCode.FORBIDDEN, "STUDIO_TARGET_SCOPE_RESTRICTED",
                             "On Change Impact labs, run fault/recovery actions only on prescribed target service(s): "
-                                    + String.join(", ", targetServices));
+                                    + String.join(", ", targetServices))
+                            .withDetails(java.util.Map.of("targetServices", targetServices));
                 }
             }
         }
@@ -437,24 +448,23 @@ public class RuntimeStudioService {
                     : 32;
             int usedBudget = countBudgetActions(control);
             if (usedBudget >= effectiveBudget) {
-                if (isStudentActor() && configuredBudget >= 1 && configuredBudget < 32) {
-                    throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED",
-                            "Action budget exhausted (" + usedBudget + "/" + effectiveBudget + ").");
-                }
-                throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
+                throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED",
+                        "Action budget exhausted (" + usedBudget + "/" + effectiveBudget + ").")
+                        .withDetails(java.util.Map.of("used", usedBudget, "limit", effectiveBudget));
             }
         }
-        if (control.withArray("actions").size() >= 32) throw error(ErrorCode.CONFLICT, "Studio action limit reached.");
+        if (control.withArray("actions").size() >= 32)
+            throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED", "Studio action limit reached.");
         for (JsonNode action : control.withArray("actions"))
             if ("PENDING".equals(action.path("status").asText()) || "RUNNING".equals(action.path("status").asText()))
-                throw error(ErrorCode.CONFLICT, "Wait for the current action to complete.");
+                throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_IN_PROGRESS", "Wait for the current action to complete.");
         if (session.getConfirmedServiceMappings() == null || !session.getConfirmedServiceMappings().containsKey(request.service()) ||
             "mavis-collector".equals(request.service()))
             throw error(ErrorCode.BAD_REQUEST, "Service is outside the confirmed session scope.");
         if (("SCALE".equals(request.action())) != (request.replicas() != null))
             throw error(ErrorCode.BAD_REQUEST, "Replicas are required only for SCALE.");
         if ("SCALE".equals(request.action()) && (request.replicas() < 1 || request.replicas() > 3))
-            throw error(ErrorCode.BAD_REQUEST, "REPLICA_BOUNDS_EXCEEDED: Replicas must be between 1 and 3.");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "REPLICA_BOUNDS_EXCEEDED", "Replicas must be between 1 and 3.");
         if ("SCALE".equals(request.action()) && isStudentActor()) {
             Integer maxExtraReplicas = extractMaxExtraReplicas(extractExerciseCriteria(session));
             if (maxExtraReplicas != null) {
@@ -486,7 +496,8 @@ public class RuntimeStudioService {
             Integer minLoadRps = extractMinLoadRps(session);
             if (minLoadRps != null && request.targetRps() < minLoadRps) {
                 throw new BusinessException(ErrorCode.FORBIDDEN, "STUDIO_LOAD_FLOOR_RESTRICTED",
-                        "Load cannot be lowered below the lab's required traffic floor (" + minLoadRps + " RPS).");
+                        "Load cannot be lowered below the lab's required traffic floor (" + minLoadRps + " RPS).")
+                        .withDetails(java.util.Map.of("minLoadRps", minLoadRps));
             }
         }
         if (("SET_ENV".equals(request.action())) != (request.envKey() != null || request.envValue() != null))
@@ -622,7 +633,8 @@ public class RuntimeStudioService {
             boolean confirmed = false;
             for (JsonNode action : control.withArray("actions")) {
                 if (Set.of("PENDING", "RUNNING").contains(action.path("status").asText()))
-                    throw error(ErrorCode.CONFLICT, "Wait for the current action before finishing.");
+                    throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_IN_PROGRESS",
+                            "Wait for the current action before finishing.");
                 if (!action.path("systemSetup").asBoolean(false)) {
                     confirmed |= "CONFIRMED".equals(action.path("status").asText());
                 }
@@ -668,12 +680,16 @@ public class RuntimeStudioService {
                             "Execute all required target actions before finishing (" + doneCount + "/" + requiredTargets.size()
                                     + "): missing " + String.join(", ", missingTargets) + ".");
                 }
-                if (!control.path("simulatedSandbox").asBoolean(false)
+                long elapsedObservationSec = (!control.path("simulatedSandbox").asBoolean(false)
                         && telemetryHub != null
-                        && latestTargetCompletedAt != null
-                        && java.time.Duration.between(latestTargetCompletedAt, java.time.Instant.now()).getSeconds() < 4) {
+                        && latestTargetCompletedAt != null)
+                        ? java.time.Duration.between(latestTargetCompletedAt, java.time.Instant.now()).getSeconds()
+                        : 4L;
+                if (elapsedObservationSec < 4) {
+                    long remainingSeconds = Math.max(1L, 4L - Math.max(0L, elapsedObservationSec));
                     throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
-                            "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.");
+                            "Wait a few seconds for live telemetry to capture error propagation before finishing Studio.")
+                            .withDetails(java.util.Map.of("retryAfterSeconds", remainingSeconds));
                 }
             } else if (exerciseCriteria != null
                     && Set.of("SCALE_UNDER_LOAD", "CIRCUIT_BREAKER", "CONFIG_REGRESSION", "CUSTOM").contains(
@@ -703,8 +719,11 @@ public class RuntimeStudioService {
                         }
                     } catch (Exception ignored) {}
                 }
-                if (latestSettleAt != null
-                        && java.time.Duration.between(latestSettleAt, java.time.Instant.now()).getSeconds() < 4) {
+                long elapsedSettleSec = latestSettleAt != null
+                        ? java.time.Duration.between(latestSettleAt, java.time.Instant.now()).getSeconds()
+                        : 4L;
+                if (latestSettleAt != null && elapsedSettleSec < 4) {
+                    long remainingSeconds = Math.max(1L, 4L - Math.max(0L, elapsedSettleSec));
                     throw new BusinessException(ErrorCode.CONFLICT, "OBSERVATION_WINDOW_ACTIVE",
                             isCustom
                                     ? "Wait a few seconds for live telemetry to confirm compound remediation before finishing Studio."
@@ -712,7 +731,8 @@ public class RuntimeStudioService {
                                             ? "Wait a few seconds for live telemetry to confirm recovery before finishing Studio."
                                             : (isCpu
                                                     ? "Wait a few seconds for live telemetry to confirm CPU recovery before finishing Studio."
-                                                    : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio."));
+                                                    : "Wait a few seconds for live telemetry to stabilize under load before finishing Studio."))
+                            .withDetails(java.util.Map.of("retryAfterSeconds", remainingSeconds));
                 }
             }
             if (exerciseCriteria != null || control.hasNonNull("prediction")) {
@@ -871,6 +891,12 @@ public class RuntimeStudioService {
                     throw error(ErrorCode.BAD_REQUEST, "Confirmed result does not match the dispatched action.");
                 action.put("status", request.status()).put("completedAt", OffsetDateTime.now().toString());
                 action.set("result", request.result());
+                if (request.errorCode() != null && !request.errorCode().isBlank()) {
+                    action.put("errorCode", request.errorCode().trim());
+                }
+                if (request.errorMessage() != null && !request.errorMessage().isBlank()) {
+                    action.put("errorMessage", com.mavis.analyzer.runtime.util.SecretRedactor.redactString(request.errorMessage().trim()));
+                }
                 save(session, control);
                 notifyStateAfterCommit(session);
                 return mapper.createObjectNode().put("actionId", request.actionId().toString()).put("status", request.status());
@@ -1337,7 +1363,7 @@ public class RuntimeStudioService {
     }
     private void requireRunning(RuntimeSession session) {
         if (!"RUNNING".equals(session.getExecutionStatus()) || session.getCancelRequestedAt() != null || session.getRunnerReceiptJson() != null)
-            throw error(ErrorCode.CONFLICT, "Studio session is not running.");
+            throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_SESSION_NOT_RUNNING", "Studio session is not running.");
     }
     private void save(RuntimeSession session, ObjectNode control) {
         session.setStudioControl(control);

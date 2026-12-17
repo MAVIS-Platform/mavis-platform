@@ -216,6 +216,22 @@ export const publicErrors = {
   STUDIO_PREDICTION_REQUIRED:
     "Lock your diagnosis/impact prediction before running live Docker actions.",
   REPLICA_BOUNDS_EXCEEDED: "Replica count must be between 1 and 3.",
+  OBSERVATION_WINDOW_ACTIVE:
+    "Live telemetry is still capturing propagation effects from your last action. Wait a few seconds and click Finish Studio again.",
+  STUDIO_TARGET_SCOPE_RESTRICTED:
+    "This lab restricts fault/recovery actions to the designated target service(s).",
+  STUDIO_LOAD_FLOOR_RESTRICTED:
+    "Probe traffic cannot be lowered below the minimum load required by this lab.",
+  STUDIO_ACTION_IN_PROGRESS:
+    "Another Docker action is currently in progress. Wait for it to finish before continuing.",
+  STUDIO_SNAPSHOT_LIMIT_REACHED:
+    "Maximum of 8 Studio snapshots reached for this session. Select an existing snapshot to submit.",
+  STUDIO_TELEMETRY_NOT_READY:
+    "Container telemetry is still initializing. Wait for live metrics to appear before capturing a snapshot.",
+  STUDIO_SESSION_NOT_RUNNING:
+    "This Studio Live session is no longer running. Start a new session to run actions.",
+  DOCKER_DAEMON_UNAVAILABLE:
+    "Cannot reach the Docker daemon on this host. Check Runner status before retrying.",
   COURSE_MODULE_EMPTY: "Every module must contain at least one learning item before publishing.",
   COURSE_LAB_SCOPE: "A learning item links to a Lab outside this class.",
   COURSE_THEORY_CONTENT: "A Theory lesson is missing its content.",
@@ -494,6 +510,24 @@ export function backendErrorCode(
     return "STUDIO_PREDICTION_REQUIRED";
   if (status === 400 && message.startsWith("REPLICA_BOUNDS_EXCEEDED"))
     return "REPLICA_BOUNDS_EXCEEDED";
+  if (status === 409 && (message === "OBSERVATION_WINDOW_ACTIVE" || message.includes("Wait a few seconds for live telemetry")))
+    return "OBSERVATION_WINDOW_ACTIVE";
+  if (status === 403 && (message === "STUDIO_TARGET_SCOPE_RESTRICTED" || message.startsWith("On Change Impact labs, run fault/recovery actions only on prescribed")))
+    return "STUDIO_TARGET_SCOPE_RESTRICTED";
+  if (status === 403 && (message === "STUDIO_LOAD_FLOOR_RESTRICTED" || message.startsWith("Load cannot be lowered below the lab's required traffic floor")))
+    return "STUDIO_LOAD_FLOOR_RESTRICTED";
+  if (status === 409 && (message === "STUDIO_ACTION_IN_PROGRESS" || message.includes("Wait for the current action") || message.includes("Wait for the action result")))
+    return "STUDIO_ACTION_IN_PROGRESS";
+  if (status === 409 && (message === "STUDIO_SNAPSHOT_LIMIT_REACHED" || message === "Snapshot limit reached."))
+    return "STUDIO_SNAPSHOT_LIMIT_REACHED";
+  if ((status === 422 || status === 400) && (message === "STUDIO_TELEMETRY_NOT_READY" || message === "Wait for observed telemetry before capturing evidence."))
+    return "STUDIO_TELEMETRY_NOT_READY";
+  if (status === 409 && (message === "STUDIO_SESSION_NOT_RUNNING" || message === "Studio session is not running." || message === "Studio is finishing."))
+    return "STUDIO_SESSION_NOT_RUNNING";
+  if (status === 503 && (message === "DOCKER_DAEMON_UNAVAILABLE" || message.includes("Docker daemon is unavailable")))
+    return "DOCKER_DAEMON_UNAVAILABLE";
+  if (status === 403 && message === "INLINE_QUIZ_REQUIRED")
+    return "INLINE_QUIZ_REQUIRED";
   if (status === 422 && message === "Every module must contain at least one learning item")
     return "COURSE_MODULE_EMPTY";
   if (status === 422 && message === "A course item references a Lab outside this workspace")

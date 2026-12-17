@@ -43,6 +43,7 @@ import { ConfirmDialog, Pagination, SearchInput, SelectField } from "@/component
 import { AdminToolbar } from "@/features/administration/operations";
 import { Button } from "@/components/ui/button";
 import { StudioControls } from "./studio-controls";
+import { explainRuntimeDiagnostic } from "./live-terminal-console";
 import { PreparedTopologyEditor } from "./prepared-topology-editor";
 import {
   LIST_RETURN_SCOPES,
@@ -566,7 +567,7 @@ function RuntimeWorkflowTopologyCanvas({
   onQuickStudioAction?: (service: string, action: "STOP" | "START" | "SCALE", replicas?: number) => void;
   quickRunPending?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [nodeAction, setNodeAction] = useState<"STOP" | "START" | "SCALE">("SCALE");
   const [nodeReplicas, setNodeReplicas] = useState<number>(2);
@@ -1653,7 +1654,7 @@ export function BackendRuntime({ administrative = false }: { administrative?: bo
 }
 
 function RuntimeProject({ administrative = false }: { administrative?: boolean }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const { projectId } = useSelection();
   const [vizMode, setVizMode] = useState<"topology" | "sequence" | "activity">("topology");
   const [selectedServiceFilter, setSelectedServiceFilter] = useState<string | null>(null);
@@ -2967,34 +2968,37 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
                 <div className="space-y-1 flex-1 min-w-0">
                   <p className="font-semibold">
                     {isCancelled
-                      ? "Session cancelled"
+                      ? t("Session cancelled")
                       : isTimedOut
-                        ? "Session timed out"
+                        ? t("Session timed out")
                         : isScenarioFailed
-                          ? "Scenario verification failed (HTTP expectation mismatch)"
-                          : `Session ${execStatus}`}{" "}
+                          ? t("Scenario verification failed (HTTP expectation mismatch)")
+                          : `${t("Session")} ${execStatus}`}{" "}
                     —{" "}
-                    {session.data?.failureReason ||
+                    {(session.data?.failureReason
+                      ? (explainRuntimeDiagnostic(session.data.failureReason, locale) ??
+                        t(session.data.failureReason))
+                      : null) ||
                       (observed
-                        ? "Execution did not pass all assertions, though captured spans were preserved below."
-                        : "No observed trace spans were captured; no synthetic trace was generated.")}
+                        ? t("Execution did not pass all assertions, though captured spans were preserved below.")
+                        : t("No observed trace spans were captured; no synthetic trace was generated."))}
                   </p>
                   <p className="text-[11px] opacity-90">
                     {observed
-                      ? "Captured OpenTelemetry spans from executed steps are shown below (held non-promoted so your baseline latest model remains protected)."
-                      : "Because no OpenTelemetry spans were recorded, the topology below shows only the PLANNED workflow without invented latency or status."}
+                      ? t("Captured OpenTelemetry spans from executed steps are shown below (held non-promoted so your baseline latest model remains protected).")
+                      : t("Because no OpenTelemetry spans were recorded, the topology below shows only the PLANNED workflow without invented latency or status.")}
                   </p>
                 </div>
               </div>
               {diagnostics.length > 0 && (
                 <div className="pl-6 space-y-1">
                   <p className="text-[10px] font-mono uppercase tracking-wider opacity-80">
-                    Runner Diagnostics ({diagnostics.length})
+                    {t("Runner Diagnostics")} ({diagnostics.length})
                   </p>
                   <div className="rounded bg-slate-950/60 border border-border/40 p-2 font-mono text-[11px] text-slate-300 space-y-0.5 max-h-28 overflow-y-auto">
                     {diagnostics.map((d, idx) => (
                       <div key={idx} className="break-words">
-                        • {d}
+                        • {explainRuntimeDiagnostic(d, locale) ?? t(d)}
                       </div>
                     ))}
                   </div>
@@ -3330,7 +3334,7 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
                     <span className="text-foreground font-semibold truncate">{sr.path ?? "/"}</span>
                     {sr.failureReason && (
                       <span className="text-rose-300 font-sans text-[11px]">
-                        — {sr.failureReason}
+                        — {explainRuntimeDiagnostic(sr.failureReason, locale) ?? t(sr.failureReason)}
                       </span>
                     )}
                   </div>

@@ -623,7 +623,8 @@ public class CourseLabStudentService {
                     if (elapsed >= 0 && elapsed < userStartCooldownSeconds) {
                         long remaining = userStartCooldownSeconds - elapsed;
                         throw new BusinessException(ErrorCode.CONFLICT, "RUN_COOLDOWN_ACTIVE",
-                                "Please wait " + remaining + "s before starting another Studio Live session.");
+                                "Please wait " + remaining + "s before starting another Studio Live session.")
+                                .withDetails(Map.of("retryAfterSeconds", remaining));
                     }
                 }
             }
@@ -633,7 +634,8 @@ public class CourseLabStudentService {
             if (queuedSessions >= maxQueuedStudioSessions) {
                 throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
                         "The Studio Live queue is full (" + queuedSessions
-                                + " sessions waiting). Please retry in a few moments.");
+                                + " sessions waiting). Please retry in a few moments.")
+                        .withDetails(Map.of("queuedSessions", queuedSessions));
             }
         }
 

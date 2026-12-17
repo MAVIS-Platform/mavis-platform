@@ -612,4 +612,25 @@ class RuntimeQueueCoordinatorTest {
         assertThat(upgraded.estimatedMaxUsers()).isGreaterThan(small.estimatedMaxUsers() * 3);
         assertThat(upgraded.perUserRamMiB()).isGreaterThan(2000L);
     }
+
+    @Test
+    void sweepOrphanDockerResourcesForAdminRejectsUnavailableDockerAndSkipsRemoteWorker() {
+        RuntimeQueueCoordinator downLocal = new RuntimeQueueCoordinator(repository, dispatcher, mapper) {
+            @Override
+            protected CommandOutput runHostCommand(List<String> command, long timeoutSeconds) {
+                return new CommandOutput(1, "");
+            }
+        };
+        ReflectionTestUtils.setField(downLocal, "runnerMode", "AUTO");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> downLocal.sweepOrphanDockerResourcesForAdmin(Instant.now()))
+                .isInstanceOf(com.mavis.common.exception.BusinessException.class)
+                .satisfies(ex -> assertThat(((com.mavis.common.exception.BusinessException) ex).getStableCode())
+                        .isEqualTo("DOCKER_DAEMON_UNAVAILABLE"));
+
+        RuntimeQueueCoordinator remoteStub = new RuntimeQueueCoordinator(repository, dispatcher, mapper);
+        ReflectionTestUtils.setField(remoteStub, "runnerMode", "REMOTE_WORKER");
+        var skipped = remoteStub.sweepOrphanDockerResourcesForAdmin(Instant.now());
+        assertThat(skipped.status()).isEqualTo("SKIPPED_REMOTE_WORKER");
+        assertThat(skipped.orphansRemoved()).isZero();
+    }
 }

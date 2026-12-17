@@ -758,10 +758,14 @@ export function LiveStudioWorkbench({
   const refetchStudioState = state.refetch;
   useEffect(() => {
     if (!verifiedModalOpen || !activeSessionId) return;
+    const status = (data.executionStatus ?? "").toUpperCase();
     const done =
-      (data.executionStatus === "COMPLETED" && Boolean(data.receiptDigest)) ||
-      data.executionStatus === "FAILED" ||
-      data.executionStatus === "CANCELLED";
+      (status === "COMPLETED" && Boolean(data.receiptDigest)) ||
+      status === "FAILED" ||
+      status === "CANCELLED" ||
+      status === "TIMED_OUT" ||
+      status === "TIMEDOUT" ||
+      status === "TIMEOUT";
     if (done) return;
     void refetchStudioState({ cancelRefetch: false });
     const id = window.setInterval(() => {
@@ -1938,7 +1942,10 @@ export function LiveStudioWorkbench({
   const terminalSystemError =
     mutationError ??
     (lastSessionFailed && failedDiagnostics.length === 0
-      ? "Studio Live session failed on Runner. Check diagnostics or click Run to retry."
+      ? t(
+          "Studio Live session failed on Runner. Check diagnostics or click Run to retry.",
+          "Phiên Studio Live gặp sự cố trên máy chủ Runner. Hãy kiểm tra chẩn đoán ở Terminal hoặc bấm Chạy để mở phiên mới.",
+        )
       : null);
   const terminalAlertSignal = terminalSystemError ?? failedDiagnostics[0] ?? null;
   const logsAndTracesCount =
@@ -3657,22 +3664,52 @@ export function LiveStudioWorkbench({
           className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         >
           <div ref={graphRef} data-tour="studio-canvas" className="relative min-h-[240px] min-w-0 flex-1 overflow-hidden">
-            {(state.isError || studio.browserOffline) && state.data && !isTerminalExecution && !data.finishRequested && (
+            {((state.isError || studio.browserOffline) || studio.sseExhausted || studio.sseEvicted || studio.sseRetryAttempt > 0) &&
+              state.data &&
+              !isTerminalExecution && !data.finishRequested && (
               <div
-                role="status"
-                className={`absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/70 px-4 py-1.5 text-xs font-medium shadow-lg ${
+                role={studio.sseExhausted || studio.sseEvicted || state.isError || studio.browserOffline ? "alert" : "status"}
+                className={`absolute left-1/2 top-4 z-30 flex -translate-x-1/2 flex-wrap items-center gap-2 rounded-full border border-amber-400/70 px-4 py-1.5 text-xs font-medium shadow-lg ${
                   isLight ? "bg-amber-50 text-amber-900" : "bg-amber-950/90 text-amber-100"
                 }`}
               >
-                <span>Connection interrupted — keeping last live view while retrying…</span>
+                <span>
+                  {studio.browserOffline
+                    ? t(
+                        "You are offline — keeping last live view until connectivity returns.",
+                        "Mất kết nối mạng — đang giữ khung hình gần nhất cho tới khi có mạng trở lại.",
+                      )
+                    : studio.sseEvicted
+                      ? t(
+                          "Live stream moved to another open tab (max 8 concurrent tabs per session).",
+                          "Luồng dữ liệu trực tiếp đã chuyển sang tab khác (tối đa 8 tab cùng xem một phiên).",
+                        )
+                      : studio.sseExhausted
+                        ? t(
+                            "Live telemetry stream disconnected after repeated retries. Click Reconnect stream to resume real-time updates.",
+                            "Không thể duy trì luồng dữ liệu trực tiếp sau nhiều lần thử. Bấm Kết nối lại luồng để nhận chỉ số thời gian thực.",
+                          )
+                        : studio.sseRetryAttempt > 0
+                          ? t(
+                              `Live stream interrupted — keeping last view while reconnecting (attempt ${studio.sseRetryAttempt}/8)…`,
+                              `Luồng dữ liệu tạm gián đoạn — đang tự kết nối lại (lần ${studio.sseRetryAttempt}/8)…`,
+                            )
+                          : t(
+                              "Connection interrupted — keeping last live view while retrying…",
+                              "Kết nối tạm gián đoạn — đang giữ trạng thái gần nhất và thử lại…",
+                            )}
+                </span>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   className="h-6 px-2 text-xs"
-                  onClick={() => void state.refetch()}
+                  onClick={() => {
+                    studio.reconnectStream();
+                    void state.refetch();
+                  }}
                 >
-                  Retry now
+                  {t("Reconnect stream", "Kết nối lại luồng")}
                 </Button>
               </div>
             )}
@@ -4674,20 +4711,23 @@ export function LiveStudioWorkbench({
                 )}
                 {data.telemetry?.observedAt && (
                   <span
-                    className={`hidden shrink-0 items-center gap-1 whitespace-nowrap 2xl:inline-flex ${
-                      telemetryStale ? "text-amber-300" : ""
+                    className={`shrink-0 items-center gap-1 whitespace-nowrap ${
+                      telemetryStale ? "inline-flex text-amber-300" : "hidden 2xl:inline-flex"
                     }`}
                     title={
                       telemetryStale
-                        ? "No telemetry update received in over 10 seconds"
-                        : "Last telemetry frame observed"
+                        ? t(
+                            "No telemetry update received in over 10 seconds",
+                            "Chưa nhận được chỉ số mới trong hơn 10 giây",
+                          )
+                        : t("Last telemetry frame observed", "Khung chỉ số mới nhất ghi nhận lúc")
                     }
                   >
                     <RefreshCw aria-hidden="true" className="size-3" />
                     {formatLocalizedTime(data.telemetry.observedAt, locale)}
                     {telemetryStale && (
                       <span className="rounded bg-amber-500/20 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300">
-                        Stale
+                        {t("Stale", "Chậm dữ liệu")}
                       </span>
                     )}
                   </span>
@@ -9624,10 +9664,15 @@ export function LiveStudioWorkbench({
 
       {/* GONNACRASH-STYLE SESSION VERIFIED CELEBRATION MODAL */}
       {verifiedModalOpen && (() => {
+        const execUpper = (data.executionStatus ?? "").toUpperCase();
         const isReceiptSealed =
-          data.executionStatus === "COMPLETED" && Boolean(data.receiptDigest);
+          execUpper === "COMPLETED" && Boolean(data.receiptDigest);
         const isSealingFailed =
-          data.executionStatus === "FAILED" || data.executionStatus === "CANCELLED";
+          execUpper === "FAILED" ||
+          execUpper === "CANCELLED" ||
+          execUpper === "TIMED_OUT" ||
+          execUpper === "TIMEDOUT" ||
+          execUpper === "TIMEOUT";
         const isSealingPending = !isReceiptSealed && !isSealingFailed;
         return (
         <div
@@ -9653,6 +9698,8 @@ export function LiveStudioWorkbench({
               >
                 {isSealingPending ? (
                   <RefreshCw className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : isSealingFailed ? (
+                  <AlertTriangle className="size-3.5" aria-hidden="true" />
                 ) : (
                   <CheckCircle2 className="size-3.5" aria-hidden="true" />
                 )}
@@ -9683,6 +9730,8 @@ export function LiveStudioWorkbench({
               >
                 {isSealingPending ? (
                   <RefreshCw className="size-7 animate-spin" aria-hidden="true" />
+                ) : isSealingFailed ? (
+                  <AlertTriangle className="size-8" aria-hidden="true" />
                 ) : (
                   <CheckCircle2 className="size-8" aria-hidden="true" />
                 )}

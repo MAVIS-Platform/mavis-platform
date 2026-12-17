@@ -1103,6 +1103,8 @@ export const contracts = {
           status: z.enum(["PENDING", "RUNNING", "CONFIRMED", "FAILED", "INTERRUPTED"]),
           requestedAt: z.string(),
           completedAt: z.string().nullable().optional(),
+          errorCode: z.string().nullish(),
+          errorMessage: z.string().nullish(),
           result: z
             .object({
               action: z.string(),

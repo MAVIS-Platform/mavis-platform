@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { Response } from "@/lib/api/contracts";
+import { getStoredLocale } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { TraceWaterfallPanel } from "./studio-red-charts";
 import { STUDIO_STYLES, type StudioStyleId } from "./studio-styles";
@@ -87,7 +88,7 @@ export function isBootNoiseMessage(message: string): boolean {
   return BOOT_NOISE_RE.test(message.trim());
 }
 
-export function explainRuntimeDiagnostic(raw: string, locale = "en"): string | null {
+export function explainRuntimeDiagnostic(raw: string, locale: string = getStoredLocale()): string | null {
   const text = raw.trim();
   const isVi = locale === "vi";
   if (!text) return null;
@@ -96,10 +97,117 @@ export function explainRuntimeDiagnostic(raw: string, locale = "en"): string | n
       ? "Phiên Docker trước đã dừng do máy chủ khởi động lại khi cập nhật. Bấm Chạy Docker để mở phiên mới."
       : "Previous Docker session stopped because the backend server restarted during deployment. Click Run to start a fresh Docker session.";
   }
-  if (/DOCKER_UP_FAILED/i.test(text)) {
+  const imgMatch = text.match(/LOCAL_IMAGE_MISSING[:_]([A-Za-z0-9._-]+)/i);
+  if (imgMatch) {
+    const svc = imgMatch[1]!;
     return isVi
-      ? "Docker Compose chưa khởi chạy được toàn bộ container. Hãy kiểm tra dòng lỗi bên dưới hoặc bấm Chạy lại."
-      : "Docker Compose failed to start all lab containers. Check the error lines below or click Run to retry.";
+      ? `Máy chủ Runner chưa có Docker image cho dịch vụ "${svc}". Giảng viên hãy vào Cài đặt Studio -> Đồng bộ Docker để build lại trước khi chạy.`
+      : `Runner host does not have the Docker image for "${svc}". Ask your lecturer to open Studio Setup -> Sync Docker to build images first.`;
+  }
+  if (/LOCAL_IMAGE_MISSING|SANDBOX_IMAGE_MISSING/i.test(text)) {
+    return isVi
+      ? "Máy chủ Runner chưa có đủ Docker image cho bài Lab. Giảng viên hãy vào Cài đặt Studio -> Đồng bộ Docker để build lại image."
+      : "Runner host is missing required sandbox Docker images. Ask your lecturer to run Sync Docker in Studio Setup.";
+  }
+  if (/DOCKER_UP_OUT_OF_MEMORY|EXIT_137|\bOOM\b/i.test(text)) {
+    return isVi
+      ? "Container bị dừng đột ngột do vượt quá giới hạn bộ nhớ RAM (OOM 137). Hãy giảm bớt tải probe, giảm số replica hoặc nhờ Giảng viên tăng giới hạn RAM trong hồ sơ Runtime."
+      : "A container stopped unexpectedly because it exceeded its RAM limit (OOM 137). Lower probe load/replicas or ask the lecturer to raise the memory limit.";
+  }
+  const exitedMatch = text.match(/CONTAINER_EXITED[:_]([A-Za-z0-9._-]+)(?::(\d+))?/i);
+  if (exitedMatch) {
+    const svc = exitedMatch[1]!;
+    const code = exitedMatch[2] ? ` (exit ${exitedMatch[2]})` : "";
+    return isVi
+      ? `Container "${svc}" tự thoát ngoài dự kiến${code}. Hãy mở tab Log & Trace của dịch vụ này để xem lỗi khởi động hoặc thiếu biến môi trường.`
+      : `Container "${svc}" exited unexpectedly${code}. Check its Logs & Traces output for startup or environment errors.`;
+  }
+  const readyMatch = text.match(/READINESS_FAILED[:_]([A-Za-z0-9._-]+)/i);
+  if (readyMatch) {
+    const svc = readyMatch[1]!;
+    return isVi
+      ? `Dịch vụ "${svc}" đã khởi chạy nhưng cổng kiểm tra sức khỏe (readiness probe) không phản hồi kịp thời gian. Hãy xem log khởi động của "${svc}" bên dưới.`
+      : `Service "${svc}" started but its health readiness probe failed to respond in time. Inspect startup logs for "${svc}".`;
+  }
+  if (/DOCKER_UP_FAILED|DOCKER_UPDATE_FAILED/i.test(text)) {
+    return isVi
+      ? "Docker Compose chưa khởi chạy hoặc cập nhật được container trên máy chủ Runner. Hãy kiểm tra dòng lỗi chi tiết bên dưới rồi bấm Chạy lại."
+      : "Docker Compose failed to start or update lab containers on the Runner host. Review the diagnostic lines below and click Run to retry.";
+  }
+  if (/DOCKER_DAEMON_UNAVAILABLE/i.test(text)) {
+    return isVi
+      ? "Không thể kết nối tới dịch vụ Docker (Docker daemon đang tắt hoặc không phản hồi). Vui lòng kiểm tra dịch vụ Docker trên Runner rồi thử lại."
+      : "Cannot connect to Docker daemon on the Runner host. Check Runner service status and try again.";
+  }
+  if (/OCI_RUNTIME_UNAVAILABLE/i.test(text)) {
+    return isVi
+      ? "Môi trường chạy container bảo mật (OCI / gVisor runtime) chưa sẵn sàng trên máy chủ Runner. Hãy liên hệ Quản trị viên kiểm tra cấu hình nút Runner."
+      : "Container isolation runtime (OCI / gVisor) is unavailable on the Runner host. Contact your administrator to verify Runner setup.";
+  }
+  if (/RUNNER_DISPATCH_TIMEOUT/i.test(text)) {
+    return isVi
+      ? "Máy chủ Runner không kịp tiếp nhận phiên Studio trong thời gian chờ. Hãy bấm Chạy để khởi chạy lại phiên mới."
+      : "No Runner claimed this Studio session within the dispatch timeout. Click Run to launch a new session.";
+  }
+  if (/RUNNER_LOST_RECOVERY_REQUIRED|RUNNER_HEARTBEAT_LOST/i.test(text)) {
+    return isVi
+      ? "Mất tín hiệu từ máy chủ Runner giữa phiên chạy nên hệ thống đã thu hồi container an toàn. Bấm Chạy để mở phiên Studio mới."
+      : "Runner heartbeat was lost mid-session and resources were cleaned up safely. Click Run to start a new Studio session.";
+  }
+  if (/INSTRUMENTATION_BUNDLE_UNAVAILABLE|INSTRUMENTATION_VERSION_MISMATCH/i.test(text)) {
+    return isVi
+      ? "Gói thu thập OpenTelemetry trên máy chủ Runner bị thiếu hoặc lệch phiên bản. Giảng viên/Quản trị viên cần đồng bộ lại volume telemetry."
+      : "The OpenTelemetry instrumentation volume on the Runner host is missing or mismatched. Ask an operator to resync instrumentation.";
+  }
+  if (/PREFLIGHT_FAILED/i.test(text)) {
+    return isVi
+      ? "Cấu hình docker-compose của bài Lab không vượt qua kiểm tra an toàn trước khi chạy. Giảng viên hãy kiểm tra lại Bước 5 trong thiết lập Studio."
+      : "The Lab docker-compose configuration failed Runner preflight validation. Ask the lecturer to check Studio setup.";
+  }
+  if (/LIVE_PROBE_UNAVAILABLE/i.test(text)) {
+    return isVi
+      ? "Không thể khởi chạy bộ phát tải HTTP kiểm thử (probe) trong phiên Studio. Hãy thử kết nối lại hoặc khởi chạy phiên mới."
+      : "The live HTTP probe runner could not be started or queried in this Studio session. Retry launching a new session.";
+  }
+  if (/REPLICA_BOUNDS_EXCEEDED/i.test(text)) {
+    return isVi
+      ? "Số lượng bản sao (replica) phải nằm trong khoảng từ 1 đến 3. Vui lòng chọn số lượng hợp lệ."
+      : "Replica count must be between 1 and 3.";
+  }
+  if (/CPU_THROTTLE_BOUNDS_EXCEEDED/i.test(text)) {
+    return isVi
+      ? "Giới hạn CPU phải nằm trong khoảng từ 10% đến 100%. Vui lòng chỉnh lại thông số hợp lệ."
+      : "CPU throttle limit must be between 10% and 100%.";
+  }
+  if (/LOAD_BOUNDS_EXCEEDED/i.test(text)) {
+    return isVi
+      ? "Tải phát sinh (probe RPS) phải nằm trong khoảng từ 1 đến 50 RPS. Hãy nhập lại giá trị hợp lệ."
+      : "Probe load (target RPS) must be between 1 and 50 RPS.";
+  }
+  if (/ENV_OVERRIDE_INVALID/i.test(text)) {
+    return isVi
+      ? "Biến môi trường thay đổi nằm ngoài danh sách cho phép hoặc chứa giá trị không hợp lệ cho dịch vụ này."
+      : "The environment override key or value is not allowed for this service.";
+  }
+  if (/SWAP_IMAGE_INVALID/i.test(text)) {
+    return isVi
+      ? "Phiên bản Docker image thay thế không nằm trong danh sách an toàn được cấu hình sẵn cho bài Lab."
+      : "The alternate image is not in the approved list for this service.";
+  }
+  if (/ACK_DELIVERY_FAILED/i.test(text)) {
+    return isVi
+      ? "Container đã chạy xong thao tác nhưng phản hồi xác nhận về máy chủ bị gián đoạn tạm thời. Hãy làm mới trạng thái hoặc kiểm tra lại telemetry hiện tại."
+      : "The action executed on Runner, but acknowledgement delivery failed temporarily. Refresh state to verify live telemetry.";
+  }
+  if (/ACTION_TIMEOUT/i.test(text)) {
+    return isVi
+      ? "Thao tác Docker vượt quá thời gian chờ phản hồi hoặc container không kịp Ready. Hãy kiểm tra log dịch vụ rồi thử lại."
+      : "Docker action timed out before completing or passing health checks. Inspect service logs and try again.";
+  }
+  if (/DOCKER_ACTION_FAILED/i.test(text)) {
+    return isVi
+      ? "Thao tác Docker trên container gặp sự cố khi thực thi. Hãy xem chi tiết log dịch vụ bên dưới trước khi thử lại."
+      : "The Docker action encountered an execution error on the Runner host. Inspect container logs below before retrying.";
   }
   if (/STUDIO_MAX_DURATION_AUTO_FINISHED/i.test(text)) {
     return isVi
@@ -224,6 +332,7 @@ function safeMetric(value: unknown): string {
 export function buildTerminalEntries(
   data: Studio,
   diagnosticLines: readonly string[] = [],
+  locale = "en",
 ): TerminalLogEntry[] {
   const entries: TerminalLogEntry[] = [];
   let seq = 0;
@@ -257,7 +366,7 @@ export function buildTerminalEntries(
       const level = classifyLogLevel(item.body, lastLevel);
       lastLevel = level;
       const noise = isBootNoiseMessage(item.body);
-      const friendly = explainRuntimeDiagnostic(item.body) ?? undefined;
+      const friendly = explainRuntimeDiagnostic(item.body, locale) ?? undefined;
       entries.push({
         id: `log-${svc.service}-${seq}`,
         seq: seq++,
@@ -286,12 +395,24 @@ export function buildTerminalEntries(
         `(replicas ${action.result.replicasBefore}->${action.result.replicasAfter}, req ${safeMetric(action.result.metricsAfter["requestCount"])}, p95 ${safeMetric(action.result.metricsAfter["p95LatencyMs"])}ms, err ${safeMetric(action.result.metricsAfter["errorRatePercent"])}%)`,
       );
     }
+    if (action.errorCode || action.errorMessage) {
+      const diag = action.errorCode
+        ? explainRuntimeDiagnostic(action.errorCode, locale)
+        : null;
+      const errDetail = diag ?? action.errorMessage ?? action.errorCode ?? "";
+      if (errDetail) {
+        summaryParts.push(`— ${errDetail}`);
+      }
+    }
     const level: TerminalLogLevel =
       action.status === "FAILED"
         ? "ERROR"
         : action.status === "INTERRUPTED"
           ? "WARN"
           : "INFO";
+    const friendlyAction = action.errorCode
+      ? (explainRuntimeDiagnostic(action.errorCode, locale) ?? undefined)
+      : undefined;
     entries.push({
       id: `act-${action.actionId}`,
       seq: seq++,
@@ -302,6 +423,7 @@ export function buildTerminalEntries(
       level,
       message: summaryParts.join(" "),
       isAction: true,
+      ...(friendlyAction ? { friendlyMessage: friendlyAction } : {}),
     });
   }
 
@@ -339,7 +461,7 @@ export function buildTerminalEntries(
       const trimmed = rawDiag.trim();
       if (!trimmed || seenDiagnostics.has(trimmed)) continue;
       seenDiagnostics.add(trimmed);
-      const friendly = explainRuntimeDiagnostic(trimmed) ?? undefined;
+      const friendly = explainRuntimeDiagnostic(trimmed, locale) ?? undefined;
       entries.push({
         id: `diag-${seq}`,
         seq: seq++,
@@ -404,7 +526,7 @@ export function LiveTerminalConsole({
   isLight = false,
   studioStyle,
 }: LiveTerminalConsoleProps) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const resolvedStyle: StudioStyleId = studioStyle ?? (isLight ? "daylight" : "control");
   const styleCfg = STUDIO_STYLES[resolvedStyle];
   const isLightTheme = !styleCfg.isDark;
@@ -512,7 +634,7 @@ export function LiveTerminalConsole({
     lastTrackedErrorRef.current = trimmed;
     const now = new Date();
     const seq = eventSeqRef.current++;
-    const friendly = explainRuntimeDiagnostic(trimmed) ?? undefined;
+    const friendly = explainRuntimeDiagnostic(trimmed, locale) ?? undefined;
     setRunnerEvents((prev) => [
       ...prev.slice(-49),
       {
@@ -527,13 +649,13 @@ export function LiveTerminalConsole({
         ...(friendly ? { friendlyMessage: friendly } : {}),
       },
     ]);
-  }, [systemError]);
+  }, [systemError, locale]);
 
   const entries = useMemo(() => {
-    const base = buildTerminalEntries(data, diagnosticLines);
+    const base = buildTerminalEntries(data, diagnosticLines, locale);
     if (runnerEvents.length === 0) return base;
     return [...runnerEvents, ...base].sort(compareTerminalEntries);
-  }, [data, diagnosticLines, runnerEvents]);
+  }, [data, diagnosticLines, runnerEvents, locale]);
   const spans = data.telemetry?.spans ?? [];
 
   const serviceList = useMemo(() => {

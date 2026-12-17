@@ -83,6 +83,9 @@ export function useStudioSession(sessionId: string) {
   const api = useApi();
   const queryClient = useQueryClient();
   const [sseConnected, setSseConnected] = useState(false);
+  const [sseRetryAttempt, setSseRetryAttempt] = useState(0);
+  const [sseExhausted, setSseExhausted] = useState(false);
+  const [sseEvicted, setSseEvicted] = useState(false);
   const [browserOffline, setBrowserOffline] = useState(
     () => typeof navigator !== "undefined" && navigator.onLine === false,
   );
@@ -146,6 +149,9 @@ export function useStudioSession(sessionId: string) {
     setDownloadError(null);
     setChaosTarget("");
     setSseConnected(false);
+    setSseRetryAttempt(0);
+    setSseExhausted(false);
+    setSseEvicted(false);
     setHasSealedReceipt(false);
     setCancelledWhileQueued(false);
     pending.current = null;
@@ -254,25 +260,40 @@ export function useStudioSession(sessionId: string) {
         reconnectTimer = null;
       }
       sseRetryAttemptRef.current = 0;
+      setSseRetryAttempt(0);
+      setSseExhausted(false);
+      setSseEvicted(false);
       setSseConnected(true);
+    };
+    const onEvicted = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      setSseConnected(false);
+      setSseEvicted(true);
+      setSseExhausted(true);
+      source.close();
     };
     const onError = () => {
       setSseConnected(false);
-      // Pause retries while offline so the retry budget stays intact until connectivity returns.
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      // Bounded exponential backoff when proxy/network closes EventSource permanently (CLOSED).
       if (
         source.readyState === EventSource.CLOSED &&
         reconnectTimer === null &&
-        sseRetryAttemptRef.current < MAX_SSE_RETRIES &&
         (typeof document === "undefined" || document.visibilityState === "visible")
       ) {
-        const delayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
-        sseRetryAttemptRef.current += 1;
-        reconnectTimer = window.setTimeout(() => {
-          reconnectTimer = null;
-          setSseRetryNonce((n) => n + 1);
-        }, delayMs);
+        if (sseRetryAttemptRef.current < MAX_SSE_RETRIES) {
+          const delayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
+          sseRetryAttemptRef.current += 1;
+          setSseRetryAttempt(sseRetryAttemptRef.current);
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null;
+            setSseRetryNonce((n) => n + 1);
+          }, delayMs);
+        } else {
+          setSseExhausted(true);
+        }
       }
     };
     const onVisibilityResume = () => {
@@ -283,6 +304,9 @@ export function useStudioSession(sessionId: string) {
         reconnectTimer === null
       ) {
         sseRetryAttemptRef.current = 0;
+        setSseRetryAttempt(0);
+        setSseExhausted(false);
+        setSseEvicted(false);
         setSseRetryNonce((n) => n + 1);
       }
     };
@@ -353,6 +377,7 @@ export function useStudioSession(sessionId: string) {
     };
     source.addEventListener("open", onOpen);
     source.addEventListener("error", onError);
+    source.addEventListener("evicted", onEvicted as EventListener);
     source.addEventListener("telemetry", onTelemetry as EventListener);
     source.addEventListener("state", onState as EventListener);
     if (typeof document !== "undefined") {
@@ -364,6 +389,9 @@ export function useStudioSession(sessionId: string) {
         reconnectTimer = null;
       }
       sseRetryAttemptRef.current = 0;
+      setSseRetryAttempt(0);
+      setSseExhausted(false);
+      setSseEvicted(false);
       if (source.readyState !== EventSource.OPEN) {
         setSseRetryNonce((n) => n + 1);
       }
@@ -381,6 +409,7 @@ export function useStudioSession(sessionId: string) {
       }
       source.removeEventListener("open", onOpen);
       source.removeEventListener("error", onError);
+      source.removeEventListener("evicted", onEvicted as EventListener);
       source.removeEventListener("telemetry", onTelemetry as EventListener);
       source.removeEventListener("state", onState as EventListener);
       source.close();
@@ -650,9 +679,24 @@ export function useStudioSession(sessionId: string) {
     }
   }
 
+  function reconnectStream() {
+    sseRetryAttemptRef.current = 0;
+    setSseRetryAttempt(0);
+    setSseExhausted(false);
+    setSseEvicted(false);
+    setSseRetryNonce((n) => n + 1);
+    if (sessionId && !isTerminalCached) {
+      void refetchState({ cancelRefetch: false });
+    }
+  }
+
   return {
     state,
     sseConnected,
+    sseRetryAttempt,
+    sseExhausted,
+    sseEvicted,
+    reconnectStream,
     browserOffline,
     cancelledWhileQueued,
     data,

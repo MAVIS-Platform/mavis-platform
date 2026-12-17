@@ -212,12 +212,21 @@ public class StudioTelemetryHub {
             }
         };
         emitter.onCompletion(detach);
-        emitter.onTimeout(detach);
+        emitter.onTimeout(() -> {
+            detach.run();
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+            }
+        });
         emitter.onError(ex -> detach.run());
         synchronized (stream) {
             stream.lastTouchedAtMs = System.currentTimeMillis();
             while (stream.subscribers.size() >= MAX_SUBSCRIBERS_PER_SESSION && !stream.subscribers.isEmpty()) {
                 Subscriber oldest = stream.subscribers.remove(0);
+                try {
+                    oldest.emitter().send(SseEmitter.event().name("evicted").data(java.util.Map.of("reason", "MAX_SUBSCRIBERS_REACHED")));
+                } catch (Exception ignored) {}
                 try { oldest.emitter().complete(); } catch (Exception ignored) {}
             }
             stream.subscribers.add(sub);

@@ -208,10 +208,13 @@ public class AdminRuntimeController {
   if (queueCoordinator == null) {
    throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "RuntimeQueueCoordinator unavailable");
   }
-  int removed = queueCoordinator.sweepOrphanDockerResources(java.time.Instant.now());
+  var sweep = queueCoordinator.sweepOrphanDockerResourcesForAdmin(java.time.Instant.now());
   boolean diskPruned = queueCoordinator.checkAndProtectDiskSpace();
-  return ApiResponse.success("Orphan runtime sweep completed",
-          Map.of("orphansRemoved", removed, "diskPruned", diskPruned, "health", queueCoordinator.getRuntimeHealth()));
+  String message = "SKIPPED_REMOTE_WORKER".equals(sweep.status())
+          ? "Orphan runtime sweep skipped in remote worker mode"
+          : "Orphan runtime sweep completed";
+  return ApiResponse.success(message,
+          Map.of("status", sweep.status(), "orphansRemoved", sweep.orphansRemoved(), "diskPruned", diskPruned, "health", queueCoordinator.getRuntimeHealth()));
  }
  @GetMapping("/jobs") @Transactional(readOnly=true) public ApiResponse<?> jobs(){policy.requireSystemAdmin();return ApiResponse.success(jobs.findRecentWithContext(PageRequest.of(0,50)).stream().map(j->{
   var project = j.getProject();

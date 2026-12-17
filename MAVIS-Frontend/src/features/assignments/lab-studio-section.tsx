@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ErrorState } from "@/components/shared/request-state";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -38,7 +39,7 @@ export function LabStudioSection({
   workspaceId: string;
   assignment: Assignment;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const router = useRouter();
   const exercise = useQuery({
     queryKey: ["api", "studio-exercise", workspaceId, assignment.id],
@@ -287,11 +288,7 @@ export function LabStudioSection({
         }
       }
     } catch (err) {
-      setPrepareError(
-        err instanceof Error
-          ? err.message
-          : t("Failed to prepare Docker runtime.", "Không thể chuẩn bị Docker runtime."),
-      );
+      setPrepareError(getLocalizedErrorMessage(err, locale));
     } finally {
       setPrepareStage("idle");
     }

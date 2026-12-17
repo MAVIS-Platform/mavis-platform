@@ -754,12 +754,33 @@ public class RuntimeQueueCoordinator {
         }
     }
 
+    public record OrphanSweepResult(String status, int orphansRemoved) {}
+
+    public OrphanSweepResult sweepOrphanDockerResourcesForAdmin(Instant now) {
+        if (isRemoteWorkerMode()) {
+            return new OrphanSweepResult("SKIPPED_REMOTE_WORKER", 0);
+        }
+        CommandOutput psOut = runHostCommand(List.of("docker", "ps", "-a", "--format", "{{.Label \"com.docker.compose.project\"}}"), 10);
+        CommandOutput netOut = runHostCommand(List.of("docker", "network", "ls", "--format", "{{.Name}}"), 10);
+        if (psOut.exitCode() != 0 && netOut.exitCode() != 0) {
+            throw new com.mavis.common.exception.BusinessException(
+                    com.mavis.common.exception.ErrorCode.SERVICE_UNAVAILABLE,
+                    "DOCKER_DAEMON_UNAVAILABLE",
+                    "Docker daemon is unavailable on this host");
+        }
+        return new OrphanSweepResult("OK", sweepOrphanProjects(psOut, netOut, now));
+    }
+
     public int sweepOrphanDockerResources(Instant now) {
         CommandOutput psOut = runHostCommand(List.of("docker", "ps", "-a", "--format", "{{.Label \"com.docker.compose.project\"}}"), 10);
         CommandOutput netOut = runHostCommand(List.of("docker", "network", "ls", "--format", "{{.Name}}"), 10);
         if (psOut.exitCode() != 0 && netOut.exitCode() != 0) {
             return 0;
         }
+        return sweepOrphanProjects(psOut, netOut, now);
+    }
+
+    private int sweepOrphanProjects(CommandOutput psOut, CommandOutput netOut, Instant now) {
         Set<String> projects = new HashSet<>();
         if (psOut.exitCode() == 0 && psOut.stdout() != null) {
             for (String line : psOut.stdout().split("\\R")) {

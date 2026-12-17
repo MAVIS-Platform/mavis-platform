@@ -1083,8 +1083,41 @@ class RuntimeStudioServiceTest {
                             .put("replicasBefore", 1).put("replicasAfter", 2)));
             var settleEx = assertThrows(BusinessException.class, () -> service.finish(id));
             assertEquals("OBSERVATION_WINDOW_ACTIVE", settleEx.getStableCode());
+            assertNotNull(settleEx.getDetails());
+            assertTrue(settleEx.getDetails().containsKey("retryAfterSeconds"));
         } finally {
             org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", null);
         }
+    }
+
+    @Test void emitsStableErrorCodesForStudioStatesAndPersistsAckDiagnostics() {
+        var scaleEx = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "SCALE", "orders", 5)));
+        assertEquals("REPLICA_BOUNDS_EXCEEDED", scaleEx.getStableCode());
+
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+        var notReadyEx = assertThrows(BusinessException.class, () -> service.capture(id,
+                new RuntimeStudioService.CaptureRequest("No telemetry yet", null, null)));
+        assertEquals("STUDIO_TELEMETRY_NOT_READY", notReadyEx.getStableCode());
+
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "SCALE", "orders", 2));
+        var busyActionEx = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
+        assertEquals("STUDIO_ACTION_IN_PROGRESS", busyActionEx.getStableCode());
+
+        service.poll(id, session.getResourceProject());
+        var acked = service.acknowledge(id, new RuntimeStudioService.AckRequest(
+                actionId, id, session.getResourceProject(), "FAILED", null,
+                "DOCKER_UP_OUT_OF_MEMORY", "Container exited with OOM"));
+        assertEquals("FAILED", acked.path("status").asText());
+        var actionNode = service.state(id).path("actions").get(0);
+        assertEquals("DOCKER_UP_OUT_OF_MEMORY", actionNode.path("errorCode").asText());
+        assertEquals("Container exited with OOM", actionNode.path("errorMessage").asText());
+
+        session.setExecutionStatus("STOPPED");
+        var stoppedEx = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
+        assertEquals("STUDIO_SESSION_NOT_RUNNING", stoppedEx.getStableCode());
     }
 }

@@ -16,6 +16,7 @@ import { resolveLabTier } from "@/features/assignments/requirements";
 import { useApi, useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import type { Response } from "@/lib/api/contracts";
 import { ApiError } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
@@ -2984,11 +2985,24 @@ function StandaloneStudioContent() {
                   void labSessions.refetch();
                 },
                 onError: (cause) => {
+                  const normalizedCode =
+                    cause instanceof ApiError ? cause.code : undefined;
+                  const explicitStartCodes = new Set([
+                    "USER_ACTIVE_SESSION_LIMIT",
+                    "RUN_COOLDOWN_ACTIVE",
+                    "STUDIO_QUEUE_FULL",
+                    "SANDBOX_IMAGE_MISSING",
+                    "PREFLIGHT_FAILED",
+                    "RUNTIME_QUIZ_REQUIRED",
+                    "INLINE_QUIZ_REQUIRED",
+                  ]);
+                  if (normalizedCode && explicitStartCodes.has(normalizedCode)) {
+                    startStudio.reset();
+                    setVisualError(getLocalizedErrorMessage(cause, locale));
+                    return;
+                  }
                   const rawMessage = cause instanceof Error ? cause.message : String(cause);
                   const isOtherLabLimit =
-                    (cause instanceof ApiError &&
-                      (cause.code === "USER_ACTIVE_SESSION_LIMIT" ||
-                        /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage))) ||
                     /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage);
                   if (isOtherLabLimit) {
                     startStudio.reset();
@@ -3000,6 +3014,14 @@ function StandaloneStudioContent() {
                     );
                     return;
                   }
+                  const isCooldownOrQueue = /RUN_COOLDOWN_ACTIVE|STUDIO_QUEUE_FULL|retryAfterSeconds|queue is full/i.test(
+                    rawMessage,
+                  );
+                  if (isCooldownOrQueue) {
+                    startStudio.reset();
+                    setVisualError(getLocalizedErrorMessage(cause, locale));
+                    return;
+                  }
                   const isConflict =
                     (cause instanceof ApiError && cause.status === 409) ||
                     (cause instanceof Error &&
@@ -3009,7 +3031,7 @@ function StandaloneStudioContent() {
                     void labSessions.refetch();
                     return;
                   }
-                  setVisualError(rawMessage);
+                  setVisualError(getLocalizedErrorMessage(cause, locale));
                 },
               });
             }}
