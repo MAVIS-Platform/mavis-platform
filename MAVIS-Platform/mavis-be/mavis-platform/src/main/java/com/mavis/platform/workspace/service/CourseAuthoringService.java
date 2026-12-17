@@ -76,8 +76,7 @@ public class CourseAuthoringService {
 
     public CourseView startDraft(UUID workspaceId) {
         access.requireWorkspaceLecturer(workspaceId);
-        CourseDefinition course = courses.findLockedByWorkspaceId(workspaceId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Course not found"));
+        CourseDefinition course = requireCourse(workspaceId);
         if ("PUBLISHED".equals(course.getStatus()) || "ARCHIVED".equals(course.getStatus())) {
             course.setStatus("DRAFT");
             course.setDraftRevision(course.getDraftRevision() + 1);
@@ -498,13 +497,10 @@ public class CourseAuthoringService {
         }
     }
 
-    @Transactional(readOnly = true)
     public CourseView get(UUID workspaceId) {
         access.requireWorkspaceLecturer(workspaceId);
         ensureJavaCourseraCourseIfNeeded(workspaceId);
-        CourseDefinition course = courses.findByWorkspaceId(workspaceId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Course draft not found"));
-        return view(course);
+        return view(requireCourse(workspaceId));
     }
 
     @Transactional(readOnly = true)
@@ -812,14 +808,31 @@ public class CourseAuthoringService {
     }
 
     private CourseDefinition requireCourse(UUID workspaceId) {
-        return courses.findByWorkspaceId(workspaceId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Create the Course draft first"));
+        return courses.findByWorkspaceId(workspaceId).orElseGet(() -> {
+            Workspace workspace = workspaces.findLockedById(workspaceId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
+            workspace.setCourseMode(true);
+            return courses.save(CourseDefinition.builder()
+                    .workspace(workspace)
+                    .title(workspace.getName())
+                    .description(workspace.getDescription())
+                    .build());
+        });
     }
 
     private void requireDraft(CourseDefinition course) {
+        if ("ARCHIVED".equals(course.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
+                    "Archived Course cannot be edited");
+        }
+        if ("PUBLISHED".equals(course.getStatus())) {
+            course.setStatus("DRAFT");
+            course.setDraftRevision(course.getDraftRevision() + 1);
+            return;
+        }
         if (!"DRAFT".equals(course.getStatus())) {
             throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
-                    "Published Course content is immutable; create a new draft revision");
+                    "Course content is not editable in its current state");
         }
     }
 

@@ -131,7 +131,7 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
               />
             )}
           </FormField>
-          <FormField label={t("Description", "Mô tả")}>
+          <FormField label={t("Description (Optional)", "Mô tả (tùy chọn)")}>
             {(props) => (
               <Textarea
                 {...props}

@@ -197,18 +197,14 @@ test("lecturer Lab authoring selects a repository before entering Studio Live", 
   assert.throws(() => read("src/features/assignments/create.tsx"), /ENOENT/);
 });
 
-test("Course Builder edits structured theory items and starts a draft on the real endpoint", () => {
+test("Course Builder edits structured theory items through the workspace-owned curriculum", () => {
   const builder = read("src/features/courses/course-builder.tsx");
   const access = read("src/features/workspaces/course-access.tsx");
 
-  assert.ok(
-    access.includes("`workspaces/${workspaceId}/course/draft`"),
-    "startDraft must POST /course/draft",
-  );
   assert.doesNotMatch(
     access,
-    /course\/draft\/start/,
-    "the non-existent /draft/start route must be gone",
+    /course\/draft/,
+    "the workspace-owned curriculum must not expose a separate draft endpoint",
   );
   assert.match(builder, /body: draft\.body/);
   assert.match(builder, /prompt: draft\.prompt/);
@@ -766,8 +762,6 @@ test("Course builder delegates publishing to lifecycle activation and keeps stru
   const item = "33333333-3333-3333-3333-333333333333";
   for (const path of [
     `workspaces/${workspace}/course`,
-    `workspaces/${workspace}/course/draft`,
-    `workspaces/${workspace}/course/draft/start`,
     `workspaces/${workspace}/course/modules`,
     `workspaces/${workspace}/course/modules/${module}`,
     `workspaces/${workspace}/course/modules/${module}/move`,
@@ -779,7 +773,7 @@ test("Course builder delegates publishing to lifecycle activation and keeps stru
     `workspaces/${workspace}/course/published`,
   ])
     assert.equal(allowedBackendPath(path), true, path);
-  assert.equal(allowedBackendPath(`workspaces/${workspace}/course/draft/unsafe`), false);
+  assert.equal(allowedBackendPath(`workspaces/${workspace}/course/draft`), false);
   assert.equal(
     allowedBackendPath(`workspaces/${workspace}/course/modules/${module}/unsafe`),
     false,

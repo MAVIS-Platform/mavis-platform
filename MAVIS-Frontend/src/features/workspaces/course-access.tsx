@@ -372,14 +372,6 @@ export function useCourseAuthoring(workspaceId: string, enabled = true) {
     enabled: client.mode === "backend" && isUuidSegment(workspaceId) && enabled,
     retry: false,
   });
-  const save = useMutation({
-    mutationFn: (body: { title: string; description: string }) =>
-      courseApi<AuthoringCourse>(`workspaces/${workspaceId}/course/draft`, {
-        method: "PUT",
-        body: JSON.stringify(body),
-      }),
-    onSuccess: (data) => cache.setQueryData(["api", "course-authoring", workspaceId], data),
-  });
   const addModule = useMutation({
     mutationFn: (body: { title: string; description?: string }) =>
       courseApi<AuthoringCourse>(`workspaces/${workspaceId}/course/modules`, {
@@ -542,18 +534,8 @@ export function useCourseAuthoring(workspaceId: string, enabled = true) {
       void cache.invalidateQueries({ queryKey: ["api", "course-roadmap", workspaceId] });
     },
   });
-  const startDraft = useMutation({
-    mutationFn: () =>
-      courseApi<AuthoringCourse>(`workspaces/${workspaceId}/course/draft`, { method: "POST" }),
-    onSuccess: (data) => {
-      cache.setQueryData(["api", "course-authoring", workspaceId], data);
-      void cache.invalidateQueries({ queryKey: ["api", "course-published", workspaceId] });
-      void cache.invalidateQueries({ queryKey: ["api", "course-versions", workspaceId] });
-    },
-  });
   return {
     ...query,
-    save,
     addModule,
     addItem,
     updateModule,
@@ -565,7 +547,6 @@ export function useCourseAuthoring(workspaceId: string, enabled = true) {
     publish,
     versions,
     published,
-    startDraft,
   };
 }
 

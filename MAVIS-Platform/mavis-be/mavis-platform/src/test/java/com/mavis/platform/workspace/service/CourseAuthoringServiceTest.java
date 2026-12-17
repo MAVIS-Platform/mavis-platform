@@ -197,10 +197,11 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
-    void publishedCourseCannotBeModifiedThroughAddModule() {
+    void addingModuleToPublishedCourseAutomaticallyOpensTheNextDraftRevision() {
         course.setStatus("PUBLISHED");
-        assertThrows(BusinessException.class, () -> service.addModule(workspaceId,
-                new CourseAuthoringService.ModuleRequest("New", null, null)));
+        service.addModule(workspaceId, new CourseAuthoringService.ModuleRequest("New", null, null));
+        assertEquals("DRAFT", course.getStatus());
+        verify(courses).save(course);
     }
 
     @Test
@@ -310,16 +311,17 @@ class CourseAuthoringServiceTest {
     }
 
     @Test
-    void publishedCourseRejectsItemUpdate() {
+    void updatingPublishedCourseItemAutomaticallyOpensTheNextDraftRevision() {
         course.setStatus("PUBLISHED");
         CourseItem item = CourseItem.builder().id(UUID.randomUUID()).module(module).itemType("THEORY")
                 .title("Old").position(1).content(JsonNodeFactory.instance.objectNode()).required(true).build();
         when(items.findById(item.getId())).thenReturn(Optional.of(item));
 
-        assertThrows(BusinessException.class, () -> service.updateItem(workspaceId, moduleId, item.getId(),
+        service.updateItem(workspaceId, moduleId, item.getId(),
                 new CourseAuthoringService.ItemRequest("THEORY", "New", null, null,
-                        JsonNodeFactory.instance.objectNode().put("body", "new"), true)));
-        verify(items, never()).save(any());
+                        JsonNodeFactory.instance.objectNode().put("body", "new"), true));
+        assertEquals("DRAFT", course.getStatus());
+        verify(items).save(item);
     }
 
     @Test

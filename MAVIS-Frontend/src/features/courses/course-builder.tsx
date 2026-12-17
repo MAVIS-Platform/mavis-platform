@@ -36,14 +36,11 @@ import {
   GripVertical,
   HelpCircle,
   Loader2,
-  Lock,
   Pencil,
   Play,
   Plus,
-  Save,
   Send,
   Search,
-  Settings2,
   Trash2,
   TriangleAlert,
   X,
@@ -55,7 +52,6 @@ import { DateTimePicker } from "@/components/shared/date-time-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
   DialogContent,
@@ -1287,10 +1283,6 @@ export function CourseBuilder({
     { enabled: Boolean(workspaceId) },
   );
 
-  const [title, setTitle] = useState("");
-  const [description, setDescription] = useState("");
-  const [showCourseInfo, setShowCourseInfo] = useState(false);
-
   const [outlineQuery, setOutlineQuery] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Record<string, boolean>>({});
 
@@ -1349,25 +1341,12 @@ export function CourseBuilder({
   const publishChangesRef = useRef<() => void>(() => undefined);
 
   useEffect(() => {
-    setTitle(course.data?.title ?? "");
-    setDescription(course.data?.description ?? "");
-  }, [course.data?.id, course.data?.title, course.data?.description]);
-
-  useEffect(() => {
     setPublishIssues([]);
     setPublishErrorOpen(false);
   }, [course.data?.draftRevision]);
 
-  const isDraft = course.data?.status === "DRAFT";
-
-  useEffect(() => {
-    if (!isDraft) {
-      setShowAddModule(false);
-      setEditingModule(null);
-      setAddingItemModuleId(null);
-      setEditingItem(null);
-    }
-  }, [isDraft]);
+  // Publish snapshots the curriculum for learners; it never locks the lecturer's working copy.
+  const isDraft = Boolean(course.data);
 
   const anyDrawerStateOpen = Boolean(
     drawerOpen || showAddModule || editingModule || addingItemModuleId || editingItem,
@@ -1497,7 +1476,6 @@ export function CourseBuilder({
   }, [modules, normalizedQuery, assignmentRows]);
 
   const busy =
-    course.save.isPending ||
     course.addModule.isPending ||
     course.updateModule.isPending ||
     course.moveModule.isPending ||
@@ -1624,18 +1602,6 @@ export function CourseBuilder({
     setSelectedItem({ moduleId, itemId: item.id });
     setEditingItem({ moduleId, itemId: item.id, draft: draftFromItem(item) });
     setDrawerOpen(false);
-  };
-
-  const saveCourse = (event: React.FormEvent) => {
-    event.preventDefault();
-    course.save.mutate(
-      { title, description },
-      {
-        onSuccess: () => {
-          if (data) setShowCourseInfo(false);
-        },
-      },
-    );
   };
 
   const publishChanges = () => {
@@ -1955,10 +1921,6 @@ export function CourseBuilder({
       : "";
 
   const activeError =
-    (course.save.isError &&
-      t("Could not save the course draft.", "Không lưu được bản nháp khóa học.")) ||
-    (course.startDraft.isError &&
-      t("Could not create a new draft.", "Không tạo được bản nháp mới.")) ||
     (course.addModule.isError && t("Could not add the module.", "Không thêm được chương.")) ||
     (course.updateModule.isError &&
       t("Could not update the module.", "Không cập nhật được chương.")) ||
@@ -1981,99 +1943,13 @@ export function CourseBuilder({
       className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border"
     >
       {/* Compact Unified Workspace Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h2 id="course-builder-title" className="text-base font-bold text-foreground">
             {t("Course", "Khóa học")}
           </h2>
-          {data?.status === "DRAFT" && (
-            <Badge variant="secondary" className="px-2.5 py-0.5 text-xs font-semibold">
-              {t("Draft", "Bản nháp")}
-            </Badge>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {isDraft && (
-            <Button
-              type="button"
-              size="sm"
-              variant={showCourseInfo ? "secondary" : "outline"}
-              className="border-slate-300 font-semibold text-foreground dark:border-border"
-              onClick={() => setShowCourseInfo((open) => !open)}
-            >
-              <Settings2 className="mr-1.5 size-3.5" aria-hidden="true" />
-              {t("Course info", "Thông tin khóa")}
-            </Button>
-          )}
-          {data?.status === "PUBLISHED" && (
-            <Badge variant="outline" className="font-medium">
-              <Lock className="mr-1.5 size-3.5" aria-hidden="true" />
-              {t("Active · published", "Đang hoạt động · đã xuất bản")}
-            </Badge>
-          )}
         </div>
       </div>
-
-      {/* Collapsible Course Metadata Strip (always visible when creating a new course) */}
-      {(!data || showCourseInfo) && (
-        <div className="border-b bg-muted/20 px-4 py-3">
-          <form
-            onSubmit={saveCourse}
-            className="grid gap-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto]"
-          >
-            <Input
-              aria-label={t("Course title", "Tên khóa học")}
-              required
-              maxLength={255}
-              disabled={data?.status === "PUBLISHED"}
-              placeholder={t("Course title", "Tên khóa học")}
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-            <Input
-              aria-label={t("Course description", "Mô tả khóa học")}
-              disabled={data?.status === "PUBLISHED"}
-              placeholder={t("Description", "Mô tả")}
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-            />
-            <div className="flex items-center gap-1.5">
-              <Button size="sm" disabled={busy || data?.status === "PUBLISHED"}>
-                <Save className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("Save draft", "Lưu bản nháp")}
-              </Button>
-              {data && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setShowCourseInfo(false)}
-                  aria-label={t("Close", "Đóng")}
-                >
-                  <X className="size-4" aria-hidden="true" />
-                </Button>
-              )}
-            </div>
-          </form>
-          {data?.status === "PUBLISHED" && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {t(
-                "Published versions are immutable. Start a separate draft to continue editing.",
-                "Phiên bản đã publish là bất biến. Tạo bản nháp riêng để tiếp tục chỉnh sửa.",
-              )}
-            </p>
-          )}
-          {!data && (
-            <p className="mt-2 text-xs text-muted-foreground">
-              {t(
-                "Save the course details to start its roadmap.",
-                "Lưu thông tin khóa học để bắt đầu tạo lộ trình.",
-              )}
-            </p>
-          )}
-        </div>
-      )}
 
       {/* Alerts (0px when idle) */}
       {activeError && (
