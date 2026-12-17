@@ -36,8 +36,10 @@ reclaim_host_disk() {
   find /opt/mavis/db-backups -maxdepth 1 -type f -name 'daily-*.dump' -mtime +7 -delete 2>/dev/null || true
   find /tmp/mavis-runner-state -maxdepth 1 -type d -name 'mavisrun-*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
   local disk_target="/" free_mib=""
-  [ -d /var/lib/docker ] && [ -r /var/lib/docker ] && disk_target="/var/lib/docker"
-  free_mib=$(df -Pm "$disk_target" 2>/dev/null | awk 'NR==2{print $4}')
+  if [ -d /var/lib/docker ] && [ -r /var/lib/docker ]; then
+    disk_target="/var/lib/docker"
+  fi
+  free_mib=$(df -Pm "$disk_target" 2>/dev/null | awk 'NR==2{print $4}' || true)
   case "${free_mib:-}" in ''|*[!0-9]*) free_mib=99999 ;; esac
   if [ "$free_mib" -lt 4096 ]; then
     echo "Low disk space (${free_mib} MiB free on $disk_target); pruning unused Docker images (keeping active containers)..." >&2
