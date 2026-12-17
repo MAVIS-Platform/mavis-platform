@@ -378,6 +378,8 @@ test("performance: obsolete AI enrichment requests abort and ignore late respons
       setUmlAiEnrichment: (value) => updates.push(value),
       setAi3E: (value) => updates.push(value),
       setAi3ELoading() {},
+      setAi3EError() {},
+      setAiSemanticsError() {},
       fetch: (_url, init) => {
         request = init;
         return new Promise((resolve) => {

@@ -222,6 +222,10 @@ export const publicErrors = {
     "Your session has expired. Sign in again to continue using AI explanations.",
   AI_CREDITS_EXHAUSTED:
     "The configured AI provider quota has been exhausted. Contact an administrator.",
+  IMPACT_WORKER_UNAVAILABLE:
+    "The change-impact analysis Worker is temporarily unavailable. Static dependency estimation is shown; please retry shortly.",
+  IMPACT_MODEL_INCOMPLETE:
+    "The selected model version or target service is not ready for change-impact analysis yet.",
 } as const;
 export type PublicErrorCode = keyof typeof publicErrors;
 // Match only reviewed business messages. Arbitrary upstream text can contain secrets.

@@ -13,6 +13,7 @@ public class VersionedImpactController {
     private final WorkerImpactService service;
     @GetMapping public ResponseEntity<?> analyze(@PathVariable UUID model,@RequestParam UUID targetServiceId,@RequestParam(required=false)String graphRevisionId,@RequestParam(defaultValue="10")int maxDepth,@RequestParam(defaultValue="1000")int maxPaths){
         try{return ResponseEntity.ok(ApiResponse.success(service.analyze(model,targetServiceId,graphRevisionId,maxDepth,maxPaths)));}
-        catch(ImpactWorkerClient.Unavailable|IllegalArgumentException e){return ResponseEntity.status(503).body(ApiResponse.error(ErrorCode.ANALYSIS_FAILED,"Impact Worker unavailable or returned an invalid response"));}
+        catch(ImpactWorkerClient.Unavailable e){return ResponseEntity.status(503).body(ApiResponse.error(503,"IMPACT_WORKER_UNAVAILABLE","Impact Worker is temporarily unavailable"));}
+        catch(IllegalArgumentException e){return ResponseEntity.badRequest().body(ApiResponse.error(400,"IMPACT_MODEL_INCOMPLETE","Target or graph parameters are invalid for impact analysis"));}
     }
 }

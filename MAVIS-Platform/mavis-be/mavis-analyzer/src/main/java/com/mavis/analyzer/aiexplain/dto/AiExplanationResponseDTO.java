@@ -42,6 +42,7 @@ public class AiExplanationResponseDTO {
     private String aiModelName;
     private Boolean cached;
     private String providerMode; // LIVE_LLM_PROVIDER hoặc DETERMINISTIC_EVIDENCE_SYNTHESIS
+    private String degradedReason;
 
     @Builder.Default
     private String epistemicBadge = "AI-Assisted Explanation (Grounded in Saved Model Evidence)";

@@ -393,4 +393,16 @@ class AiExplanationServiceImplTest {
                 .modelVersionId(modelVersionId).explanationScope("RUNTIME_TRACE").runtimeSessionId(foreignSessionId).build()))
                 .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
     }
+
+    @Test
+    void classifiesLlmDegradationReasonsAccurately() {
+        assertThat(AiExplanationServiceImpl.classifyLlmDegradation(new RuntimeException("OpenAI HTTP error status: 402")))
+                .isEqualTo("AI_CREDITS_EXHAUSTED");
+        assertThat(AiExplanationServiceImpl.classifyLlmDegradation(new RuntimeException("Gemini HTTP error status: 429")))
+                .isEqualTo("AI_RATE_LIMITED");
+        assertThat(AiExplanationServiceImpl.classifyLlmDegradation(new java.net.http.HttpTimeoutException("timed out")))
+                .isEqualTo("AI_TIMEOUT");
+        assertThat(AiExplanationServiceImpl.classifyLlmDegradation(new RuntimeException("Gemini HTTP error status: 503")))
+                .isEqualTo("AI_PROVIDER_UNAVAILABLE");
+    }
 }

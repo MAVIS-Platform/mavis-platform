@@ -6,6 +6,8 @@ import { DetailPanel } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { ErrorState } from "@/components/shared/request-state";
 import { useApi, useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { ApiError, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { ArchitecturalModel, Evidence } from "@/types/domain";
 import { ThreeEEvidence } from "@/features/architecture/three-e-evidence";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -36,7 +38,7 @@ export function AIExplanationPanel({
   elementId: string;
 }) {
   const api = useApi();
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const generate = useApiMutation("explain");
   const isEdge = useMemo(
     () => !model.elements.some((e) => e.id === elementId) && model.edges.some((e) => e.id === elementId),
@@ -46,6 +48,8 @@ export function AIExplanationPanel({
   const [userQuestion, setUserQuestion] = useState("");
   const [ai3E, setAi3E] = useState<ThreeEAiSimplifiedExplanation | null>(null);
   const [ai3ELoading, setAi3ELoading] = useState(false);
+  const [aiSemanticsError, setAiSemanticsError] = useState<unknown>(null);
+  const [semanticsRetrySeq, setSemanticsRetrySeq] = useState(0);
 
   const effectiveScope: "ELEMENT" | "RELATIONSHIP" | "CHANGE_IMPACT" = isEdge
     ? "RELATIONSHIP"
@@ -112,6 +116,7 @@ export function AIExplanationPanel({
     let cancelled = false;
     const controller = new AbortController();
     setAi3E(null);
+    setAiSemanticsError(null);
     setAi3ELoading(true);
     fetch("/api/ai-diagram-semantics", {
       method: "POST",
@@ -123,12 +128,36 @@ export function AIExplanationPanel({
         locale,
       }),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { threeEEnrichment?: ThreeEAiSimplifiedExplanation } | null) => {
-        if (!cancelled) setAi3E(data?.threeEEnrichment ?? null);
+      .then(async (res) => {
+        if (!res.ok) {
+          const payload = (await res.json().catch(() => null)) as {
+            code?: unknown;
+            errorCode?: unknown;
+            retryAfterSeconds?: unknown;
+          } | null;
+          const base = fromStatus(res.status);
+          const resolved = publicErrorCode(payload?.errorCode ?? payload?.code) ?? base.code;
+          const retryAfter =
+            typeof payload?.retryAfterSeconds === "number" ? payload.retryAfterSeconds : undefined;
+          throw new ApiError(base.kind, res.status, resolved, retryAfter);
+        }
+        return res.json();
       })
-      .catch(() => {
-        if (!cancelled) setAi3E(null);
+      .then((data: { threeEEnrichment?: ThreeEAiSimplifiedExplanation; degradedReason?: string } | null) => {
+        if (!cancelled) {
+          setAi3E(data?.threeEEnrichment ?? null);
+          if (data?.degradedReason) {
+            const degraded = publicErrorCode(data.degradedReason);
+            if (degraded) setAiSemanticsError(new ApiError("service-unavailable", 503, degraded));
+          }
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!cancelled) {
+          setAi3E(null);
+          setAiSemanticsError(err);
+        }
       })
       .finally(() => {
         if (!cancelled) setAi3ELoading(false);
@@ -137,7 +166,7 @@ export function AIExplanationPanel({
       cancelled = true;
       controller.abort();
     };
-  }, [elementId, api.mode, threeEAiCtx.contextHash, locale]);
+  }, [elementId, api.mode, threeEAiCtx.contextHash, locale, semanticsRetrySeq]);
 
   const triggerExplain = (forceRefresh: boolean, customQuestion?: string) => {
     const q = (customQuestion ?? userQuestion).trim();
@@ -174,25 +203,48 @@ export function AIExplanationPanel({
     });
   }, [current, concreteEvidences]);
 
+  const persistedDegradedCode =
+    current && "degradedReason" in current && typeof (current as { degradedReason?: unknown }).degradedReason === "string"
+      ? publicErrorCode((current as { degradedReason?: string }).degradedReason)
+      : undefined;
+
   return (
-    <DetailPanel title="AI explanation">
+    <DetailPanel title={t("AI explanation")}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Badge variant="ai">Interpretation · verify against evidence</Badge>
+        <Badge variant="ai">{t("Interpretation · verify against evidence")}</Badge>
         <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
           {ai3ELoading
-            ? "3E analyzing…"
+            ? t("3E analyzing…")
             : active3E.tokenStats?.provider && active3E.tokenStats.provider !== "ast-skeleton"
               ? `3E Grounded (${active3E.tokenStats.provider.toUpperCase()})`
               : "3E + AST Grounded"}
         </span>
       </div>
 
+      {aiSemanticsError != null && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-950 dark:text-amber-100"
+        >
+          <span>{getLocalizedErrorMessage(aiSemanticsError, locale)}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-7 px-2.5 text-xs"
+            onClick={() => setSemanticsRetrySeq((seq) => seq + 1)}
+          >
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
+
       {/* Instant 3E Architectural Grounding */}
       {elementId && (
         <div className="space-y-2.5 rounded-lg border border-primary/25 bg-primary/5 p-3.5 text-xs leading-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-primary">
-              Instant 3E Architectural Summary · {ctx.subject.title}
+              {t("Instant 3E Architectural Summary")} · {ctx.subject.title}
             </span>
             <Badge variant="outline" className="text-[10px]">
               {ctx.subject.type}
@@ -200,7 +252,7 @@ export function AIExplanationPanel({
           </div>
 
           <div className="space-y-1.5 rounded-md border bg-background/80 p-2.5">
-            <p className="font-semibold text-foreground">1. Explain (Role &amp; Responsibilities)</p>
+            <p className="font-semibold text-foreground">{t("1. Explain (Role & Responsibilities)")}</p>
             <p className="text-muted-foreground">{active3E.explainSimple}</p>
           </div>
 
@@ -208,8 +260,8 @@ export function AIExplanationPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-semibold text-foreground">
                 {concreteEvidences.some((ev) => ev.origin !== "preview")
-                  ? `2. Explore (Source Code & Configuration Evidence · ${concreteEvidences.length})`
-                  : `2. Explore (Model Metadata Previews · ${concreteEvidences.length})`}
+                  ? `${t("2. Explore (Source Code & Configuration Evidence)")} · ${concreteEvidences.length}`
+                  : `${t("2. Explore (Model Metadata Previews)")} · ${concreteEvidences.length}`}
               </p>
             </div>
             <p className="text-muted-foreground">{active3E.exploreSimple}</p>
@@ -217,8 +269,8 @@ export function AIExplanationPanel({
               <details className="group rounded border bg-card/70 p-2">
                 <summary className="cursor-pointer select-none font-medium text-primary hover:underline">
                   {concreteEvidences.some((ev) => ev.origin !== "preview")
-                    ? `View ${concreteEvidences.length} source/config evidence snippet(s)`
-                    : `View ${concreteEvidences.length} reconstructed metadata preview(s)`}
+                    ? `${t("View source/config evidence")} (${concreteEvidences.length})`
+                    : `${t("View metadata previews")} (${concreteEvidences.length})`}
                 </summary>
                 <div className="mt-2 max-h-64 overflow-y-auto pr-1">
                   <ThreeEEvidence
@@ -233,7 +285,7 @@ export function AIExplanationPanel({
 
           <div className="space-y-1.5 rounded-md border bg-background/80 p-2.5">
             <p className="font-semibold text-foreground">
-              3. Evaluate (Dependencies &amp; Architectural Risks)
+              {t("3. Evaluate (Dependencies & Architectural Risks)")}
             </p>
             <p className="text-muted-foreground">{active3E.evaluateSimple}</p>
           </div>
@@ -244,10 +296,9 @@ export function AIExplanationPanel({
       <div className="space-y-3 rounded-lg border bg-muted/20 p-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h4 className="text-sm font-semibold">Deep AI Grounded Synthesis</h4>
+            <h4 className="text-sm font-semibold">{t("Deep AI Grounded Synthesis")}</h4>
             <p className="text-xs text-muted-foreground">
-              Generate a persisted explanation verified against model relationships and source
-              excerpts.
+              {t("Generate a persisted explanation verified against model relationships and source excerpts.")}
             </p>
           </div>
           {!isEdge && (
@@ -261,7 +312,7 @@ export function AIExplanationPanel({
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Element Role
+                {t("Element Role")}
               </button>
               <button
                 type="button"
@@ -272,7 +323,7 @@ export function AIExplanationPanel({
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Change Impact
+                {t("Change Impact")}
               </button>
             </div>
           )}
@@ -286,12 +337,13 @@ export function AIExplanationPanel({
                 type="button"
                 disabled={!elementId || generate.isPending}
                 onClick={() => {
-                  setUserQuestion(q);
-                  triggerExplain(true, q);
+                  const localizedQuestion = t(q);
+                  setUserQuestion(localizedQuestion);
+                  triggerExplain(true, localizedQuestion);
                 }}
                 className="rounded-full border bg-background px-2.5 py-1 text-left text-[11px] text-muted-foreground transition-colors hover:border-primary/50 hover:bg-primary/10 hover:text-foreground disabled:opacity-50"
               >
-                {q}
+                {t(q)}
               </button>
             ))}
           </div>
@@ -306,7 +358,7 @@ export function AIExplanationPanel({
                   triggerExplain(Boolean(current));
                 }
               }}
-              placeholder="Optional: Ask a specific architectural question about this target…"
+              placeholder={t("Optional: Ask a specific architectural question about this target…")}
               className="min-w-[220px] flex-1 rounded-md border bg-background px-3 py-1.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
             />
             <Button
@@ -314,10 +366,10 @@ export function AIExplanationPanel({
               onClick={() => triggerExplain(Boolean(current))}
             >
               {generate.isPending
-                ? "Generating…"
+                ? t("Generating…")
                 : current
-                  ? "Regenerate explanation"
-                  : "Request explanation"}
+                  ? t("Regenerate explanation")
+                  : t("Request explanation")}
             </Button>
           </div>
         </div>
@@ -325,6 +377,15 @@ export function AIExplanationPanel({
 
       {generate.isError && (
         <ErrorState error={generate.error} onRetry={() => triggerExplain(Boolean(current))} />
+      )}
+
+      {persistedDegradedCode && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-950 dark:text-amber-100"
+        >
+          {getLocalizedErrorMessage(new ApiError("service-unavailable", 503, persistedDegradedCode), locale)}
+        </div>
       )}
 
       {current ? (
@@ -418,7 +479,7 @@ export function AIExplanationPanel({
         </div>
       ) : (
         <p className="text-sm text-muted-foreground">
-          Select an element and request an explanation grounded in its evidence.
+          {t("Select an element and request an explanation grounded in its evidence.")}
         </p>
       )}
     </DetailPanel>

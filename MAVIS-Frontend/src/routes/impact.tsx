@@ -10,6 +10,8 @@ import { RequestState } from "@/components/shared/request-state";
 import { SelectField } from "@/components/shared/forms";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { ProjectSelector } from "@/features/projects/components";
 import { ElementDetailsPanel, ModelVersionSelector } from "@/features/architecture/components";
 import { projectGraphModel } from "@/features/architecture/graph-projection";
@@ -64,21 +66,22 @@ export default function ImpactPage() {
 
 function ImpactWorkspace() {
   const state = useModel();
+  const { t } = useLocale();
   return (
     <PageContainer>
       <SectionHeader
-        title="Change Impact Analysis"
+        title={t("Change Impact Analysis")}
         actions={
           state.projectId && state.model ? (
             <div className="flex flex-wrap items-center gap-2">
               <Button asChild size="sm" variant="outline">
                 <Link href={`/diagrams?project=${state.projectId}&model=${state.model.id}`}>
-                  Architecture Diagrams
+                  {t("Architecture Diagrams")}
                 </Link>
               </Button>
               <Button asChild size="sm" variant="ghost">
                 <Link href={`/architecture?project=${state.projectId}&model=${state.model.id}`}>
-                  Graph Explorer
+                  {t("Graph Explorer")}
                 </Link>
               </Button>
             </div>
@@ -114,6 +117,7 @@ function BlastRadiusVisualMap({
   impact: ComputedArchitectureImpact;
   onSelectNode: (id: string) => void;
 }) {
+  const { t } = useLocale();
   const directList = impact.upstreamImpacted.filter((u) => u.distance === 1);
   const cascadingList = impact.upstreamImpacted.filter((u) => u.distance > 1);
   const downstreamList = impact.downstreamDependencies;
@@ -127,27 +131,27 @@ function BlastRadiusVisualMap({
           </div>
           <div>
             <h3 className="text-sm font-bold tracking-tight text-foreground flex items-center gap-2">
-              Outage Blast Radius Map
+              {t("Outage Blast Radius Map")}
             </h3>
             <p className="text-[11px] text-muted-foreground">
-              Potential failure propagation if{" "}
-              <strong className="text-rose-400 font-mono">{impact.targetName}</strong> becomes
-              unavailable
+              {t("Potential failure propagation if")}{" "}
+              <strong className="text-rose-400 font-mono">{impact.targetName}</strong>{" "}
+              {t("becomes unavailable")}
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium text-rose-500">
-            <span className="size-2 rounded-full bg-rose-500" /> Unavailable
+            <span className="size-2 rounded-full bg-rose-500" /> {t("Unavailable")}
           </span>
           <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium text-amber-500">
-            <span className="size-2 rounded-full bg-amber-500" /> Direct impact (1 hop)
+            <span className="size-2 rounded-full bg-amber-500" /> {t("Direct impact (1 hop)")}
           </span>
           <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium text-yellow-600">
-            <span className="size-2 rounded-full bg-yellow-500" /> Indirect impact (2+ hops)
+            <span className="size-2 rounded-full bg-yellow-500" /> {t("Indirect impact (2+ hops)")}
           </span>
           <span className="flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium text-sky-500">
-            <span className="size-2 rounded-full bg-sky-500" /> Downstream dependencies
+            <span className="size-2 rounded-full bg-sky-500" /> {t("Downstream dependencies")}
           </span>
         </div>
       </div>
@@ -288,6 +292,7 @@ function BlastRadiusVisualMap({
 
 function ImpactResults({ model }: { model: ArchitecturalModel }) {
   const api = useApi();
+  const { locale, t } = useLocale();
   const searchParams = useSearchParams();
   const elementParam = searchParams.get("element") ?? searchParams.get("target");
   const [scope, setScope] = useState<ImpactScopeMode>("all");
@@ -385,18 +390,33 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
         className="grid gap-3 rounded-xl border bg-card p-3.5 lg:grid-cols-2"
       >
         <SearchableThreeESelect
-          label="Target element to analyze"
+          label={t("Target element to analyze")}
           selectedValue={activeTargetId}
           onSelect={handleSelectTarget}
           options={targetOptions}
         />
         <SelectField
-          label="Analysis scope"
+          label={t("Analysis scope")}
           value={scope}
           onChange={(v) => setScope(v as ImpactScopeMode)}
-          options={SCOPE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+          options={SCOPE_OPTIONS.map((o) => ({ value: o.value, label: t(o.label) }))}
         />
       </div>
+
+      {canQueryWorkerImpact && workerQuery.isError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <span>{getLocalizedErrorMessage(workerQuery.error, locale)}</span>
+          </div>
+          <Button type="button" size="sm" variant="outline" onClick={() => void workerQuery.refetch()}>
+            {t("Retry")}
+          </Button>
+        </div>
+      )}
 
       <BlastRadiusVisualMap impact={impact} onSelectNode={handleSelectTarget} />
 
@@ -405,10 +425,10 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
         className="grid overflow-hidden rounded-xl border bg-card shadow-sm sm:grid-cols-2 lg:grid-cols-4"
       >
         {[
-          ["Direct impact (1 hop)", impact.directImpactCount],
-          ["Indirect impact (2+ hops)", impact.indirectImpactCount],
-          ["Downstream dependencies", impact.downstreamCount],
-          ["Total blast radius", impact.blastRadiusCount],
+          [t("Direct impact (1 hop)"), impact.directImpactCount],
+          [t("Indirect impact (2+ hops)"), impact.indirectImpactCount],
+          [t("Downstream dependencies"), impact.downstreamCount],
+          [t("Total blast radius"), impact.blastRadiusCount],
         ].map(([label, value]) => (
           <article
             key={label}
@@ -477,7 +497,7 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
                         className="h-7 px-2 text-xs"
                         onClick={() => setInspectedId(entry.elementId)}
                       >
-                        Details
+                        {t("Details")}
                       </Button>
                       <Button
                         size="sm"
@@ -485,7 +505,7 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
                         className="h-7 px-2 text-xs"
                         onClick={() => handleSelectTarget(entry.elementId)}
                       >
-                        Set as target
+                        {t("Set as target")}
                       </Button>
                     </div>
                   </div>
@@ -563,7 +583,7 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
                         className="h-7 px-2 text-xs"
                         onClick={() => setInspectedId(entry.elementId)}
                       >
-                        Details
+                        {t("Details")}
                       </Button>
                       <Button
                         size="sm"
@@ -571,7 +591,7 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
                         className="h-7 px-2 text-xs"
                         onClick={() => handleSelectTarget(entry.elementId)}
                       >
-                        Analyze impact →
+                        {t("Analyze impact")} →
                       </Button>
                     </div>
                   </div>

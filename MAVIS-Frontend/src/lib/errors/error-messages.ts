@@ -672,6 +672,14 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Hạn mức từ nhà cung cấp AI đã hết. Trợ lý AI tạm thời chưa thể tạo giải thích mới. Vui lòng liên hệ Quản trị viên để kiểm tra gói AI.",
     en: publicErrors.AI_CREDITS_EXHAUSTED,
   },
+  IMPACT_WORKER_UNAVAILABLE: {
+    vi: "Dịch vụ phân tích tác động (Impact Worker) đang tạm gián đoạn nên chưa thể tính đường lan truyền chính xác từ Worker. Hệ thống đang hiển thị đồ thị tĩnh tham chiếu; hãy bấm Thử lại.",
+    en: publicErrors.IMPACT_WORKER_UNAVAILABLE,
+  },
+  IMPACT_MODEL_INCOMPLETE: {
+    vi: "Mô hình kiến trúc hoặc thành phần đích chưa hoàn tất phân tích hoặc thiếu dữ liệu để tính tác động thay đổi. Hãy đợi phân tích hoàn tất hoặc chọn một thành phần dịch vụ hợp lệ.",
+    en: publicErrors.IMPACT_MODEL_INCOMPLETE,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

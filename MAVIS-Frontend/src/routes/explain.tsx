@@ -11,6 +11,7 @@ import { ProjectSelector } from "@/features/projects/components";
 import { ElementDetailsPanel, ModelVersionSelector } from "@/features/architecture/components";
 import { AIExplanationPanel } from "@/features/ai-explanations/components";
 import { useModel } from "@/features/architecture/use-model";
+import { useLocale } from "@/lib/i18n/locale-context";
 import type { ArchitecturalModel } from "@/types/domain";
 
 export default function ExplainPage() {
@@ -23,11 +24,15 @@ export default function ExplainPage() {
 
 function ExplainWorkspace() {
   const state = useModel();
+  const { t } = useLocale();
   return (
     <PageContainer>
       <SectionHeader
-        title="AI Explanations"
-        description="Explain any architecture element or relationship in an exact model revision using saved source/config evidence and 3E grounding."
+        title={t("AI Explanations", "Giải thích Kiến trúc bằng AI")}
+        description={t(
+          "Explain any architecture element or relationship in an exact model revision using saved source/config evidence and 3E grounding.",
+          "Diễn giải chi tiết từng thành phần hoặc kết nối trong mô hình kiến trúc dựa trên bằng chứng mã nguồn và cấu hình đã lưu.",
+        )}
       />
       <div data-tour="explain-selectors" className="grid gap-4 md:grid-cols-2">
         <ProjectSelector />
@@ -86,6 +91,7 @@ export function selectDefaultExplainTarget(model: ArchitecturalModel): string {
 }
 
 function Explanation({ model }: { model: ArchitecturalModel }) {
+  const { t } = useLocale();
   const params = useSearchParams();
   const target = explainUrlTarget(model, params.get("target"), params.get("kind"));
   const [targetId, setTargetId] = useState(() => target?.id ?? selectDefaultExplainTarget(model));
@@ -199,7 +205,7 @@ function Explanation({ model }: { model: ArchitecturalModel }) {
                   : "border bg-background text-muted-foreground hover:text-foreground"
               }`}
             >
-              Architecture Elements ({model.elements.length})
+              {t("Architecture Elements", "Thành phần Kiến trúc")} ({model.elements.length})
             </button>
             <button
               type="button"
@@ -214,7 +220,7 @@ function Explanation({ model }: { model: ArchitecturalModel }) {
                   : "border bg-background text-muted-foreground hover:text-foreground"
               }`}
             >
-              Relationships ({model.edges.length})
+              {t("Relationships", "Quan hệ kết nối")} ({model.edges.length})
             </button>
           </div>
 
@@ -222,11 +228,11 @@ function Explanation({ model }: { model: ArchitecturalModel }) {
             <div className="flex flex-wrap items-center gap-1">
               {(
                 [
-                  ["all", "All"],
-                  ["services", "Services [SVC]"],
-                  ["data", "Data & Brokers [DB/QUEUE]"],
-                  ["components", "Components [COMP]"],
-                  ["classifiers", "UML Classifiers [CLS]"],
+                  ["all", t("All", "Tất cả")],
+                  ["services", t("Services [SVC]", "Dịch vụ [SVC]")],
+                  ["data", t("Data & Brokers [DB/QUEUE]", "Dữ liệu & Hàng đợi [DB/QUEUE]")],
+                  ["components", t("Components [COMP]", "Thành phần [COMP]")],
+                  ["classifiers", t("UML Classifiers [CLS]", "Lớp UML [CLS]")],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -250,8 +256,8 @@ function Explanation({ model }: { model: ArchitecturalModel }) {
           <SearchInput
             label={
               targetKind === "elements"
-                ? "Filter elements by name or stack"
-                : "Filter relationships"
+                ? t("Filter elements by name or stack", "Lọc thành phần theo tên hoặc công nghệ")
+                : t("Filter relationships", "Lọc quan hệ kết nối")
             }
             value={search}
             onChange={(val) => {
@@ -259,20 +265,26 @@ function Explanation({ model }: { model: ArchitecturalModel }) {
             }}
           />
           <SelectField
-            label={targetKind === "elements" ? "Architecture element" : "Architecture relationship"}
+            label={
+              targetKind === "elements"
+                ? t("Architecture element", "Thành phần kiến trúc")
+                : t("Architecture relationship", "Quan hệ kiến trúc")
+            }
             value={targetId}
             onChange={setTargetId}
             options={
               options.length
                 ? options
-                : [{ value: targetId, label: nameOf(targetId) || "No matching items" }]
+                : [{ value: targetId, label: nameOf(targetId) || t("No matching items", "Không có mục phù hợp") }]
             }
           />
         </div>
 
         {topServices.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-1">
-            <span className="text-xs font-medium text-muted-foreground">Quick services:</span>
+            <span className="text-xs font-medium text-muted-foreground">
+              {t("Quick services:", "Dịch vụ tiêu biểu:")}
+            </span>
             {topServices.map((svc) => {
               const active = targetId === svc.id;
               return (

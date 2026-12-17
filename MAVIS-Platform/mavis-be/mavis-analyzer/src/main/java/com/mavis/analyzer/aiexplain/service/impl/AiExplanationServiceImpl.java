@@ -180,13 +180,15 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         // 7. Gọi LLM hoặc chuyển sang Deterministic Grounded Synthesis (D2)
         Optional<String> maybeApiKey = apiKeyProvider.resolveApiKey();
         ExplanationGenerationResult genResult = null;
+        String degradedReason = null;
 
         if (maybeApiKey.isPresent()) {
             try {
                 genResult = callLiveLlm(maybeApiKey.get(), scope, targetElement, targetRelationship, targetSession,
                         sanitizedEvidenceSummaries, sanitizedQuestion, isVietnamese(request));
             } catch (Exception e) {
-                log.warn("Gọi LLM API thất bại (Lỗi: {}). Tự động kích hoạt Deterministic Grounded Synthesis.", e.getMessage());
+                degradedReason = classifyLlmDegradation(e);
+                log.warn("Gọi LLM API thất bại ({}: {}). Tự động kích hoạt Deterministic Grounded Synthesis.", degradedReason, e.getMessage());
             }
         }
 
@@ -237,6 +239,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
         AiExplanationResponseDTO responseDto = mapToResponseDTO(entity, false, genResult.providerMode, isVietnamese(request));
         responseDto.setUserQuestion(sanitizedQuestion);
+        responseDto.setDegradedReason(degradedReason);
         return responseDto;
     }
 
@@ -690,6 +693,24 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    static String classifyLlmDegradation(Throwable error) {
+        if (error == null) return "AI_PROVIDER_UNAVAILABLE";
+        if (error instanceof java.net.http.HttpTimeoutException || (error.getCause() instanceof java.net.http.HttpTimeoutException)) {
+            return "AI_TIMEOUT";
+        }
+        String msg = error.getMessage() == null ? "" : error.getMessage().toLowerCase(java.util.Locale.ROOT);
+        if (msg.contains("402") || msg.contains("credit") || msg.contains("quota")) {
+            return "AI_CREDITS_EXHAUSTED";
+        }
+        if (msg.contains("429") || msg.contains("rate limit")) {
+            return "AI_RATE_LIMITED";
+        }
+        if (msg.contains("timeout") || msg.contains("timed out")) {
+            return "AI_TIMEOUT";
+        }
+        return "AI_PROVIDER_UNAVAILABLE";
     }
 
     private void checkProjectReadAccess(Project project) {

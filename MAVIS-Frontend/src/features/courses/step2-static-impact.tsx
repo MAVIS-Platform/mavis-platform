@@ -6,6 +6,7 @@ import { AlertTriangle, ArrowRight, GitBranch, Layers } from "lucide-react";
 import { DetailPanel } from "@/components/shared/data";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/shared/request-state";
 import { useApiQuery } from "@/hooks/use-api";
 import {
   computeArchitectureImpact,
@@ -326,6 +327,11 @@ export function Step2StaticImpact({
               "Đang chờ mô hình phân tích tĩnh được ghim để chạy Reverse BFS.",
             )}
           </p>
+        ) : !inlineModel && modelQueryResult.isError ? (
+          <ErrorState
+            error={modelQueryResult.error}
+            onRetry={() => void modelQueryResult.refetch()}
+          />
         ) : !model && (waitForContext || modelQueryResult.isPending) ? (
           <p role="status" className="text-sm text-muted-foreground">
             {t("Loading architectural dependency graph…", "Đang tải đồ thị phụ thuộc kiến trúc…")}

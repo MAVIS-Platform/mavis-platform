@@ -74,7 +74,7 @@ public class ImpactGraphLoader {
             accessPolicy.requireProjectReadAccess(model.getProject());
         }
         boolean ready="USER_CONFIRMED".equals(model.getOrigin())||"RUNTIME_ENRICHED".equals(model.getOrigin())||jobs.findBySourceSnapshotId(model.getSourceSnapshot().getId()).stream().anyMatch(j->"COMPLETED".equals(j.getStatus())&&j.getResultManifest()!=null&&modelId.toString().equals(j.getResultManifest().path("modelVersionId").asText())&&"ADAPTERS_COMPLETED".equals(j.getResultManifest().path("completeness").asText()));
-        if(!ready)throw new BusinessException(ErrorCode.BAD_REQUEST,"Impact requires a completed, version-pinned model");
+        if(!ready)throw new BusinessException(ErrorCode.BAD_REQUEST,"IMPACT_MODEL_INCOMPLETE","Impact requires a completed, version-pinned model");
         var allEls = elements.findByModelVersionId(modelId);
         var names = new TreeMap<String, String>();
         var types = new TreeMap<String, String>();
@@ -261,5 +261,5 @@ public class ImpactGraphLoader {
         }
         return element;
     }
-    private static BusinessException invalid(){return new BusinessException(ErrorCode.BAD_REQUEST,"Invalid service impact graph or request");}
+    private static BusinessException invalid(){return new BusinessException(ErrorCode.BAD_REQUEST,"IMPACT_MODEL_INCOMPLETE","Invalid service impact graph or request");}
 }

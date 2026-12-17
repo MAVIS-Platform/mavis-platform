@@ -99,17 +99,20 @@ export function ArchitectureWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-600/30 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200">
             <span>
               <strong className="font-semibold text-emerald-800 dark:text-emerald-300">
-                ⚡ Runtime-Enriched Revision {latestEnriched.revision} Available:
+                ⚡ {t("Runtime-Enriched Revision", "Phiên bản giàu dữ liệu Runtime")} {latestEnriched.revision} {t("Available", "khả dụng")}:
               </strong>{" "}
-              You are viewing Static Revision {state.model.revision}. Switch to the Runtime-Enriched
-              model to inspect OpenTelemetry-verified service edges and observed sequence traces.
+              {t("You are viewing Static Revision", "Bạn đang xem Phiên bản Tĩnh")} {state.model.revision}.{" "}
+              {t(
+                "Switch to the Runtime-Enriched model to inspect OpenTelemetry-verified service edges and observed sequence traces.",
+                "Hãy chuyển sang mô hình Runtime-Enriched để kiểm tra các kết nối xác thực từ OpenTelemetry và luồng tuần tự thực tế.",
+              )}
             </span>
             <Button
               size="sm"
               className="h-7 bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500"
               onClick={() => state.selectModel(latestEnriched.id)}
             >
-              Switch to Runtime-Enriched Revision {latestEnriched.revision} →
+              {t("Switch to Runtime-Enriched Revision", "Chuyển sang phiên bản Runtime-Enriched")} {latestEnriched.revision} →
             </Button>
           </div>
         )}
@@ -143,19 +146,19 @@ export function ArchitectureWorkspace({
                       <Link
                         href={`/impact?project=${encodeURIComponent(state.projectId)}&model=${encodeURIComponent(state.model.id)}`}
                       >
-                        Change Impact
+                        {t("Change Impact", "Phân tích tác động")}
                       </Link>
                     </Button>
                     <Button asChild size="sm" variant="outline">
                       <Link
                         href={`/model?project=${encodeURIComponent(state.projectId)}&model=${encodeURIComponent(state.model.id)}`}
                       >
-                        Model Editor
+                        {t("Model Editor", "Chỉnh sửa mô hình")}
                       </Link>
                     </Button>
                     <Button asChild size="sm" variant="outline">
                       <Link href={`/sessions?project=${encodeURIComponent(state.projectId)}`}>
-                        Runtime
+                        {t("Runtime", "Phiên Runtime")}
                       </Link>
                     </Button>
                   </>
@@ -225,14 +228,18 @@ export function ArchitectureWorkspace({
           >
             {state.models.length === 0 && !state.model ? (
               <div className="space-y-4 rounded-xl border bg-card p-8 text-center">
-                <h2 className="text-base font-semibold">Project Not Analyzed Yet</h2>
+                <h2 className="text-base font-semibold">
+                  {t("Project Not Analyzed Yet", "Dự án chưa được phân tích kiến trúc")}
+                </h2>
                 <p className="mx-auto max-w-md text-sm text-muted-foreground">
-                  No architecture model has been generated for this project yet. Run snapshot
-                  analysis to extract architecture models, components, and diagrams.
+                  {t(
+                    "No architecture model has been generated for this project yet. Run snapshot analysis to extract architecture models, components, and diagrams.",
+                    "Chưa có mô hình kiến trúc nào được trích xuất cho dự án này. Hãy chạy phân tích snapshot mã nguồn để tạo mô hình, thành phần và sơ đồ.",
+                  )}
                 </p>
                 <Button asChild>
                   <Link href={`/snapshots?project=${state.projectId}`}>
-                    Analyze Source Snapshot
+                    {t("Analyze Source Snapshot", "Phân tích Snapshot mã nguồn")}
                   </Link>
                 </Button>
               </div>

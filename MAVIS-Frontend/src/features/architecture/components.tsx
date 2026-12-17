@@ -21,6 +21,8 @@ import { EmptyState } from "@/components/shared/request-state";
 import { FilterControls, SearchInput, SelectField } from "@/components/shared/forms";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import type { ArchitecturalModel, Evidence, ModelSummary } from "@/types/domain";
+import { ApiError, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { computeArchitectureImpact } from "@/lib/architecture/reverse-bfs";
 import { getRuleNameVi, translateFindingExplanationVi } from "@/lib/i18n/three-e-vi";
@@ -828,6 +830,7 @@ export function ElementDetailsPanel({
       let answerText = "";
       let cited: Array<{ label: string; location: string }> = [];
 
+      let degradedNote = "";
       if (api.mode === "backend") {
         try {
           const payload = {
@@ -841,6 +844,7 @@ export function ElementDetailsPanel({
           };
           const raw = await backend<{
             explanationText?: string;
+            degradedReason?: string | null;
             structuredContent?: { summary?: string; whyItMatters?: string };
             citedEvidences?: Array<{ locator?: string | null }>;
           }>("analyzer/ai/explain", {
@@ -854,13 +858,22 @@ export function ElementDetailsPanel({
           if (raw?.structuredContent?.whyItMatters?.trim()) {
             answerText = `${answerText}\n\n${raw.structuredContent.whyItMatters.trim()}`;
           }
+          if (raw?.degradedReason) {
+            const degraded = publicErrorCode(raw.degradedReason);
+            if (degraded) {
+              degradedNote = getLocalizedErrorMessage(
+                new ApiError("service-unavailable", 503, degraded),
+                locale,
+              );
+            }
+          }
           cited = (raw?.citedEvidences ?? [])
             .map((c) => c.locator ?? "")
             .filter(Boolean)
             .slice(0, 4)
             .map((loc) => ({ label: formatEvidenceLocation(loc, locale), location: loc }));
-        } catch {
-          // Fall back to conversational endpoint or deterministic grounded explanation below.
+        } catch (err) {
+          degradedNote = getLocalizedErrorMessage(err, locale);
         }
       }
 
@@ -886,9 +899,25 @@ export function ElementDetailsPanel({
           if (res.ok) {
             const data = (await res.json()) as { answer?: string } | null;
             answerText = data?.answer?.trim() ?? "";
+          } else {
+            const errPayload = (await res.json().catch(() => null)) as {
+              code?: unknown;
+              errorCode?: unknown;
+              retryAfterSeconds?: unknown;
+            } | null;
+            const base = fromStatus(res.status);
+            const resolved = publicErrorCode(errPayload?.errorCode ?? errPayload?.code) ?? base.code;
+            const retryAfter =
+              typeof errPayload?.retryAfterSeconds === "number"
+                ? errPayload.retryAfterSeconds
+                : undefined;
+            degradedNote = getLocalizedErrorMessage(
+              new ApiError(base.kind, res.status, resolved, retryAfter),
+              locale,
+            );
           }
-        } catch {
-          // Keep deterministic grounded fallback.
+        } catch (err) {
+          degradedNote = getLocalizedErrorMessage(err, locale);
         }
       }
 
@@ -903,6 +932,7 @@ export function ElementDetailsPanel({
       }
 
       const fallbackText = [
+        degradedNote,
         deterministicSummary.explainSimple,
         hop1Impact.length > 0
           ? t(
@@ -912,7 +942,7 @@ export function ElementDetailsPanel({
           : deterministicSummary.evaluateSimple,
       ]
         .filter(Boolean)
-        .join(" ");
+        .join("\n\n");
 
       setAiAnswersByScope((prev) => ({
         ...prev,

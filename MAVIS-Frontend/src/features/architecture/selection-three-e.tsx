@@ -5,6 +5,8 @@ import { z } from "zod";
 import type { ArchitecturalModel, Evidence } from "@/types/domain";
 import { useApi, useApiQuery } from "@/hooks/use-api";
 import { api as backend } from "@/lib/mainflow-api";
+import { ApiError, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { BookOpen, FileCode2, ShieldCheck, X, Loader2 } from "lucide-react";
@@ -218,6 +220,8 @@ export function SelectionThreeE({
     () => buildThreeEAiContext(model, ctx, concreteEvidences, matching),
     [model, ctx.scopeKey, concreteEvidences, matching.length],
   );
+  const [ai3EError, setAi3EError] = useState<unknown>(null);
+  const [ai3ERetrySeq, setAi3ERetrySeq] = useState(0);
   const active3E: ThreeEAiSimplifiedExplanation = ai3E ?? deterministic3E;
   const currentChatMessages = chatByScope[ctx.scopeKey] ?? [];
 
@@ -262,10 +266,25 @@ export function SelectionThreeE({
           },
         }),
       });
+      let fallbackReasonPrefix = "";
+      if (!res.ok) {
+        const errPayload = (await res.json().catch(() => null)) as {
+          code?: unknown;
+          errorCode?: unknown;
+          retryAfterSeconds?: unknown;
+        } | null;
+        const base = fromStatus(res.status);
+        const resolved = publicErrorCode(errPayload?.errorCode ?? errPayload?.code) ?? base.code;
+        const retryAfter =
+          typeof errPayload?.retryAfterSeconds === "number"
+            ? errPayload.retryAfterSeconds
+            : undefined;
+        fallbackReasonPrefix = `${getLocalizedErrorMessage(new ApiError(base.kind, res.status, resolved, retryAfter), locale)} `;
+      }
       const data = (res.ok ? await res.json() : null) as { answer?: string } | null;
       const reply =
         data?.answer?.trim() ||
-        `${subject.title}: ${active3E.explainSimple} ${active3E.exploreSimple}`;
+        `${fallbackReasonPrefix}${subject.title}: ${active3E.explainSimple} ${active3E.exploreSimple}`;
       setChatByScope((prev) => ({
         ...prev,
         [scopeKey]: [...(prev[scopeKey] ?? []), { role: "assistant", content: reply }],
@@ -297,6 +316,7 @@ export function SelectionThreeE({
     let cancelled = false;
     const controller = new AbortController();
     setAi3E(null);
+    setAi3EError(null);
     setAi3ELoading(true);
     fetch("/api/ai-diagram-semantics", {
       method: "POST",
@@ -308,14 +328,38 @@ export function SelectionThreeE({
         locale,
       }),
     })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { threeEEnrichment?: ThreeEAiSimplifiedExplanation } | null) => {
+      .then(async (res) => {
+        if (!res.ok) {
+          const errPayload = (await res.json().catch(() => null)) as {
+            code?: unknown;
+            errorCode?: unknown;
+            retryAfterSeconds?: unknown;
+          } | null;
+          const base = fromStatus(res.status);
+          const resolved = publicErrorCode(errPayload?.errorCode ?? errPayload?.code) ?? base.code;
+          const retryAfter =
+            typeof errPayload?.retryAfterSeconds === "number"
+              ? errPayload.retryAfterSeconds
+              : undefined;
+          throw new ApiError(base.kind, res.status, resolved, retryAfter);
+        }
+        return res.json();
+      })
+      .then((data: { threeEEnrichment?: ThreeEAiSimplifiedExplanation; degradedReason?: string } | null) => {
         if (!cancelled) {
           setAi3E(data?.threeEEnrichment ?? null);
+          if (data?.degradedReason) {
+            const degraded = publicErrorCode(data.degradedReason);
+            if (degraded) setAi3EError(new ApiError("service-unavailable", 503, degraded));
+          }
         }
       })
-      .catch(() => {
-        if (!cancelled) setAi3E(null);
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (!cancelled) {
+          setAi3E(null);
+          setAi3EError(err);
+        }
       })
       .finally(() => {
         if (!cancelled) setAi3ELoading(false);
@@ -324,7 +368,7 @@ export function SelectionThreeE({
       cancelled = true;
       controller.abort();
     };
-  }, [threeEAiCtx.contextHash, locale]);
+  }, [threeEAiCtx.contextHash, locale, ai3ERetrySeq]);
 
   const savedEvidenceCount = concreteEvidences.filter((item) => item.origin !== "preview").length;
   const previewCount = concreteEvidences.length - savedEvidenceCount;
@@ -435,7 +479,24 @@ export function SelectionThreeE({
                   View C3 diagram for this service →
                 </Button>
               )}
-            <h3 className="text-base font-semibold">Understand this selection</h3>
+            <h3 className="text-base font-semibold">{t("Understand this selection")}</h3>
+            {ai3EError != null && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-950 dark:text-amber-100"
+              >
+                <span>{getLocalizedErrorMessage(ai3EError, locale)}</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setAi3ERetrySeq((seq) => seq + 1)}
+                >
+                  {t("Retry")}
+                </Button>
+              </div>
+            )}
             <InspectorSection
               title={meaningTitle}
               {...sectionProps("meaning", true)}
