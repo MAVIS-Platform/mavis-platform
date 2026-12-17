@@ -86,8 +86,8 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
           <FormField
             label={t("Class code", "Mã lớp học")}
             hint={t(
-              "4–32 characters (letters, digits, - or _). Students enter this code when joining the class.",
-              "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Sinh viên nhập mã này để vào lớp.",
+              "4–32 characters (letters, digits, - or _). Students enter this Passkey when joining the class.",
+              "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Sinh viên dùng mã này (Passkey) để tham gia lớp học.",
             )}
           >
             {(props) => (
@@ -176,12 +176,13 @@ export function WorkspaceControls({
 }) {
   const { t } = useLocale();
   const session = useSession(),
-    add = useApiMutation("addWorkspaceMember"),
-    remove = useApiMutation("removeWorkspaceMember"),
-    archive = useApiMutation("archiveWorkspace"),
-    update = useApiMutation("updateWorkspace");
-  const batch = useApiMutation("batchWorkspaceMembers");
+    add = useApiMutation("addWorkspaceMember", { suppressToast: true }),
+    remove = useApiMutation("removeWorkspaceMember", { suppressToast: true }),
+    archive = useApiMutation("archiveWorkspace", { suppressToast: true }),
+    update = useApiMutation("updateWorkspace", { suppressToast: true });
+  const batch = useApiMutation("batchWorkspaceMembers", { suppressToast: true });
   const [emails, setEmails] = useState("");
+  const [batchInvalidEmails, setBatchInvalidEmails] = useState<string[]>([]);
   const [isEditingDetails, setIsEditingDetails] = useState(false);
   const [description, setDescription] = useState(workspace.description ?? "");
   const [email, setEmail] = useState(""),
@@ -270,6 +271,7 @@ export function WorkspaceControls({
                 )}
               </FormField>
               <div className="flex flex-wrap justify-end gap-2">
+                {update.error && isEditingDetails && <ErrorState error={update.error} />}
                 <Button
                   type="button"
                   variant="outline"
@@ -316,13 +318,20 @@ export function WorkspaceControls({
             onSubmit={(e) => {
               e.preventDefault();
               add.mutate(
-                { workspaceId: workspace.id, email, memberRole },
+                { workspaceId: workspace.id, email: email.trim(), memberRole },
                 { onSuccess: () => setEmail("") },
               );
             }}
             className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_auto]"
           >
-            <FormField label="Registered member email">
+            <FormField
+              label={t("Registered member email", "Email tài khoản thành viên")}
+              error={
+                add.error && (add.error as { fieldErrors?: Record<string, string> })?.fieldErrors?.["email"]
+                  ? (add.error as { fieldErrors?: Record<string, string> }).fieldErrors!["email"]
+                  : undefined
+              }
+            >
               {(props) => (
                 <Input
                   {...props}
@@ -331,50 +340,88 @@ export function WorkspaceControls({
                   required
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (add.error) add.reset();
+                  }}
                 />
               )}
             </FormField>
             <SelectField
-              label="Class role"
+              label={t("Class role", "Vai trò trong lớp")}
               value={memberRole}
               onChange={(value) => setMemberRole(value as "STUDENT" | "LECTURER")}
               options={[
-                { value: "STUDENT", label: "Student" },
-                { value: "LECTURER", label: "Lecturer" },
+                { value: "STUDENT", label: t("Student", "Sinh viên") },
+                { value: "LECTURER", label: t("Lecturer", "Giảng viên") },
               ]}
             />
-            <Button disabled={add.isPending || workspace.status === "ARCHIVED"}>Add member</Button>
+            <Button disabled={add.isPending || workspace.status === "ARCHIVED"}>
+              {add.isPending ? t("Adding…", "Đang thêm…") : t("Add member", "Thêm thành viên")}
+            </Button>
           </form>
+          {add.error && <ErrorState error={add.error} />}
+          {remove.error && <ErrorState error={remove.error} />}
           <details className="rounded-lg border p-3">
-            <summary className="cursor-pointer text-sm font-medium">Add students in bulk</summary>
+            <summary className="cursor-pointer text-sm font-medium">
+              {t("Add students in bulk", "Thêm nhiều sinh viên hàng loạt")}
+            </summary>
             <form
               className="mt-3 space-y-3"
               onSubmit={(e) => {
                 e.preventDefault();
+                const parsed = [...new Set(emails.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
+                const emailRegex = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+                const invalid = parsed.filter((x) => !emailRegex.test(x));
+                const valid = parsed.filter((x) => emailRegex.test(x));
+                setBatchInvalidEmails(invalid);
+                if (valid.length === 0) return;
                 batch.mutate({
                   workspaceId: workspace.id,
-                  emails: [...new Set(emails.split(/[\s,;]+/).filter(Boolean))],
+                  emails: valid,
                 });
               }}
             >
               <Textarea
                 aria-label="Student email list"
-                placeholder="One registered email per line"
+                placeholder={t("One registered email per line", "Mỗi dòng một địa chỉ email đã đăng ký")}
                 value={emails}
-                onChange={(e) => setEmails(e.target.value)}
+                aria-invalid={batchInvalidEmails.length > 0 || undefined}
+                onChange={(e) => {
+                  setEmails(e.target.value);
+                  if (batchInvalidEmails.length > 0) setBatchInvalidEmails([]);
+                }}
                 required
               />
               <Button disabled={batch.isPending || workspace.status === "ARCHIVED"}>
-                Add students
+                {batch.isPending ? t("Adding…", "Đang thêm…") : t("Add students", "Thêm sinh viên")}
               </Button>
+              {batchInvalidEmails.length > 0 && !batch.data && (
+                <p role="alert" className="text-xs font-medium text-destructive">
+                  {t(
+                    `Invalid email format: ${batchInvalidEmails.join(", ")}. Please enter valid emails.`,
+                    `Các email chưa đúng định dạng: ${batchInvalidEmails.join(", ")}. Vui lòng kiểm tra lại.`,
+                  )}
+                </p>
+              )}
               {batch.data && (
-                <div role="status" className="text-sm">
-                  Added: {batch.data.addedCount}
-                  <br />
-                  Already members: {batch.data.alreadyMemberEmails.join(", ") || "none"}
-                  <br />
-                  Accounts not found: {batch.data.notFoundEmails.join(", ") || "none"}
+                <div role="status" className="space-y-1.5 rounded-lg border bg-muted/20 p-3 text-xs">
+                  <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    {t("Added:", "Đã thêm thành công:")} {batch.data.addedCount}
+                    {batch.data.addedEmails.length > 0 ? ` (${batch.data.addedEmails.join(", ")})` : ""}
+                  </p>
+                  <p className="text-amber-700 dark:text-amber-300">
+                    {t("Already in class:", "Đã có trong lớp:")}{" "}
+                    {batch.data.alreadyMemberEmails.join(", ") || t("none", "không có")}
+                  </p>
+                  <p className="text-destructive">
+                    {t("Not found or invalid format:", "Không tìm thấy tài khoản hoặc sai định dạng:")}{" "}
+                    {[
+                      ...batch.data.notFoundEmails,
+                      ...(batch.data.invalidFormatEmails ?? []),
+                      ...batchInvalidEmails,
+                    ].join(", ") || t("none", "không có")}
+                  </p>
                 </div>
               )}
               {batch.error && <ErrorState error={batch.error} />}
@@ -482,15 +529,14 @@ export function WorkspaceControls({
           {activationIssue}
         </p>
       )}
-      {[add.error, remove.error, archive.error, update.error].filter(Boolean).map((e, i) => (
-        <ErrorState key={i} error={e} />
-      ))}
       <Dialog
         open={lifecycleAction !== null}
         onOpenChange={(open) => {
           if (!open) {
             setLifecycleAction(null);
             setPauseIssue(null);
+            archive.reset();
+            update.reset();
           }
         }}
       >
@@ -594,6 +640,9 @@ export function WorkspaceControls({
               )}
             </div>
           )}
+          {(archive.error || update.error) && (
+            <ErrorState error={archive.error ?? update.error} />
+          )}
           <DialogFooter className="gap-2">
             <Button
               type="button"
@@ -601,6 +650,8 @@ export function WorkspaceControls({
               onClick={() => {
                 setLifecycleAction(null);
                 setPauseIssue(null);
+                archive.reset();
+                update.reset();
               }}
             >
               {t("Cancel", "Hủy")}

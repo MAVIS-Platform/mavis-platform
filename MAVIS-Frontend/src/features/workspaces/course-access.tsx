@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DetailPanel } from "@/components/shared/data";
 import { FormField } from "@/components/shared/forms";
+import { ErrorState } from "@/components/shared/request-state";
 import { useApi } from "@/hooks/use-api";
 import { ApiError as ProxyError, api } from "@/lib/mainflow-api";
 import { ApiError, backendErrorCode, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
@@ -218,8 +219,8 @@ export function useRevokeCoursePasskey(workspaceId: string) {
   const cache = useQueryClient();
   return useMutation({
     mutationFn: () =>
-      courseApi<null>(`workspaces/${workspaceId}/course-passkey`, {
-        method: "DELETE",
+      courseApi<null>(`workspaces/${workspaceId}/course-passkey/revoke`, {
+        method: "POST",
       }),
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: passkeysKey(workspaceId) });
@@ -1348,6 +1349,7 @@ export function CourseRoadmap({
 export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
   const t = useCourseText();
   const passkeys = useCoursePasskeys(workspaceId);
+  const createPasskey = useCreateCoursePasskey(workspaceId);
   const status = useQuery({
     queryKey: passkeyKey(workspaceId),
     queryFn: ({ signal }) =>
@@ -1402,7 +1404,15 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
         )}
       </div>
 
-      {passkeys.isPending ? (
+      {(passkeys.isError || status.isError) ? (
+        <ErrorState
+          error={passkeys.error ?? status.error}
+          onRetry={() => {
+            void passkeys.refetch();
+            void status.refetch();
+          }}
+        />
+      ) : passkeys.isPending ? (
         <p
           role="status"
           className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground"
@@ -1441,9 +1451,26 @@ export function CourseClassCode({ workspaceId }: { workspaceId: string }) {
           </span>
           <div>
             <p className="font-semibold">
-              {t("No class code configured", "Chưa thiết lập mã lớp")}
+              {t("No class code configured", "Chưa có mã tham gia lớp đang hoạt động")}
+            </p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t(
+                "The previous code has expired or was revoked. Issue a replacement code so students can join.",
+                "Mã tham gia trước đó đã hết hạn hoặc đã thu hồi. Hãy cấp lại mã mới để sinh viên có thể vào lớp.",
+              )}
             </p>
           </div>
+          {createPasskey.error && <ErrorState error={createPasskey.error} />}
+          <Button
+            type="button"
+            size="sm"
+            disabled={createPasskey.isPending}
+            onClick={() => createPasskey.mutate({ validHours: 720 })}
+          >
+            {createPasskey.isPending
+              ? t("Issuing access code…", "Đang cấp mã tham gia…")
+              : t("Issue replacement code", "Cấp lại mã tham gia lớp")}
+          </Button>
         </div>
       )}
     </section>

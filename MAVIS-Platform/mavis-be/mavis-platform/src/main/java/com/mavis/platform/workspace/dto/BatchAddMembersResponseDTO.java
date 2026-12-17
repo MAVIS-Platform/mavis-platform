@@ -16,4 +16,6 @@ public class BatchAddMembersResponseDTO {
     private List<String> addedEmails;
     private List<String> alreadyMemberEmails;
     private List<String> notFoundEmails;
+    @Builder.Default
+    private List<String> invalidFormatEmails = List.of();
 }

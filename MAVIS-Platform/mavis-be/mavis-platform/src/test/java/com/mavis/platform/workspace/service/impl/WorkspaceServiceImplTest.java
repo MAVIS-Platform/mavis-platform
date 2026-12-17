@@ -141,7 +141,8 @@ class WorkspaceServiceImplTest {
         assertThatThrownBy(() -> workspaceService.createWorkspace(request))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Mã lớp học đã tồn tại: SWP391")
-                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST);
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "WORKSPACE_CODE_EXISTS".equals(((BusinessException) ex).getStableCode()));
 
         verify(workspaceRepository, never()).save(any());
         verify(workspaceMemberRepository, never()).save(any());
@@ -528,7 +529,8 @@ class WorkspaceServiceImplTest {
         assertThatThrownBy(() -> workspaceService.addMemberByEmail(wsId, request))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Người dùng đã là thành viên của lớp học này")
-                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST);
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "WORKSPACE_MEMBER_EXISTS".equals(((BusinessException) ex).getStableCode()));
 
         verify(workspaceMemberRepository, never()).save(any());
     }
@@ -640,7 +642,8 @@ class WorkspaceServiceImplTest {
         assertThatThrownBy(() -> workspaceService.removeMember(wsId, currentUserId))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Không thể xóa người tạo khỏi lớp học")
-                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST);
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST
+                        && "WORKSPACE_CREATOR_PROTECTED".equals(((BusinessException) ex).getStableCode()));
 
         verify(workspaceMemberRepository, never()).delete(any());
     }
@@ -759,5 +762,55 @@ class WorkspaceServiceImplTest {
         assertThat(created.getCode()).isEqualTo("1113");
         assertThat(created.getActivePasskey()).isEqualTo("1113");
         verify(courseAccessService, never()).createPasskey(eq(createdId), argThat(req -> req.customCode() == null));
+    }
+
+    @Test
+    @DisplayName("Hardens explicit passkey format, archived guards, missing member email, batch invalid emails and pause validation")
+    void workspaceLifecycleAndMemberValidationEmitStableCodes() {
+        when(userRepository.findById(currentUserId)).thenReturn(Optional.of(currentUser));
+        when(workspaceRepository.existsByCodeIgnoreCase("SWP-BAD")).thenReturn(false);
+
+        WorkspaceCreateRequest badPasskey = WorkspaceCreateRequest.builder()
+                .code("SWP-BAD")
+                .passkey("ab")
+                .name("Bad Passkey")
+                .build();
+        assertThatThrownBy(() -> workspaceService.createWorkspace(badPasskey))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> "INVALID_PASSKEY_FORMAT".equals(((BusinessException) ex).getStableCode())
+                        && "Passkey code must be 4-32 alphanumeric characters, hyphens, or underscores"
+                                .equals(((BusinessException) ex).getFieldErrors().get("passkey")));
+
+        UUID wsId = UUID.randomUUID();
+        Workspace archived = Workspace.builder()
+                .id(wsId).code("ARCH1").name("Archived").status("ARCHIVED").createdBy(currentUser).build();
+        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(archived));
+        assertThatThrownBy(() -> workspaceService.addMemberByEmail(wsId,
+                AddWorkspaceMemberRequest.builder().email("sv@fpt.edu.vn").build()))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "WORKSPACE_ARCHIVED".equals(((BusinessException) ex).getStableCode()));
+
+        Workspace active = Workspace.builder()
+                .id(wsId).code("ACT1").name("Active").status("ACTIVE").createdBy(currentUser).build();
+        when(workspaceRepository.findWithCreatorById(wsId)).thenReturn(Optional.of(active));
+        when(userRepository.findByEmail("missing@fpt.edu.vn")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> workspaceService.addMemberByEmail(wsId,
+                AddWorkspaceMemberRequest.builder().email("missing@fpt.edu.vn").build()))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.NOT_FOUND
+                        && "WORKSPACE_USER_NOT_FOUND".equals(((BusinessException) ex).getStableCode()));
+
+        assertThatThrownBy(() -> workspaceService.batchAddStudents(wsId,
+                BatchAddMembersRequest.builder().emails(List.of("not-an-email", "bad@")).build()))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST
+                        && "WORKSPACE_BATCH_EMAIL_INVALID".equals(((BusinessException) ex).getStableCode()));
+
+        assertThatThrownBy(() -> workspaceService.updateWorkspace(wsId,
+                WorkspaceUpdateRequest.builder().name("Active").status("INACTIVE").build()))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST
+                        && "COURSE_PAUSE_REASON_REQUIRED".equals(((BusinessException) ex).getStableCode()));
     }
 }

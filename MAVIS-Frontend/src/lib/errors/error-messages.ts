@@ -700,6 +700,26 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Bài tự luận này đã được Giảng viên chấm điểm hoàn tất nên không thể chỉnh sửa lại. Bạn có thể xem điểm và nhận xét bên trên.",
     en: publicErrors.ESSAY_ALREADY_GRADED,
   },
+  WORKSPACE_USER_NOT_FOUND: {
+    vi: "Không tìm thấy tài khoản MAVIS tương ứng với email này. Người dùng cần đăng ký tài khoản trước khi được thêm vào lớp học.",
+    en: publicErrors.WORKSPACE_USER_NOT_FOUND,
+  },
+  WORKSPACE_BATCH_EMAIL_INVALID: {
+    vi: "Toàn bộ danh sách email bạn nhập đều chưa đúng định dạng email. Vui lòng kiểm tra lại và nhập mỗi email hợp lệ trên một dòng.",
+    en: publicErrors.WORKSPACE_BATCH_EMAIL_INVALID,
+  },
+  COURSE_PAUSE_REASON_REQUIRED: {
+    vi: "Vui lòng nhập lý do tạm ngưng lớp học để sinh viên nắm được thông báo trước khi xác nhận.",
+    en: publicErrors.COURSE_PAUSE_REASON_REQUIRED,
+  },
+  COURSE_RESUME_TIME_FUTURE_REQUIRED: {
+    vi: "Thời điểm dự kiến mở lại lớp phải nằm ở tương lai sau thời điểm hiện tại. Vui lòng chọn lại ngày và giờ hợp lệ.",
+    en: publicErrors.COURSE_RESUME_TIME_FUTURE_REQUIRED,
+  },
+  COURSE_ROADMAP_REQUIRED: {
+    vi: "Lớp học chưa có cấu trúc khóa học hoàn chỉnh nên chưa thể kích hoạt. Hãy mở mục Soạn khóa học để thêm ít nhất một chương và một bài học.",
+    en: publicErrors.COURSE_ROADMAP_REQUIRED,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

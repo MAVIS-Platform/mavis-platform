@@ -1289,6 +1289,7 @@ export const contracts = {
       addedEmails: z.array(z.string()),
       alreadyMemberEmails: z.array(z.string()),
       notFoundEmails: z.array(z.string()),
+      invalidFormatEmails: z.array(z.string()).optional(),
     }),
     true,
   ),

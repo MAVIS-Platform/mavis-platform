@@ -30,7 +30,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { ErrorState, RequestState } from "@/components/shared/request-state";
-import { Pagination, SearchInput } from "@/components/shared/forms";
+import { ConfirmDialog, Pagination, SearchInput } from "@/components/shared/forms";
 import { DataTable, DetailPanel } from "@/components/shared/data";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { CreateWorkspace, WorkspaceControls } from "./manage";
@@ -498,7 +498,12 @@ export function Workspaces() {
       )}
       <Dialog
         open={restoreWorkspaceId !== null}
-        onOpenChange={(open) => !open && setRestoreWorkspaceId(null)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRestoreWorkspaceId(null);
+            updateWorkspace.reset();
+          }
+        }}
       >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
@@ -510,8 +515,16 @@ export function Workspaces() {
               )}
             </DialogDescription>
           </DialogHeader>
+          {updateWorkspace.error && <ErrorState error={updateWorkspace.error} />}
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setRestoreWorkspaceId(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setRestoreWorkspaceId(null);
+                updateWorkspace.reset();
+              }}
+            >
               {t("Cancel", "Hủy")}
             </Button>
             <Button
@@ -528,6 +541,8 @@ export function Workspaces() {
                     status: "ACTIVE",
                   });
                   setRestoreWorkspaceId(null);
+                } catch {
+                  // Inline ErrorState inside dialog displays the failure clearly.
                 } finally {
                   setChangingStatusId(null);
                 }
@@ -727,6 +742,10 @@ export function WorkspaceMembers() {
   const query = useApiQuery("workspaces", {});
   const remove = useApiMutation("removeWorkspaceMember");
   const [search, setSearch] = useState("");
+  const [pendingRemoveMember, setPendingRemoveMember] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
   const workspace = query.data?.find((w) => w.id === workspaceId);
   const canManage =
     workspace?.myRole?.toUpperCase() === "LECTURER" || session.data?.user?.role === "admin";
@@ -985,15 +1004,8 @@ export function WorkspaceMembers() {
                                 variant="default"
                                 disabled={remove.isPending || !courseAccess.canManageStudents}
                                 onClick={() => {
-                                  if (
-                                    window.confirm(
-                                      t(
-                                        `Remove ${m.name} from this class?`,
-                                        `Xóa ${m.name} khỏi lớp học này?`,
-                                      ),
-                                    )
-                                  )
-                                    remove.mutate({ workspaceId: workspace.id, userId: m.id });
+                                  if (remove.error) remove.reset();
+                                  setPendingRemoveMember({ id: m.id, name: m.name });
                                 }}
                               >
                                 {t("Remove", "Xóa")}
@@ -1006,6 +1018,34 @@ export function WorkspaceMembers() {
               />
             </div>
           )}
+          <ConfirmDialog
+            open={pendingRemoveMember !== null}
+            onOpenChange={(open) => {
+              if (!open) {
+                setPendingRemoveMember(null);
+                remove.reset();
+              }
+            }}
+            title={t("Remove class member?", "Xóa thành viên khỏi lớp học?")}
+            description={(() => {
+              const m = pendingRemoveMember;
+              return m
+                ? t(
+                    `Remove ${m.name} from this class? Their submission history is preserved, but they will lose access until re-enrolled.`,
+                    `Xóa ${m.name} khỏi lớp học này? Lịch sử bài nộp vẫn được giữ nhưng người dùng sẽ không thể truy cập lớp này cho đến khi được thêm lại.`,
+                  )
+                : "";
+            })()}
+            pending={remove.isPending}
+            error={remove.isError ? <ErrorState error={remove.error} /> : undefined}
+            onConfirm={() => {
+              if (!workspace || !pendingRemoveMember || remove.isPending) return;
+              remove.mutate(
+                { workspaceId: workspace.id, userId: pendingRemoveMember.id },
+                { onSuccess: () => setPendingRemoveMember(null) },
+              );
+            }}
+          />
         </CourseWorkspaceShell>
       )}
     </RequestState>

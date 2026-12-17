@@ -50,7 +50,16 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "Only lecturers or administrators can create a workspace");
         String code = request.getCode().trim();
         if (workspaceRepository.existsByCodeIgnoreCase(code)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Mã lớp học đã tồn tại: " + request.getCode());
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_CODE_EXISTS", "Mã lớp học đã tồn tại: " + request.getCode());
+        }
+        String requestedPasskey = request.getPasskey() != null && !request.getPasskey().isBlank()
+                ? request.getPasskey().trim()
+                : code;
+        boolean explicitPasskey = request.getPasskey() != null && !request.getPasskey().isBlank();
+        if (explicitPasskey && !requestedPasskey.matches("[A-Za-z0-9_-]{4,32}")) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_PASSKEY_FORMAT",
+                    "Passkey code must be 4-32 alphanumeric characters, hyphens, or underscores")
+                    .withFieldErrors(Map.of("passkey", "Passkey code must be 4-32 alphanumeric characters, hyphens, or underscores"));
         }
 
         OffsetDateTime now = OffsetDateTime.now();
@@ -73,10 +82,6 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .build();
         workspaceMemberRepository.save(member);
         AuthorizationRequestCache.evictMembership(workspace.getId(), currentUserId);
-        String requestedPasskey = request.getPasskey() != null && !request.getPasskey().isBlank()
-                ? request.getPasskey().trim()
-                : code;
-        boolean explicitPasskey = request.getPasskey() != null && !request.getPasskey().isBlank();
         CourseAccessService.PasskeyItem createdPasskey = null;
         String effectivePasskey = code;
         if (requestedPasskey.matches("[A-Za-z0-9_-]{4,32}")) {
@@ -269,6 +274,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         String requestedStatus = request.getStatus() == null || request.getStatus().isBlank()
                 ? previousStatus
                 : request.getStatus().trim();
+        if ("ARCHIVED".equalsIgnoreCase(previousStatus) && "ARCHIVED".equalsIgnoreCase(requestedStatus)) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Workspace is archived");
+        }
 
         if (!Objects.equals(previousStatus, requestedStatus)) {
             if ("ACTIVE".equals(requestedStatus)) {
@@ -286,10 +294,14 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         if ("ACTIVE".equals(previousStatus) && "INACTIVE".equals(requestedStatus)) {
             String pauseReason = request.getCoursePauseReason() == null ? "" : request.getCoursePauseReason().trim();
             if (pauseReason.isEmpty()) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "A pause reason is required when deactivating a class");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "COURSE_PAUSE_REASON_REQUIRED",
+                        "A pause reason is required when deactivating a class")
+                        .withFieldErrors(Map.of("coursePauseReason", "A pause reason is required when deactivating a class"));
             }
             if (request.getCourseResumeAt() == null || !request.getCourseResumeAt().isAfter(OffsetDateTime.now())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "A future expected resume time is required when deactivating a class");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "COURSE_RESUME_TIME_FUTURE_REQUIRED",
+                        "A future expected resume time is required when deactivating a class")
+                        .withFieldErrors(Map.of("courseResumeAt", "A future expected resume time is required when deactivating a class"));
             }
             workspace.setCoursePauseReason(pauseReason);
             workspace.setCourseResumeAt(request.getCourseResumeAt());
@@ -384,13 +396,21 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học"));
 
         validateLecturerOrCreatorPermission(workspace, currentUserId);
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Workspace is archived");
+        }
 
         String email = request.getEmail().trim().toLowerCase();
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy người dùng với email: " + email));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "WORKSPACE_USER_NOT_FOUND",
+                        "Không tìm thấy người dùng với email: " + email)
+                        .withDetails(Map.of("email", email))
+                        .withFieldErrors(Map.of("email", "Không tìm thấy người dùng với email: " + email)));
 
         if (workspaceMemberRepository.existsByWorkspaceIdAndUserId(workspaceId, user.getId())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Người dùng đã là thành viên của lớp học này");
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_MEMBER_EXISTS",
+                    "Người dùng đã là thành viên của lớp học này")
+                    .withDetails(Map.of("email", email));
         }
 
         String role = request.getMemberRole() != null && !request.getMemberRole().isBlank()
@@ -433,6 +453,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học"));
 
         validateLecturerOrCreatorPermission(workspace, currentUserId);
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Workspace is archived");
+        }
 
         Set<String> cleanEmails = request.getEmails() == null ? Collections.emptySet() :
                 request.getEmails().stream()
@@ -448,10 +471,23 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                     .addedEmails(Collections.emptyList())
                     .alreadyMemberEmails(Collections.emptyList())
                     .notFoundEmails(Collections.emptyList())
+                    .invalidFormatEmails(Collections.emptyList())
                     .build();
         }
 
-        List<User> foundUsers = userRepository.findByEmailIn(cleanEmails);
+        List<String> invalidFormatEmails = cleanEmails.stream()
+                .filter(e -> !e.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))
+                .toList();
+        Set<String> validFormatEmails = cleanEmails.stream()
+                .filter(e -> e.matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"))
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        if (validFormatEmails.isEmpty()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "WORKSPACE_BATCH_EMAIL_INVALID",
+                    "All provided email addresses have an invalid format")
+                    .withDetails(Map.of("invalidEmails", invalidFormatEmails));
+        }
+
+        List<User> foundUsers = userRepository.findByEmailIn(validFormatEmails);
         Map<String, User> userByEmail = foundUsers.stream()
                 .collect(Collectors.toMap(u -> u.getEmail().toLowerCase(), u -> u, (a, b) -> a));
 
@@ -463,7 +499,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         List<WorkspaceMember> newMembers = new ArrayList<>();
         OffsetDateTime now = OffsetDateTime.now();
 
-        for (String email : cleanEmails) {
+        for (String email : validFormatEmails) {
             User user = userByEmail.get(email);
             if (user == null) {
                 notFoundEmails.add(email);
@@ -492,6 +528,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .addedEmails(addedEmails)
                 .alreadyMemberEmails(alreadyMemberEmails)
                 .notFoundEmails(notFoundEmails)
+                .invalidFormatEmails(invalidFormatEmails)
                 .build();
     }
 
@@ -534,9 +571,13 @@ public class WorkspaceServiceImpl implements WorkspaceService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học"));
 
         validateLecturerOrCreatorPermission(workspace, currentUserId);
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Workspace is archived");
+        }
 
         if (workspace.getCreatedBy() != null && workspace.getCreatedBy().getId().equals(userId)) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Không thể xóa người tạo khỏi lớp học");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "WORKSPACE_CREATOR_PROTECTED",
+                    "Không thể xóa người tạo khỏi lớp học");
         }
 
         WorkspaceMember member = workspaceMemberRepository.findByWorkspaceIdAndUserId(workspaceId, userId)

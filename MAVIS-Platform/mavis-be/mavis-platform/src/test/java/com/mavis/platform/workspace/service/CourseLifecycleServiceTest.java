@@ -89,6 +89,16 @@ class CourseLifecycleServiceTest {
         verify(authoring).startDraft(workspaceId);
     }
 
+    @Test
+    void activationWithoutRoadmapThrowsStableCode() {
+        UUID workspaceId = UUID.randomUUID();
+        when(authoring.findExistingForAuthoring(workspaceId)).thenReturn(Optional.empty());
+
+        BusinessException ex = assertThrows(BusinessException.class, () -> lifecycle.activate(workspaceId));
+        org.junit.jupiter.api.Assertions.assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, ex.getErrorCode());
+        org.junit.jupiter.api.Assertions.assertEquals("COURSE_ROADMAP_REQUIRED", ex.getStableCode());
+    }
+
     private static CourseAuthoringService.CourseView course(UUID workspaceId, String status) {
         return new CourseAuthoringService.CourseView(UUID.randomUUID(), workspaceId, "Course", null,
                 status, 1, 0, List.of());

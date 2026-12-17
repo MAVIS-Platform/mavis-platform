@@ -117,11 +117,19 @@ export const publicErrors = {
     "The Studio Live queue is currently full. Please retry in a few moments as active sessions finish.",
   LAB_PUBLISH_CONTENT_REQUIRED:
     "Add a Lab description, attach a Theory lesson, or pin a Reference Source before adding to class.",
-  WORKSPACE_CODE_EXISTS:
-    "A class with this code already exists. Choose a different class code.",
+  WORKSPACE_CODE_EXISTS: "A class with this code already exists. Choose a different class code.",
   WORKSPACE_MEMBER_EXISTS: "This user is already a member of this class.",
+  WORKSPACE_USER_NOT_FOUND:
+    "No registered MAVIS account was found with that email address. Ask the user to sign up first.",
+  WORKSPACE_BATCH_EMAIL_INVALID:
+    "All entered email addresses have an invalid format. Check the list and try again.",
   WORKSPACE_CREATOR_PROTECTED: "The class creator cannot be removed from the class.",
   WORKSPACE_ARCHIVED: "This class is archived and cannot be modified.",
+  COURSE_PAUSE_REASON_REQUIRED: "Enter a pause reason before temporarily deactivating this class.",
+  COURSE_RESUME_TIME_FUTURE_REQUIRED:
+    "Choose a future expected reopening date and time before pausing this class.",
+  COURSE_ROADMAP_REQUIRED:
+    "Build the course outline with at least one module and learning item before activating this class.",
   PASSKEY_ALREADY_EXISTS: "This passkey already exists. Choose a different passkey.",
   PASSKEY_RATE_LIMITED:
     "Too many invalid Passkey attempts. Please wait a moment before trying again.",
@@ -360,12 +368,22 @@ export function backendErrorCode(
     "Add a Lab description, attach a Theory lesson, or pin a published Reference Source before publishing the Lab"
   )
     return "LAB_PUBLISH_CONTENT_REQUIRED";
-  if (path === "workspaces" && status === 400 && message.startsWith("Mã lớp học đã tồn tại"))
+  if (path === "workspaces" && (status === 409 || status === 400) && message.startsWith("Mã lớp học đã tồn tại"))
     return "WORKSPACE_CODE_EXISTS";
-  if (status === 400 && message === "Người dùng đã là thành viên của lớp học này")
+  if ((status === 409 || status === 400) && message === "Người dùng đã là thành viên của lớp học này")
     return "WORKSPACE_MEMBER_EXISTS";
+  if (status === 404 && message.startsWith("Không tìm thấy người dùng với email:"))
+    return "WORKSPACE_USER_NOT_FOUND";
+  if (status === 400 && message === "All provided email addresses have an invalid format")
+    return "WORKSPACE_BATCH_EMAIL_INVALID";
   if (status === 400 && message === "Không thể xóa người tạo khỏi lớp học")
     return "WORKSPACE_CREATOR_PROTECTED";
+  if (status === 400 && message === "A pause reason is required when deactivating a class")
+    return "COURSE_PAUSE_REASON_REQUIRED";
+  if (status === 400 && message === "A future expected resume time is required when deactivating a class")
+    return "COURSE_RESUME_TIME_FUTURE_REQUIRED";
+  if (status === 422 && message === "Create the course roadmap before activating this course")
+    return "COURSE_ROADMAP_REQUIRED";
   if (status === 409 && (message === "This workspace is archived" || message === "Workspace is archived"))
     return "WORKSPACE_ARCHIVED";
   if (status === 400 && message.startsWith("Không thể xóa đề bài tập đã có sinh viên nộp bài"))

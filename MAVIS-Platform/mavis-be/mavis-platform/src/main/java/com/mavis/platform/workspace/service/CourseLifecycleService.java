@@ -22,6 +22,7 @@ public class CourseLifecycleService {
         CourseAuthoringService.CourseView course = authoring.findExistingForAuthoring(workspaceId)
                 .orElseThrow(() -> new BusinessException(
                         ErrorCode.UNPROCESSABLE_ENTITY,
+                        "COURSE_ROADMAP_REQUIRED",
                         "Create the course roadmap before activating this course"));
 
         if ("ARCHIVED".equals(course.status())) {

@@ -428,7 +428,7 @@ public class CourseAccessService {
         int validHours = (req != null && req.validHours() != null) ? req.validHours() : 720;
         String label = (req != null && req.label() != null && !req.label().isBlank())
                 ? req.label().trim()
-                : "MÃ£ ghi danh lá»›p há»c";
+                : "Mã ghi danh lớp học";
         if (label.length() > 120) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Passkey label must be 120 characters or fewer");
         }
