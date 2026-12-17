@@ -88,6 +88,18 @@ export const publicErrors = {
     "Unable to download or process the GitHub repository archive. Verify the URL, branch, commit SHA, and Java/C# source files.",
   WORKSPACE_INACTIVE:
     "This class is currently inactive. Wait for your lecturer to publish or reactivate it.",
+  PREREQUISITE_LOCKED:
+    "This Lab is locked until you complete the prerequisite Lab first.",
+  RUNTIME_QUIZ_REQUIRED:
+    "Pass the Lab Quiz (at least 70%) before opening MAVIS Studio Live.",
+  INLINE_QUIZ_REQUIRED:
+    "Pass the required module Quiz before opening this Lab or MAVIS Studio Live.",
+  QUIZ_STALE_VERSION:
+    "This Quiz has been updated by your lecturer. Reload the latest version before submitting.",
+  QUIZ_ATTEMPT_CONFLICT:
+    "This quiz submission conflicted with a previous attempt. Review your answers and submit again.",
+  QUIZ_REQUIRES_STUDENT:
+    "Only student accounts can submit Quiz attempts.",
   STUDIO_VALIDATION_REQUIRED:
     "Run a verified Studio Playtest session (with at least one Stop/Start/Scale action) before freezing this Lab's topology.",
   STUDIO_PUBLISH_FIRST: "Publish the Lab to the class before freezing its Studio topology.",

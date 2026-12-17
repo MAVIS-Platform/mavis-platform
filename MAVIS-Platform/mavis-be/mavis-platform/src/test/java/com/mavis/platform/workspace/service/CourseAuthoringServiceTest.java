@@ -480,4 +480,39 @@ class CourseAuthoringServiceTest {
         course.setStatus("DRAFT");
         assertThrows(BusinessException.class, () -> service.publish(workspaceId));
     }
+
+    @Test
+    void checkInlineQuizPassesAtExactSeventyPercentAndRejectsStaleVersion() {
+        UUID itemId = UUID.randomUUID();
+        var content = JsonNodeFactory.instance.objectNode().put("passPercent", 70);
+        var qArr = content.putArray("questions");
+        for (int i = 0; i < 10; i++) {
+            var q = qArr.addObject().put("id", "q" + (i + 1)).put("prompt", "Q" + i).put("type", "SINGLE_CHOICE").put("correctOption", 0);
+            q.putArray("options").add("A").add("B");
+        }
+        when(items.findByModuleIdOrderByPositionAsc(moduleId)).thenReturn(List.of(
+                CourseItem.builder().id(itemId).module(module).itemType("QUIZ").title("Inline 70 Quiz").position(1).content(content).required(true).build()));
+        when(versions.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        CourseAuthoringService.PublishedView published;
+        try (MockedStatic<SecurityUtils> security = mockStatic(SecurityUtils.class)) {
+            security.when(SecurityUtils::getCurrentUserId).thenReturn(lecturerId);
+            published = service.publish(workspaceId);
+        }
+        CourseVersion version = CourseVersion.builder().course(course).version(published.version()).draftRevision(1)
+                .snapshot(published.snapshot()).snapshotDigest(published.snapshotDigest()).build();
+        when(versions.findByCourseIdAndVersion(course.getId(), published.version())).thenReturn(Optional.of(version));
+
+        List<List<Integer>> sevenOfTen = new java.util.ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            sevenOfTen.add(List.of(i < 7 ? 0 : 1));
+        }
+        var exactSeventy = service.checkInlineQuiz(workspaceId, itemId, sevenOfTen, published.version());
+        assertEquals(7, exactSeventy.correctCount());
+        assertEquals("PASSED", exactSeventy.status());
+
+        BusinessException stale = assertThrows(BusinessException.class,
+                () -> service.checkInlineQuiz(workspaceId, itemId, sevenOfTen, published.version() + 9));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, stale.getErrorCode());
+        assertEquals("QUIZ_STALE_VERSION", stale.getStableCode());
+    }
 }

@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { StatusBadge } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
-import { RequestState } from "@/components/shared/request-state";
+import { ErrorState, RequestState } from "@/components/shared/request-state";
 import { useApi, useApiQuery, useSession } from "@/hooks/use-api";
 import { resolveSystemName } from "@/lib/architecture/system-name";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -175,6 +175,8 @@ export function StudentCourseSyllabus({
   const workspaceRefresh = useApiQuery("workspaces", {}, { refreshMs: 20_000 });
   const currentWorkspace = workspaceRefresh.data?.find((candidate) => candidate.id === workspaceId) ?? workspace;
   const courseIsPaused = currentWorkspace.status === "INACTIVE";
+  const courseIsArchived = currentWorkspace.status === "ARCHIVED";
+  const [lockedItemNotice, setLockedItemNotice] = useState<string | null>(null);
   useEffect(() => {
     const refreshWorkspace = () => void workspaceRefresh.refetch();
     const onVisibilityChange = () => {
@@ -341,6 +343,13 @@ export function StudentCourseSyllabus({
     if (requestedItemId) {
       const entry = flattenedItems.find((candidate) => candidate.item.id === requestedItemId);
       if (!entry) return;
+      if (isItemLocked(entry.item)) {
+        setSelectedItemId("");
+        setSelectedModuleId(entry.module.id);
+        setLockedItemNotice(formatSyllabusItemTitle(entry.item, t));
+        return;
+      }
+      setLockedItemNotice(null);
       setSelectedItemId(entry.item.id);
       setSelectedModuleId(entry.module.id);
       setPracticePanel("none");
@@ -532,7 +541,11 @@ export function StudentCourseSyllabus({
   const isItemLocked = (item: OutlineItemData) => {
     if (item.type === "THEORY") return false;
     if (item.type === "STATIC_LAB" && !item.assignmentId) return false;
-    if (courseIsPaused) return true;
+    const linkedState = item.assignmentId
+      ? labs.find((l) => l.assignmentId === item.assignmentId)?.state
+      : undefined;
+    if (linkedState === "PASSED") return false;
+    if (courseIsPaused || courseIsArchived) return true;
     if (isItemLockedLab(item)) return true;
     if (inlineQuizGateItemFor(item)) return true;
     return Boolean(lockedLabForItem(item));
@@ -568,6 +581,7 @@ export function StudentCourseSyllabus({
 
   const clearSelectedItem = (nextModuleId?: string | null) => {
     setSelectedItemId("");
+    setLockedItemNotice(null);
     setPracticePanel("none");
     setTocOpen(false);
     router.replace(
@@ -612,6 +626,7 @@ export function StudentCourseSyllabus({
       );
       return;
     }
+    setLockedItemNotice(null);
     setSelectedItemId(item.id);
     const owningModule = syllabusModules.find((module) =>
       module.items.some((candidate) => candidate.id === item.id),
@@ -649,11 +664,13 @@ export function StudentCourseSyllabus({
     ),
   );
 
-  const resumeLabHref = summary.nextActiveLab
-    ? `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(summary.nextActiveLab.assignmentId)}&step=1`
-    : labs[0]
-      ? `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(labs[0].assignmentId)}&step=1`
-      : null;
+  const firstPassedLab = labs.find((item) => item.state === "PASSED");
+  const resumeLabHref =
+    !courseIsPaused && !courseIsArchived && summary.nextActiveLab
+      ? `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(summary.nextActiveLab.assignmentId)}&step=1`
+      : firstPassedLab
+        ? `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(firstPassedLab.assignmentId)}&step=1`
+        : null;
 
   return (
     <div
@@ -782,6 +799,46 @@ export function StudentCourseSyllabus({
             )}
           </section>
         )}
+        {courseIsArchived && (
+          <section
+            role="status"
+            className="rounded-xl border border-slate-400/40 bg-slate-500/10 p-4 text-sm text-foreground"
+          >
+            <div className="font-semibold">
+              {t("This course has ended and is archived.", "Lớp học này đã kết thúc và được lưu trữ.")}
+            </div>
+            <p className="mt-1 leading-6 text-muted-foreground">
+              {t(
+                "You can still review theory lessons and Labs you already passed, but Quizzes and new submissions are locked.",
+                "Bạn vẫn có thể xem lại các bài lý thuyết và các bài Lab đã đạt, nhưng không thể làm Quiz mới hoặc nộp thêm bài.",
+              )}
+            </p>
+          </section>
+        )}
+        {lockedItemNotice && (
+          <section
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-100"
+          >
+            <div>
+              <p className="font-semibold">
+                {t(
+                  `Cannot open locked item "${lockedItemNotice}" directly.`,
+                  `Chưa thể mở trực tiếp mục "${lockedItemNotice}" vì đang bị khóa.`,
+                )}
+              </p>
+              <p className="mt-0.5 text-xs">
+                {t(
+                  "Complete the prerequisite Lab or Quiz (at least 70%) in the module list below to unlock it.",
+                  "Hãy hoàn thành bài Lab hoặc bài Quiz tiên quyết (đạt tối thiểu 70%) trong danh sách bên dưới để mở khóa.",
+                )}
+              </p>
+            </div>
+            <Button type="button" size="sm" variant="outline" onClick={() => setLockedItemNotice(null)}>
+              {t("Dismiss", "Đóng")}
+            </Button>
+          </section>
+        )}
         {!isLearningWorkspace && (
           <div data-tour="student-roadmap-hero">
           <section className="mavis-hero-surface p-6 text-white">
@@ -867,6 +924,17 @@ export function StudentCourseSyllabus({
         <div className="min-w-0 space-y-6">
           {activeTab === "player" &&
             !isLearningWorkspace &&
+            (publishedCourse.isError || roadmap.isError) && (
+              <ErrorState
+                error={publishedCourse.error ?? roadmap.error}
+                onRetry={() => {
+                  void publishedCourse.refetch();
+                  void roadmap.refetch();
+                }}
+              />
+            )}
+          {activeTab === "player" &&
+            !isLearningWorkspace &&
             publishedCourse.isPending &&
             syllabusModules.length === 0 && (
               <section className="rounded-2xl border bg-card p-6 text-sm text-muted-foreground shadow-sm">
@@ -876,6 +944,8 @@ export function StudentCourseSyllabus({
           {activeTab === "player" &&
             !isLearningWorkspace &&
             !publishedCourse.isPending &&
+            !publishedCourse.isError &&
+            !roadmap.isError &&
             syllabusModules.length === 0 &&
             !courseContentModule && (
               <section className="rounded-2xl border border-dashed bg-card p-6 text-sm text-muted-foreground shadow-sm">
@@ -985,7 +1055,7 @@ export function StudentCourseSyllabus({
                                         const reqPct = parseInlineQuizPassPercent(
                                           inlineQuizGate.content,
                                         );
-                                        const thresholdText = reqPct >= 100 ? "100%" : `> ${reqPct}%`;
+                                        const thresholdText = reqPct >= 100 ? "100%" : `>= ${reqPct}%`;
                                         return t(
                                           `Pass the Quiz (${thresholdText}) to unlock Studio Live`,
                                           `Đạt bài Quiz (${thresholdText}) để mở khóa MAVIS Studio`,
@@ -1068,7 +1138,7 @@ export function StudentCourseSyllabus({
                                       const reqPct = parseInlineQuizPassPercent(
                                         submitQuizGate.content,
                                       );
-                                      const thresholdText = reqPct >= 100 ? "100%" : `> ${reqPct}%`;
+                                      const thresholdText = reqPct >= 100 ? "100%" : `>= ${reqPct}%`;
                                       return t(
                                         `Pass the Quiz (${thresholdText}) to unlock submission`,
                                         `Đạt bài Quiz (${thresholdText}) để mở khóa nộp bài`,

@@ -35,11 +35,13 @@ export function QuizCountdownBanner({
   startedAt,
   durationSeconds,
   stopped = false,
+  failed = false,
   onExpire,
 }: {
   startedAt: string | undefined;
   durationSeconds: number;
   stopped?: boolean | undefined;
+  failed?: boolean | undefined;
   onExpire?: (() => void) | undefined;
 }) {
   const { t } = useLocale();
@@ -94,10 +96,15 @@ export function QuizCountdownBanner({
         )}
         <span>
           {isExpired
-            ? t(
-                "Time's up — auto-submitting your quiz…",
-                "Đã hết giờ — đang tự động nộp bài…",
-              )
+            ? failed
+              ? t(
+                  "Time's up — click Resubmit quiz below.",
+                  "Đã hết giờ — bấm Gửi lại bài làm bên dưới.",
+                )
+              : t(
+                  "Time's up — auto-submitting your quiz…",
+                  "Đã hết giờ — đang tự động nộp bài…",
+                )
             : t("Time left:", "Còn lại:")}
         </span>
       </div>

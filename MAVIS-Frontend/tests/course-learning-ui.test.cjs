@@ -2298,7 +2298,7 @@ test("Task #10 Perf & Gradebook UX: Gradebook compacts Lab columns for 1280px an
   assert.match(javaOps, /mapWithConcurrency\(rows,\s*10,/);
 });
 
-test("Gradebook shows Quiz scores on a ten-point scale and uses red only at seven or below", () => {
+test("Gradebook shows Quiz scores on a ten-point scale and uses red only below seven", () => {
   const submissions = read("src/features/submissions/screens.tsx");
   const {
     formatQuizTenScaleScore,
@@ -2308,7 +2308,8 @@ test("Gradebook shows Quiz scores on a ten-point scale and uses red only at seve
   assert.equal(formatQuizTenScaleScore(100), "10");
   assert.equal(formatQuizTenScaleScore(70), "7");
   assert.equal(formatQuizTenScaleScore(75), "7.5");
-  assert.equal(isQuizTenScalePassed(70), false);
+  assert.equal(isQuizTenScalePassed(69), false);
+  assert.equal(isQuizTenScalePassed(70), true);
   assert.equal(isQuizTenScalePassed(71), true);
   assert.match(submissions, /variant=\{quizPassed \? "success" : "destructive"\}/);
   assert.doesNotMatch(submissions, /t\("Not passed", "Chưa đạt"\)/);

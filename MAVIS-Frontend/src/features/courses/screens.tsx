@@ -57,6 +57,8 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 
+import { ApiError } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { LIST_RETURN_SCOPES, resolveBackHrefFromScopes } from "@/lib/list-return-state";
 import {
@@ -1042,29 +1044,82 @@ export function LabWorkspace() {
   if (client.mode === "backend") {
     if (roadmap.isError)
       return <ErrorState error={roadmap.error} onRetry={() => void roadmap.refetch()} />;
+    if (assignments.isError)
+      return <ErrorState error={assignments.error} onRetry={() => void assignments.refetch()} />;
     if (!roadmap.data) return <LoadingState />;
+    const lockedRoadmapItem = roadmap.data.labs.find((item) => item.assignmentId === assignmentId);
     if (
       !preview &&
       roadmap.data.guided &&
-      !roadmap.data.labs.some(
-        (item) => item.assignmentId === assignmentId && item.state !== "LOCKED",
-      )
+      (!lockedRoadmapItem || lockedRoadmapItem.state === "LOCKED")
     ) {
+      const priorLab = lockedRoadmapItem
+        ? roadmap.data.labs.find((item) => item.position === lockedRoadmapItem.position - 1)
+        : undefined;
       return (
-        <div className="space-y-3">
-          <p role="status">
-            {t(
-              "This Lab is unavailable. Check your roadmap.",
-              "Lab này chưa khả dụng. Hãy xem lộ trình.",
-            )}
+        <div role="alert" className="mx-auto max-w-lg space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-5 text-sm">
+          <p className="font-semibold text-foreground">
+            {lockedRoadmapItem?.reason === "COURSE_ARCHIVED"
+              ? t("This course has been archived", "Khóa học đã kết thúc và lưu trữ")
+              : lockedRoadmapItem?.reason === "COURSE_INACTIVE"
+                ? t("This course is temporarily paused", "Lớp học đang tạm ngưng hoạt động")
+                : t("This Lab is currently locked", "Bài Lab này hiện đang bị khóa")}
           </p>
-          <Button asChild variant="outline">
+          <p className="text-muted-foreground">
+            {lockedRoadmapItem?.reason === "COURSE_ARCHIVED"
+              ? t(
+                  "This archived course only allows reviewing Labs you have already passed.",
+                  "Lớp học đã lưu trữ nên bạn chỉ có thể xem lại các bài Lab đã đạt.",
+                )
+              : lockedRoadmapItem?.reason === "COURSE_INACTIVE"
+                ? t(
+                    "Your lecturer temporarily paused this class. New Labs cannot be opened until the class is reactivated.",
+                    "Giảng viên đang tạm ngưng lớp học. Bạn chỉ có thể xem lại bài đã đạt và chưa thể mở bài mới lúc này.",
+                  )
+                : priorLab
+                  ? t(
+                      `Complete and pass "${priorLab.title}" first to unlock this Lab.`,
+                      `Bạn cần hoàn thành và đạt bài "${priorLab.title}" trước để mở khóa bài Lab này.`,
+                    )
+                  : t(
+                      "Complete the preceding Lab in your roadmap first to unlock this Lab.",
+                      "Bạn cần hoàn thành bài Lab trước trong lộ trình khóa học để mở khóa bài này.",
+                    )}
+          </p>
+          <Button asChild variant="outline" size="sm">
             <Link href={`/roadmap${workspaceHref(workspaceId)}`}>
-              {t("Course roadmap", "Lộ trình khóa học")}
+              {t("Back to course roadmap", "Quay về lộ trình khóa học")}
             </Link>
           </Button>
         </div>
       );
+    }
+    if (studentContext.isError) {
+      const ctxErr = studentContext.error;
+      if (ctxErr instanceof ApiError && ctxErr.status === 403) {
+        const prereqTitle =
+          ctxErr.details && typeof ctxErr.details["prerequisiteLabTitle"] === "string"
+            ? ctxErr.details["prerequisiteLabTitle"]
+            : undefined;
+        return (
+          <div role="alert" className="mx-auto max-w-lg space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/10 p-5 text-sm">
+            <p className="font-semibold text-foreground">
+              {prereqTitle
+                ? t(
+                    `Locked until you pass "${prereqTitle}"`,
+                    `Đang khóa — cần hoàn thành "${prereqTitle}" trước`,
+                  )
+                : getLocalizedErrorMessage(ctxErr, locale)}
+            </p>
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/roadmap${workspaceHref(workspaceId)}`}>
+                {t("Back to course roadmap", "Quay về lộ trình khóa học")}
+              </Link>
+            </Button>
+          </div>
+        );
+      }
+      return <ErrorState error={ctxErr} onRetry={() => void studentContext.refetch()} />;
     }
   }
 

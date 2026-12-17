@@ -104,7 +104,11 @@ public class CourseLabPolicy {
         }
         if (lab == null || owner == null || !project.getWorkspace().getId().equals(lab.getWorkspace().getId())
                 || !canOpen(lab, owner) || !hasPassedCurrentQuiz(lab, owner.getId())) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "RUNTIME_QUIZ_REQUIRED", "Pass the current Lab Quiz before starting Runtime");
+            BusinessException ex = new BusinessException(ErrorCode.FORBIDDEN, "RUNTIME_QUIZ_REQUIRED", "Pass the current Lab Quiz before starting Runtime");
+            if (lab != null && lab.getTitle() != null && !lab.getTitle().isBlank()) {
+                ex.withDetails(java.util.Map.of("requiredQuizTitle", lab.getTitle()));
+            }
+            throw ex;
         }
     }
 
@@ -162,12 +166,96 @@ public class CourseLabPolicy {
                 lab.getWorkspace().getId(), lab.getLabOrder(), student.getId()));
     }
 
+    public boolean hasPassedLab(UUID labId, UUID studentId) {
+        if (labId == null || studentId == null) return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM course_lab_results r
+                    WHERE r.assignment_id = ? AND r.student_id = ? AND r.passed
+                )
+                """, Boolean.class, labId, studentId));
+    }
+
+    public boolean canRead(Assignment lab, User student) {
+        if (canOpen(lab, student)) return true;
+        if (lab == null || student == null || lab.getId() == null || student.getId() == null
+                || lab.getLabOrder() == null || lab.getWorkspace() == null) {
+            return false;
+        }
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM workspace_members m
+                    JOIN course_lab_results r ON r.student_id = m.user_id
+                    WHERE m.workspace_id = ? AND m.user_id = ? AND m.member_role = 'STUDENT'
+                      AND r.assignment_id = ? AND r.passed
+                )
+                """, Boolean.class, lab.getWorkspace().getId(), student.getId(), lab.getId()));
+    }
+
+    public void requireReadable(Assignment lab, User student) {
+        if (!canRead(lab, student)) {
+            requireOpen(lab, student);
+        }
+    }
+
     public void requireOpen(Assignment lab, User student) {
         if (lab != null && lab.getWorkspace() != null && !"ACTIVE".equals(lab.getWorkspace().getStatus())) {
             throw new BusinessException(ErrorCode.FORBIDDEN, "WORKSPACE_INACTIVE", "This class is currently inactive");
         }
         if (!canOpen(lab, student)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "PREREQUISITE_LOCKED", "Complete the preceding Lab to access this Lab");
+            String prerequisiteTitle = firstUnmetPrerequisiteTitle(lab, student == null ? null : student.getId());
+            BusinessException ex = new BusinessException(ErrorCode.FORBIDDEN, "PREREQUISITE_LOCKED",
+                    prerequisiteTitle != null
+                            ? "Complete prerequisite Lab \"" + prerequisiteTitle + "\" to access this Lab"
+                            : "Complete the preceding Lab to access this Lab");
+            if (prerequisiteTitle != null) {
+                ex.withDetails(java.util.Map.of("prerequisiteLabTitle", prerequisiteTitle));
+            }
+            throw ex;
+        }
+    }
+
+    private String firstUnmetPrerequisiteTitle(Assignment lab, UUID studentId) {
+        if (lab == null || studentId == null || lab.getId() == null || lab.getWorkspace() == null) {
+            return null;
+        }
+        try {
+            var explicit = jdbc.queryForList("""
+                    SELECT prereq.title
+                    FROM lab_prerequisites lp
+                    JOIN assignments prereq ON prereq.id = lp.prerequisite_assignment_id
+                    WHERE lp.assignment_id = ?
+                      AND prereq.workspace_id = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM course_lab_results r
+                          WHERE r.assignment_id = lp.prerequisite_assignment_id
+                            AND r.student_id = ? AND r.passed
+                      )
+                    ORDER BY prereq.lab_order NULLS LAST, prereq.title
+                    LIMIT 1
+                    """, String.class, lab.getId(), lab.getWorkspace().getId(), studentId);
+            if (!explicit.isEmpty() && explicit.getFirst() != null && !explicit.getFirst().isBlank()) {
+                return explicit.getFirst();
+            }
+            if (lab.getLabOrder() == null) return null;
+            var sequential = jdbc.queryForList("""
+                    SELECT preceding.title
+                    FROM assignments preceding
+                    WHERE preceding.workspace_id = ?
+                      AND preceding.lab_order < ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM course_lab_results r
+                          WHERE r.assignment_id = preceding.id
+                            AND r.student_id = ? AND r.passed
+                      )
+                    ORDER BY preceding.lab_order ASC
+                    LIMIT 1
+                    """, String.class, lab.getWorkspace().getId(), lab.getLabOrder(), studentId);
+            return (!sequential.isEmpty() && sequential.getFirst() != null && !sequential.getFirst().isBlank())
+                    ? sequential.getFirst()
+                    : null;
+        } catch (RuntimeException ignored) {
+            return null;
         }
     }
 

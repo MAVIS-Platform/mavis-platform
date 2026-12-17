@@ -208,7 +208,7 @@ public class CourseQuizService {
         access.requireWorkspaceMember(workspaceId);
         var user = access.requireCurrentActiveUser();
         var lab = lab(workspaceId, assignmentId, false);
-        if (CourseLabPolicy.isStudent(user)) labs.requireOpen(lab, user);
+        if (CourseLabPolicy.isStudent(user)) labs.requireReadable(lab, user);
         var quiz = current(lab);
         AttemptSummary latestAttempt = null;
         AttemptSummary bestPassed = null;
@@ -231,13 +231,12 @@ public class CourseQuizService {
         var user = access.requireCurrentActiveUser();
         var labOpt = assignments.findById(assignmentId)
                 .filter(value -> workspaceId.equals(value.getWorkspace().getId()))
-                .filter(value -> value.getLabOrder() != null
-                        && "ACTIVE".equals(value.getWorkspace().getStatus()));
+                .filter(value -> value.getLabOrder() != null);
         if (labOpt.isEmpty()) {
             return null;
         }
         var lab = labOpt.get();
-        if (CourseLabPolicy.isStudent(user)) labs.requireOpen(lab, user);
+        if (CourseLabPolicy.isStudent(user)) labs.requireReadable(lab, user);
         var quizOpt = findCurrent(lab);
         if (quizOpt.isEmpty()) {
             return null;
@@ -376,9 +375,8 @@ public class CourseQuizService {
     private Assignment lab(UUID workspaceId, UUID assignmentId, boolean lock) {
         return (lock ? assignments.findLockedById(assignmentId) : assignments.findById(assignmentId))
                 .filter(value -> workspaceId.equals(value.getWorkspace().getId()))
-                .filter(value -> value.getLabOrder() != null
-                        && "ACTIVE".equals(value.getWorkspace().getStatus()))
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Active published Lab not found"));
+                .filter(value -> value.getLabOrder() != null)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Published Lab not found"));
     }
 
     private int nextVersion(UUID assignmentId) {

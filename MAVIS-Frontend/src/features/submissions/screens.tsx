@@ -595,7 +595,7 @@ export function formatQuizTenScaleScore(percent: number) {
 }
 
 export function isQuizTenScalePassed(percent: number) {
-  return percent / 10 > 7;
+  return percent >= 70;
 }
 
 function ClassGradebookMatrix({

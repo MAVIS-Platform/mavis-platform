@@ -21,7 +21,9 @@ public class CourseAuthoringController {
     public record ItemBody(@NotBlank String type, @NotBlank @Size(max = 255) String title, String description,
                            UUID assignmentId, com.fasterxml.jackson.databind.JsonNode content, Boolean required) {}
     public record MoveBody(@NotBlank String direction) {}
-    public record InlineQuizCheckBody(java.util.List<java.util.List<Integer>> selections) {}
+    public record InlineQuizCheckBody(
+            java.util.List<java.util.List<Integer>> selections,
+            Integer expectedCourseVersion) {}
 
     @GetMapping
     public ApiResponse<CourseAuthoringService.CourseView> get(@PathVariable UUID workspaceId) {
@@ -36,7 +38,11 @@ public class CourseAuthoringController {
     @PostMapping("/items/{itemId}/quiz-check")
     public ApiResponse<CourseAuthoringService.InlineQuizResult> checkInlineQuiz(
             @PathVariable UUID workspaceId, @PathVariable UUID itemId, @RequestBody InlineQuizCheckBody body) {
-        return ApiResponse.success(authoring.checkInlineQuiz(workspaceId, itemId, body == null ? null : body.selections()));
+        return ApiResponse.success(authoring.checkInlineQuiz(
+                workspaceId,
+                itemId,
+                body == null ? null : body.selections(),
+                body == null ? null : body.expectedCourseVersion()));
     }
 
     @PostMapping("/draft")

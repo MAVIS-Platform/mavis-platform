@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { useSession } from "@/hooks/use-api";
 import { api, ApiError } from "@/lib/mainflow-api";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { formatQuizQuestionPrompt, sanitizeQuizPlainText } from "@/lib/format/course-display";
 import { calculateQuizDurationMinutes, QuizCountdownBanner } from "./quiz-timer";
@@ -67,26 +68,41 @@ export function CourseQuiz({
   submissionHref?: string | undefined;
   showNextCta?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const cache = useQueryClient();
   const path = `workspaces/${workspaceId}/course-labs/${labId}/quiz`;
   const quiz = useCourseQuiz(workspaceId, labId, true);
   const resolvedRuntimeHref =
     runtimeStepHref ??
     `/lab?workspace=${encodeURIComponent(workspaceId)}&assignment=${encodeURIComponent(labId)}&step=3`;
+  const quizApiError = quiz.error instanceof ApiError ? quiz.error : undefined;
+  const quizLocked = quizApiError?.status === 403;
+  const prereqTitle =
+    quizApiError?.details && typeof quizApiError.details["prerequisiteLabTitle"] === "string"
+      ? quizApiError.details["prerequisiteLabTitle"]
+      : undefined;
   return (
     <DetailPanel title={t("Theory and Quiz", "Lý thuyết và Quiz")}>
       {quiz.isPending && <p role="status">{t("Loading Quiz…", "Đang tải Quiz…")}</p>}
       {quiz.isError && (
-        <div role="alert" className="space-y-2">
+        <div role="alert" className="space-y-2 text-sm">
           <p>
-            {quiz.error instanceof ApiError && quiz.error.status === 404
+            {quizApiError?.status === 404
               ? t("The Quiz has not been published for this Lab.", "Lab này chưa công bố Quiz.")
-              : t("The Quiz could not be loaded.", "Không thể tải Quiz.")}
+              : prereqTitle
+                ? t(
+                    `This Quiz is locked until you pass "${prereqTitle}".`,
+                    `Bài kiểm tra đang bị khóa — cần hoàn thành "${prereqTitle}" trước.`,
+                  )
+                : quiz.error
+                  ? getLocalizedErrorMessage(quiz.error, locale)
+                  : t("The Quiz could not be loaded.", "Không thể tải Quiz.")}
           </p>
-          <Button variant="outline" onClick={() => void quiz.refetch()}>
-            {t("Retry", "Thử lại")}
-          </Button>
+          {!quizLocked && (
+            <Button variant="outline" onClick={() => void quiz.refetch()}>
+              {t("Retry", "Thử lại")}
+            </Button>
+          )}
         </div>
       )}
       {!quiz.isError && quiz.data && (
@@ -137,12 +153,14 @@ function AttemptForm({
   submissionHref?: string | undefined;
   showNextCta?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const session = useSession();
   const userId = session.data?.user?.id ?? "anon";
   const [answers, setAnswers] = useState<Record<number, number[]>>({});
   const [attemptId, setAttemptId] = useState<string>();
   const [retakeMode, setRetakeMode] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
+  const [showMissingAlert, setShowMissingAlert] = useState(false);
   const timerKey = `mavis:course-quiz-timer:${userId}:${path}:v${quiz.version}`;
   const durationMinutes = calculateQuizDurationMinutes(quiz.questions.length);
   const durationSeconds = durationMinutes * 60;
@@ -198,12 +216,28 @@ function AttemptForm({
     setAttemptId(undefined);
     setStartedAt(now);
     setRetakeMode(true);
+    setTimedOut(false);
+    setShowMissingAlert(false);
     submit.reset();
   };
   const attemptIdRef = useRef<string | undefined>(undefined);
-  const answered = quiz.questions.every((_, index) => (answers[index]?.length ?? 0) > 0);
-  const triggerSubmit = () => {
-    if (!answered || submit.isPending) return;
+  const missingQuestionNumbers = quiz.questions
+    .map((_, index) => ((answers[index]?.length ?? 0) === 0 ? index + 1 : null))
+    .filter((num): num is number => num !== null);
+  const answered = missingQuestionNumbers.length === 0;
+  const triggerSubmit = (allowPartial = false) => {
+    if (submit.isPending) return;
+    if (!answered && !allowPartial && !timedOut) {
+      setShowMissingAlert(true);
+      const firstMissing = missingQuestionNumbers[0];
+      if (typeof document !== "undefined" && firstMissing) {
+        document
+          .getElementById(`course-quiz-q-${firstMissing - 1}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+      return;
+    }
+    setShowMissingAlert(false);
     const id = attemptIdRef.current ?? attemptId ?? crypto.randomUUID();
     attemptIdRef.current = id;
     setAttemptId(id);
@@ -220,6 +254,7 @@ function AttemptForm({
         : [optionIndex];
       return { ...current, [questionIndex]: next };
     });
+    setShowMissingAlert(false);
     attemptIdRef.current = undefined;
     setAttemptId(undefined);
     submit.reset();
@@ -249,9 +284,11 @@ function AttemptForm({
           startedAt={startedAt}
           durationSeconds={durationSeconds}
           stopped={submit.isPending}
+          failed={timedOut && submit.isError}
           onExpire={() => {
-            if (answered && !submit.isPending) {
-              triggerSubmit();
+            setTimedOut(true);
+            if (!submit.isPending) {
+              triggerSubmit(true);
             }
           }}
         />
@@ -281,10 +318,10 @@ function AttemptForm({
           {!canSubmit
             ? `v${quiz.version} · ${t("Preview", "Xem trước")}`
             : quiz.runtimeUnlocked
-              ? `PASSED (v${quiz.version})`
+              ? `${t("Passed", "Đã đạt")} (v${quiz.version})`
               : (submit.data?.status ?? quiz.latestStatus) === "NEEDS_RETRY"
-                ? `NEEDS_RETRY (v${quiz.version})`
-                : `NOT_PASSED (v${quiz.version})`}
+                ? `${t("Needs retry", "Chưa đạt")} (v${quiz.version})`
+                : `${t("Not attempted", "Chưa hoàn thành")} (v${quiz.version})`}
         </Badge>
       </div>
 
@@ -322,7 +359,7 @@ function AttemptForm({
                 )}
               </p>
               <p role="status" className="text-sm font-medium opacity-90">
-                PASSED (v{quiz.version}) ·{" "}
+                {t("Passed", "Đã đạt")} (v{quiz.version}) ·{" "}
                 {t("Quiz passed · Next step unlocked!", "Đã đạt Quiz · Đã mở khóa bước tiếp theo!")}
               </p>
             </div>
@@ -400,11 +437,11 @@ function AttemptForm({
             <span>
               {t(
                 submissionHref
-                  ? `Score ${quiz.passPercent >= 100 ? "100%" : `> ${quiz.passPercent}%`} on the current Quiz (v${quiz.version}) before submitting this Lab.`
-                  : `Runtime Studio & Submission is locked until you score ${quiz.passPercent >= 100 ? "100%" : `> ${quiz.passPercent}%`} on the current Quiz version (v${quiz.version}). Review the theory and retry if needed.`,
+                  ? `Score ${quiz.passPercent >= 100 ? "100%" : `>= ${quiz.passPercent}%`} on the current Quiz (v${quiz.version}) before submitting this Lab.`
+                  : `Runtime Studio & Submission is locked until you score ${quiz.passPercent >= 100 ? "100%" : `>= ${quiz.passPercent}%`} on the current Quiz version (v${quiz.version}). Review the theory and retry if needed.`,
                 submissionHref
-                  ? `Hãy đạt ${quiz.passPercent >= 100 ? "100%" : `trên ${quiz.passPercent}%`} ở Quiz hiện tại (v${quiz.version}) trước khi nộp Lab.`
-                  : `Runtime Studio & Nộp bài đang bị khóa cho đến khi bạn đạt ${quiz.passPercent >= 100 ? "100%" : `trên ${quiz.passPercent}%`} ở phiên bản Quiz hiện tại (v${quiz.version}). Hãy ôn lại lý thuyết và làm lại nếu cần.`,
+                  ? `Hãy đạt tối thiểu ${quiz.passPercent >= 100 ? "100%" : `${quiz.passPercent}%`} ở Quiz hiện tại (v${quiz.version}) trước khi nộp Lab.`
+                  : `Runtime Studio & Nộp bài đang bị khóa cho đến khi bạn đạt tối thiểu ${quiz.passPercent >= 100 ? "100%" : `${quiz.passPercent}%`} ở phiên bản Quiz hiện tại (v${quiz.version}). Hãy ôn lại lý thuyết và làm lại nếu cần.`,
               )}
             </span>
           </div>
@@ -412,10 +449,14 @@ function AttemptForm({
             const type = questionType(question);
             const multi = type === "MULTI_CHOICE";
             const selectedOptions = answers[index] ?? [];
+            const isMissingHighlight = showMissingAlert && selectedOptions.length === 0;
             return (
               <fieldset
+                id={`course-quiz-q-${index}`}
                 key={question.id ?? index}
-                className="space-y-3 rounded-2xl border bg-card p-4 shadow-xs"
+                className={`space-y-3 rounded-2xl border bg-card p-4 shadow-xs ${
+                  isMissingHighlight ? "border-destructive ring-1 ring-destructive/40" : ""
+                }`}
                 disabled={submit.isPending || !!submit.data}
               >
                 <legend className="flex flex-wrap items-center gap-2 px-1 text-sm font-semibold text-foreground">
@@ -464,7 +505,8 @@ function AttemptForm({
                   {t("Quiz needs another attempt", "Chưa đạt điểm yêu cầu — hãy thử lại")}
                 </p>
                 <p role="status" className="text-sm font-medium opacity-90">
-                  {submit.data.status} · {submit.data.correctCount}/{submit.data.totalQuestions} (
+                  {t("Needs retry", "Chưa đạt")}{" "}
+                  · {submit.data.correctCount}/{submit.data.totalQuestions} (
                   {Math.round(
                     (submit.data.correctCount / Math.max(submit.data.totalQuestions, 1)) * 100,
                   )}
@@ -510,29 +552,42 @@ function AttemptForm({
               </Button>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-end gap-3">
-              <Button disabled={submit.isPending || !answered}>
-                {t("Submit Quiz", "Nộp Quiz")}
-              </Button>
+            <div className="space-y-3">
+              {showMissingAlert && missingQuestionNumbers.length > 0 && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
+                >
+                  {t(
+                    `You still have ${missingQuestionNumbers.length} unanswered question(s): Question ${missingQuestionNumbers.join(", ")}. Please select an answer for each highlighted question before submitting.`,
+                    `Bạn còn ${missingQuestionNumbers.length} câu chưa chọn đáp án (Câu ${missingQuestionNumbers.join(", ")}). Vui lòng chọn đáp án ở các câu viền đỏ trước khi nộp bài.`,
+                  )}
+                </p>
+              )}
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <Button type="submit" disabled={submit.isPending}>
+                  {submit.isPending
+                    ? t("Submitting…", "Đang nộp bài…")
+                    : timedOut && submit.isError
+                      ? t("Resubmit quiz", "Gửi lại bài làm")
+                      : t("Submit Quiz", "Nộp Quiz")}
+                </Button>
+              </div>
             </div>
           )}
           {submit.isError && (
-            <div role="alert">
-              {submit.error instanceof ApiError && submit.error.status === 409 ? (
-                <div className="space-y-2">
-                  <p>
-                    {t(
-                      "The Quiz changed. Reload to get the current version.",
-                      "Quiz đã thay đổi. Hãy tải lại phiên bản hiện tại.",
-                    )}
-                  </p>
-                  <Button type="button" variant="outline" onClick={reload}>
-                    {t("Reload Quiz", "Tải lại Quiz")}
+            <div
+              role="alert"
+              className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
+            >
+              <p>{getLocalizedErrorMessage(submit.error, locale)}</p>
+              {submit.error instanceof ApiError &&
+                (submit.error.code === "QUIZ_STALE_VERSION" ||
+                  (submit.error.status === 409 && submit.error.code !== "QUIZ_ATTEMPT_CONFLICT")) && (
+                  <Button type="button" variant="outline" size="sm" onClick={reload}>
+                    {t("Reload latest quiz", "Tải lại đề mới")}
                   </Button>
-                </div>
-              ) : (
-                <p>{t("Could not submit. Try again.", "Chưa nộp được. Vui lòng thử lại.")}</p>
-              )}
+                )}
             </div>
           )}
         </form>

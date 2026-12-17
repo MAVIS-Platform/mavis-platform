@@ -241,7 +241,7 @@ public class CourseLabStudentService {
         access.requireWorkspaceMember(workspaceId);
         Assignment lab = requireLab(workspaceId, assignmentId);
         if (CourseLabPolicy.isStudent(actor)) {
-            courseLabs.requireOpen(lab, actor);
+            courseLabs.requireReadable(lab, actor);
         }
 
         AssignmentResponseDTO assignmentView = assignmentService.getAssignmentById(assignmentId);
@@ -287,7 +287,7 @@ public class CourseLabStudentService {
         access.requireWorkspaceMember(workspaceId);
         Assignment lab = requireLab(workspaceId, assignmentId);
         if (CourseLabPolicy.isStudent(actor)) {
-            courseLabs.requireOpen(lab, actor);
+            courseLabs.requireReadable(lab, actor);
         }
 
         Map<UUID, RuntimeSession> merged = new LinkedHashMap<>();
@@ -554,8 +554,41 @@ public class CourseLabStudentService {
                 )
                 """, Boolean.class, workspaceId, assignmentId.toString(), userId, workspaceId);
         if (Boolean.TRUE.equals(blocked)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "INLINE_QUIZ_REQUIRED",
+            BusinessException ex = new BusinessException(ErrorCode.FORBIDDEN, "INLINE_QUIZ_REQUIRED",
                     "Vui lòng vượt qua bài Quiz của chương trước khi mở MAVIS Studio Live");
+            try {
+                List<String> titles = jdbc.queryForList("""
+                        SELECT COALESCE(NULLIF(BTRIM(quiz_item.quiz ->> 'title'), ''), 'Module Quiz')
+                        FROM course_definitions c
+                        JOIN course_versions v ON v.course_id = c.id AND v.version = c.published_version
+                        CROSS JOIN LATERAL jsonb_array_elements(v.snapshot -> 'modules') module
+                        CROSS JOIN LATERAL jsonb_array_elements(module -> 'items') WITH ORDINALITY AS lab_item(item, ord)
+                        CROSS JOIN LATERAL jsonb_array_elements(module -> 'items') WITH ORDINALITY AS quiz_item(quiz, ord)
+                        WHERE c.workspace_id = ?
+                          AND lab_item.item ->> 'assignmentId' = ?
+                          AND lab_item.item ->> 'type' IN ('RUNTIME_LAB', 'STATIC_LAB', 'IMPACT_LAB')
+                          AND quiz_item.ord < lab_item.ord
+                          AND quiz_item.quiz ->> 'type' = 'QUIZ'
+                          AND COALESCE(quiz_item.quiz ->> 'assignmentId', '') = ''
+                          AND COALESCE((quiz_item.quiz ->> 'required')::boolean, TRUE)
+                          AND NOT EXISTS (
+                              SELECT 1 FROM course_inline_quiz_progress progress
+                              WHERE progress.user_id = ?
+                                AND progress.workspace_id = ?
+                                AND progress.course_version <= v.version
+                                AND progress.item_id = (quiz_item.quiz ->> 'id')::uuid
+                                AND progress.passed = TRUE
+                          )
+                        ORDER BY quiz_item.ord ASC
+                        LIMIT 1
+                        """, String.class, workspaceId, assignmentId.toString(), userId, workspaceId);
+                if (!titles.isEmpty() && titles.getFirst() != null && !titles.getFirst().isBlank()) {
+                    ex.withDetails(Map.of("requiredQuizTitle", titles.getFirst()));
+                }
+            } catch (RuntimeException ignored) {
+                // Keep generic message if mock JdbcTemplate rejects queryForList.
+            }
+            throw ex;
         }
     }
 

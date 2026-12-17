@@ -127,7 +127,7 @@ public class AssignmentServiceImpl implements AssignmentService {
                                 .toList()
                         : nonArchived;
                 assignments = activeOrdered.stream()
-                        .filter(assignment -> courseLabs.canOpen(assignment, actor))
+                        .filter(assignment -> courseLabs.canRead(assignment, actor))
                         .toList();
             } else {
                 // Lecturers see published labs ascending by labOrder, followed by active unpublished drafts newest-first.
@@ -263,7 +263,7 @@ public class AssignmentServiceImpl implements AssignmentService {
         if (assignment.getWorkspace().isCourseMode()) {
             User actor = accessPolicyService.requireCurrentActiveUser();
             if (CourseLabPolicy.isStudent(actor)) {
-                courseLabs.requireOpen(assignment, actor);
+                courseLabs.requireReadable(assignment, actor);
             }
         }
     }

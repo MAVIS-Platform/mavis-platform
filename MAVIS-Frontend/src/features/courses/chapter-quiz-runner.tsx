@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { useApi, useSession } from "@/hooks/use-api";
 import { api, ApiError } from "@/lib/mainflow-api";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { formatQuizQuestionPrompt, sanitizeQuizPlainText } from "@/lib/format/course-display";
 import type { QuizQuestionData } from "./java-coursera-curriculum-data";
@@ -207,7 +208,7 @@ export function ChapterQuizRunner({
   hideTitle?: boolean | undefined;
   paused?: boolean | undefined;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const client = useApi();
   const session = useSession();
   const userId = session.data?.user?.id;
@@ -445,7 +446,12 @@ export function ChapterQuizRunner({
     );
   }
   if (backendQuizEnabled && backendQuiz.isError) {
+    const backendQuizErr = backendQuiz.error instanceof ApiError ? backendQuiz.error : undefined;
     const isForbidden = backendQuiz.error instanceof ApiError && backendQuiz.error.status === 403;
+    const prereqTitle =
+      backendQuizErr?.details && typeof backendQuizErr.details["prerequisiteLabTitle"] === "string"
+        ? backendQuizErr.details["prerequisiteLabTitle"]
+        : undefined;
     return (
       <div
         role="alert"
@@ -454,17 +460,22 @@ export function ChapterQuizRunner({
         }`}
       >
         <p>
-          {backendQuiz.error instanceof ApiError && backendQuiz.error.status === 404
+          {backendQuizErr?.status === 404
             ? t(
                 "This module Quiz has not been published yet.",
                 "Quiz của Module này chưa được công bố.",
               )
-            : isForbidden
+            : prereqTitle
               ? t(
-                  "This module Quiz is locked until you pass the previous Lab.",
-                  "Quiz của Module này đang bị khóa — hãy hoàn thành bài Lab trước để mở khóa.",
+                  `This module Quiz is locked until you pass "${prereqTitle}".`,
+                  `Bài kiểm tra đang bị khóa — cần hoàn thành "${prereqTitle}" trước để mở khóa.`,
                 )
-              : t("The module Quiz could not be loaded.", "Không thể tải Quiz của Module.")}
+              : isForbidden && backendQuizErr?.code !== "WORKSPACE_INACTIVE"
+                ? t(
+                    "This module Quiz is locked until you pass the previous Lab.",
+                    "Quiz của Module này đang bị khóa — hãy hoàn thành bài Lab trước để mở khóa.",
+                  )
+                : getLocalizedErrorMessage(backendQuiz.error, locale)}
         </p>
         {!isForbidden && (
           <Button type="button" variant="outline" onClick={() => void backendQuiz.refetch()}>
@@ -641,6 +652,8 @@ export function ChapterQuizRunner({
       }}
       onAnswer={(questionId, optionIndex, multi) => {
         if (paused) return;
+        submitBackendAttempt.reset();
+        submitInlineBackendAttempt.reset();
         const currentSelected = toSelectedIndexes(currentAttempt.answers[questionId]);
         const nextValue: number | number[] = multi
           ? currentSelected.includes(optionIndex)
@@ -649,6 +662,7 @@ export function ChapterQuizRunner({
           : optionIndex;
         updateAttempt({
           ...currentAttempt,
+          attemptId: makeAttemptId(),
           startedAt: resolvedStartedAt ?? new Date().toISOString(),
           durationSeconds: resolvedDurationSeconds,
           answers: { ...currentAttempt.answers, [questionId]: nextValue },
@@ -657,6 +671,20 @@ export function ChapterQuizRunner({
       submitting={isSubmitting}
       paused={paused}
       submitError={submitBackendAttempt.error ?? submitInlineBackendAttempt.error}
+      onReloadQuiz={() => {
+        submitBackendAttempt.reset();
+        submitInlineBackendAttempt.reset();
+        setAttempt(null);
+        try {
+          window.localStorage.removeItem(storageKey);
+        } catch {
+          // Ignore storage removal errors
+        }
+        if (backendQuizEnabled) {
+          void backendQuiz.refetch();
+        }
+        void cache.invalidateQueries({ queryKey: ["api", "course-published", workspaceId] });
+      }}
       onSubmit={submitAttempt}
     />
   );
@@ -751,6 +779,7 @@ function QuizTaking({
   submitting = false,
   paused = false,
   submitError,
+  onReloadQuiz,
 }: {
   title: string;
   hideTitle?: boolean | undefined;
@@ -765,8 +794,9 @@ function QuizTaking({
   submitting?: boolean;
   paused?: boolean;
   submitError?: Error | null;
+  onReloadQuiz?: (() => void) | undefined;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [confirmPartialOpen, setConfirmPartialOpen] = useState(false);
   useEffect(() => {
     if (submitting) setConfirmPartialOpen(false);
@@ -925,12 +955,20 @@ function QuizTaking({
         </DialogContent>
       </Dialog>
       {submitError && (
-        <p role="alert" className="text-sm text-destructive">
-          {t(
-            "Your submission could not be saved. Please retry.",
-            "Không thể lưu bài nộp. Vui lòng thử lại.",
-          )}
-        </p>
+        <div
+          role="alert"
+          className="mt-4 space-y-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
+        >
+          <p>{getLocalizedErrorMessage(submitError, locale)}</p>
+          {submitError instanceof ApiError &&
+            (submitError.code === "QUIZ_STALE_VERSION" ||
+              (submitError.status === 409 && submitError.code !== "QUIZ_ATTEMPT_CONFLICT")) &&
+            onReloadQuiz && (
+              <Button type="button" variant="outline" size="sm" onClick={onReloadQuiz}>
+                {t("Reload latest quiz", "Tải lại đề mới")}
+              </Button>
+            )}
+        </div>
       )}
     </section>
   );

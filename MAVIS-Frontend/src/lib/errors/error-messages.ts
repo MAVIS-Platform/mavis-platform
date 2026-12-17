@@ -353,8 +353,32 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     en: publicErrors.GITHUB_IMPORT,
   },
   WORKSPACE_INACTIVE: {
-    vi: "Lớp học này hiện đang ở trạng thái tạm ngưng hoặc chưa được kích hoạt. Các thao tác học tập và nộp bài mới tạm thời bị khóa. Vui lòng chờ Giảng viên kích hoạt lại lớp học.",
+    vi: "Lớp học hiện đang ở trạng thái tạm ngưng hoặc đã lưu trữ. Bạn chỉ có thể xem lại các bài đã hoàn thành, không thể mở bài mới hoặc nộp bài. Vui lòng chờ Giảng viên kích hoạt lại lớp học.",
     en: publicErrors.WORKSPACE_INACTIVE,
+  },
+  PREREQUISITE_LOCKED: {
+    vi: "Bài Lab này đang bị khóa theo lộ trình tuần tự của lớp. Bạn cần hoàn thành và đạt bài Lab trước để mở khóa. Hãy quay về lộ trình khóa học để hoàn thành bài tiên quyết.",
+    en: publicErrors.PREREQUISITE_LOCKED,
+  },
+  RUNTIME_QUIZ_REQUIRED: {
+    vi: "Bạn cần vượt qua bài kiểm tra (Quiz) của bài Lab với điểm từ 70% trở lên trước khi mở phòng thực hành MAVIS Studio Live. Hãy quay lại làm Quiz để mở khóa.",
+    en: publicErrors.RUNTIME_QUIZ_REQUIRED,
+  },
+  INLINE_QUIZ_REQUIRED: {
+    vi: "Bạn cần hoàn thành bài kiểm tra (Quiz) của chương trước khi mở phòng thực hành MAVIS Studio Live. Hãy mở lại bài Quiz trong chương và đạt tối thiểu 70%.",
+    en: publicErrors.INLINE_QUIZ_REQUIRED,
+  },
+  QUIZ_STALE_VERSION: {
+    vi: "Nội dung bài kiểm tra (Quiz) vừa được Giảng viên cập nhật lên phiên bản mới. Bài làm hiện tại không còn khớp bộ câu hỏi mới. Vui lòng bấm Tải lại đề mới để làm lại.",
+    en: publicErrors.QUIZ_STALE_VERSION,
+  },
+  QUIZ_ATTEMPT_CONFLICT: {
+    vi: "Lượt nộp bài kiểm tra bị trùng mã phiên với dữ liệu đã ghi nhận trước đó. Hãy kiểm tra lại đáp án của bạn hoặc làm lại lượt mới rồi nộp lại.",
+    en: publicErrors.QUIZ_ATTEMPT_CONFLICT,
+  },
+  QUIZ_REQUIRES_STUDENT: {
+    vi: "Chỉ tài khoản Sinh viên mới có thể nộp bài kiểm tra tính điểm. Tài khoản hiện tại đang ở chế độ xem trước. Hãy dùng tài khoản Sinh viên nếu muốn làm bài.",
+    en: publicErrors.QUIZ_REQUIRES_STUDENT,
   },
   STUDIO_VALIDATION_REQUIRED: {
     vi: "Bài Lab chưa có phiên chạy thử Studio hợp lệ để xác nhận cấu trúc điều khiển. Cần hoàn tất ít nhất một thao tác Dừng/Bật/Scale trong Studio trước khi đóng băng bài tập.",

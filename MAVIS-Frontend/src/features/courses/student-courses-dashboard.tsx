@@ -298,7 +298,19 @@ export function StudentCourseProgressCard({
             </p>
           )}
 
-          {summary.nextActiveLab ? (
+          {workspace.status !== "ACTIVE" ? (
+            <p className="rounded-lg border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
+              {workspace.status === "ARCHIVED"
+                ? t(
+                    "Archived class — you can review completed Labs only.",
+                    "Lớp đã lưu trữ — chỉ có thể xem lại các bài đã hoàn thành.",
+                  )
+                : t(
+                    "Paused class — new Labs and Quizzes are locked.",
+                    "Lớp đang tạm ngưng — chưa thể làm bài mới lúc này.",
+                  )}
+            </p>
+          ) : summary.nextActiveLab ? (
             <p className="flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-foreground">
               <Play className="mt-0.5 h-3.5 w-3.5 shrink-0 fill-current text-primary" aria-hidden="true" />
               <span className="min-w-0">

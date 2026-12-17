@@ -160,6 +160,11 @@ public class CourseAuthoringService {
     }
 
     public InlineQuizResult checkInlineQuiz(UUID workspaceId, UUID itemId, List<List<Integer>> selections) {
+        return checkInlineQuiz(workspaceId, itemId, selections, null);
+    }
+
+    public InlineQuizResult checkInlineQuiz(
+            UUID workspaceId, UUID itemId, List<List<Integer>> selections, Integer expectedCourseVersion) {
         access.requireWorkspaceMember(workspaceId);
         User currentUser = access.requireCurrentActiveUser();
         if (currentUser != null && com.mavis.common.security.CourseLabPolicy.isStudent(currentUser)) {
@@ -175,6 +180,10 @@ public class CourseAuthoringService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Course not found"));
         if (course.getPublishedVersion() < 1) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "Course has not been published");
+        }
+        if (expectedCourseVersion != null && course.getPublishedVersion() != expectedCourseVersion) {
+            throw new BusinessException(ErrorCode.CONFLICT, "QUIZ_STALE_VERSION",
+                    "Quiz version changed. Reload before submitting.");
         }
         CourseVersion version = versions.findByCourseIdAndVersion(course.getId(), course.getPublishedVersion())
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Published Course version not found"));
@@ -238,7 +247,7 @@ public class CourseAuthoringService {
                 : 70;
         boolean passed = total > 0 && (passPercent >= 100
                 ? correctCount >= total
-                : correctCount * 100 > total * passPercent);
+                : correctCount * 100 >= total * passPercent);
         String status = passed ? "PASSED" : "NEEDS_RETRY";
         UUID userId = access.requireCurrentActiveUser().getId();
         jdbc.update("""

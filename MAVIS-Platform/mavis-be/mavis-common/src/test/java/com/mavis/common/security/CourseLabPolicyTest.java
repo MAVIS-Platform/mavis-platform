@@ -105,4 +105,31 @@ class CourseLabPolicyTest {
         assertFalse(policy.isQuizNotRequired(lab));
         assertFalse(policy.hasPassedCurrentQuiz(lab, studentId));
     }
+
+    @Test
+    void requireReadableAllowsPassedLabInArchivedWorkspaceAndIncludesPrerequisiteTitleWhenLocked() {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        CourseLabPolicy policy = new CourseLabPolicy(jdbc);
+
+        UUID workspaceId = UUID.randomUUID();
+        UUID studentId = UUID.randomUUID();
+        UUID labId = UUID.randomUUID();
+        Workspace archived = Workspace.builder().id(workspaceId).status("ARCHIVED").build();
+        Assignment passedLab = Assignment.builder().id(labId).workspace(archived).labOrder(1).build();
+        User student = User.builder().id(studentId).build();
+
+        when(jdbc.queryForObject(anyString(), eq(Boolean.class), eq(workspaceId), eq(studentId), eq(labId)))
+                .thenReturn(true);
+        assertDoesNotThrow(() -> policy.requireReadable(passedLab, student));
+
+        Workspace active = Workspace.builder().id(workspaceId).status("ACTIVE").build();
+        Assignment lockedLab = Assignment.builder().id(UUID.randomUUID()).workspace(active).labOrder(2).build();
+        when(jdbc.queryForList(anyString(), eq(String.class), any(), any(), any()))
+                .thenReturn(java.util.List.of("Lab 01: Service Discovery"));
+
+        var lockedEx = assertThrows(com.mavis.common.exception.BusinessException.class,
+                () -> policy.requireOpen(lockedLab, student));
+        assertEquals("PREREQUISITE_LOCKED", lockedEx.getStableCode());
+        assertEquals("Lab 01: Service Discovery", lockedEx.getDetails().get("prerequisiteLabTitle"));
+    }
 }
