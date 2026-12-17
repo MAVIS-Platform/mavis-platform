@@ -52,7 +52,8 @@ COPY --from=docker-cli /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-cli /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 WORKDIR /app
 RUN groupadd --gid 1654 mavis && useradd --uid 1654 --gid 1654 --create-home mavis \
-    && mkdir -p /data/uploads /data/worker-artifacts /tmp/mavis-runner-state /app/runner /app/samples/runtime-poc /app/otel-bundle \
+    && chmod 1777 /tmp \
+    && mkdir -p /data/uploads /data/worker-artifacts /tmp/mavis-runner-state /app/tmp /app/runner /app/samples/runtime-poc /app/otel-bundle \
     && chown -R 1654:1654 /data /tmp/mavis-runner-state /app
 COPY --from=build /source/MAVIS-Platform/mavis-be/mavis-bootstrap/target/mavis-bootstrap-0.0.1-SNAPSHOT.jar /app/app.jar
 COPY --from=runner-build --chown=1654:1654 /runner-publish/ /app/runner/
@@ -61,4 +62,4 @@ COPY --chown=1654:1654 MAVIS.Worker/samples/runtime-poc/collector.yaml /app/samp
 COPY --chown=1654:1654 MAVIS.Worker/samples/runtime-poc/Runner.Dockerfile /app/samples/runtime-poc/Runner.Dockerfile
 USER 1654:1654
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+ENTRYPOINT ["java", "-Djava.io.tmpdir=/app/tmp", "-jar", "/app/app.jar"]

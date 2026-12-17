@@ -15,12 +15,36 @@ if [ -f .release.env ]; then
   old_prefix=$(sed -n 's/^IMAGE_PREFIX=//p' .release.env)
   old_tag=$(sed -n 's/^IMAGE_TAG=//p' .release.env)
 fi
-docker container prune -f --filter "label!=com.docker.compose.project" >/dev/null 2>&1 || true
-docker builder prune -af >/dev/null 2>&1 || true
-docker image prune -f >/dev/null 2>&1 || true
-for img in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep "^${prefix}-" | grep -vE ":($tag|$old_tag)$" || true); do
-  docker rmi "$img" >/dev/null 2>&1 || true
-done
+reclaim_host_disk() {
+  docker container prune -f --filter "label!=com.docker.compose.project" >/dev/null 2>&1 || true
+  for st in exited dead created; do
+    for cid in $(docker container ls -aq --filter "status=$st" --filter "label=com.docker.compose.project" 2>/dev/null || true); do
+      proj=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}' "$cid" 2>/dev/null || true)
+      case "$proj" in mavisrun-*) docker rm -f "$cid" >/dev/null 2>&1 || true ;; esac
+    done
+  done
+  docker network prune -f >/dev/null 2>&1 || true
+  docker builder prune -af >/dev/null 2>&1 || true
+  docker image prune -f >/dev/null 2>&1 || true
+  for img in $(docker images --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep "^${prefix}-" | grep -vE ":($tag|$old_tag)$" || true); do
+    docker rmi "$img" >/dev/null 2>&1 || true
+  done
+  find /var/lib/docker/containers -maxdepth 2 -name '*-json.log' -size +50M -exec truncate -s 0 {} + 2>/dev/null || true
+  journalctl --vacuum-size=200M >/dev/null 2>&1 || true
+  find /opt/mavis -maxdepth 1 -type d -name 'incoming-*' ! -name "incoming-$tag" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
+  ls -1dt /opt/mavis/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf 2>/dev/null || true
+  find /opt/mavis/db-backups -maxdepth 1 -type f -name 'daily-*.dump' -mtime +7 -delete 2>/dev/null || true
+  find /tmp/mavis-runner-state -maxdepth 1 -type d -name 'mavisrun-*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
+  local disk_target="/" free_mib=""
+  [ -d /var/lib/docker ] && [ -r /var/lib/docker ] && disk_target="/var/lib/docker"
+  free_mib=$(df -Pm "$disk_target" 2>/dev/null | awk 'NR==2{print $4}')
+  case "${free_mib:-}" in ''|*[!0-9]*) free_mib=99999 ;; esac
+  if [ "$free_mib" -lt 4096 ]; then
+    echo "Low disk space (${free_mib} MiB free on $disk_target); pruning unused Docker images (keeping active containers)..." >&2
+    docker image prune -af >/dev/null 2>&1 || true
+  fi
+}
+reclaim_host_disk
 incoming="/opt/mavis/incoming-$tag"
 test -f "$incoming/compose.production.yml"
 test -f .env.production
@@ -122,6 +146,11 @@ healthy() {
 }
 diagnose_unhealthy_release() {
   echo "Release health check failed; collecting container diagnostics before rollback." >&2
+  echo "--- host disk & inode status ---" >&2
+  df -h / /var/lib/docker /tmp >&2 2>/dev/null || df -h / >&2 || true
+  df -i / /var/lib/docker >&2 2>/dev/null || df -i / >&2 || true
+  docker system df >&2 2>/dev/null || true
+  ls -ld /tmp /tmp/mavis-runner-state >&2 2>/dev/null || true
   docker compose --project-name mavis --env-file /opt/mavis/.env.production -f "$incoming/compose.production.yml" ps >&2 || true
   for service in backend worker frontend; do
     echo "--- $service logs (last 200 lines) ---" >&2
@@ -329,6 +358,12 @@ if ! compose "$prefix" "$tag" "$incoming/compose.production.yml" up -d --no-buil
   diagnose_unhealthy_release
   echo "Deployment failed; restoring previous images and Compose."
   compose "$old_prefix" "$old_tag" "$previous/compose.production.yml" up -d --no-build --remove-orphans
+  if [ "$tag" != "$old_tag" ]; then
+    for svc in backend frontend worker; do
+      docker rmi "${prefix}-${svc}:${tag}" >/dev/null 2>&1 || true
+    done
+    docker image prune -f >/dev/null 2>&1 || true
+  fi
   if healthy; then echo "Rollback healthy."; else echo "ROLLBACK REQUIRES ATTENTION."; fi
   exit 1
 fi

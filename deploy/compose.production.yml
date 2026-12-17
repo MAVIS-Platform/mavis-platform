@@ -71,6 +71,11 @@ services:
     ports:
       # Loopback-only so local Nginx can proxy /api/v1/analyzer/runtime/ to the allowlisted Runner VM IP without exposing backend publicly.
       - "127.0.0.1:${MAVIS_BE_PORT:-8081}:8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
 
   worker:
     image: ${IMAGE_PREFIX:-mavis}-worker:${IMAGE_TAG:-local}
@@ -88,6 +93,11 @@ services:
       - data:/data
     expose:
       - "8080"
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
 
   frontend:
     image: ${IMAGE_PREFIX:-mavis}-frontend:${IMAGE_TAG:-local}
@@ -117,6 +127,11 @@ services:
       timeout: 5s
       start_period: 60s
       retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
 
 volumes:
   data:
