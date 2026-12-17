@@ -153,6 +153,16 @@ export const publicErrors = {
   APPROVAL_SUMMARY_REQUIRED: "Enter written feedback before publishing this grade.",
   REJECTION_REASON_REQUIRED: "Enter revision instructions before returning this submission.",
   THEORY_ANSWER_REQUIRED: "Enter your written architectural explanation before submitting.",
+  THEORY_ANSWER_INVALID:
+    "Written explanation must be 20,000 characters or fewer across at most 5 sections.",
+  THEORY_SECTION_INVALID:
+    "Written explanation section identifier is invalid or duplicated. Reload the Lab and try again.",
+  STEP_1_STATIC_ANALYZED:
+    "Analyze the source snapshot in Step 1 before submitting this Lab.",
+  STUDIO_SNAPSHOT_EVIDENCE_INVALID:
+    "Every attached Studio snapshot must be unique and include a written observation before submitting.",
+  ESSAY_ALREADY_GRADED:
+    "This essay has already been graded by your lecturer and cannot be edited.",
   LAB_SUBMISSION_AWAITING_REVIEW:
     "Your submission is awaiting Lecturer grading and cannot be replaced until reviewed.",
   USER_ACTIVE_SESSION_LIMIT:
@@ -265,6 +275,14 @@ export function backendErrorCode(
     if (status === 409 && message === "LAB_SUBMISSION_AWAITING_REVIEW") return "LAB_SUBMISSION_AWAITING_REVIEW";
     if ((status === 422 || status === 400) && message === "THEORY_ANSWER_REQUIRED")
       return "THEORY_ANSWER_REQUIRED";
+    if (status === 400 && message === "THEORY_ANSWER_INVALID")
+      return "THEORY_ANSWER_INVALID";
+    if (status === 400 && message === "THEORY_SECTION_INVALID")
+      return "THEORY_SECTION_INVALID";
+    if (status === 400 && message === "STEP_1_STATIC_ANALYZED")
+      return "STEP_1_STATIC_ANALYZED";
+    if ((status === 422 || status === 400) && message === "STUDIO_SNAPSHOT_EVIDENCE_INVALID")
+      return "STUDIO_SNAPSHOT_EVIDENCE_INVALID";
     if ((status === 422 || status === 400) && message === "SUBMISSION_SNAPSHOT_EXPLANATIONS_REQUIRED")
       return "SUBMISSION_SNAPSHOT_EXPLANATIONS_REQUIRED";
     if (status === 400 && message === "SUBMISSION_SNAPSHOT_IDS_INVALID")
@@ -279,6 +297,8 @@ export function backendErrorCode(
       return "STUDIO_SNAPSHOT_REQUIRED";
     if (status === 403 && message === "Pass the current Lab Quiz before submitting")
       return "SUBMISSION_QUIZ_REQUIRED";
+    if (status === 403 && message === "Pass the required module Quiz before submitting")
+      return "INLINE_QUIZ_REQUIRED";
     if (status === 400 && message === "Đã quá hạn nộp bài cho đề bài này")
       return "SUBMISSION_DEADLINE";
     if (status === 400 && message === "Dự án không thuộc về không gian làm việc của đề bài")

@@ -537,6 +537,11 @@ class SubmissionServiceImplTest {
 
         assertThatThrownBy(() -> submissionService.submitAssignment(request))
                 .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getStableCode()).isEqualTo("SUBMISSION_DEADLINE");
+                    assertThat(be.getDetails()).containsKey("dueAt");
+                })
                 .hasMessageContaining("Đã quá hạn nộp bài");
 
         verify(submissionSnapshotRepository, never()).save(any());
@@ -1646,6 +1651,59 @@ class SubmissionServiceImplTest {
                 .theoryAnswers(List.of(new SubmissionCreateRequest.TheoryAnswerDTO(
                         "THEORY", "Theory explanation", "Updated explanation")))
                 .build();
+
+        assertThatThrownBy(() -> submissionService.submitAssignment(request))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("LAB_SUBMISSION_AWAITING_REVIEW");
+    }
+
+    @Test
+    void legacyStudentLabRejectsDuplicateAwaitingReviewAndAttachesQuizCode() {
+        assignment.setLabMode("LEGACY");
+        snapshot.setArtifactHash("sha256:abc123");
+        assignment.setReferenceModel(modelVersion);
+        var labWorkspace = Workspace.builder().id(UUID.randomUUID()).status("ACTIVE").courseMode(true).build();
+        assignment.setWorkspace(labWorkspace);
+        project.setWorkspace(labWorkspace);
+        project.setAssignment(assignment);
+        project.setReferenceSnapshotId(snapshot.getId());
+        student.setRole(Role.builder().code("STUDENT").build());
+        when(userRepository.findById(userId)).thenReturn(Optional.of(student));
+        when(assignmentRepository.findById(assignmentId)).thenReturn(Optional.of(assignment));
+        when(assignmentRepository.findLockedById(assignmentId)).thenReturn(Optional.of(assignment));
+        when(workspaceRepository.findLockedById(labWorkspace.getId())).thenReturn(Optional.of(labWorkspace));
+        when(projectRepository.findById(projectId)).thenReturn(Optional.of(project));
+        when(modelVersionRepository.findById(modelVersionId)).thenReturn(Optional.of(modelVersion));
+        when(diagramVersionRepository.findById(diagramVersionId)).thenReturn(Optional.of(diagramVersion));
+        when(courseLabs.isQuizNotRequired(assignment)).thenReturn(false);
+        when(courseLabs.currentQuizPass(assignment, userId)).thenReturn(Optional.empty());
+
+        var request = SubmissionCreateRequest.builder()
+                .assignmentId(assignmentId)
+                .projectId(projectId)
+                .modelVersionId(modelVersionId)
+                .diagramVersionId(diagramVersionId)
+                .studentSnapshots(List.of(SubmissionCreateRequest.StudentSnapshotItemDTO.builder()
+                        .snapshotId("STEP_1_STATIC")
+                        .step("STEP_1_STATIC")
+                        .writtenExplanation("Static architecture explanation")
+                        .build()))
+                .build();
+
+        assertThatThrownBy(() -> submissionService.submitAssignment(request))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStableCode()).isEqualTo("SUBMISSION_QUIZ_REQUIRED"));
+
+        when(courseLabs.isQuizNotRequired(assignment)).thenReturn(true);
+        SubmissionSnapshot previous = SubmissionSnapshot.builder()
+                .id(UUID.randomUUID())
+                .assignment(assignment)
+                .submittedBy(student)
+                .evidencePackageDigest("older-legacy-digest")
+                .build();
+        when(submissionSnapshotRepository
+                .findFirstByAssignmentIdAndSubmittedByIdOrderBySubmittedAtDescIdDesc(assignmentId, userId))
+                .thenReturn(Optional.of(previous));
 
         assertThatThrownBy(() -> submissionService.submitAssignment(request))
                 .isInstanceOf(BusinessException.class)

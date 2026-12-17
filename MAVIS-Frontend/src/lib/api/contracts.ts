@@ -1385,7 +1385,7 @@ export const contracts = {
       diagramVersionId: id.optional(),
       evaluationRunId: id.nullable().optional(),
       runtimeSessionId: id.nullable(),
-      submissionNotes: z.string().max(5000).optional(),
+      submissionNotes: z.string().max(20000).optional(),
       studentSnapshots: z.array(d.studentSnapshotSchema).optional(),
       theoryAnswers: z
         .array(

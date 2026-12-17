@@ -2676,6 +2676,7 @@ function StepContent({
               labOrder={labOrder}
               labTitle={labTitle}
               labMode={labMode}
+              dueAt={studentContext?.assignment?.dueAt}
               essayPrompt={labInstructions}
               studioInstructions={studentContext?.studioExercise?.instructions ?? undefined}
               studioSessionData={requiresRuntime ? runtimeEvidence : undefined}

@@ -24,6 +24,7 @@ import type { Assignment } from "@/features/assignments/requirements";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/shared/forms";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { StudentSnapshotItem } from "@/types/domain";
 
 export function SubmissionComposer({
@@ -37,13 +38,13 @@ export function SubmissionComposer({
   requirements?: Assignment;
   guided?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const client = useApi();
   const queryClient = useQueryClient();
   const selection = useSelection();
   const state = useModel();
   const projects = useApiQuery("projects", {});
-  const create = useApiMutation("createProject");
+  const create = useApiMutation("createProject", { suppressToast: true });
   const [projectName, setProjectName] = useState("");
   const [prefilledName, setPrefilledName] = useState(false);
   const [useReferenceSnapshot, setUseReferenceSnapshot] = useState(true);
@@ -91,7 +92,13 @@ export function SubmissionComposer({
       const snaps = await client.execute("snapshots", { projectId: state.projectId });
       const targetSnapshot = snaps[0];
       if (!targetSnapshot) {
-        throw new Error("No source snapshot found yet. Open Source Snapshots to import or clone one first.");
+        setStaticAnalysisError(
+          t(
+            "No source snapshot found yet. Open Source Snapshots to import or clone one first.",
+            "Chưa có snapshot mã nguồn nào. Hãy mở mục Snapshot mã nguồn để nhập hoặc clone trước.",
+          ),
+        );
+        return;
       }
       await client.execute("startAnalysis", {
         projectId: state.projectId,
@@ -104,7 +111,7 @@ export function SubmissionComposer({
         queryClient.invalidateQueries({ queryKey: ["api", "models"] }),
       ]);
     } catch (err) {
-      setStaticAnalysisError(err instanceof Error ? err.message : String(err));
+      setStaticAnalysisError(getLocalizedErrorMessage(err, locale));
     } finally {
       setStartingStaticAnalysis(false);
     }
@@ -121,7 +128,7 @@ export function SubmissionComposer({
     { modelId: state.model?.id ?? "" },
     { enabled: !!state.model?.id },
   );
-  const runEvaluation = useApiMutation("evaluateModel");
+  const runEvaluation = useApiMutation("evaluateModel", { suppressToast: true });
   const [evaluationId, setEvaluationId] = useState("");
 
   // Auto-select latest evaluation run when evaluations load
@@ -136,8 +143,8 @@ export function SubmissionComposer({
     (e) => e.id === evaluationId && e.modelId === state.model?.id,
   );
   const [review, setReview] = useState<Request<"submit"> | null>(null);
-  const submit = useApiMutation("submit");
-  const freeze = useApiMutation("freezeArtifacts");
+  const submit = useApiMutation("submit", { suppressToast: true });
+  const freeze = useApiMutation("freezeArtifacts", { suppressToast: true });
   const [artifacts, setArtifacts] = useState<{
     modelId: string;
     selection: ArtifactSelection;
@@ -244,15 +251,24 @@ export function SubmissionComposer({
 
   return (
     <div id="submission-composer" className="scroll-mt-20">
-    <DetailPanel title="Prepare coursework submission">
+    <DetailPanel title={t("Prepare coursework submission", "Chuẩn bị bài nộp thực hành")}>
       <p className="text-sm text-muted-foreground">
         {guided
-          ? "Create your lab project from the assigned source, then analyze its snapshot."
-          : "Use a project created for this class. Import and analyze its source, then submit a frozen model version here."}
+          ? t(
+              "Create your lab project from the assigned source, then analyze its snapshot.",
+              "Tạo project thực hành từ mã nguồn mẫu được giao, sau đó phân tích snapshot.",
+            )
+          : t(
+              "Use a project created for this class. Import and analyze its source, then submit a frozen model version here.",
+              "Chọn một project thuộc lớp học này, nhập và phân tích mã nguồn rồi nộp phiên bản mô hình đã đóng băng tại đây.",
+            )}
       </p>
       {overdue && (
-        <p role="alert" className="rounded-lg border p-3 text-sm text-destructive">
-          The assignment deadline has passed. Ask your lecturer to extend it before submitting.
+        <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+          {t(
+            "The assignment deadline has passed. Ask your lecturer to extend it before submitting.",
+            "Đã quá hạn nộp bài cho bài tập này. Hãy liên hệ Giảng viên để gia hạn trước khi nộp.",
+          )}
         </p>
       )}
       <form
@@ -278,7 +294,7 @@ export function SubmissionComposer({
         }}
       >
         <div className="flex flex-wrap items-end gap-3">
-          <FormField label="New coursework project name">
+          <FormField label={t("New coursework project name", "Tên project thực hành mới")}>
             {(props) => (
               <Input
                 {...props}
@@ -290,7 +306,9 @@ export function SubmissionComposer({
             )}
           </FormField>
           <Button disabled={create.isPending}>
-            {create.isPending ? "Creating project…" : "Create coursework project"}
+            {create.isPending
+              ? t("Creating project…", "Đang tạo project…")
+              : t("Create coursework project", "Tạo project thực hành")}
           </Button>
         </div>
         {!guided && requirements?.referenceSource?.snapshotId && (
@@ -522,12 +540,12 @@ export function SubmissionComposer({
                     </p>
                   )}
                 </div>
-                <FormField label={t("Submission notes")}>
+                <FormField label={t("Submission notes", "Ghi chú bài nộp")}>
                   {(props) => (
                     <Textarea
                       {...props}
                       value={notes}
-                      maxLength={5000}
+                      maxLength={20000}
                       onChange={(e) => setNotes(e.target.value)}
                     />
                   )}
@@ -683,8 +701,10 @@ export function SubmissionComposer({
                         {!overdue ? "✓" : "!"}
                       </span>
                       <span>
-                        <strong>Deadline:</strong>{" "}
-                        {overdue ? "Past deadline" : `Due ${requirements?.dueAt || "No deadline"}`}
+                        <strong>{t("Deadline:", "Hạn nộp:")}</strong>{" "}
+                        {overdue
+                          ? t("Past deadline", "Đã quá hạn")
+                          : `${t("Due", "Hạn đến")} ${requirements?.dueAt || t("No deadline", "Không giới hạn")}`}
                       </span>
                     </div>
                   </div>
@@ -733,11 +753,14 @@ export function SubmissionComposer({
                     }
                   }}
                 >
-                  {freeze.isPending ? "Freezing selected diagram versions…" : "Review submission"}
+                  {freeze.isPending
+                    ? t("Freezing selected diagram versions…", "Đang đóng băng sơ đồ đã chọn…")
+                    : t("Review submission", "Xem lại & nộp bài")}
                 </Button>
                 {missing.length > 0 && (
                   <p role="status" className="text-sm text-muted-foreground">
-                    Select the required saved diagrams: {missing.map(diagramTypeLabel).join(", ")}.
+                    {t("Select the required saved diagrams:", "Hãy chọn các sơ đồ bắt buộc đã lưu:")}{" "}
+                    {missing.map(diagramTypeLabel).join(", ")}.
                   </p>
                 )}
                 {freeze.error && <ErrorState error={freeze.error} />}
@@ -746,8 +769,11 @@ export function SubmissionComposer({
                   onOpenChange={(open) => {
                     if (!open) setReview(null);
                   }}
-                  title="Submit these result versions?"
-                  description={`Assignment ${review?.assignmentId}; model ${review?.modelId}; source ${review?.snapshotId}; frozen diagram bundle ${review?.diagramVersionId}; runtime ${review?.runtimeSessionId ?? "not included"}.`}
+                  title={t("Submit these result versions?", "Xác nhận nộp các phiên bản kết quả này?")}
+                  description={t(
+                    `Assignment ${review?.assignmentId}; model ${review?.modelId}; source ${review?.snapshotId}; frozen diagram bundle ${review?.diagramVersionId}; runtime ${review?.runtimeSessionId ?? "not included"}.`,
+                    `Bài tập ${review?.assignmentId}; mô hình ${review?.modelId}; mã nguồn ${review?.snapshotId}; bộ sơ đồ đóng băng ${review?.diagramVersionId}; runtime ${review?.runtimeSessionId ?? "không đính kèm"}.`,
+                  )}
                   pending={submit.isPending}
                   error={submit.isError ? <ErrorState error={submit.error} /> : undefined}
                   onConfirm={() => {
@@ -757,12 +783,12 @@ export function SubmissionComposer({
                 />
                 {submit.data && (
                   <p role="status" className="text-sm">
-                    Submitted snapshot saved.{" "}
+                    {t("Submitted snapshot saved.", "Đã lưu bản nộp bài thành công.")}{" "}
                     <Link
                       className="text-primary underline"
                       href={`/submissions/${encodeURIComponent(submit.data.id)}`}
                     >
-                      View submitted version
+                      {t("View submitted version", "Xem bài đã nộp")}
                     </Link>
                   </p>
                 )}

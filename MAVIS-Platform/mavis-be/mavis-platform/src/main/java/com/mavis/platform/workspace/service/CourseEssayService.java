@@ -71,7 +71,8 @@ public class CourseEssayService {
         var workspace = workspaces.findById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
         if (!"ACTIVE".equalsIgnoreCase(workspace.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Workspace is not active; essay submissions are closed");
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_INACTIVE",
+                    "Workspace is not active; essay submissions are closed");
         }
 
         var item = courseItems.findById(itemId)
@@ -94,7 +95,8 @@ public class CourseEssayService {
                 "SELECT status FROM course_item_submissions WHERE workspace_id = ? AND course_item_id = ? AND student_id = ?",
                 (rs, rowNum) -> rs.getString(1), workspaceId, itemId, actor.getId());
         if (!existingStatuses.isEmpty() && "GRADED".equalsIgnoreCase(existingStatuses.get(0))) {
-            throw new BusinessException(ErrorCode.CONFLICT, "Essay has already been graded and cannot be overwritten");
+            throw new BusinessException(ErrorCode.CONFLICT, "ESSAY_ALREADY_GRADED",
+                    "Essay has already been graded and cannot be overwritten");
         }
 
         OffsetDateTime now = OffsetDateTime.now();

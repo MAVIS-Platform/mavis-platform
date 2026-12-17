@@ -17,11 +17,12 @@ import {
   Shield,
   Activity,
 } from "lucide-react";
-import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
+import { useApi, useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SelectField, Pagination } from "@/components/shared/forms";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { Request, Response } from "@/lib/api/contracts";
 import { localizeNotification } from "./localize";
 
@@ -55,6 +56,8 @@ export function visibleCategoriesForRole(role?: string | null) {
 
 export type GroupedNotificationItem = Response<"notifications">["items"][number] & {
   duplicateCount: number;
+  groupedIds: string[];
+  unreadIds: string[];
 };
 
 export function groupDuplicateNotifications(
@@ -70,7 +73,12 @@ export function groupDuplicateNotifications(
     const existingIndex = indexByKey.get(key);
     if (existingIndex === undefined) {
       indexByKey.set(key, grouped.length);
-      grouped.push({ ...item, duplicateCount: 1 });
+      grouped.push({
+        ...item,
+        duplicateCount: 1,
+        groupedIds: [item.id],
+        unreadIds: item.readAt ? [] : [item.id],
+      });
     } else {
       const current = grouped[existingIndex]!;
       const unreadRepresentative = current.readAt && !item.readAt ? item : current;
@@ -78,6 +86,8 @@ export function groupDuplicateNotifications(
         ...unreadRepresentative,
         duplicateCount: current.duplicateCount + 1,
         readAt: current.readAt && item.readAt ? current.readAt : null,
+        groupedIds: [...current.groupedIds, item.id],
+        unreadIds: item.readAt ? current.unreadIds : [...current.unreadIds, item.id],
       };
     }
   }
@@ -112,10 +122,21 @@ function NotificationList({
   onNavigate?: () => void;
 }) {
   const { locale, t } = useLocale();
+  const apiClient = useApi();
   const read = useApiMutation("readNotification");
+  const [groupReadError, setGroupReadError] = useState<unknown>(null);
   const groupedItems = groupDuplicateNotifications(items.filter((item) => item.category !== "RUNTIME"));
   return (
-    <ul className="divide-y" aria-label={t("Notifications", "Thông báo")}>
+    <div className="space-y-2">
+      {(read.isError || Boolean(groupReadError)) && (
+        <p
+          role="alert"
+          className="mx-3 mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+        >
+          {getLocalizedErrorMessage(groupReadError ?? read.error, locale)}
+        </p>
+      )}
+      <ul className="divide-y" aria-label={t("Notifications", "Thông báo")}>
       {groupedItems.map((item) => {
         const Icon = icons[item.category] ?? Bell;
         const localized = localizeNotification(item, locale);
@@ -138,7 +159,19 @@ function NotificationList({
             <Link
               href={item.targetPath}
               onClick={() => {
-                if (!item.readAt && !read.isPending) read.mutate({ notificationId: item.id });
+                setGroupReadError(null);
+                const toMark = item.unreadIds.length > 0 ? item.unreadIds : item.readAt ? [] : [item.id];
+                if (toMark.length > 0 && !read.isPending) {
+                  read.mutate({ notificationId: toMark[0]! });
+                  if (toMark.length > 1) {
+                    void Promise.allSettled(
+                      toMark.slice(1).map((nid) => apiClient.execute("readNotification", { notificationId: nid })),
+                    ).then((results) => {
+                      const failed = results.find((r) => r.status === "rejected");
+                      if (failed && failed.status === "rejected") setGroupReadError(failed.reason);
+                    });
+                  }
+                }
                 onNavigate?.();
               }}
               className="min-w-0 flex-1 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -177,7 +210,8 @@ function NotificationList({
           </li>
         );
       })}
-    </ul>
+      </ul>
+    </div>
   );
 }
 function InboxEmpty({ unreadOnly, lecturer = false }: { unreadOnly: boolean; lecturer?: boolean }) {
@@ -211,7 +245,15 @@ function InboxEmpty({ unreadOnly, lecturer = false }: { unreadOnly: boolean; lec
     </div>
   );
 }
-function InboxFailure({ refresh }: { refresh: () => void }) {
+function InboxFailure({
+  refresh,
+  onResetPage,
+  showResetPage = false,
+}: {
+  refresh: () => void;
+  onResetPage?: () => void;
+  showResetPage?: boolean;
+}) {
   const { t } = useLocale();
   return (
     <div role="alert" className="space-y-3 p-5 text-sm">
@@ -221,9 +263,16 @@ function InboxFailure({ refresh }: { refresh: () => void }) {
           "Chưa thể tải thông báo. Các thao tác khác vẫn hoạt động bình thường.",
         )}
       </p>
-      <Button variant="outline" size="sm" onClick={refresh}>
-        {t("Try again", "Thử lại")}
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" size="sm" onClick={refresh}>
+          {t("Try again", "Thử lại")}
+        </Button>
+        {showResetPage && onResetPage && (
+          <Button variant="outline" size="sm" onClick={onResetPage}>
+            {t("Back to page 1", "Quay về trang 1")}
+          </Button>
+        )}
+      </div>
     </div>
   );
 }
@@ -232,7 +281,7 @@ export function NotificationBell() {
   return api ? <ConnectedNotificationBell /> : null;
 }
 function ConnectedNotificationBell() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const session = useSession();
   const lecturer = session.data?.user?.role === "lecturer";
   const [open, setOpen] = useState(false),
@@ -319,6 +368,14 @@ function ConnectedNotificationBell() {
             ))}
           </div>
         )}
+        {all.isError && (
+          <p
+            role="alert"
+            className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive"
+          >
+            {getLocalizedErrorMessage(all.error, locale)}
+          </p>
+        )}
         <div className="max-h-[min(25rem,60vh)] overflow-y-auto" aria-busy={q.isFetching}>
           {q.isPending ? (
             <p role="status" className="p-5 text-sm text-muted-foreground">
@@ -351,17 +408,19 @@ function ConnectedNotificationBell() {
   );
 }
 export function NotificationCenter() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const router = useRouter();
   const searchParams = useSearchParams();
   const session = useSession();
   const lecturer = session.data?.user?.role === "lecturer";
   const roleCategories = visibleCategoriesForRole(session.data?.user?.role);
-  const [page, setPage] = useState(() => parsePositiveIntParam(searchParams.get("page"), 1) - 1),
+  const [page, setPage] = useState(
+    () => Math.min(10000, parsePositiveIntParam(searchParams.get("page"), 1)) - 1,
+  ),
     [unreadOnly, setUnreadOnly] = useState(() => searchParams.get("unread") === "1"),
     [category, setCategory] = useState(() => {
       const requestedCategory = searchParams.get("category") ?? "";
-      return categories.some((item) => item.value === requestedCategory) ? requestedCategory : "";
+      return roleCategories.some((item) => item.value === requestedCategory) ? requestedCategory : "";
     });
   const syncNotificationsUrl = (
     nextPageZeroBased: number,
@@ -380,6 +439,14 @@ export function NotificationCenter() {
     );
     router.replace(nextHref, { scroll: false });
   };
+  useEffect(() => {
+    if (category && !roleCategories.some((item) => item.value === category)) {
+      setCategory("");
+      setPage(0);
+      syncNotificationsUrl(0, unreadOnly, "");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.data?.user?.role]);
   const q = useApiQuery(
     "notifications",
     {
@@ -431,6 +498,14 @@ export function NotificationCenter() {
           </Button>
         )}
       </div>
+      {all.isError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm text-destructive"
+        >
+          {getLocalizedErrorMessage(all.error, locale)}
+        </p>
+      )}
       <div
         data-tour="notif-filters"
         className="flex flex-wrap items-end gap-4 rounded-xl border bg-card p-4"
@@ -490,7 +565,14 @@ export function NotificationCenter() {
             {t("Loading notifications…", "Đang tải thông báo…")}
           </p>
         ) : q.isError ? (
-          <InboxFailure refresh={() => void q.refetch()} />
+          <InboxFailure
+            refresh={() => void q.refetch()}
+            showResetPage={page > 0}
+            onResetPage={() => {
+              setPage(0);
+              syncNotificationsUrl(0, unreadOnly, category);
+            }}
+          />
         ) : q.data?.items.length ? (
           <NotificationList items={q.data.items} />
         ) : q.isFetching && unreadOnly && (q.data?.unreadCount ?? 0) > 0 ? (

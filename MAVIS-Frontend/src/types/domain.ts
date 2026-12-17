@@ -336,7 +336,7 @@ export const studentSnapshotSchema = z.object({
   step: z.string().max(64).optional(),
   title: z.string().max(255).optional(),
   targetViewOrService: z.string().max(255).optional(),
-  writtenExplanation: z.string().max(5000).optional(),
+  writtenExplanation: z.string().max(20000).optional(),
   capturedAt: z.string().nullable().optional(),
 });
 export type StudentSnapshotItem = z.infer<typeof studentSnapshotSchema>;

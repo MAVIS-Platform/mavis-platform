@@ -129,9 +129,10 @@ public class SubmissionServiceImpl implements SubmissionService {
             }
         }
 
-        // 1. Kiểm tra hạn nộp bài (BR-14)
+        // 1. Kiểm tra hạn nộp bài
         if (assignment.getDueAt() != null && OffsetDateTime.now().isAfter(assignment.getDueAt())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Đã quá hạn nộp bài cho đề bài này");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "SUBMISSION_DEADLINE", "Đã quá hạn nộp bài cho đề bài này")
+                    .withDetails(Map.of("dueAt", assignment.getDueAt().toString()));
         }
 
         if (!"LEGACY".equalsIgnoreCase(assignment.getLabMode() == null ? "LEGACY" : assignment.getLabMode())) {
@@ -190,7 +191,8 @@ public class SubmissionServiceImpl implements SubmissionService {
                         .put("artifactHash", referenceSnapshot.getArtifactHash()).put("commitSha", referenceSnapshot.getCommitSha());
             } else {
                 var pass = courseLabs.currentQuizPass(lockedLab, currentUserId)
-                        .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN, "Pass the current Lab Quiz before submitting"));
+                        .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN,
+                                "SUBMISSION_QUIZ_REQUIRED", "Pass the current Lab Quiz before submitting"));
                 courseQuizEvidence = json.createObjectNode().put("status", "PASSED")
                         .put("attemptId", pass.attemptId().toString()).put("quizVersion", pass.quizVersion())
                         .put("correctCount", pass.correctCount()).put("questionCount", pass.questionCount())
@@ -309,6 +311,24 @@ public class SubmissionServiceImpl implements SubmissionService {
                             .getBytes(StandardCharsets.UTF_8));
         }
 
+        if (studentLab) {
+            var latestLegacy = submissionSnapshotRepository
+                    .findFirstByAssignmentIdAndSubmittedByIdOrderBySubmittedAtDescIdDesc(assignment.getId(), currentUserId);
+            if (latestLegacy.isPresent()) {
+                var previous = latestLegacy.get();
+                if (evidencePackageDigest.equals(previous.getEvidencePackageDigest())) {
+                    return SubmissionResponseDTO.fromEntity(previous, 0L);
+                }
+                boolean needsRevision = submissionReviewRepository.findBySubmissionId(previous.getId())
+                        .filter(review -> !"DRAFT".equalsIgnoreCase(review.getStatus())
+                                && ("RETURNED".equals(review.getStatus())
+                                        || "NEEDS_REVISION".equals(review.getLabOutcome()))).isPresent();
+                if (!needsRevision) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "LAB_SUBMISSION_AWAITING_REVIEW");
+                }
+            }
+        }
+
         SubmissionSnapshot submission = SubmissionSnapshot.builder()
                 .studioEvidence(studioEvidence)
                 .assignment(assignment)
@@ -353,12 +373,16 @@ public class SubmissionServiceImpl implements SubmissionService {
 
         boolean skipQuiz = com.mavis.common.security.CourseLabPolicy.canSkipQuiz(assignment)
                 || courseLabs.isQuizNotRequired(assignment);
+        if (!skipQuiz && assignment.getWorkspace() != null && assignment.getWorkspace().isCourseMode()
+                && com.mavis.common.security.CourseLabPolicy.isStudent(submitter)) {
+            requirePassingInlineQuizBeforeLab(assignment.getWorkspace().getId(), assignment.getId(), currentUserId);
+        }
         JsonNode quizEvidence = null;
         if (!skipQuiz && assignment.getWorkspace() != null && assignment.getWorkspace().isCourseMode()
                 && com.mavis.common.security.CourseLabPolicy.isStudent(submitter)) {
             var pass = courseLabs.currentQuizPass(assignment, currentUserId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.FORBIDDEN,
-                            "Pass the current Lab Quiz before submitting"));
+                            "SUBMISSION_QUIZ_REQUIRED", "Pass the current Lab Quiz before submitting"));
             var node = json.createObjectNode().put("status", "PASSED")
                     .put("attemptId", pass.attemptId().toString()).put("quizVersion", pass.quizVersion())
                     .put("correctCount", pass.correctCount()).put("questionCount", pass.questionCount())
@@ -1656,6 +1680,53 @@ public class SubmissionServiceImpl implements SubmissionService {
             return mapper.readTree(raw);
         } catch (Exception ex) {
             return null;
+        }
+    }
+
+    private void requirePassingInlineQuizBeforeLab(UUID workspaceId, UUID assignmentId, UUID userId) {
+        if (jdbc == null || workspaceId == null || assignmentId == null || userId == null) {
+            return;
+        }
+        try {
+            List<String> missingQuizTitles = jdbc.queryForList("""
+                    SELECT COALESCE(NULLIF(BTRIM(quiz_item.quiz ->> 'title'), ''), 'Module Quiz')
+                    FROM course_definitions c
+                    JOIN course_versions v
+                      ON v.course_id = c.id AND v.version = c.published_version
+                    CROSS JOIN LATERAL jsonb_array_elements(v.snapshot -> 'modules') module
+                    CROSS JOIN LATERAL jsonb_array_elements(module -> 'items') WITH ORDINALITY AS lab_item(item, ord)
+                    CROSS JOIN LATERAL jsonb_array_elements(module -> 'items') WITH ORDINALITY AS quiz_item(quiz, ord)
+                    WHERE c.workspace_id = ?
+                      AND lab_item.item ->> 'assignmentId' = ?
+                      AND lab_item.item ->> 'type' IN ('RUNTIME_LAB', 'STATIC_LAB', 'IMPACT_LAB')
+                      AND quiz_item.ord < lab_item.ord
+                      AND quiz_item.quiz ->> 'type' = 'QUIZ'
+                      AND COALESCE(quiz_item.quiz ->> 'assignmentId', '') = ''
+                      AND COALESCE((quiz_item.quiz ->> 'required')::boolean, TRUE)
+                      AND NOT EXISTS (
+                          SELECT 1 FROM course_inline_quiz_progress progress
+                          WHERE progress.user_id = ?
+                            AND progress.workspace_id = ?
+                            AND progress.course_version <= v.version
+                            AND progress.item_id = (quiz_item.quiz ->> 'id')::uuid
+                            AND progress.passed = TRUE
+                      )
+                    ORDER BY quiz_item.ord ASC
+                    LIMIT 1
+                    """, String.class, workspaceId, assignmentId.toString(), userId, workspaceId);
+            if (!missingQuizTitles.isEmpty()) {
+                BusinessException ex = new BusinessException(ErrorCode.FORBIDDEN, "INLINE_QUIZ_REQUIRED",
+                        "Pass the required module Quiz before submitting");
+                String title = missingQuizTitles.get(0);
+                if (title != null && !title.isBlank()) {
+                    ex.withDetails(Map.of("requiredQuizTitle", title));
+                }
+                throw ex;
+            }
+        } catch (BusinessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            log.debug("Skipped inline quiz SQL check during submission: {}", ex.getMessage());
         }
     }
 

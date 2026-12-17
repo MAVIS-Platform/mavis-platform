@@ -8,7 +8,9 @@ import { Camera, CheckCircle2, FileText, Lock, PlayCircle, Target } from "lucide
 import { Button } from "@/components/ui/button";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { normalizeError } from "@/lib/errors/api-error";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import { ErrorState } from "@/components/shared/request-state";
 import { formatTenScaleScore } from "@/lib/format/course-display";
 import { DetailPanel } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
@@ -43,6 +45,7 @@ export function LabSubmissionV2({
   labOrder: _labOrder,
   labTitle,
   labMode,
+  dueAt,
   runtimeSessionId,
   capturedSnapshotCount,
   studioStateLoading,
@@ -64,6 +67,7 @@ export function LabSubmissionV2({
   labOrder?: number | null | undefined;
   labTitle?: string | undefined;
   labMode: string;
+  dueAt?: string | null | undefined;
   runtimeSessionId?: string | undefined;
   capturedSnapshotCount?: number | undefined;
   studioStateLoading?: boolean | undefined;
@@ -147,6 +151,14 @@ export function LabSubmissionV2({
     review.data ??
     (latest && initialSubmission && latest.id === initialSubmission.id ? initialReview : undefined);
   const canSubmit = answer.trim().length > 0 && (!studio || Boolean(runtimeSessionId));
+  const trimmedLength = answer.trim().length;
+  const isOverLimit = trimmedLength > 20000;
+  const dueMs = dueAt ? Date.parse(dueAt) : Number.NaN;
+  const isPastDeadline = Boolean(dueAt && Number.isFinite(dueMs) && Date.now() > dueMs);
+  const formattedDueAt =
+    dueAt && Number.isFinite(dueMs)
+      ? new Date(dueMs).toLocaleString(locale === "vi" ? "vi-VN" : "en-US")
+      : dueAt ?? "";
   const missingStudioSnapshot =
     studio &&
     Boolean(runtimeSessionId) &&
@@ -476,6 +488,23 @@ export function LabSubmissionV2({
         title={t("Written Assignment & Submission", "Bài tập tự luận & Nộp bài")}
       >
         <div className="space-y-4">
+          {submissions.isError && !latest && (
+            <ErrorState
+              error={submissions.error}
+              onRetry={() => void submissions.refetch()}
+            />
+          )}
+          {isPastDeadline && (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
+            >
+              {t(
+                `The assignment deadline (${formattedDueAt}) has passed, so new submissions are locked. Contact your lecturer if you need an extension.`,
+                `Đã quá hạn nộp bài (${formattedDueAt}). Hệ thống đã khóa form nộp mới; hãy liên hệ Giảng viên nếu bạn cần gia hạn.`,
+              )}
+            </div>
+          )}
           {revising && activeReview && (activeReview.status === "RETURNED" || activeReview.labOutcome === "NEEDS_REVISION") && (
             <div className="space-y-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -569,7 +598,9 @@ export function LabSubmissionV2({
               })()}
             </span>
             <textarea
-              className="min-h-36 w-full rounded-lg border bg-background p-3 text-sm"
+              className={`min-h-36 w-full rounded-lg border bg-background p-3 text-sm ${isOverLimit ? "border-destructive focus-visible:outline-destructive" : ""}`}
+              aria-invalid={isOverLimit || undefined}
+              disabled={isPastDeadline || submit.isPending}
               placeholder={
                 studio
                   ? t(
@@ -579,7 +610,6 @@ export function LabSubmissionV2({
                   : t("Write your answer here…", "Nhập nội dung bài làm tự luận của bạn tại đây…")
               }
               value={answer}
-              maxLength={20000}
               onChange={(event) => {
                 const next = event.target.value;
                 setAnswer(next);
@@ -638,9 +668,9 @@ export function LabSubmissionV2({
             </div>
           )}
           {submit.error && (
-            <p role="alert" className="text-sm text-destructive">
+            <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
               {getLocalizedErrorMessage(submit.error, locale)}
-            </p>
+            </div>
           )}
 
           <div
@@ -648,10 +678,20 @@ export function LabSubmissionV2({
             className="flex flex-wrap items-center justify-between gap-2 pt-1"
           >
             <div className="text-xs text-muted-foreground">
-              <span>
-                {answer.trim().length} {t("characters", "ký tự")}
+              <span className={isOverLimit ? "font-semibold text-destructive" : undefined}>
+                {trimmedLength.toLocaleString(locale === "vi" ? "vi-VN" : "en-US")} / 20.000{" "}
+                {t("characters", "ký tự")}
               </span>
-              {!canSubmit && answer.trim().length === 0 && (
+              {isOverLimit && (
+                <span className="ml-2 font-medium text-destructive">
+                  ·{" "}
+                  {t(
+                    "Maximum 20,000 characters allowed. Shorten your response before submitting.",
+                    "Nội dung bài làm không được vượt quá 20.000 ký tự. Vui lòng rút gọn trước khi nộp.",
+                  )}
+                </span>
+              )}
+              {!canSubmit && trimmedLength === 0 && (
                 <span className="ml-2 text-amber-700 dark:text-amber-300">
                   ·{" "}
                   {t(
@@ -678,6 +718,7 @@ export function LabSubmissionV2({
                 className="bg-teal-600 px-6 font-semibold text-white hover:bg-teal-700"
               disabled={submit.isPending || missingStudioSnapshot}
               onClick={() => {
+                if (isPastDeadline || isOverLimit) return;
                 if (!canSubmit) {
                   onRequestHelp?.(
                     studio && !runtimeSessionId ? "submission-runtime" : "submission-explanation",
@@ -756,7 +797,12 @@ export function LabSubmissionV2({
                       });
                       void cache.invalidateQueries({ queryKey: ["api", "workspaces"] });
                     },
-                    onError: () => onRequestHelp?.("submission-failed"),
+                    onError: (err) => {
+                      const code = normalizeError(err).code;
+                      if (!code || code === "SERVICE_UNAVAILABLE") {
+                        onRequestHelp?.("submission-failed");
+                      }
+                    },
                   },
                 );
               }}

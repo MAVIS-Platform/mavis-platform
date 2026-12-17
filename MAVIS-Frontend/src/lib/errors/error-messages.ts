@@ -680,6 +680,26 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Mô hình kiến trúc hoặc thành phần đích chưa hoàn tất phân tích hoặc thiếu dữ liệu để tính tác động thay đổi. Hãy đợi phân tích hoàn tất hoặc chọn một thành phần dịch vụ hợp lệ.",
     en: publicErrors.IMPACT_MODEL_INCOMPLETE,
   },
+  THEORY_ANSWER_INVALID: {
+    vi: "Phần bài làm tự luận không được vượt quá 20.000 ký tự và tối đa 5 phần giải trình. Vui lòng rút gọn nội dung rồi nộp lại.",
+    en: publicErrors.THEORY_ANSWER_INVALID,
+  },
+  THEORY_SECTION_INVALID: {
+    vi: "Định danh phần bài nộp tự luận bị trùng hoặc không hợp lệ. Vui lòng tải lại trang bài Lab rồi nộp lại.",
+    en: publicErrors.THEORY_SECTION_INVALID,
+  },
+  STEP_1_STATIC_ANALYZED: {
+    vi: "Bạn cần hoàn tất phân tích tĩnh mã nguồn tham chiếu ở Bước 1 trước khi nộp bài Lab này.",
+    en: publicErrors.STEP_1_STATIC_ANALYZED,
+  },
+  STUDIO_SNAPSHOT_EVIDENCE_INVALID: {
+    vi: "Một hoặc nhiều ảnh chụp Studio đang bị trùng hoặc thiếu ghi chú quan sát. Hãy quay lại Studio để bổ sung ghi chú cho từng ảnh chụp trước khi nộp.",
+    en: publicErrors.STUDIO_SNAPSHOT_EVIDENCE_INVALID,
+  },
+  ESSAY_ALREADY_GRADED: {
+    vi: "Bài tự luận này đã được Giảng viên chấm điểm hoàn tất nên không thể chỉnh sửa lại. Bạn có thể xem điểm và nhận xét bên trên.",
+    en: publicErrors.ESSAY_ALREADY_GRADED,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

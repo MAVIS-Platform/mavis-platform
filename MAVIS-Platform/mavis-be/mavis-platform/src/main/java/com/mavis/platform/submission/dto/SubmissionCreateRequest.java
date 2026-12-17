@@ -37,6 +37,7 @@ public class SubmissionCreateRequest {
     @Schema(description = "ID phiên chạy sandbox thực nghiệm (bắt buộc nếu đề bài yêu cầu requireRuntimeTrace)")
     private UUID runtimeSessionId;
 
+    @Size(max = 20000)
     @Schema(description = "Ghi chú của sinh viên khi nộp bài", example = "Em đã hoàn thành thiết kế C4 Container và cấu hình OTel trace.")
     private String submissionNotes;
 

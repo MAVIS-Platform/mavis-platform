@@ -118,8 +118,10 @@ class CourseEssayServiceTest {
         when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID()).build());
         when(workspaces.findById(workspaceId)).thenReturn(Optional.of(ws));
 
-        assertEquals(ErrorCode.CONFLICT, assertThrows(BusinessException.class,
-                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("text"))).getErrorCode());
+        var pausedEx = assertThrows(BusinessException.class,
+                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("text")));
+        assertEquals(ErrorCode.CONFLICT, pausedEx.getErrorCode());
+        assertEquals("WORKSPACE_INACTIVE", pausedEx.getStableCode());
     }
 
     @Test
@@ -140,8 +142,10 @@ class CourseEssayServiceTest {
         when(jdbc.query(contains("SELECT status FROM course_item_submissions"), any(RowMapper.class),
                 eq(workspaceId), eq(itemId), eq(studentId))).thenReturn(List.of("GRADED"));
 
-        assertEquals(ErrorCode.CONFLICT, assertThrows(BusinessException.class,
-                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("Overwrite attempt"))).getErrorCode());
+        var gradedEx = assertThrows(BusinessException.class,
+                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("Overwrite attempt")));
+        assertEquals(ErrorCode.CONFLICT, gradedEx.getErrorCode());
+        assertEquals("ESSAY_ALREADY_GRADED", gradedEx.getStableCode());
 
         UUID subId = UUID.randomUUID();
         assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,

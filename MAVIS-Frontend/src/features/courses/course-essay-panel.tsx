@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, Clock3, FileText, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ErrorState } from "@/components/shared/request-state";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
@@ -43,7 +44,7 @@ export function CourseEssayItemPanel({
   canManage: boolean;
   active: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const essaysQuery = useCourseEssays(workspaceId);
   const submitEssay = useSubmitCourseEssay(workspaceId);
   const submissions = (essaysQuery.data ?? []).filter((s) => s.courseItemId === itemId);
@@ -111,8 +112,15 @@ export function CourseEssayItemPanel({
         </div>
       )}
 
+      {essaysQuery.isError && (
+        <ErrorState
+          error={essaysQuery.error}
+          onRetry={() => void essaysQuery.refetch()}
+        />
+      )}
+
       {mySubmission?.status === "GRADED" && (
-        <div className="rounded-lg border border-emerald-300 bg-emerald-50/70 p-3 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100">
+        <div className="space-y-2 rounded-lg border border-emerald-300 bg-emerald-50/70 p-3 text-xs text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-100">
           <p className="flex items-center gap-1.5 font-semibold">
             <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" />
             {t("Lecturer Feedback", "Nhận xét của Giảng viên")} · {mySubmission.score ?? 0}/100
@@ -120,10 +128,25 @@ export function CourseEssayItemPanel({
           {mySubmission.feedback && (
             <p className="mt-1 whitespace-pre-wrap leading-5">{mySubmission.feedback}</p>
           )}
+          <p className="border-t border-emerald-300/60 pt-2 text-[11px] font-medium text-emerald-900 dark:border-emerald-800 dark:text-emerald-200">
+            {t(
+              "This essay has already been graded, so it is now read-only.",
+              "Bài tự luận này đã được Giảng viên chấm điểm hoàn tất và chuyển sang chế độ chỉ đọc.",
+            )}
+          </p>
         </div>
       )}
 
-      {!canManage && active && (
+      {!canManage && mySubmission?.status === "GRADED" && mySubmission.answerMarkdown && (
+        <div className="space-y-1.5 rounded-lg border bg-background p-3 text-sm">
+          <p className="text-xs font-semibold text-muted-foreground">
+            {t("Your graded submission", "Bài làm tự luận đã chấm")}
+          </p>
+          <MarkdownPreview markdown={mySubmission.answerMarkdown} />
+        </div>
+      )}
+
+      {!canManage && active && mySubmission?.status !== "GRADED" && (
         <div className="space-y-2 border-t border-teal-200/70 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-semibold text-foreground" htmlFor={`essay-${itemId}`}>
@@ -161,7 +184,7 @@ export function CourseEssayItemPanel({
           )}
           {submitEssay.error && (
             <p role="alert" className="text-xs text-destructive">
-              {getLocalizedErrorMessage(submitEssay.error, t("en", "vi") as "vi" | "en")}
+              {getLocalizedErrorMessage(submitEssay.error, locale)}
             </p>
           )}
           {submitEssay.isSuccess && (
@@ -218,7 +241,7 @@ export function LecturerEssayRow({
   workspaceId: string;
   submission: CourseEssaySubmission;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const grade = useGradeCourseEssay(workspaceId);
   const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "85");
   const [feedback, setFeedback] = useState<string>(submission.feedback ?? "");
