@@ -221,7 +221,10 @@ class CourseHttpAcceptanceTest {
         String code = data(issued).path("code").asText();
         send("GET", keyPath, student, null, 403);
         send("POST", "course-enrollments/redeem", lecturer, Map.of("code", code), 403);
-        send("POST", "course-enrollments/redeem", student, Map.of("code", "A".repeat(22)), 400);
+        assertEquals("INVALID_PASSKEY_FORMAT", json.readTree(
+                send("POST", "course-enrollments/redeem", student, Map.of("code", "ab"), 400).body()).path("errorCode").asText());
+        assertEquals("PASSKEY_NOT_FOUND", json.readTree(
+                send("POST", "course-enrollments/redeem", student, Map.of("code", "A".repeat(22)), 404).body()).path("errorCode").asText());
         assertEquals(classroom.toString(), data(send("POST", "course-enrollments/redeem",
                 student, Map.of("code", code), 200)).path("workspaceId").asText());
         send("POST", "course-enrollments/redeem", student, Map.of("code", code), 409);
@@ -345,7 +348,8 @@ class CourseHttpAcceptanceTest {
                 send("GET", "assignments/" + lab1 + "/reference-source", student, null, 200).body());
         checkSubmissionV2Flow(db, zip, teacher, lecturer, student, foreignStudent);
         db.update("UPDATE course_passkeys SET expires_at = now() - interval '1 minute' WHERE workspace_id = ?", classroom);
-        send("POST", "course-enrollments/redeem", foreignStudent, Map.of("code", code), 400);
+        assertEquals("PASSKEY_EXPIRED", json.readTree(
+                send("POST", "course-enrollments/redeem", foreignStudent, Map.of("code", code), 422).body()).path("errorCode").asText());
         send("POST", "auth/logout", student, null, 200);
         send("GET", roadmap, student, null, 401);
     }
@@ -465,6 +469,10 @@ class CourseHttpAcceptanceTest {
         assertEquals("STEP_1_STATIC", staticSubmission.path("studentSnapshots").get(0).path("snapshotId").asText());
         assertTrue(staticSubmission.path("runtimeSessionId").isNull() || staticSubmission.path("runtimeSessionId").isMissingNode());
         db.update("UPDATE assignments SET require_runtime_trace = true WHERE id = ?", lab1);
+        assertEquals("LAB_SUBMISSION_AWAITING_REVIEW", json.readTree(
+                send("POST", "submissions", student, submission, 409).body()).path("message").asText());
+        send("PUT", "submissions/" + staticSubmission.path("id").asText() + "/review", lecturer,
+                Map.of("expectedRevision", 0, "status", "RETURNED", "summary", "Include runtime Studio evidence."), 200);
         JsonNode saved = data(send("POST", "submissions", student, submission, 200));
         assertTrue(saved.path("evidencePackageDigest").asText().startsWith("sha256:"));
         assertEquals(30.0, saved.path("complianceScore").asDouble());
