@@ -3,7 +3,24 @@ FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /source
 COPY MAVIS-Platform/mavis-be/ MAVIS-Platform/mavis-be/
 COPY MAVIS.Worker/integration/java-client/ MAVIS.Worker/integration/java-client/
-RUN mvn -B -ntp -f MAVIS-Platform/mavis-be/pom.xml -pl mavis-bootstrap -am package -DskipTests
+RUN set -eu; \
+    extra_flags=""; \
+    for attempt in 1 2 3; do \
+        if mvn -B -ntp $extra_flags \
+            -Daether.connector.http.retryHandler.count=5 \
+            -Daether.transport.http.reuseConnections=false \
+            -f MAVIS-Platform/mavis-be/pom.xml \
+            -pl mavis-bootstrap -am package -Dmaven.test.skip=true; then \
+            exit 0; \
+        fi; \
+        echo "Maven package attempt ${attempt} failed; cleaning cached resolution markers and retrying..." >&2; \
+        find /root/.m2/repository -name '*.lastUpdated' -delete 2>/dev/null || true; \
+        find /root/.m2/repository -name '*.pom' -size 0 -delete 2>/dev/null || true; \
+        rm -rf /root/.m2/repository/org/apache/maven/surefire 2>/dev/null || true; \
+        extra_flags="-U"; \
+        sleep 5; \
+    done; \
+    exit 1
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS runner-build
 WORKDIR /source

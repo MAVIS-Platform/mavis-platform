@@ -56,7 +56,7 @@ class ImpactApiIntegrationTest extends ApiIntegrationContext {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @org.springframework.boot.test.mock.mockito.MockBean
+    @org.springframework.test.context.bean.override.mockito.MockitoBean
     private com.mavis.analyzer.impact.WorkerImpactService workerImpactService;
 
     @Test
