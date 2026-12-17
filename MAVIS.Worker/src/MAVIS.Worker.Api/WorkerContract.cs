@@ -42,7 +42,9 @@ public sealed class WorkerContractFilter : IExceptionFilter, IAlwaysRunResultFil
             JobConflictException => 409,
             JobCapacityException => 429,
             OperationCanceledException => 408,
-            IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException => 400,
+            UnauthorizedAccessException => 403,
+            IOException => 503,
+            ArgumentException or NotSupportedException => 400,
             _ => 500
         };
         context.Result = Failure(status, context.HttpContext);

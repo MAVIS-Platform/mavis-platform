@@ -353,8 +353,9 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     try {
                         command = await studio.NextStudioCommandAsync(definition.SessionId, ResourceProject, ct);
                         consecutivePollErrors = 0;
-                    } catch (Exception) when (!ct.IsCancellationRequested && ++consecutivePollErrors <= 3) {
-                        await Task.Delay(1000, ct);
+                    } catch (Exception) when (!ct.IsCancellationRequested && ++consecutivePollErrors <= 5) {
+                        var retryDelayMs = Math.Min(1000 * (1 << (consecutivePollErrors - 1)), 8000);
+                        await Task.Delay(retryDelayMs, ct);
                         continue;
                     }
                     if (command.CancelRequested)
@@ -368,18 +369,34 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     var item = command.Command;
                     RuntimeInfrastructureActionResult? result = null;
                     var status = "FAILED";
+                    string? errorCode = null;
+                    string? errorMessage = null;
                     var resultCount = _observedActions.Count;
                     try {
                         await ExecuteActionsAsync([new(item.Action, item.Service, item.Replicas, item.CpuPercent, item.TargetRps, item.EnvKey, item.EnvValue, item.TargetImage)], ct);
                         result = _observedActions.Last();
                         status = result.Confirmed ? "CONFIRMED" : "FAILED";
+                        if (!result.Confirmed) {
+                            errorCode = "DOCKER_UPDATE_FAILED";
+                            errorMessage = "Studio infrastructure action completed without confirmation.";
+                        }
+                    } catch (RuntimeStageException ex) when (!ct.IsCancellationRequested) {
+                        result = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                        errorCode = ex.Code;
+                        errorMessage = ex.Code;
+                    } catch (Exception ex) when (!ct.IsCancellationRequested && (ex is OperationCanceledException || ex is TimeoutException)) {
+                        result = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                        errorCode = "ACTION_TIMEOUT";
+                        errorMessage = "Studio infrastructure action timed out.";
                     } catch (Exception) when (!ct.IsCancellationRequested) {
                         // Any single action failure (command timeout, bad probe output) is acknowledged, not fatal to the session.
                         result = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                        errorCode = "DOCKER_ACTION_FAILED";
+                        errorMessage = "Studio infrastructure action failed on Runner.";
                     } finally {
                         Stage = "STUDIO_LOOP";
                     }
-                    await AcknowledgeActionSafeAsync(item.ActionId, status, result, ct);
+                    await AcknowledgeActionSafeAsync(item.ActionId, status, result, errorCode, errorMessage, ct);
                     // Publish the post-action frame before polling the next command or finishRequested so no action's state is lost.
                     _forceTraceRefresh = true;
                     await PublishStudioTelemetrySafeAsync(ct);
@@ -403,25 +420,26 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         return await ExecuteActionsAsync(definition.InfrastructureActions ?? [], ct);
     }
 
-    private async Task AcknowledgeActionSafeAsync(string actionId, string status, RuntimeInfrastructureActionResult? result, CancellationToken ct)
+    private async Task AcknowledgeActionSafeAsync(string actionId, string status, RuntimeInfrastructureActionResult? result, string? errorCode, string? errorMessage, CancellationToken ct)
     {
         if (studio is null) return;
-        for (var attempt = 0; attempt < 2; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             try
             {
-                await studio.AcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, status, result, ct);
+                await studio.AcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, status, result, errorCode, errorMessage, ct);
                 return;
             }
-            catch (Exception) when (!ct.IsCancellationRequested && attempt == 0)
+            catch (Exception) when (!ct.IsCancellationRequested && attempt < 4)
             {
-                await Task.Delay(500, ct);
+                var delayMs = Math.Min(500 * (1 << attempt), 4000);
+                await Task.Delay(delayMs, ct);
             }
             catch (Exception) when (!ct.IsCancellationRequested)
             {
                 if (status == "CONFIRMED")
                 {
-                    try { await studio.AcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, "FAILED", null, ct); }
+                    try { await studio.AcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, "FAILED", null, "ACK_DELIVERY_FAILED", "Runner failed to deliver action confirmation.", ct); }
                     catch (Exception) when (!ct.IsCancellationRequested) { }
                 }
                 return;

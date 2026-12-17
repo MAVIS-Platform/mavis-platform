@@ -214,12 +214,20 @@ public sealed class ManagedRuntimeTests : IDisposable
                     command = new { actionId, action = "STOP", service = "app", replicas = (int?)null } });
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             Assert.Equal(actionId, body.RootElement.GetProperty("actionId").GetString());
-            return Json(new { actionId, status = "CONFIRMED" });
+            var ackStatus = body.RootElement.GetProperty("status").GetString() ?? "CONFIRMED";
+            if (ackStatus == "FAILED")
+            {
+                Assert.Equal("DOCKER_UP_OUT_OF_MEMORY", body.RootElement.GetProperty("errorCode").GetString());
+            }
+            return Json(new { actionId, status = ackStatus });
         });
         using var client = Client(handler);
         var command = await client.NextStudioCommandAsync("s", Project, CancellationToken.None);
         Assert.Equal("STOP", command.Command!.Action);
         await client.AcknowledgeStudioActionAsync("s", Project, actionId, "CONFIRMED", null, CancellationToken.None);
+        await client.AcknowledgeStudioActionAsync("s", Project, actionId, "FAILED", null, "DOCKER_UP_OUT_OF_MEMORY", "OOM", CancellationToken.None);
+        using var errCodeEnvelope = JsonDocument.Parse("""{"code":500,"data":{"claimed":false}}""");
+        Assert.Throws<InvalidOperationException>(() => JavaRuntimeClient.Data(errCodeEnvelope.RootElement));
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.NextStudioCommandAsync("s", "mavisrun-" + new string('f', 32), CancellationToken.None));
     }
 

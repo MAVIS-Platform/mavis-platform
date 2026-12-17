@@ -56,11 +56,15 @@ public sealed class JavaRuntimeClient : IRuntimeLifecycleObserver, IDisposable
         RequireIdentity(data, sessionId, project);
         return data.Deserialize<StudioPoll>(RuntimeLifecycleJournal.Json) ?? throw new InvalidOperationException("Invalid Studio command.");
     }
+    public Task AcknowledgeStudioActionAsync(string sessionId, string project, string actionId, string status,
+        RuntimeInfrastructureActionResult? result, CancellationToken ct) =>
+        AcknowledgeStudioActionAsync(sessionId, project, actionId, status, result, null, null, ct);
+
     public async Task AcknowledgeStudioActionAsync(string sessionId, string project, string actionId, string status,
-        RuntimeInfrastructureActionResult? result, CancellationToken ct)
+        RuntimeInfrastructureActionResult? result, string? errorCode, string? errorMessage, CancellationToken ct)
     {
         var json = await SendAsync(HttpMethod.Post, Route(sessionId, "studio/ack"),
-            JsonSerializer.Serialize(new { sessionId, resourceProject = project, actionId, status, result }, RuntimeLifecycleJournal.Json), ct);
+            JsonSerializer.Serialize(new { sessionId, resourceProject = project, actionId, status, result, errorCode, errorMessage }, RuntimeLifecycleJournal.Json), ct);
         using var doc = JsonDocument.Parse(json);
         var data = Data(doc.RootElement);
         if (data.GetProperty("actionId").GetString() != actionId || data.GetProperty("status").GetString() != status)
@@ -127,6 +131,8 @@ public sealed class JavaRuntimeClient : IRuntimeLifecycleObserver, IDisposable
     public static JsonElement Data(JsonElement root)
     {
         if (!root.TryGetProperty("data", out var data)) return root;
+        if (root.TryGetProperty("code", out var apiCode) && (!apiCode.TryGetInt32(out var codeNum) || codeNum != 200))
+            throw new InvalidOperationException("Java runtime envelope indicates failure.");
         if (root.TryGetProperty("status", out var status) && (!status.TryGetInt32(out var code) || code != 200))
             throw new InvalidOperationException("Java runtime envelope indicates failure.");
         return data;
