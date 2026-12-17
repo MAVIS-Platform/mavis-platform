@@ -31,13 +31,14 @@ export default function LoginPage() {
   const { t } = useLocale();
   const api = useApi();
   const login = useApiMutation("mockLogin");
-  const real = useApiMutation("signIn");
+  const real = useApiMutation("signIn", { suppressToast: true });
   const client = useQueryClient();
   const router = useRouter();
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ email?: string | undefined; password?: string | undefined }>({});
   const submitting = useRef(false);
   const finish = async (session: { user: { role: AppRole } | null }) => {
     await client.cancelQueries();
@@ -60,14 +61,45 @@ export default function LoginPage() {
   }
   async function signInWith(targetEmail: string, targetPassword: string) {
     if (submitting.current) return;
-    setEmail(targetEmail);
+    const trimmedEmail = targetEmail.trim();
+    const nextFieldErrors: { email?: string; password?: string } = {};
+    if (!trimmedEmail) {
+      nextFieldErrors.email = t(
+        "Email is required. Enter your registered email address.",
+        "Vui lòng nhập địa chỉ email đã đăng ký tài khoản.",
+      );
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextFieldErrors.email = t(
+        "Email format is invalid (e.g. name@fpt.edu.vn). Please check and re-enter.",
+        "Định dạng email chưa hợp lệ (ví dụ: sv@fpt.edu.vn). Vui lòng kiểm tra lại.",
+      );
+    }
+    if (!targetPassword) {
+      nextFieldErrors.password = t(
+        "Password is required. Enter your account password.",
+        "Vui lòng nhập mật khẩu đăng nhập của bạn.",
+      );
+    }
+    if (nextFieldErrors.email || nextFieldErrors.password) {
+      setFieldErrors(nextFieldErrors);
+      return;
+    }
+    setFieldErrors({});
+    setEmail(trimmedEmail);
     setPassword(targetPassword);
     submitting.current = true;
     try {
-      const session = await real.mutateAsync({ email: targetEmail.trim(), password: targetPassword });
+      const session = await real.mutateAsync({ email: trimmedEmail, password: targetPassword });
       setPassword("");
       await finish(session);
-    } catch {
+    } catch (error) {
+      const serverFields = normalizeError(error).fieldErrors;
+      if (serverFields) {
+        setFieldErrors({
+          ...(serverFields["email"] ? { email: serverFields["email"] } : {}),
+          ...(serverFields["password"] ? { password: serverFields["password"] } : {}),
+        });
+      }
       /* Keep input for correction. */
     } finally {
       submitting.current = false;
@@ -241,6 +273,7 @@ export default function LoginPage() {
           ) : (
             <form
               method="post"
+              noValidate
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
@@ -260,13 +293,24 @@ export default function LoginPage() {
                     type="email"
                     autoComplete="username"
                     required
+                    aria-invalid={Boolean(fieldErrors.email)}
                     placeholder="you@example.com"
-                    className="h-10 border-slate-300 bg-slate-50/70 pl-10 text-foreground dark:border-border dark:bg-background/60"
+                    className={`h-10 bg-slate-50/70 pl-10 text-foreground dark:bg-background/60 ${
+                      fieldErrors.email ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
+                    }`}
                     value={email}
                     disabled={real.isPending}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                    }}
                   />
                 </div>
+                {fieldErrors.email && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {fieldErrors.email}
+                  </p>
+                )}
               </div>
               <div className="space-y-1">
                 <div className="flex items-center justify-between gap-2">
@@ -287,11 +331,17 @@ export default function LoginPage() {
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
                     required
+                    aria-invalid={Boolean(fieldErrors.password)}
                     placeholder={t("Enter your password", "Nhập mật khẩu của bạn")}
-                    className="h-10 border-slate-300 bg-slate-50/70 pr-11 text-foreground dark:border-border dark:bg-background/60"
+                    className={`h-10 bg-slate-50/70 pr-11 text-foreground dark:bg-background/60 ${
+                      fieldErrors.password ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
+                    }`}
                     value={password}
                     disabled={real.isPending}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    }}
                   />
                   <button
                     type="button"
@@ -308,6 +358,11 @@ export default function LoginPage() {
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
+                {fieldErrors.password && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {fieldErrors.password}
+                  </p>
+                )}
               </div>
               {real.isError && (
                 <div className="space-y-2">

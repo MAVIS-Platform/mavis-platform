@@ -9,18 +9,21 @@ export function VerificationCodeInput({
   onChange,
   disabled,
   autoFocus = false,
+  error,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
   autoFocus?: boolean;
+  error?: string | undefined;
 }) {
   const id = useId();
   const { t } = useLocale();
+  const hasError = Boolean(error);
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="text-sm font-medium">
-        {t("Verification code")}
+        {t("Verification code", "Mã xác minh 6 chữ số")}
       </label>
       <InputOTP
         id={id}
@@ -34,7 +37,8 @@ export function VerificationCodeInput({
         autoFocus={autoFocus}
         required
         disabled={disabled}
-        aria-describedby={`${id}-hint`}
+        aria-invalid={hasError}
+        aria-describedby={hasError ? `${id}-error` : `${id}-hint`}
         containerClassName="w-full"
         pasteTransformer={(text) => text.replace(/[\s-]/g, "")}
       >
@@ -43,14 +47,22 @@ export function VerificationCodeInput({
             <InputOTPSlot
               key={index}
               index={index}
-              className="h-11 min-w-0 flex-1 rounded-md border border-input text-lg first:rounded-md last:rounded-md"
+              className={`h-11 min-w-0 flex-1 rounded-md border text-lg first:rounded-md last:rounded-md ${
+                hasError ? "border-destructive ring-1 ring-destructive/30" : "border-input"
+              }`}
             />
           ))}
         </InputOTPGroup>
       </InputOTP>
-      <p id={`${id}-hint`} className="text-xs text-muted-foreground">
-        {t("Enter the six-digit code from your email.")}
-      </p>
+      {hasError ? (
+        <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
+          {error}
+        </p>
+      ) : (
+        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+          {t("Enter the six-digit code from your email.", "Nhập 6 chữ số đã được gửi tới email của bạn.")}
+        </p>
+      )}
     </div>
   );
 }

@@ -26,10 +26,13 @@ export function authBackendCode(path: string, status: number, raw: unknown): Pub
       (["auth/login", "auth/google", "auth/github"].includes(path) && code.startsWith("LOGIN_")))
   )
     return code;
+  if (path === "auth/register" && status === 409) return "AUTH_EMAIL_ALREADY_EXISTS";
   if (status === 429)
     return ["auth/resend-otp", "auth/forgot-password"].includes(path)
       ? "AUTH_RESEND_LIMIT"
       : "AUTH_RATE_LIMIT";
+  if ([502, 503, 504].includes(status) && ["auth/google", "auth/github"].includes(path))
+    return "AUTH_OAUTH_PROVIDER_UNAVAILABLE";
   // A generic 400 must never be guessed to mean an expired OTP or bad password.
   return [400, 422].includes(status) ? "AUTH_INPUT_INVALID" : "AUTH_SERVER";
 }

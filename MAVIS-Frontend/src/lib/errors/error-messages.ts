@@ -544,6 +544,18 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập. Vì lý do bảo mật, hệ thống cần xác thực lại. Vui lòng đăng nhập lại để tiếp tục tại trang hiện tại.",
     en: publicErrors.AUTH_UNAUTHORIZED,
   },
+  AUTH_EMAIL_ALREADY_EXISTS: {
+    vi: "Email này đã được đăng ký tài khoản MAVIS. Mỗi email chỉ dùng cho một tài khoản duy nhất. Hãy chuyển sang Đăng nhập hoặc chọn Quên mật khẩu nếu bạn không nhớ mật khẩu.",
+    en: publicErrors.AUTH_EMAIL_ALREADY_EXISTS,
+  },
+  AUTH_OTP_INCOMPLETE: {
+    vi: "Mã xác minh chưa đủ 6 chữ số. Mã OTP gồm đúng 6 chữ số được gửi trong email của bạn. Vui lòng kiểm tra email và nhập đủ 6 số.",
+    en: publicErrors.AUTH_OTP_INCOMPLETE,
+  },
+  AUTH_OAUTH_PROVIDER_UNAVAILABLE: {
+    vi: "Không thể kết nối với dịch vụ đăng nhập Google/GitHub lúc này do gián đoạn tạm thời từ nhà cung cấp. Vui lòng thử lại sau ít giây hoặc đăng nhập bằng Email và mật khẩu.",
+    en: publicErrors.AUTH_OAUTH_PROVIDER_UNAVAILABLE,
+  },
   ACCESS_DENIED: {
     vi: "Bạn không có quyền truy cập mục này hoặc thực hiện thao tác vừa chọn. Vai trò tài khoản hiện tại bị giới hạn với chức năng này. Hãy quay về trang làm việc của bạn.",
     en: publicErrors.ACCESS_DENIED,

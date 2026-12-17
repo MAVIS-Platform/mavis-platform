@@ -157,6 +157,12 @@ export const publicErrors = {
     "Some submitted fields are invalid. Review the highlighted fields and try again.",
   AUTH_UNAUTHORIZED:
     "Your session has expired or you are not signed in. Please sign in again to continue.",
+  AUTH_EMAIL_ALREADY_EXISTS:
+    "An account with this email already exists. Sign in or reset your password.",
+  AUTH_OTP_INCOMPLETE:
+    "Verification code must contain all 6 digits. Check your email and enter all 6 numbers.",
+  AUTH_OAUTH_PROVIDER_UNAVAILABLE:
+    "The third-party login service is temporarily unavailable. Please retry or sign in with email.",
   ACCESS_DENIED:
     "You do not have permission to perform this action or view this resource.",
   NOTIFICATION_INVALID_REQUEST:

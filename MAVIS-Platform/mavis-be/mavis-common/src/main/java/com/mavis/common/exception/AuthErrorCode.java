@@ -22,7 +22,12 @@ public enum AuthErrorCode {
     AUTH_EMAIL_DELIVERY(ErrorCode.INTERNAL_SERVER_ERROR, "We couldn't send the email right now. Please try again later."),
     AUTH_OAUTH_UNCONFIGURED(ErrorCode.INTERNAL_SERVER_ERROR, "Third-party sign-in is not configured for this workspace."),
     AUTH_OAUTH_FAILED(ErrorCode.UNAUTHORIZED, "Third-party sign-in failed. Please try again."),
-    AUTH_OAUTH_EMAIL_UNVERIFIED(ErrorCode.FORBIDDEN, "Your third-party account must have a verified email address to sign in.");
+    AUTH_OAUTH_EMAIL_UNVERIFIED(ErrorCode.FORBIDDEN, "Your third-party account must have a verified email address to sign in."),
+    AUTH_OAUTH_PROVIDER_UNAVAILABLE(ErrorCode.SERVICE_UNAVAILABLE, "The third-party authentication service is temporarily unavailable."),
+    AUTH_EMAIL_ALREADY_EXISTS(ErrorCode.CONFLICT, "An account with this email already exists."),
+    AUTH_OTP_INCOMPLETE(ErrorCode.BAD_REQUEST, "Enter the complete six-digit verification code."),
+    AUTH_RATE_LIMIT(ErrorCode.TOO_MANY_REQUESTS, "Too many attempts. Please wait a moment and try again."),
+    AUTH_RESEND_LIMIT(ErrorCode.TOO_MANY_REQUESTS, "Please wait before requesting another verification code.");
 
     private final ErrorCode status;
     private final String message;

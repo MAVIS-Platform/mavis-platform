@@ -95,7 +95,8 @@ public class AuthServiceImpl implements AuthService {
         String normalizedEmail = normalizeEmail(request.getEmail());
         if (userRepository.existsByEmail(normalizedEmail)
                 || userRepository.findByEmailIgnoreCase(normalizedEmail).isPresent()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Email is already in use");
+            throw new AuthException(AuthErrorCode.AUTH_EMAIL_ALREADY_EXISTS)
+                    .withFieldErrors(java.util.Map.of("email", AuthErrorCode.AUTH_EMAIL_ALREADY_EXISTS.getMessage()));
         }
 
         Role studentRole = roleRepository.findByCode("STUDENT")
@@ -145,7 +146,7 @@ public class AuthServiceImpl implements AuthService {
                     return new AuthException(AuthErrorCode.AUTH_CODE_INVALID);
                 });
 
-        if (!"PENDING_VERIFICATION".equals(user.getStatus()) && !"ACTIVE".equals(user.getStatus()))
+        if (!"PENDING_VERIFICATION".equals(user.getStatus()))
             throw new AuthException(AuthErrorCode.AUTH_VERIFICATION_UNAVAILABLE);
 
         UserOtp userOtp;
@@ -155,8 +156,6 @@ public class AuthServiceImpl implements AuthService {
             if (abuseGuard != null) abuseGuard.failure("OTP_VERIFY", normalizedEmail);
             throw ex;
         }
-        if (!"PENDING_VERIFICATION".equals(user.getStatus()))
-            throw new AuthException(AuthErrorCode.AUTH_VERIFICATION_UNAVAILABLE);
 
         // Cập nhật trạng thái
         userOtp.setUsed(true);
@@ -299,12 +298,15 @@ public class AuthServiceImpl implements AuthService {
     @Override
     @Transactional
     public void forgotPassword(com.mavis.platform.auth.dto.ForgotPasswordRequest request) {
-        User user = findByEmailNormalized(request.getEmail())
+        String normalizedEmail = normalizeEmail(request.getEmail());
+        if (abuseGuard != null) abuseGuard.recordAndCheckCooldown("OTP_FORGOT", normalizedEmail, 60);
+        User user = findByEmailNormalized(normalizedEmail)
                 .orElse(null);
 
         // One public response for missing, unverified, blocked and active users.
         if (user == null || !"ACTIVE".equals(user.getStatus())) return;
 
+        invalidateUnusedOtps(user, "PASSWORD_RESET");
         // Generate OTP
         String otpCode = String.format("%06d", OTP_RANDOM.nextInt(1_000_000));
         UserOtp userOtp = UserOtp.builder()
@@ -331,6 +333,10 @@ public class AuthServiceImpl implements AuthService {
                     return new AuthException(AuthErrorCode.AUTH_RESET_INVALID);
                 });
 
+        if ("LOCKED".equals(user.getStatus()) || "INACTIVE".equals(user.getStatus())) {
+            throw new AuthException(AuthErrorCode.LOGIN_LOCKED);
+        }
+
         UserOtp userOtp;
         try {
             userOtp = requireOtp(user, request.getOtpCode(), "PASSWORD_RESET");
@@ -344,17 +350,21 @@ public class AuthServiceImpl implements AuthService {
 
         user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
         userRepository.save(user);
+        if (refreshSessions != null) refreshSessions.revokeAllForUser(user.getId());
         if (abuseGuard != null) abuseGuard.success("OTP_RESET", normalizedEmail, user.getId());
     }
 
     @Override
     @Transactional
     public void resendOtp(String email) {
-        User user = findByEmailNormalized(email)
+        String normalizedEmail = normalizeEmail(email);
+        if (abuseGuard != null) abuseGuard.recordAndCheckCooldown("OTP_RESEND", normalizedEmail, 60);
+        User user = findByEmailNormalized(normalizedEmail)
                 .orElse(null);
 
         if (user == null || !"PENDING_VERIFICATION".equals(user.getStatus())) return;
 
+        invalidateUnusedOtps(user, "EMAIL_VERIFICATION");
         // Tạo OTP mới
         String otpCode = String.format("%06d", OTP_RANDOM.nextInt(1_000_000));
         UserOtp userOtp = UserOtp.builder()
@@ -368,6 +378,13 @@ public class AuthServiceImpl implements AuthService {
 
         // Gửi email
         emailService.requestOtpEmail(user.getEmail(), otpCode, "EMAIL_VERIFICATION");
+    }
+
+    private void invalidateUnusedOtps(User user, String purpose) {
+        var existingOtps = userOtpRepository.findByUserAndPurposeAndIsUsedFalse(user, purpose);
+        if (existingOtps == null || existingOtps.isEmpty()) return;
+        existingOtps.forEach(otp -> otp.setUsed(true));
+        userOtpRepository.saveAll(existingOtps);
     }
 
     private UserOtp requireOtp(User user, String code, String purpose) {

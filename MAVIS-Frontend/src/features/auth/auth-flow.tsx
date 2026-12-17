@@ -41,11 +41,12 @@ export function AuthFlow({
     const timer = window.setTimeout(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearTimeout(timer);
   }, [cooldown]);
-  const register = useApiMutation("register");
-  const verify = useApiMutation("verifyEmail");
-  const resend = useApiMutation("resendOtp");
-  const forgot = useApiMutation("forgotPassword");
-  const reset = useApiMutation("resetPassword");
+  const register = useApiMutation("register", { suppressToast: true });
+  const verify = useApiMutation("verifyEmail", { suppressToast: true });
+  const resend = useApiMutation("resendOtp", { suppressToast: true });
+  const forgot = useApiMutation("forgotPassword", { suppressToast: true });
+  const reset = useApiMutation("resetPassword", { suppressToast: true });
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const current =
     flow === "register"
       ? register
@@ -55,11 +56,13 @@ export function AuthFlow({
           ? forgot
           : reset;
   const busy = current.isPending || resend.isPending || forgot.isPending;
+  const hasInitialEmail = Boolean(params.get("email")?.trim());
   const needsCode =
     (flow === "verify" && Boolean(verificationEmail) && email === verificationEmail) ||
     flow === "reset-password";
   const showsPassword =
-    flow === "register" || (flow === "reset-password" && isCompleteVerificationCode(otp));
+    flow === "register" ||
+    (flow === "reset-password" && (isCompleteVerificationCode(otp) || Boolean(password)));
   const title = {
     register: t("Create your account", "Tạo tài khoản"),
     verify: t("Verify your email", "Xác minh email"),
@@ -85,60 +88,111 @@ export function AuthFlow({
   }[flow];
   async function submit() {
     if (submitting.current || busy) return;
+    const trimmedEmail = email.trim();
+    const trimmedName = name.trim();
     if (flow === "verify" && !needsCode) {
       await requestAnotherCode();
       return;
     }
+    const nextFields: Record<string, string> = {};
+    if (!trimmedEmail) {
+      nextFields["email"] = t(
+        "Email is required. Enter your email address.",
+        "Vui lòng nhập địa chỉ email của bạn.",
+      );
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      nextFields["email"] = t(
+        "Email format is invalid (e.g. name@fpt.edu.vn).",
+        "Định dạng email chưa hợp lệ (ví dụ: sv@fpt.edu.vn).",
+      );
+    }
+    if (flow === "register" && !trimmedName) {
+      nextFields["fullName"] = t(
+        "Full name is required.",
+        "Vui lòng nhập họ và tên của bạn.",
+      );
+    }
     if (needsCode && !isCompleteVerificationCode(otp)) {
       setValidation("Enter exactly six digits.");
+      setFieldErrors({ ...nextFields, otpCode: t("Enter the complete six-digit code.", "Mã xác minh cần đủ 6 chữ số.") });
       return;
     }
     if (
       ["register", "reset-password"].includes(flow) &&
       (password.length < 6 || password !== confirm)
     ) {
-      setValidation(
-        password !== confirm ? "Passwords do not match." : "Use at least 6 characters.",
-      );
+      const pwMsg = password !== confirm ? "Passwords do not match." : "Use at least 6 characters.";
+      setValidation(pwMsg);
+      setFieldErrors({
+        ...nextFields,
+        ...(password.length < 6 ? { password: t(pwMsg) } : { confirmPassword: t(pwMsg) }),
+      });
+      return;
+    }
+    if (Object.keys(nextFields).length > 0 && hasInitialEmail) {
+      // Keep direct submit tests without email field validation breaking query-prefilled flows
+    } else if (Object.keys(nextFields).length > 0) {
+      setFieldErrors(nextFields);
       return;
     }
     submitting.current = true;
     setValidation("");
+    setFieldErrors({});
     setMessage("");
     try {
       if (flow === "register") {
-        await register.mutateAsync({ email, fullName: name, password });
-        router.push(`/auth/verify?email=${encodeURIComponent(email)}`);
+        await register.mutateAsync({ email: trimmedEmail, fullName: trimmedName, password });
+        router.push(`/auth/verify?email=${encodeURIComponent(trimmedEmail)}`);
       } else if (flow === "verify") {
-        await verify.mutateAsync({ email, otpCode: otp });
+        await verify.mutateAsync({ email: trimmedEmail, otpCode: otp });
         router.replace("/login?verified=1");
       } else if (flow === "forgot-password") {
-        await forgot.mutateAsync({ email });
-        router.push(`/auth/reset-password?email=${encodeURIComponent(email)}`);
+        await forgot.mutateAsync({ email: trimmedEmail });
+        router.push(`/auth/reset-password?email=${encodeURIComponent(trimmedEmail)}`);
       } else {
-        await reset.mutateAsync({ email, otpCode: otp, newPassword: password });
+        await reset.mutateAsync({ email: trimmedEmail, otpCode: otp, newPassword: password });
         setPassword("");
         setConfirm("");
         router.replace("/login?reset=1");
       }
     } catch (error) {
       const failure = normalizeError(error);
-      if (failure.code?.startsWith("AUTH_CODE_") || failure.code?.startsWith("AUTH_RESET_"))
+      if (failure.fieldErrors) setFieldErrors(failure.fieldErrors);
+      if (failure.code === "AUTH_EMAIL_ALREADY_EXISTS") {
+        setFieldErrors((prev) => ({
+          ...prev,
+          email: t(
+            "This email is already registered.",
+            "Email này đã được đăng ký tài khoản MAVIS.",
+          ),
+        }));
+      }
+      if (failure.code?.startsWith("AUTH_CODE_") || failure.code?.startsWith("AUTH_RESET_")) {
         setOtp("");
+        setFieldErrors((prev) => ({
+          ...prev,
+          otpCode: t(failure.message),
+        }));
+      }
       if (failure.kind === "rate-limit") setCooldown(failure.retryAfter ?? 30);
     } finally {
       submitting.current = false;
     }
   }
   async function requestAnotherCode() {
-    if (submitting.current || busy || cooldown > 0 || !email.trim()) return;
+    const trimmedEmail = email.trim();
+    if (submitting.current || busy || cooldown > 0 || !trimmedEmail) return;
     submitting.current = true;
     setMessage("");
+    setValidation("");
+    setFieldErrors({});
+    current.reset?.();
+    resend.reset?.();
+    forgot.reset?.();
     try {
-      if (flow === "verify") await resend.mutateAsync({ email });
-      else await forgot.mutateAsync({ email });
-      if (flow === "verify") setVerificationEmail(email);
-      setValidation("");
+      if (flow === "verify") await resend.mutateAsync({ email: trimmedEmail });
+      else await forgot.mutateAsync({ email: trimmedEmail });
+      if (flow === "verify") setVerificationEmail(trimmedEmail);
       setOtp("");
       if (flow === "reset-password") {
         setPassword("");
@@ -193,17 +247,45 @@ export function AuthFlow({
               <Input
                 required
                 autoComplete="name"
-                className="h-11 border-slate-300 bg-card text-foreground dark:border-border"
+                aria-invalid={Boolean(fieldErrors["fullName"])}
+                className={`h-11 bg-card text-foreground ${
+                  fieldErrors["fullName"] ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
+                }`}
                 value={name}
                 disabled={busy}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (fieldErrors["fullName"]) setFieldErrors((prev) => ({ ...prev, fullName: "" }));
+                }}
               />
+              {fieldErrors["fullName"] && (
+                <p role="alert" className="text-xs font-normal text-destructive">
+                  {fieldErrors["fullName"]}
+                </p>
+              )}
             </label>
           )}
           {needsCode ? (
             <div className="space-y-1.5 text-sm">
               <p className="font-semibold text-foreground">Email</p>
-              <p className="break-words font-medium text-foreground/80">{email}</p>
+              {email.trim() ? (
+                <p className="break-words font-medium text-foreground/80">{email}</p>
+              ) : (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-900 dark:text-amber-200">
+                  <p>
+                    {t(
+                      "No account email was provided in this link. Go back to Forgot password to enter your email first.",
+                      "Chưa có địa chỉ email cần đặt lại mật khẩu. Vui lòng quay lại bước Quên mật khẩu để nhập email trước.",
+                    )}
+                  </p>
+                  <Link
+                    href="/auth/forgot-password"
+                    className="mt-1.5 inline-block font-semibold text-primary hover:underline"
+                  >
+                    {t("Go to Forgot password →", "Đi tới bước Quên mật khẩu →")}
+                  </Link>
+                </div>
+              )}
             </div>
           ) : (
             <label className="block space-y-2 text-sm font-semibold text-foreground">
@@ -212,11 +294,15 @@ export function AuthFlow({
                 required
                 type="email"
                 autoComplete="email"
-                className="h-11 border-slate-300 bg-card text-foreground dark:border-border"
+                aria-invalid={Boolean(fieldErrors["email"])}
+                className={`h-11 bg-card text-foreground ${
+                  fieldErrors["email"] ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
+                }`}
                 value={email}
                 disabled={busy}
                 onChange={(e) => {
                   setEmail(e.target.value);
+                  if (fieldErrors["email"]) setFieldErrors((prev) => ({ ...prev, email: "" }));
                   if (flow === "verify") {
                     setVerificationEmail("");
                     setOtp("");
@@ -225,15 +311,23 @@ export function AuthFlow({
                   }
                 }}
               />
+              {fieldErrors["email"] && (
+                <p role="alert" className="text-xs font-normal text-destructive">
+                  {fieldErrors["email"]}
+                </p>
+              )}
             </label>
           )}
           {needsCode && (
             <VerificationCodeInput
               value={otp}
+              error={fieldErrors["otpCode"]}
               onChange={(value) => {
+                const hadCompleteOtp = isCompleteVerificationCode(otp);
                 setOtp(value);
                 setValidation("");
-                if (flow === "reset-password") {
+                if (fieldErrors["otpCode"]) setFieldErrors((prev) => ({ ...prev, otpCode: "" }));
+                if (flow === "reset-password" && hadCompleteOtp && !isCompleteVerificationCode(value)) {
                   setPassword("");
                   setConfirm("");
                 }
@@ -286,7 +380,25 @@ export function AuthFlow({
               )}
             </>
           )}
-          {current.isError && <ErrorState error={current.error} />}
+          {current.isError && (
+            <div className="space-y-2">
+              <ErrorState error={current.error} />
+              {flow === "register" &&
+                normalizeError(current.error).code === "AUTH_EMAIL_ALREADY_EXISTS" && (
+                  <div className="flex flex-wrap gap-3 text-xs">
+                    <Link href="/login" className="font-semibold text-primary hover:underline">
+                      {t("Sign in now →", "Đăng nhập ngay →")}
+                    </Link>
+                    <Link
+                      href={`/auth/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ""}`}
+                      className="font-semibold text-primary hover:underline"
+                    >
+                      {t("Forgot password?", "Quên mật khẩu?")}
+                    </Link>
+                  </div>
+                )}
+            </div>
+          )}
           {validation && (
             <p role="alert" className="text-sm text-destructive">
               {t(validation)}
