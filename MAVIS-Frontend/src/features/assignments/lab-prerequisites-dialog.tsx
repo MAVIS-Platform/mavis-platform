@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { Assignment } from "./requirements";
 
 type LabPrerequisite = { assignmentId: string; prerequisiteAssignmentIds: string[] };
@@ -126,7 +127,7 @@ export function LabPrerequisitesDialog({
         )}
         {save.error && !error && (
           <p role="alert" className="text-sm text-destructive">
-            {save.error.message}
+            {getLocalizedErrorMessage(save.error, t("en", "vi") as "vi" | "en")}
           </p>
         )}
 

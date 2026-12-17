@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { ApiContext, SelectionContext } from "@/providers/app-context";
 import type { Operation, Request, Response } from "@/lib/api/contracts";
 import { normalizeError } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { hasPermission, type Permission } from "@/lib/auth/permissions";
 import {
   mutationInvalidations,
@@ -114,7 +115,10 @@ export function useApiQuery<K extends Operation>(
   }, [terminal, terminalScope, operation, client]);
   return query;
 }
-export function useApiMutation<K extends Operation>(operation: K) {
+export function useApiMutation<K extends Operation>(
+  operation: K,
+  options?: { suppressToast?: boolean },
+) {
   const api = useApi();
   const client = useQueryClient();
   type MutationContext = {
@@ -333,7 +337,9 @@ export function useApiMutation<K extends Operation>(operation: K) {
       for (const [key, cached] of context?.notificationSnapshots ?? []) {
         client.setQueryData(key, cached);
       }
-      toast.error(normalizeError(error).message);
+      if (!options?.suppressToast) {
+        toast.error(getLocalizedErrorMessage(error));
+      }
     },
   });
 }

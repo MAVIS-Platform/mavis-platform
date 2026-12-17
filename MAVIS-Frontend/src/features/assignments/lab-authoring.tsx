@@ -24,6 +24,7 @@ import { ConfirmDialog } from "@/components/shared/forms";
 import { ErrorState, LoadingState, RequestState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery, useSelection, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { useCourseSetup } from "@/features/workspaces/course-access";
@@ -466,7 +467,7 @@ export function LabAuthoring() {
           "Thao tác này sẽ xóa Lab khỏi Thư viện. Nếu Lab đang có trong Danh sách Lab, Lab cũng sẽ được gỡ khỏi danh sách đó.",
         )}
         pending={deleteLibraryLab.isPending}
-        error={deleteLibraryLab.error ? <p className="text-sm text-destructive">{deleteLibraryLab.error.message}</p> : undefined}
+        error={deleteLibraryLab.error ? <p className="text-sm text-destructive">{getLocalizedErrorMessage(deleteLibraryLab.error, t("en", "vi") as "vi" | "en")}</p> : undefined}
         onConfirm={() => {
           if (!libraryLabToRemove) return;
           deleteLibraryLab.mutate(

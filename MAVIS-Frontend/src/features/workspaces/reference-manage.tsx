@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/shared/forms";
 import { useApi, useApiMutation, useApiQuery, usePermission } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { AnalysisJob, Project } from "@/types/domain";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 
@@ -431,7 +432,7 @@ export function ReferenceManagement({ workspaceId }: { workspaceId: string }) {
         error={
           deleteReference.error ? (
             <p role="alert" className="text-sm text-destructive">
-              {deleteReference.error.message}
+              {getLocalizedErrorMessage(deleteReference.error, t("en", "vi") as "vi" | "en")}
             </p>
           ) : undefined
         }

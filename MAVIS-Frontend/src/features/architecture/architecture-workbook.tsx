@@ -1,4 +1,5 @@
 "use client";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useApi, useApiQuery } from "@/hooks/use-api";
@@ -81,7 +82,7 @@ export function ArchitectureWorkbook({ modelId }: { modelId: string }) {
         "application/xml;charset=utf-8",
       );
     } catch (error) {
-      setError(error instanceof Error ? error.message : "Could not export architecture pack");
+      setError(getLocalizedErrorMessage(error));
     } finally {
       setPacking(false);
     }

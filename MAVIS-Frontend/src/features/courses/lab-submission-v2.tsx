@@ -8,6 +8,7 @@ import { Camera, CheckCircle2, FileText, Lock, PlayCircle, Target } from "lucide
 import { Button } from "@/components/ui/button";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { formatTenScaleScore } from "@/lib/format/course-display";
 import { DetailPanel } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
@@ -638,7 +639,7 @@ export function LabSubmissionV2({
           )}
           {submit.error && (
             <p role="alert" className="text-sm text-destructive">
-              {t(submit.error.message)}
+              {getLocalizedErrorMessage(submit.error, locale)}
             </p>
           )}
 

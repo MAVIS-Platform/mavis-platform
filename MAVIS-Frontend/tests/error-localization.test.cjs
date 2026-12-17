@@ -1,0 +1,87 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const ts = require("typescript");
+
+const root = path.resolve(__dirname, "..");
+
+function registerTsLoader() {
+  require.extensions[".ts"] = (module, filename) => {
+    const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    module._compile(
+      output.replace(
+        /require\(["']@\/([^"']+)["']\)/g,
+        (_, name) => `require(${JSON.stringify(path.join(root, "src", name))})`,
+      ),
+      filename,
+    );
+  };
+}
+
+test("C03: 100% of publicErrors and ErrorKinds have distinct VI/EN human-friendly copy without internal markers", () => {
+  registerTsLoader();
+  const { publicErrors, ApiError, fromStatus } = require("../src/lib/errors/api-error.ts");
+  const {
+    ERROR_CODE_MESSAGES,
+    ERROR_KIND_MESSAGES,
+    getLocalizedErrorMessage,
+    PUBLIC_ERROR_VI_DICTIONARY,
+  } = require("../src/lib/errors/error-messages.ts");
+
+  const forbiddenInternal = /\b(BR-\d+|STEP_\d+|DOCKER_UP_FAILED|Exception|StackTrace)\b/;
+
+  for (const code of Object.keys(publicErrors)) {
+    const entry = ERROR_CODE_MESSAGES[code];
+    assert.ok(entry, `Missing ERROR_CODE_MESSAGES entry for ${code}`);
+    assert.ok(entry.vi && entry.vi.trim().length > 15, `Missing VI translation for ${code}`);
+    assert.ok(entry.en && entry.en.trim().length > 10, `Missing EN translation for ${code}`);
+    assert.notEqual(entry.vi, entry.en, `VI translation must differ from EN for ${code}`);
+    assert.doesNotMatch(entry.vi, forbiddenInternal, `Internal code leaked in VI for ${code}`);
+    assert.ok(PUBLIC_ERROR_VI_DICTIONARY[publicErrors[code]], `Missing dictionary entry for ${code}`);
+  }
+
+  const allKinds = [
+    "invalid",
+    "unauthorized",
+    "quota",
+    "forbidden",
+    "not-found",
+    "conflict",
+    "payload-too-large",
+    "unsupported-media",
+    "validation",
+    "rate-limit",
+    "server",
+    "bad-gateway",
+    "service-unavailable",
+    "network",
+    "cancelled",
+    "timeout",
+    "contract",
+    "unconfigured",
+  ];
+
+  for (const kind of allKinds) {
+    const entry = ERROR_KIND_MESSAGES[kind];
+    assert.ok(entry, `Missing ERROR_KIND_MESSAGES entry for ${kind}`);
+    assert.ok(entry.vi.trim().length > 15, `Missing VI translation for kind=${kind}`);
+    assert.ok(entry.en.trim().length > 10, `Missing EN translation for kind=${kind}`);
+    assert.notEqual(entry.vi, entry.en, `VI translation must differ from EN for kind=${kind}`);
+  }
+
+  const rateErr = new ApiError("rate-limit", 429, "AUTH_RESEND_LIMIT", 42);
+  const viRate = getLocalizedErrorMessage(rateErr, "vi");
+  assert.match(viRate, /42/);
+  assert.match(viRate, /OTP|gửi lại/i);
+
+  const sizeErr = new ApiError("payload-too-large", 413, "PAYLOAD_TOO_LARGE", undefined, undefined, { maxMb: 20 });
+  assert.match(getLocalizedErrorMessage(sizeErr, "vi"), /20 MB/);
+  assert.match(getLocalizedErrorMessage(fromStatus(402), "vi"), /AI|hạn mức/i);
+});

@@ -26,6 +26,7 @@ import {
 import { usePermission, useSelection } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { smartFormatTheoryMarkdown } from "./theory-markdown";
 
@@ -558,9 +559,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
           </p>
         ) : assets.isError ? (
           <p role="alert" className="p-4 text-sm text-destructive">
-            {assets.error instanceof Error
-              ? assets.error.message
-              : t("Could not load theory library.", "Không tải được thư viện lý thuyết.")}
+            {getLocalizedErrorMessage(assets.error, locale)}
           </p>
         ) : (assets.data ?? []).length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">
@@ -614,7 +613,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       </div>
       {remove.error && (
         <p role="alert" className="text-xs text-destructive">
-          {remove.error.message}
+          {getLocalizedErrorMessage(remove.error, locale)}
         </p>
       )}
     </div>

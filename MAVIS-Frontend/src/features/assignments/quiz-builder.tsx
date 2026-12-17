@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatLocalizedDateTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { api, ApiError } from "@/lib/mainflow-api";
 import {
   DEFAULT_PASS_PERCENT,
@@ -426,7 +427,7 @@ export function QuizBuilder({
       )}
       {!assetMode && draft.isError && !(draft.error instanceof ApiError && draft.error.status === 404) && (
         <p role="alert" className="text-xs text-destructive">
-          {draft.error.message}
+          {getLocalizedErrorMessage(draft.error, locale)}
         </p>
       )}
 
@@ -730,7 +731,7 @@ export function QuizBuilder({
             <h3 className="font-semibold">{t("Published versions", "Phiên bản đã công bố")}</h3>
           </div>
           {versions.isPending && <p className="text-sm text-muted-foreground">{t("Loading versions…", "Đang tải phiên bản…")}</p>}
-          {versions.isError && <p role="alert" className="text-sm text-destructive">{versions.error.message}</p>}
+          {versions.isError && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(versions.error, locale)}</p>}
           {!versions.isPending && !versions.isError && !versions.data?.length && (
             <p className="text-sm text-muted-foreground">{t("No published Quiz yet.", "Chưa công bố Quiz.")}</p>
           )}
@@ -752,8 +753,8 @@ export function QuizBuilder({
         </ul>
       )}
       {message && <p role="status" className="break-words text-sm text-success">{message}</p>}
-      {saveDraft.error && <p role="alert" className="text-sm text-destructive">{saveDraft.error.message}</p>}
-      {!assetMode && publish.error && <p role="alert" className="text-sm text-destructive">{publish.error.message}</p>}
+      {saveDraft.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(saveDraft.error, locale)}</p>}
+      {!assetMode && publish.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(publish.error, locale)}</p>}
 
       <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
         {assetMode && onCancel && (

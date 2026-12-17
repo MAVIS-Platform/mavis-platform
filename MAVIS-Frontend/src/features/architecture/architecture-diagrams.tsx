@@ -33,6 +33,7 @@ import {
 import { generateDrawio } from "@/lib/drawio/generate";
 import type { DrawioTheme } from "@/lib/drawio/rules";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { layoutLocally } from "./drawio-local-layout";
 import type { SequenceSelectionContext } from "./three-e-content";
 
@@ -298,7 +299,7 @@ export function ArchitectureDiagrams({
         if (live) setGeneratedState({ targetKey, xml });
       })
       .catch((error) => {
-        if (live) setError(error instanceof Error ? error.message : "Diagram layout failed");
+        if (live) setError(getLocalizedErrorMessage(error, locale));
       });
     return () => {
       live = false;

@@ -4,6 +4,7 @@ import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { normalizeError } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 
 export function LoadingState({ label = "Loading…" }: { label?: string }) {
@@ -43,13 +44,13 @@ export function ErrorState({
   error: unknown;
   onRetry?: (() => void) | undefined;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   return (
     <div
       role="alert"
       className="space-y-3 rounded-lg border border-destructive/30 bg-destructive-subtle p-4 text-sm text-red-900 dark:text-red-200"
     >
-      <p className="font-medium">{t(normalizeError(error).message)}</p>
+      <p className="font-medium">{getLocalizedErrorMessage(error, locale)}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
           {t("Retry")}

@@ -1,5 +1,6 @@
 "use client";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 export function RuntimeStepperBanner({
   currentStep,
   projectId,
@@ -3015,9 +3016,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
       if (returnTo) next.set("returnTo", returnTo);
       router.push(`/sessions?${next.toString()}`);
     } catch (error) {
-      setRunMessage(
-        `Request failed: ${error instanceof Error ? error.message : String(error)}. Check sessions before retrying an execution request.`,
-      );
+      setRunMessage(getLocalizedErrorMessage(error));
     } finally {
       submitting.current = false;
     }

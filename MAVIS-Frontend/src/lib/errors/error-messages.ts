@@ -1,0 +1,690 @@
+import {
+  normalizeError,
+  publicErrors,
+  type ErrorKind,
+  type PublicErrorCode,
+} from "./api-error";
+
+export type ErrorLocale = "vi" | "en";
+
+export interface LocalizedErrorEntry {
+  vi: string;
+  en: string;
+}
+
+export const ERROR_KIND_MESSAGES: Record<ErrorKind, LocalizedErrorEntry> = {
+  invalid: {
+    vi: "Thông tin gửi lên chưa hợp lệ. Một số trường bị thiếu hoặc sai định dạng. Vui lòng kiểm tra các ô đánh dấu đỏ và thử lại.",
+    en: publicErrors.VALIDATION_ERROR,
+  },
+  unauthorized: {
+    vi: "Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập. Vì lý do bảo mật, hệ thống cần xác thực lại. Vui lòng đăng nhập lại để tiếp tục tại trang hiện tại.",
+    en: "Your session has expired or sign-in is required. Please sign in again to continue.",
+  },
+  quota: {
+    vi: "Hạn mức sử dụng AI hoặc tài nguyên hệ thống đã hết. Yêu cầu này tạm thời không thể thực hiện. Vui lòng thử lại sau hoặc liên hệ Quản trị viên để cấp thêm hạn mức.",
+    en: "AI or system usage quota has been exhausted. Please wait or contact an administrator.",
+  },
+  forbidden: {
+    vi: "Bạn không có quyền thực hiện thao tác này. Vai trò tài khoản hoặc trạng thái lớp hiện tại không cho phép truy cập. Hãy quay về trang làm việc của bạn hoặc liên hệ Giảng viên/Quản trị viên.",
+    en: "You do not have permission to perform this action.",
+  },
+  "not-found": {
+    vi: "Không tìm thấy dữ liệu bạn yêu cầu. Nội dung này có thể đã bị xóa hoặc đường dẫn không đúng. Vui lòng tải lại danh sách hoặc quay về trang trước.",
+    en: "This resource is no longer available. Refresh your selection and try again.",
+  },
+  conflict: {
+    vi: "Dữ liệu vừa được thay đổi ở nơi khác hoặc đang xung đột trạng thái hiện tại. Không thể ghi đè để tránh mất dữ liệu. Vui lòng tải lại bản mới nhất rồi thực hiện lại.",
+    en: "This version has changed. Reload the latest version before saving again.",
+  },
+  "payload-too-large": {
+    vi: "Tệp tải lên vượt quá dung lượng cho phép của hệ thống. Hãy chọn tệp nhẹ hơn hoặc nén gọn trước khi tải lại.",
+    en: "The uploaded file exceeds the maximum allowed size limit.",
+  },
+  "unsupported-media": {
+    vi: "Định dạng tệp hoặc kiểu dữ liệu gửi lên không được hỗ trợ. Hệ thống không thể đọc định dạng này. Vui lòng chuyển sang đúng định dạng yêu cầu rồi thử lại.",
+    en: "This file format or request content type is not supported.",
+  },
+  validation: {
+    vi: "Dữ liệu chưa đáp ứng đủ điều kiện nghiệp vụ. Một số mục bắt buộc vẫn còn thiếu hoặc chưa hợp lệ. Hãy kiểm tra thông báo chi tiết và bổ sung trước khi lưu.",
+    en: "Some values could not be accepted. Review the form and try again.",
+  },
+  "rate-limit": {
+    vi: "Bạn thao tác quá nhanh trong thời gian ngắn. Hệ thống tạm giới hạn để bảo vệ tài khoản và dịch vụ. Vui lòng đợi hết thời gian chờ rồi thử lại.",
+    en: "Too many requests. Wait a moment before retrying.",
+  },
+  server: {
+    vi: "Hệ thống gặp sự cố ngoài dự kiến khi xử lý yêu cầu. Dữ liệu của bạn vẫn được giữ an toàn. Vui lòng bấm Thử lại sau ít phút.",
+    en: "The service could not complete this request. Please retry in a moment.",
+  },
+  "bad-gateway": {
+    vi: "Không nhận được phản hồi hợp lệ từ dịch vụ xử lý phía sau. Dịch vụ liên kết có thể đang khởi động lại. Vui lòng đợi vài giây rồi bấm Thử lại.",
+    en: "The backend service returned an invalid response. Wait a moment and retry.",
+  },
+  "service-unavailable": {
+    vi: "Dịch vụ đang tạm bảo trì hoặc quá tải cục bộ. Yêu cầu chưa thể thực hiện ngay lúc này. Vui lòng đợi một lát rồi bấm Thử lại.",
+    en: "The service is temporarily unavailable. Please wait a moment and retry.",
+  },
+  network: {
+    vi: "Mất kết nối mạng tới máy chủ MAVIS. Thiết bị hiện không thể liên lạc với hệ thống. Hãy kiểm tra kết nối Wi-Fi/mạng rồi bấm Thử lại.",
+    en: "Unable to reach the server. Check your internet connection and retry.",
+  },
+  cancelled: {
+    vi: "Yêu cầu vừa được hủy bỏ trước khi hoàn tất. Chưa có thay đổi nào bị ghi nhận. Bạn có thể thực hiện lại thao tác bất cứ lúc nào.",
+    en: "The request was cancelled before completion. You can try again.",
+  },
+  timeout: {
+    vi: "Yêu cầu xử lý quá thời gian chờ. Máy chủ đang bận hoặc đường truyền mạng chậm. Vui lòng kiểm tra kết nối và bấm Thử lại.",
+    en: "The service took too long to respond. Please check your connection and retry.",
+  },
+  contract: {
+    vi: "Dữ liệu phản hồi từ máy chủ chưa đúng cấu trúc giao diện hỗ trợ. Có thể hệ thống vừa cập nhật phiên bản mới. Vui lòng tải lại trang hoặc báo Quản trị viên.",
+    en: "The service returned data this interface cannot read. Refresh the page or contact your administrator.",
+  },
+  unconfigured: {
+    vi: "Tính năng này chưa được cấu hình đầy đủ trên máy chủ kết nối. Hệ thống chưa thể thực thi tác vụ. Vui lòng liên hệ Quản trị viên để kiểm tra cấu hình.",
+    en: "This backend operation is not configured. Ask your administrator to complete integration.",
+  },
+};
+
+export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> = {
+  PREFLIGHT_FAILED: {
+    vi: "Mã nguồn bài Lab chưa đạt kiểm tra cấu hình khởi chạy. Môi trường thực hành còn thiếu thiết lập cần thiết để chạy Docker. Vui lòng báo Giảng viên kiểm tra lại cấu hình Studio.",
+    en: publicErrors.PREFLIGHT_FAILED,
+  },
+  INCOMPLETE_SCENARIO: {
+    vi: "Phiên thực hành chưa có thao tác hợp lệ nào được xác nhận. Bạn cần thực hiện ít nhất một lệnh Bật, Tạm dừng hoặc Thay đổi số bản sao trước khi kết thúc. Hãy thao tác trên sơ đồ rồi bấm Hoàn tất lại.",
+    en: publicErrors.INCOMPLETE_SCENARIO,
+  },
+  DELETE_BUSY: {
+    vi: "Không thể xóa mục này vì đang có tiến trình phân tích hoặc phiên thực hành chạy ngầm. Việc xóa ngay lúc này sẽ làm gián đoạn xử lý. Hãy dừng các tiến trình đang chạy rồi thử xóa lại.",
+    en: publicErrors.DELETE_BUSY,
+  },
+  DELETE_PROTECTED: {
+    vi: "Không thể xóa dữ liệu này vì đang được gắn làm nguồn tham chiếu đã xuất bản hoặc liên kết với bài nộp của sinh viên. Hệ thống bắt buộc giữ lại để bảo toàn minh chứng học tập. Vui lòng chọn nguồn khác nếu cần dọn dẹp.",
+    en: publicErrors.DELETE_PROTECTED,
+  },
+  DELETE_REFERENCED: {
+    vi: "Bản chụp mã nguồn này đang có phiên bản mô hình hoặc dữ liệu phụ thuộc liên kết tới. Cần xóa dữ liệu phụ thuộc qua quy trình tương ứng trước hoặc giữ nguyên bản chụp này.",
+    en: publicErrors.DELETE_REFERENCED,
+  },
+  LOGIN_CREDENTIALS: {
+    vi: "Email hoặc mật khẩu chưa chính xác. Thông tin đăng nhập không khớp với tài khoản đã đăng ký. Vui lòng kiểm tra lại hoặc chọn Quên mật khẩu nếu cần đặt lại.",
+    en: publicErrors.LOGIN_CREDENTIALS,
+  },
+  LOGIN_VERIFICATION: {
+    vi: "Tài khoản của bạn chưa xác minh địa chỉ email. Hệ thống yêu cầu xác thực email trước khi đăng nhập lần đầu. Vui lòng kiểm tra hộp thư để nhập mã OTP 6 chữ số.",
+    en: publicErrors.LOGIN_VERIFICATION,
+  },
+  LOGIN_LOCKED: {
+    vi: "Tài khoản này đang bị tạm khóa hoặc vô hiệu hóa. Bạn không thể đăng nhập hay đặt lại mật khẩu lúc này. Vui lòng liên hệ Quản trị viên để được hỗ trợ mở khóa.",
+    en: publicErrors.LOGIN_LOCKED,
+  },
+  AUTH_CODE_INVALID: {
+    vi: "Mã xác minh 6 chữ số chưa chính xác. Mã bạn nhập không khớp với email mới nhất từ hệ thống. Vui lòng kiểm tra lại hộp thư (kể cả thư rác) và nhập lại đúng mã.",
+    en: publicErrors.AUTH_CODE_INVALID,
+  },
+  AUTH_CODE_EXPIRED: {
+    vi: "Mã xác minh đã hết hiệu lực. Mỗi mã OTP chỉ có giá trị trong thời gian quy định để đảm bảo an toàn. Hãy bấm Gửi lại mã mới để nhận mã khác.",
+    en: publicErrors.AUTH_CODE_EXPIRED,
+  },
+  AUTH_CODE_USED: {
+    vi: "Mã xác minh này đã được sử dụng trước đó. Mỗi mã OTP chỉ dùng được một lần. Hãy bấm Gửi lại mã mới hoặc chuyển sang Đăng nhập nếu tài khoản đã kích hoạt.",
+    en: publicErrors.AUTH_CODE_USED,
+  },
+  AUTH_RESET_INVALID: {
+    vi: "Mã đặt lại mật khẩu chưa chính xác. Mã OTP bạn nhập không khớp với yêu cầu đặt lại mới nhất. Vui lòng đối chiếu lại email và nhập đúng 6 chữ số.",
+    en: publicErrors.AUTH_RESET_INVALID,
+  },
+  AUTH_RESET_EXPIRED: {
+    vi: "Mã đặt lại mật khẩu đã hết hạn. Vì lý do bảo mật, mã khôi phục chỉ có hiệu lực trong 5 phút. Hãy bấm Gửi lại mã mới để tiếp tục.",
+    en: publicErrors.AUTH_RESET_EXPIRED,
+  },
+  AUTH_RESET_USED: {
+    vi: "Mã đặt lại mật khẩu này đã được sử dụng. Bạn không thể dùng lại mã cũ cho lần đổi mật khẩu mới. Vui lòng yêu cầu gửi mã đặt lại mật khẩu mới.",
+    en: publicErrors.AUTH_RESET_USED,
+  },
+  AUTH_PASSWORD_POLICY: {
+    vi: "Mật khẩu chưa đáp ứng quy chuẩn bảo mật (tối thiểu 6 ký tự, tối đa 100 ký tự). Mật khẩu quá ngắn hoặc chứa ký tự không hợp lệ. Vui lòng nhập mật khẩu mạnh hơn và thử lại.",
+    en: publicErrors.AUTH_PASSWORD_POLICY,
+  },
+  AUTH_INPUT_INVALID: {
+    vi: "Thông tin xác thực chưa đầy đủ hoặc sai định dạng. Một số trường bắt buộc bị trống hoặc không hợp lệ. Vui lòng kiểm tra các ô được đánh dấu đỏ và thử lại.",
+    en: publicErrors.AUTH_INPUT_INVALID,
+  },
+  AUTH_VERIFICATION_UNAVAILABLE: {
+    vi: "Không thể hoàn tất xác minh email với mã hiện tại. Mã có thể không còn hiệu lực hoặc tài khoản đã được kích hoạt trước đó. Hãy kiểm tra lại mã hoặc thử đăng nhập ngay.",
+    en: publicErrors.AUTH_VERIFICATION_UNAVAILABLE,
+  },
+  AUTH_EMAIL_DELIVERY: {
+    vi: "Hệ thống chưa thể gửi email xác thực vào lúc này. Dịch vụ gửi thư đang gặp gián đoạn tạm thời. Vui lòng đợi ít phút rồi bấm Gửi lại mã.",
+    en: publicErrors.AUTH_EMAIL_DELIVERY,
+  },
+  AUTH_OAUTH_UNCONFIGURED: {
+    vi: "Tính năng đăng nhập bằng Google/GitHub chưa được cấu hình trên môi trường này. Vui lòng đăng nhập bằng Email và mật khẩu đã đăng ký.",
+    en: publicErrors.AUTH_OAUTH_UNCONFIGURED,
+  },
+  AUTH_OAUTH_FAILED: {
+    vi: "Đăng nhập qua dịch vụ bên thứ ba thất bại. Nhà cung cấp OAuth từ chối hoặc kết nối xác thực bị gián đoạn. Vui lòng thử lại hoặc đăng nhập bằng Email.",
+    en: publicErrors.AUTH_OAUTH_FAILED,
+  },
+  AUTH_OAUTH_EMAIL_UNVERIFIED: {
+    vi: "Tài khoản bên thứ ba chưa xác minh địa chỉ email chính. Hệ thống cần email đã xác thực để liên kết tài khoản MAVIS. Vui lòng xác minh email bên Google/GitHub rồi thử lại.",
+    en: publicErrors.AUTH_OAUTH_EMAIL_UNVERIFIED,
+  },
+  AUTH_OAUTH_CANCELLED: {
+    vi: "Bạn đã hủy quá trình đăng nhập qua Google/GitHub. Chưa có phiên đăng nhập nào được tạo. Bạn có thể bấm đăng nhập lại hoặc dùng Email và mật khẩu.",
+    en: publicErrors.AUTH_OAUTH_CANCELLED,
+  },
+  AUTH_NETWORK: {
+    vi: "Không thể kết nối tới máy chủ xác thực MAVIS. Đường truyền mạng bị gián đoạn hoặc dịch vụ đang tạm nghỉ. Hãy kiểm tra kết nối Internet và thử lại.",
+    en: publicErrors.AUTH_NETWORK,
+  },
+  AUTH_SERVER: {
+    vi: "Máy chủ xác thực gặp sự cố ngoài dự kiến. Yêu cầu đăng nhập hoặc xác minh tạm thời chưa thể xử lý. Vui lòng đợi một lát rồi thử lại.",
+    en: publicErrors.AUTH_SERVER,
+  },
+  AUTH_RATE_LIMIT: {
+    vi: "Bạn vừa thực hiện quá nhiều lần thử trong thời gian ngắn. Hệ thống tạm giới hạn để bảo vệ tài khoản khỏi truy cập trái phép. Vui lòng đợi hết thời gian chờ rồi thử lại.",
+    en: publicErrors.AUTH_RATE_LIMIT,
+  },
+  AUTH_RESEND_LIMIT: {
+    vi: "Bạn vừa yêu cầu gửi lại mã OTP quá nhanh. Hệ thống tạm hoãn gửi thư mới để tránh lặp email liên tục. Vui lòng đợi hết thời gian đếm ngược rồi bấm gửi lại.",
+    en: publicErrors.AUTH_RESEND_LIMIT,
+  },
+  SUBMISSION_DEADLINE: {
+    vi: "Đã quá thời hạn nộp bài cho bài tập này. Hệ thống tự động khóa quyền nộp bài mới sau hạn chót. Vui lòng liên hệ Giảng viên nếu bạn cần gia hạn thời gian.",
+    en: publicErrors.SUBMISSION_DEADLINE,
+  },
+  SUBMISSION_SCOPE: {
+    vi: "Dự án bạn chọn không thuộc không gian lớp học của bài tập này. Mỗi bài tập cần nộp bằng dự án nằm đúng trong lớp học tương ứng. Hãy chọn hoặc tạo dự án đúng lớp rồi nộp lại.",
+    en: publicErrors.SUBMISSION_SCOPE,
+  },
+  SUBMISSION_OWNER: {
+    vi: "Chỉ chủ sở hữu của dự án mới có quyền nộp bài. Bạn đang chọn một dự án không thuộc quyền sở hữu tài khoản này. Vui lòng chọn dự án của chính bạn để nộp.",
+    en: publicErrors.SUBMISSION_OWNER,
+  },
+  SUBMISSION_PARTIAL: {
+    vi: "Phiên bản mô hình kiến trúc hiện mới phân tích được một phần và chưa được xác nhận. Bạn cần hoàn tất hoặc xác nhận bản phân tích này trước khi gửi bài cho Giảng viên.",
+    en: publicErrors.SUBMISSION_PARTIAL,
+  },
+  SUBMISSION_MODEL_MISMATCH: {
+    vi: "Phiên bản mô hình kiến trúc bạn chọn không khớp với dự án hiện tại. Vui lòng tải lại trang và chọn đúng phiên bản mô hình của dự án này.",
+    en: publicErrors.SUBMISSION_MODEL_MISMATCH,
+  },
+  SUBMISSION_SNAPSHOT_MISSING: {
+    vi: "Phiên bản mô hình hiện tại chưa gắn với bản chụp mã nguồn hợp lệ. Hệ thống cần bản chụp mã nguồn cố định để làm minh chứng nộp bài. Hãy phân tích lại mã nguồn trước khi nộp.",
+    en: publicErrors.SUBMISSION_SNAPSHOT_MISSING,
+  },
+  SUBMISSION_DIAGRAM_MISMATCH: {
+    vi: "Bộ sơ đồ kiến trúc được chọn không thuộc về phiên bản mô hình hiện tại. Vui lòng lưu lại sơ đồ mới nhất hoặc chọn đúng sơ đồ khớp với mô hình.",
+    en: publicErrors.SUBMISSION_DIAGRAM_MISMATCH,
+  },
+  SUBMISSION_REQUIRED_DIAGRAM: {
+    vi: "Bài nộp còn thiếu loại sơ đồ kiến trúc bắt buộc theo yêu cầu bài Lab. Hãy mở mục Kiến trúc, lưu đầy đủ các loại sơ đồ được yêu cầu rồi nộp lại.",
+    en: publicErrors.SUBMISSION_REQUIRED_DIAGRAM,
+  },
+  SUBMISSION_SNAPSHOT_EXPLANATIONS_REQUIRED: {
+    vi: "Bạn chưa nhập đầy đủ phần giải trình cho từng ảnh chụp (Snapshot) bắt buộc. Giảng viên cần đọc nhận xét của bạn bên cạnh mỗi minh chứng. Vui lòng bổ sung giải trình rõ ràng rồi nộp bài.",
+    en: publicErrors.SUBMISSION_SNAPSHOT_EXPLANATIONS_REQUIRED,
+  },
+  SUBMISSION_SNAPSHOT_IDS_INVALID: {
+    vi: "Danh sách ảnh chụp (Snapshot) đính kèm không còn khớp với phiên làm việc hiện tại. Hãy tải lại trang để cập nhật các ảnh chụp mới nhất trước khi nộp.",
+    en: publicErrors.SUBMISSION_SNAPSHOT_IDS_INVALID,
+  },
+  SUBMISSION_STUDIO_RECEIPT_REQUIRED: {
+    vi: "Chưa chọn biên nhận kết quả hợp lệ từ MAVIS Studio Live cho phiên bản mô hình này. Hãy chạy xong một phiên Studio Live có xác nhận hành động rồi đính kèm vào bài nộp.",
+    en: publicErrors.SUBMISSION_STUDIO_RECEIPT_REQUIRED,
+  },
+  STUDIO_SESSION_REQUIRED: {
+    vi: "Bài Lab này yêu cầu hoàn tất một phiên thực hành MAVIS Studio Live hợp lệ trước khi nộp bài. Bạn chưa hoàn thành bước thực hành Docker trực tiếp. Hãy mở Studio Live để thực hành và hoàn tất phiên.",
+    en: publicErrors.STUDIO_SESSION_REQUIRED,
+  },
+  STUDIO_EVIDENCE_REQUIRED: {
+    vi: "Phiên Studio Live chưa đủ bằng chứng hành động được xác nhận để nộp bài. Cần có biên nhận hợp lệ và ít nhất một thao tác được xác nhận trong phiên. Hãy thực hiện thao tác và hoàn tất lại phiên Studio.",
+    en: publicErrors.STUDIO_EVIDENCE_REQUIRED,
+  },
+  STUDIO_SNAPSHOT_REQUIRED: {
+    vi: "Bài Lab yêu cầu chụp ít nhất một ảnh chụp Studio (Snapshot) kèm ghi chú quan sát trước khi nộp. Vui lòng quay lại Studio Live để chụp và ghi nhận xét.",
+    en: publicErrors.STUDIO_SNAPSHOT_REQUIRED,
+  },
+  SUBMISSION_QUIZ_REQUIRED: {
+    vi: "Bạn chưa vượt qua bài kiểm tra Quiz của bài Lab này. Hệ thống yêu cầu hoàn thành bài kiểm tra đạt mức tối thiểu trước khi mở quyền nộp bài. Hãy làm Quiz trước rồi quay lại nộp.",
+    en: publicErrors.SUBMISSION_QUIZ_REQUIRED,
+  },
+  SUBMISSION_LAB_PASSED: {
+    vi: "Bài Lab này đã được chấm Đạt hoàn tất. Hệ thống khóa nộp lại để bảo toàn điểm số đã chốt của bạn. Bạn có thể xem lại điểm và nhận xét tại mục Bài nộp của tôi.",
+    en: publicErrors.SUBMISSION_LAB_PASSED,
+  },
+  REVIEW_SNAPSHOT_GRADES_INCOMPLETE: {
+    vi: "Bạn chưa nhập đủ điểm cho toàn bộ ảnh chụp (Snapshot) trong bài nộp này. Hệ thống yêu cầu chấm từng Snapshot trước khi chốt điểm công bố. Hãy điền đủ điểm rồi lưu lại.",
+    en: publicErrors.REVIEW_SNAPSHOT_GRADES_INCOMPLETE,
+  },
+  REVIEW_SNAPSHOT_GRADES_INVALID: {
+    vi: "Danh sách điểm Snapshot gửi lên không khớp với bài nộp hiện tại hoặc vượt ngoài thang 0–10. Vui lòng tải lại trang chấm bài để đồng bộ dữ liệu mới nhất rồi thử lại.",
+    en: publicErrors.REVIEW_SNAPSHOT_GRADES_INVALID,
+  },
+  REVIEW_FROZEN_SNAPSHOTS_REQUIRED: {
+    vi: "Bài nộp này chưa có ảnh chụp Snapshot đóng băng hợp lệ để chấm điểm. Bạn chỉ có thể trả lại bài kèm hướng dẫn để sinh viên bổ sung Snapshot trước khi nộp lại.",
+    en: publicErrors.REVIEW_FROZEN_SNAPSHOTS_REQUIRED,
+  },
+  REVIEW_PASSED_FINAL: {
+    vi: "Kết quả bài Lab này đã được chốt Đạt và mở khóa bài học tiếp theo nên không thể chỉnh sửa điểm lại. Hãy tải lại trang để xem điểm số đã công bố.",
+    en: publicErrors.REVIEW_PASSED_FINAL,
+  },
+  SUBMISSION_EVALUATION_MISMATCH: {
+    vi: "Kết quả kiểm tra quy tắc kiến trúc không thuộc về phiên bản mô hình đã chọn. Hãy chạy đánh giá lại trên mô hình hiện tại rồi nộp bài.",
+    en: publicErrors.SUBMISSION_EVALUATION_MISMATCH,
+  },
+  SUBMISSION_RUNTIME_MISMATCH: {
+    vi: "Phiên thực nghiệm Runtime Trace đính kèm không khớp với dự án và bản chụp mã nguồn hiện tại. Hãy chọn đúng phiên thực nghiệm của lần chụp mã nguồn này.",
+    en: publicErrors.SUBMISSION_RUNTIME_MISMATCH,
+  },
+  SUBMISSION_RUNTIME_REQUIRED: {
+    vi: "Bài tập này bắt buộc đính kèm một phiên thực nghiệm Runtime Trace đã hoàn tất Đạt trên đúng bản chụp mã nguồn hiện tại. Hãy chạy xong bước thực nghiệm trước khi nộp bài.",
+    en: publicErrors.SUBMISSION_RUNTIME_REQUIRED,
+  },
+  PROFILE_CURRENT_PASSWORD: {
+    vi: "Mật khẩu hiện tại bạn nhập chưa chính xác. Vì lý do bảo mật, hệ thống chưa thể cập nhật mật khẩu mới. Vui lòng nhập lại đúng mật khẩu đang sử dụng.",
+    en: publicErrors.PROFILE_CURRENT_PASSWORD,
+  },
+  SUBMISSION_DIAGRAM: {
+    vi: "Chưa có sơ đồ nào được lưu cho đúng phiên bản mô hình này. Vui lòng mở mục Sơ đồ, lưu bản vẽ kiến trúc hiện tại rồi thực hiện nộp bài lại.",
+    en: publicErrors.SUBMISSION_DIAGRAM,
+  },
+  REFERENCE_MODEL: {
+    vi: "Bản chụp mã nguồn mẫu chưa có phiên bản mô hình kiến trúc tương ứng. Cần hoàn tất phân tích mã nguồn tham chiếu trước khi thực hiện bước này. Hãy báo Giảng viên hoàn tất phân tích nguồn mẫu.",
+    en: publicErrors.REFERENCE_MODEL,
+  },
+  GITHUB_URL: {
+    vi: "Đường dẫn GitHub chưa đúng định dạng hợp lệ (ví dụ: https://github.com/ten-chu-so-huu/ten-repo). Hệ thống không thể phân tích liên kết này. Vui lòng sao chép lại đúng URL gốc của repository.",
+    en: publicErrors.GITHUB_URL,
+  },
+  GITHUB_REPOSITORY: {
+    vi: "Không tìm thấy repository công khai trên GitHub tại địa chỉ này. Repository có thể đang đặt chế độ Riêng tư (Private) hoặc sai đường dẫn. Hãy kiểm tra lại URL và bật quyền truy cập công khai (Public).",
+    en: publicErrors.GITHUB_REPOSITORY,
+  },
+  GITHUB_BRANCH: {
+    vi: "Nhánh (Branch) bạn chọn không còn tồn tại trên repository này. Nhánh có thể đã bị xóa hoặc đổi tên trên GitHub. Hãy bấm Tải lại danh sách nhánh và chọn nhánh khác.",
+    en: publicErrors.GITHUB_BRANCH,
+  },
+  GITHUB_LIMIT: {
+    vi: "GitHub đang tạm giới hạn số lượt tải dữ liệu từ máy chủ MAVIS. Yêu cầu nhập mã nguồn tạm thời bị từ chối. Vui lòng đợi ít phút rồi thử nhập lại.",
+    en: publicErrors.GITHUB_LIMIT,
+  },
+  GITHUB_CONNECTION: {
+    vi: "Không thể kết nối tới GitHub vào lúc này do sự cố mạng hoặc gián đoạn từ phía GitHub. Vui lòng đợi vài giây rồi bấm Thử lại.",
+    en: publicErrors.GITHUB_CONNECTION,
+  },
+  GITHUB_EMPTY: {
+    vi: "Repository GitHub này hiện đang trống hoặc không chứa mã nguồn Java/C# để phân tích. Vui lòng kiểm tra lại đúng nhánh có mã nguồn rồi thử lại.",
+    en: publicErrors.GITHUB_EMPTY,
+  },
+  GITHUB_COMMIT_MISSING: {
+    vi: "Không tìm thấy mã Commit SHA trong repository công khai này. Mã commit có thể không thuộc nhánh đã chọn hoặc đã bị thay đổi lịch sử. Vui lòng kiểm tra lại URL và mã Commit SHA.",
+    en: publicErrors.GITHUB_COMMIT_MISSING,
+  },
+  GITHUB_COMMIT: {
+    vi: "Mã Commit SHA chưa đúng định dạng chuẩn (cần đủ 40 ký tự thập lục phân 0–9 và a–f). Vui lòng để trống nếu muốn lấy commit mới nhất hoặc dán đủ 40 ký tự SHA.",
+    en: publicErrors.GITHUB_COMMIT,
+  },
+  GITHUB_IMPORT: {
+    vi: "Không thể tải về hoặc giải nén mã nguồn từ repository GitHub này. Hãy kiểm tra lại URL công khai, nhánh, mã Commit SHA và đảm bảo kho có tệp nguồn Java/C# hợp lệ.",
+    en: publicErrors.GITHUB_IMPORT,
+  },
+  WORKSPACE_INACTIVE: {
+    vi: "Lớp học này hiện đang ở trạng thái tạm ngưng hoặc chưa được kích hoạt. Các thao tác học tập và nộp bài mới tạm thời bị khóa. Vui lòng chờ Giảng viên kích hoạt lại lớp học.",
+    en: publicErrors.WORKSPACE_INACTIVE,
+  },
+  STUDIO_VALIDATION_REQUIRED: {
+    vi: "Bài Lab chưa có phiên chạy thử Studio hợp lệ để xác nhận cấu trúc điều khiển. Cần hoàn tất ít nhất một thao tác Dừng/Bật/Scale trong Studio trước khi đóng băng bài tập.",
+    en: publicErrors.STUDIO_VALIDATION_REQUIRED,
+  },
+  STUDIO_PUBLISH_FIRST: {
+    vi: "Bài Lab cần được đưa vào lộ trình lớp học trước khi đóng băng cấu hình Studio Live. Hãy thêm bài Lab vào lớp rồi quay lại đóng băng topology.",
+    en: publicErrors.STUDIO_PUBLISH_FIRST,
+  },
+  STUDIO_EVIDENCE_MISSING: {
+    vi: "Phiên chạy thử Studio chưa có thao tác Dừng, Bật hoặc Thay đổi bản sao nào được xác nhận. Hãy thực hiện ít nhất một thao tác thành công trong Studio rồi đóng băng lại.",
+    en: publicErrors.STUDIO_EVIDENCE_MISSING,
+  },
+  STUDIO_TOPOLOGY_MISSING: {
+    vi: "Bài Lab chưa được chuẩn bị sơ đồ khối Studio Live từ hồ sơ thực thi. Hãy chạy tự động cấu hình Studio trước khi thực hiện bước này.",
+    en: publicErrors.STUDIO_TOPOLOGY_MISSING,
+  },
+  STUDIO_TOPOLOGY_INVALID: {
+    vi: "Khối trong Studio chỉ được gắn với các service ứng dụng đã cấu hình trong hồ sơ chạy Docker. Hãy kiểm tra lại danh sách service hợp lệ rồi cập nhật.",
+    en: publicErrors.STUDIO_TOPOLOGY_INVALID,
+  },
+  RUNTIME_PROFILE_INVALID: {
+    vi: "Cấu hình hồ sơ thực thi Docker chưa hợp lệ hoặc chứa giá trị không được phép. Vui lòng mở bước cấu hình Docker, đồng bộ lại rồi lưu.",
+    en: publicErrors.RUNTIME_PROFILE_INVALID,
+  },
+  SANDBOX_IMAGE_MISSING: {
+    vi: "Máy chủ thực hành đang thiếu một hoặc nhiều Docker image của bài Lab này nên chưa thể khởi chạy container. Hãy vào Cài đặt Studio và bấm Đồng bộ Docker trước khi chạy.",
+    en: publicErrors.SANDBOX_IMAGE_MISSING,
+  },
+  STUDIO_QUEUE_FULL: {
+    vi: "Hàng đợi MAVIS Studio Live hiện đã đầy chỗ do đang có nhiều sinh viên cùng thực hành đồng thời. Phiên của bạn chưa thể khởi chạy ngay lúc này. Vui lòng đợi 1–2 phút rồi thử lại.",
+    en: publicErrors.STUDIO_QUEUE_FULL,
+  },
+  LAB_PUBLISH_CONTENT_REQUIRED: {
+    vi: "Bài Lab chưa đủ nội dung tối thiểu để thêm vào lớp học. Cần có mô tả bài Lab, bài giảng lý thuyết đính kèm hoặc nguồn mã nguồn mẫu đã ghim. Hãy bổ sung một trong các mục trên rồi thử lại.",
+    en: publicErrors.LAB_PUBLISH_CONTENT_REQUIRED,
+  },
+  WORKSPACE_CODE_EXISTS: {
+    vi: "Mã lớp học này đã được sử dụng cho một lớp khác trong hệ thống. Mỗi lớp học cần có một mã định danh riêng để tránh nhầm lẫn. Vui lòng nhập một mã lớp khác.",
+    en: publicErrors.WORKSPACE_CODE_EXISTS,
+  },
+  WORKSPACE_MEMBER_EXISTS: {
+    vi: "Tài khoản này đã là thành viên trong lớp học hiện tại rồi. Không cần thêm lặp lại cùng một người dùng. Vui lòng kiểm tra lại danh sách thành viên bên dưới.",
+    en: publicErrors.WORKSPACE_MEMBER_EXISTS,
+  },
+  WORKSPACE_CREATOR_PROTECTED: {
+    vi: "Không thể xóa Giảng viên tạo lớp khỏi danh sách thành viên. Người tạo lớp phải luôn giữ quyền quản trị để lớp không bị mất chủ sở hữu.",
+    en: publicErrors.WORKSPACE_CREATOR_PROTECTED,
+  },
+  WORKSPACE_ARCHIVED: {
+    vi: "Lớp học này đã được chuyển sang trạng thái Lưu trữ nên chỉ có thể xem lại dữ liệu, không thể chỉnh sửa hay nộp bài mới. Hãy khôi phục lớp trước nếu cần cập nhật.",
+    en: publicErrors.WORKSPACE_ARCHIVED,
+  },
+  PASSKEY_ALREADY_EXISTS: {
+    vi: "Mã tham gia lớp (Passkey) này đã trùng với một lớp học khác. Mỗi lớp cần mã riêng để sinh viên vào đúng lớp của mình. Vui lòng chọn mã Passkey khác.",
+    en: publicErrors.PASSKEY_ALREADY_EXISTS,
+  },
+  PASSKEY_RATE_LIMITED: {
+    vi: "Bạn vừa nhập sai mã tham gia lớp quá nhiều lần liên tiếp. Hệ thống tạm khóa tính năng nhập mã trong thời gian ngắn để bảo vệ lớp học. Vui lòng đợi hết thời gian chờ rồi thử lại.",
+    en: publicErrors.PASSKEY_RATE_LIMITED,
+  },
+  INVALID_PASSKEY_FORMAT: {
+    vi: "Định dạng mã tham gia lớp (Passkey) chưa hợp lệ. Mã cần dài từ 4 đến 32 ký tự và chỉ gồm chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_). Vui lòng kiểm tra và nhập lại.",
+    en: publicErrors.INVALID_PASSKEY_FORMAT,
+  },
+  INVALID_OR_EXPIRED_PASSKEY: {
+    vi: "Mã tham gia lớp không đúng, đã hết hạn hoặc lớp chưa mở nhận sinh viên. Bạn có thể đã gõ nhầm ký tự hoặc dùng mã cũ. Hãy đối chiếu lại mã với Giảng viên rồi nhập lại.",
+    en: publicErrors.INVALID_OR_EXPIRED_PASSKEY,
+  },
+  COURSE_CAPACITY_REACHED: {
+    vi: "Lớp học đã đạt sĩ số sinh viên tối đa theo cấu hình hiện tại. Hệ thống không thể ghi danh thêm thành viên mới. Vui lòng liên hệ Giảng viên để kiểm tra hoặc mở rộng sĩ số lớp.",
+    en: publicErrors.COURSE_CAPACITY_REACHED,
+  },
+  ALREADY_ENROLLED: {
+    vi: "Bạn đã là thành viên của lớp học này rồi. Không cần nhập mã tham gia thêm lần nữa. Hãy bấm Vào lớp ngay để tiếp tục học.",
+    en: publicErrors.ALREADY_ENROLLED,
+  },
+  ASSIGNMENT_HAS_SUBMISSIONS: {
+    vi: "Không thể xóa bài Lab này vì đã có sinh viên nộp bài. Hệ thống giữ lại để bảo toàn điểm số và minh chứng học tập của lớp. Bạn có thể tạm ẩn hoặc giữ làm tham khảo.",
+    en: publicErrors.ASSIGNMENT_HAS_SUBMISSIONS,
+  },
+  ASSIGNMENT_PUBLISHED_PROTECTED: {
+    vi: "Bài Lab này đã xuất bản trong lộ trình khóa học nên không thể xóa trực tiếp. Nếu muốn thay đổi, hãy gỡ khỏi lộ trình bản nháp hoặc chỉnh sửa nội dung cho phép.",
+    en: publicErrors.ASSIGNMENT_PUBLISHED_PROTECTED,
+  },
+  ASSIGNMENT_PINNED_SOURCE: {
+    vi: "Bài Lab đã công bố phải giữ nguyên mã nguồn mẫu đã ghim để đảm bảo đề bài thống nhất cho toàn bộ sinh viên trong lớp.",
+    en: publicErrors.ASSIGNMENT_PINNED_SOURCE,
+  },
+  ACCOUNT_EMAIL_EXISTS: {
+    vi: "Email này đã được đăng ký tài khoản MAVIS trước đó. Mỗi địa chỉ email chỉ gắn với một tài khoản duy nhất. Vui lòng sử dụng email khác hoặc chuyển sang Đăng nhập.",
+    en: publicErrors.ACCOUNT_EMAIL_EXISTS,
+  },
+  APPROVAL_SUMMARY_REQUIRED: {
+    vi: "Chưa có nhận xét tổng kết khi công bố điểm bài nộp. Sinh viên cần đọc phản hồi của Giảng viên về bài làm. Vui lòng nhập nhận xét trước khi bấm Công bố điểm.",
+    en: publicErrors.APPROVAL_SUMMARY_REQUIRED,
+  },
+  REJECTION_REASON_REQUIRED: {
+    vi: "Bạn chưa nhập hướng dẫn chỉnh sửa khi yêu cầu sinh viên làm lại bài. Sinh viên cần biết điểm nào còn thiếu hoặc sai để sửa lại cho đúng. Vui lòng nhập lý do rõ ràng rồi gửi.",
+    en: publicErrors.REJECTION_REASON_REQUIRED,
+  },
+  THEORY_ANSWER_REQUIRED: {
+    vi: "Bạn chưa nhập phần giải thích lý thuyết hoặc ghi chú cho bài nộp này. Hãy trình bày phân tích kiến trúc của bạn vào ô trả lời trước khi nộp bài.",
+    en: publicErrors.THEORY_ANSWER_REQUIRED,
+  },
+  LAB_SUBMISSION_AWAITING_REVIEW: {
+    vi: "Bài nộp trước của bạn đang trong hàng chờ Giảng viên chấm điểm. Không thể gửi đè bài mới trong lúc Giảng viên đang đánh giá. Vui lòng đợi kết quả chấm trước khi thao tác tiếp.",
+    en: publicErrors.LAB_SUBMISSION_AWAITING_REVIEW,
+  },
+  USER_ACTIVE_SESSION_LIMIT: {
+    vi: "Bạn đang có một phiên MAVIS Studio Live khác đang hoạt động. Mỗi tài khoản chỉ chạy được một phiên Studio trực tiếp tại cùng một thời điểm. Hãy dừng hoặc kết thúc phiên kia trước khi mở phiên mới.",
+    en: publicErrors.USER_ACTIVE_SESSION_LIMIT,
+  },
+  RUN_COOLDOWN_ACTIVE: {
+    vi: "Bạn vừa khởi chạy một phiên Studio Live khác cách đây ít giây. Hệ thống cần thời gian dọn dẹp tài nguyên giữa hai lần chạy liên tiếp. Vui lòng đợi hết thời gian chờ rồi bấm Khởi chạy lại.",
+    en: publicErrors.RUN_COOLDOWN_ACTIVE,
+  },
+  STUDIO_ACTION_NOT_ALLOWED: {
+    vi: "Thao tác Docker này không được bật trong cấu hình của bài Lab hiện tại. Bạn chỉ có thể sử dụng các hành động được Giảng viên cho phép ở thanh công cụ.",
+    en: publicErrors.STUDIO_ACTION_NOT_ALLOWED,
+  },
+  STUDIO_ACTION_BUDGET_EXCEEDED: {
+    vi: "Bạn đã sử dụng hết số lượt thao tác tối đa của bài tập Studio Live này. Hãy chụp ảnh Snapshot làm minh chứng và bấm Hoàn tất phiên Studio để nộp bài.",
+    en: publicErrors.STUDIO_ACTION_BUDGET_EXCEEDED,
+  },
+  STUDIO_RESOURCE_QUOTA_EXCEEDED: {
+    vi: "Tổng tài nguyên bản sao (Pod) trong phiên Studio đã đạt mức trần cho phép. Hãy giảm bớt bản sao (Scale về 1x) của một service khác trước khi tăng thêm.",
+    en: publicErrors.STUDIO_RESOURCE_QUOTA_EXCEEDED,
+  },
+  STUDIO_PREDICTION_REQUIRED: {
+    vi: "Bạn chưa khóa dự đoán tác động kiến trúc trước khi điều khiển hệ thống sống. Studio Live yêu cầu đưa ra nhận định ban đầu trước khi tác động lên container. Hãy điền và khóa Dự đoán ở khung bên cạnh.",
+    en: publicErrors.STUDIO_PREDICTION_REQUIRED,
+  },
+  REPLICA_BOUNDS_EXCEEDED: {
+    vi: "Số lượng bản sao (Replica) chỉ được phép nằm trong khoảng từ 1 đến 3. Vui lòng chọn giá trị hợp lệ trong phạm vi cho phép.",
+    en: publicErrors.REPLICA_BOUNDS_EXCEEDED,
+  },
+  COURSE_MODULE_EMPTY: {
+    vi: "Có một chương học chưa chứa bất kỳ bài học nào. Khóa học xuất bản không được phép có chương rỗng. Vui lòng thêm ít nhất một bài lý thuyết, Quiz hoặc Lab vào chương đó.",
+    en: publicErrors.COURSE_MODULE_EMPTY,
+  },
+  COURSE_LAB_SCOPE: {
+    vi: "Một mục thực hành đang liên kết tới bài Lab nằm ngoài lớp học này. Tất cả bài Lab trong lộ trình phải thuộc cùng lớp học hiện tại. Vui lòng chọn lại đúng Lab của lớp.",
+    en: publicErrors.COURSE_LAB_SCOPE,
+  },
+  COURSE_THEORY_CONTENT: {
+    vi: "Một bài giảng lý thuyết trong lộ trình đang bị bỏ trống nội dung. Sinh viên cần có tài liệu đầy đủ để đọc trước khi làm bài. Hãy mở bài lý thuyết đó để bổ sung nội dung.",
+    en: publicErrors.COURSE_THEORY_CONTENT,
+  },
+  COURSE_QUIZ_EMPTY: {
+    vi: "Một bài kiểm tra Quiz trong lộ trình hiện chưa có câu hỏi nào. Cần có tối thiểu một câu hỏi hợp lệ trước khi xuất bản khóa học. Hãy vào soạn câu hỏi cho Quiz đó.",
+    en: publicErrors.COURSE_QUIZ_EMPTY,
+  },
+  COURSE_QUIZ_INVALID: {
+    vi: "Có câu hỏi Quiz bị thiếu nội dung, thiếu phương án lựa chọn hoặc chưa chọn đáp án đúng. Vui lòng mở lại trình soạn Quiz để kiểm tra và hoàn thiện.",
+    en: publicErrors.COURSE_QUIZ_INVALID,
+  },
+  COURSE_QUIZ_VERSION: {
+    vi: "Một bài Quiz gắn với bài Lab chưa có phiên bản nào được xuất bản. Cần bấm Xuất bản cho bộ câu hỏi Quiz đó trước khi xuất bản cả khóa học.",
+    en: publicErrors.COURSE_QUIZ_VERSION,
+  },
+  COURSE_LAB_LINK: {
+    vi: "Một mục thực hành trong lộ trình chưa liên kết tới bài Lab hợp lệ của lớp học. Hãy chọn một bài Lab đã sẵn sàng trong lớp cho mục thực hành này.",
+    en: publicErrors.COURSE_LAB_LINK,
+  },
+  COURSE_RUNTIME_REQUIRED: {
+    vi: "Bài Lab thực hành Studio Live bắt buộc phải bật yêu cầu bằng chứng phiên chạy Runtime Trace trước khi xuất bản khóa học. Hãy bật tùy chọn tương ứng trong cấu hình bài Lab.",
+    en: publicErrors.COURSE_RUNTIME_REQUIRED,
+  },
+  COURSE_STUDIO_TOPOLOGY: {
+    vi: "Bài tập Studio Live đã được thiết lập nhưng cấu hình Docker runtime chưa sẵn sàng. Hãy vào Bước 5 của trình soạn Lab và chạy Đồng bộ Docker trước khi xuất bản khóa học.",
+    en: publicErrors.COURSE_STUDIO_TOPOLOGY,
+  },
+  COURSE_REFERENCE_INVALID: {
+    vi: "Nguồn mã nguồn mẫu hoặc mô hình tham chiếu của bài Lab chưa sẵn sàng để xuất bản. Hãy ghim nguồn hợp lệ và hoàn tất phân tích mô hình trước khi xuất bản.",
+    en: publicErrors.COURSE_REFERENCE_INVALID,
+  },
+  PAYMENT_REQUIRED: {
+    vi: "Hạn mức sử dụng AI hoặc tài nguyên hệ thống đã hết. Yêu cầu tạm thời chưa thể thực thi. Vui lòng thử lại sau hoặc liên hệ Quản trị viên.",
+    en: publicErrors.PAYMENT_REQUIRED,
+  },
+  PAYLOAD_TOO_LARGE: {
+    vi: "Tệp hoặc dữ liệu tải lên vượt quá giới hạn dung lượng cho phép của máy chủ. Hãy giảm kích thước tệp hoặc chia nhỏ trước khi tải lên lại.",
+    en: publicErrors.PAYLOAD_TOO_LARGE,
+  },
+  UNSUPPORTED_MEDIA_TYPE: {
+    vi: "Định dạng tệp hoặc kiểu dữ liệu gửi lên không được hỗ trợ. Vui lòng chuyển sang đúng định dạng tệp được yêu cầu rồi thử lại.",
+    en: publicErrors.UNSUPPORTED_MEDIA_TYPE,
+  },
+  BAD_GATEWAY: {
+    vi: "Không nhận được phản hồi hợp lệ từ máy chủ xử lý phía sau. Dịch vụ liên kết có thể đang tạm gián đoạn. Vui lòng đợi vài giây rồi thử lại.",
+    en: publicErrors.BAD_GATEWAY,
+  },
+  SERVICE_UNAVAILABLE: {
+    vi: "Dịch vụ đang tạm bảo trì hoặc quá tải cục bộ. Hệ thống chưa thể đáp ứng ngay lúc này. Vui lòng đợi một lát rồi bấm Thử lại.",
+    en: publicErrors.SERVICE_UNAVAILABLE,
+  },
+  GATEWAY_TIMEOUT: {
+    vi: "Dịch vụ xử lý phía sau phản hồi quá thời gian chờ. Máy chủ đang xử lý tác vụ lớn hoặc nghẽn kết nối. Vui lòng thử lại sau ít giây.",
+    en: publicErrors.GATEWAY_TIMEOUT,
+  },
+  VALIDATION_ERROR: {
+    vi: "Một số trường thông tin bạn nhập chưa đúng yêu cầu hoặc đang bị bỏ trống. Vui lòng kiểm tra các ô được đánh dấu đỏ và sửa lại.",
+    en: publicErrors.VALIDATION_ERROR,
+  },
+  AUTH_UNAUTHORIZED: {
+    vi: "Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập. Vì lý do bảo mật, hệ thống cần xác thực lại. Vui lòng đăng nhập lại để tiếp tục tại trang hiện tại.",
+    en: publicErrors.AUTH_UNAUTHORIZED,
+  },
+  ACCESS_DENIED: {
+    vi: "Bạn không có quyền truy cập mục này hoặc thực hiện thao tác vừa chọn. Vai trò tài khoản hiện tại bị giới hạn với chức năng này. Hãy quay về trang làm việc của bạn.",
+    en: publicErrors.ACCESS_DENIED,
+  },
+  NOTIFICATION_INVALID_REQUEST: {
+    vi: "Yêu cầu tải hoặc lọc thông báo chưa hợp lệ. Tham số trang hoặc bộ lọc không đúng định dạng. Vui lòng tải lại trang thông báo.",
+    en: publicErrors.NOTIFICATION_INVALID_REQUEST,
+  },
+  NOTIFICATION_NOT_FOUND: {
+    vi: "Thông báo bạn chọn không còn tồn tại hoặc đã được dọn dẹp khỏi hệ thống. Hãy tải lại danh sách thông báo để cập nhật.",
+    en: publicErrors.NOTIFICATION_NOT_FOUND,
+  },
+  NOTIFICATION_STORAGE_UNAVAILABLE: {
+    vi: "Không thể tải hoặc cập nhật trạng thái thông báo lúc này do kết nối dữ liệu tạm gián đoạn. Vui lòng đợi vài giây rồi bấm Thử lại.",
+    en: publicErrors.NOTIFICATION_STORAGE_UNAVAILABLE,
+  },
+  INSUFFICIENT_AI_CREDITS: {
+    vi: "Hạn mức lượt dùng AI giải thích hiện đã hết. Bạn vẫn có thể xem các phân tích bằng chứng tĩnh có sẵn trên màn hình, hoặc liên hệ Quản trị viên để cấp thêm hạn mức.",
+    en: publicErrors.INSUFFICIENT_AI_CREDITS,
+  },
+  PROJECT_LIMIT_EXCEEDED: {
+    vi: "Bạn đã đạt giới hạn số lượng dự án tối đa cho phép. Không thể tạo thêm dự án mới lúc này. Hãy xóa bớt dự án cũ không còn dùng hoặc liên hệ Quản trị viên.",
+    en: publicErrors.PROJECT_LIMIT_EXCEEDED,
+  },
+  AI_RATE_LIMITED: {
+    vi: "Bạn đã gửi quá nhiều câu hỏi cho trợ lý AI trong một phút. Hệ thống tạm giới hạn tần suất để bảo vệ dịch vụ AI. Vui lòng đợi hết thời gian chờ rồi hỏi tiếp.",
+    en: publicErrors.AI_RATE_LIMITED,
+  },
+  AI_PROVIDER_UNAVAILABLE: {
+    vi: "Dịch vụ trợ lý AI hiện đang tạm gián đoạn hoặc chưa cấu hình kết nối. Giao diện đang hiển thị phần tóm tắt bằng chứng tĩnh thay thế. Bạn có thể bấm Thử lại sau ít giây.",
+    en: publicErrors.AI_PROVIDER_UNAVAILABLE,
+  },
+  AI_TIMEOUT: {
+    vi: "Trợ lý AI phản hồi quá thời gian chờ với ngữ cảnh hiện tại. Hệ thống tạm hiển thị phân tích bằng chứng tĩnh để không làm gián đoạn việc xem của bạn. Hãy bấm Thử lại nếu cần AI diễn giải sâu.",
+    en: publicErrors.AI_TIMEOUT,
+  },
+  AI_UNAUTHENTICATED: {
+    vi: "Phiên đăng nhập đã hết hạn nên trợ lý AI tạm thời không thể xác thực người dùng. Vui lòng đăng nhập lại để tiếp tục hỏi AI.",
+    en: publicErrors.AI_UNAUTHENTICATED,
+  },
+  AI_CREDITS_EXHAUSTED: {
+    vi: "Hạn mức từ nhà cung cấp AI đã hết. Trợ lý AI tạm thời chưa thể tạo giải thích mới. Vui lòng liên hệ Quản trị viên để kiểm tra gói AI.",
+    en: publicErrors.AI_CREDITS_EXHAUSTED,
+  },
+};
+
+export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {
+  ...Object.fromEntries(
+    (Object.keys(publicErrors) as PublicErrorCode[]).map((code) => [
+      publicErrors[code],
+      ERROR_CODE_MESSAGES[code].vi,
+    ]),
+  ),
+  "Invalid or expired passkey. Check with your lecturer and try again.":
+    ERROR_CODE_MESSAGES.INVALID_OR_EXPIRED_PASSKEY.vi,
+  "The request is invalid. Review your selections and try again.": ERROR_KIND_MESSAGES.invalid.vi,
+  "Your session has expired or sign-in is required.": ERROR_KIND_MESSAGES.unauthorized.vi,
+  "AI or system usage quota has been exhausted. Wait or contact an administrator.":
+    ERROR_KIND_MESSAGES.quota.vi,
+  "You do not have permission to perform this action.": ERROR_KIND_MESSAGES.forbidden.vi,
+  "This resource is no longer available. Refresh your selection.": ERROR_KIND_MESSAGES["not-found"].vi,
+  "This version has changed. Reload the latest version before saving again.":
+    ERROR_KIND_MESSAGES.conflict.vi,
+  "The uploaded file exceeds the allowed size limit.": ERROR_KIND_MESSAGES["payload-too-large"].vi,
+  "This file format or request content type is not supported.":
+    ERROR_KIND_MESSAGES["unsupported-media"].vi,
+  "Some values could not be accepted. Review the form and try again.": ERROR_KIND_MESSAGES.validation.vi,
+  "Too many requests. Wait a moment before retrying.": ERROR_KIND_MESSAGES["rate-limit"].vi,
+  "The service could not complete this request. Please retry.": ERROR_KIND_MESSAGES.server.vi,
+  "The backend service returned an invalid response. Please retry.":
+    ERROR_KIND_MESSAGES["bad-gateway"].vi,
+  "The service is temporarily unavailable. Please wait and retry.":
+    ERROR_KIND_MESSAGES["service-unavailable"].vi,
+  "The service could not be reached. Check your connection and retry.":
+    ERROR_KIND_MESSAGES.network.vi,
+  "The request was cancelled. You can try again.": ERROR_KIND_MESSAGES.cancelled.vi,
+  "The service took too long to respond. Please retry.": ERROR_KIND_MESSAGES.timeout.vi,
+  "The service returned data this interface cannot read. Contact your administrator.":
+    ERROR_KIND_MESSAGES.contract.vi,
+  "This backend operation is not configured. Ask your administrator to complete API integration.":
+    ERROR_KIND_MESSAGES.unconfigured.vi,
+};
+
+export function getStoredLocale(): ErrorLocale {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage?.getItem("mavis.locale");
+      if (saved === "vi" || saved === "en") return saved;
+    } catch {
+      // ignore denied storage
+    }
+  }
+  if (typeof document !== "undefined") {
+    const lang = document.documentElement?.lang;
+    if (lang === "vi" || lang === "en") return lang;
+  }
+  return "en";
+}
+
+export function getLocalizedErrorMessage(error: unknown, locale?: ErrorLocale): string {
+  const lang = locale ?? getStoredLocale();
+  const normalized = normalizeError(error);
+  let base = normalized.code
+    ? ERROR_CODE_MESSAGES[normalized.code]?.[lang]
+    : ERROR_KIND_MESSAGES[normalized.kind]?.[lang];
+  if (!base) {
+    base = ERROR_KIND_MESSAGES[normalized.kind]?.[lang] ?? ERROR_KIND_MESSAGES.server[lang];
+  }
+  if (normalized.kind === "rate-limit" && normalized.retryAfter && normalized.retryAfter > 0) {
+    const countdown =
+      lang === "vi"
+        ? ` (Vui lòng đợi ${normalized.retryAfter} giây.)`
+        : ` (Wait ${normalized.retryAfter}s.)`;
+    if (!base.includes(`${normalized.retryAfter}`)) {
+      return `${base}${countdown}`;
+    }
+  }
+  const maxMb = normalized.details?.["maxMb"];
+  if (
+    normalized.kind === "payload-too-large" &&
+    typeof maxMb === "number" &&
+    maxMb > 0 &&
+    !base.includes(`${maxMb} MB`)
+  ) {
+    const limitNote = lang === "vi" ? ` (Giới hạn: ${maxMb} MB.)` : ` (Limit: ${maxMb} MB.)`;
+    return `${base}${limitNote}`;
+  }
+  return base;
+}
+
+export function localizeFieldErrors(
+  fieldErrors: Record<string, string> | undefined,
+  locale?: ErrorLocale,
+): Record<string, string> | undefined {
+  if (!fieldErrors) return undefined;
+  const lang = locale ?? getStoredLocale();
+  const result: Record<string, string> = {};
+  for (const [field, message] of Object.entries(fieldErrors)) {
+    if (typeof message !== "string" || !message.trim()) continue;
+    const translated = lang === "vi" ? PUBLIC_ERROR_VI_DICTIONARY[message] : undefined;
+    result[field] = translated ?? message;
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}

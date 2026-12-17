@@ -40,6 +40,7 @@ import {
 } from "@/components/shared/markdown-preview";
 import { useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { ArchitecturePresentation } from "@/features/architecture/architecture-presentation";
 import { DiagramPreview } from "@/features/architecture/diagram-preview";
 import { useCourseAuthoring, useStudentLabContext } from "@/features/workspaces/course-access";
@@ -877,7 +878,7 @@ export function LabTheorySection({
         )}
         {course.updateItem.error && (
           <p role="alert" className="text-sm text-destructive">
-            {course.updateItem.error.message}
+            {getLocalizedErrorMessage(course.updateItem.error, locale)}
           </p>
         )}
 
@@ -1229,7 +1230,7 @@ export function LabTheorySection({
             {aiNote && <p className="text-xs text-muted-foreground">{aiNote}</p>}
             {generateDraft.error && (
               <p role="alert" className="text-xs text-destructive">
-                {generateDraft.error.message}
+                {getLocalizedErrorMessage(generateDraft.error, locale)}
               </p>
             )}
             <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -1247,7 +1248,7 @@ export function LabTheorySection({
             </div>
             {saveToLibrary.error && (
               <p role="alert" className="text-xs text-destructive">
-                {saveToLibrary.error.message}
+                {getLocalizedErrorMessage(saveToLibrary.error, locale)}
               </p>
             )}
           </div>

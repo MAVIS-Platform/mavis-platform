@@ -15,6 +15,7 @@ import { useApi } from "@/hooks/use-api";
 import { ApiError as ProxyError, api } from "@/lib/mainflow-api";
 import { ApiError, backendErrorCode, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { formatCourseLabTitle } from "@/lib/format/course-display";
 import type { Response } from "@/lib/api/contracts";
 
@@ -1480,7 +1481,7 @@ export function PublishCourseLab({
         )}
         {freeze.error && (
           <span role="alert" className="text-xs text-destructive">
-            {freeze.error.message}
+            {getLocalizedErrorMessage(freeze.error, t("en", "vi") as "vi" | "en")}
           </span>
         )}
       </div>
@@ -1509,11 +1510,7 @@ export function PublishCourseLab({
       </Button>
       {publish.error && (
         <p role="alert" className="text-sm text-destructive">
-          {publish.error.message ||
-            t(
-              "Could not add this Lab to the class. Check the pinned source and class status.",
-              "Chưa thể thêm Lab vào lớp. Hãy kiểm tra nguồn đã ghim và trạng thái lớp.",
-            )}
+          {getLocalizedErrorMessage(publish.error, t("en", "vi") as "vi" | "en")}
         </p>
       )}
     </div>

@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import {
   useCourseEssays,
   useGradeCourseEssay,
@@ -160,7 +161,7 @@ export function CourseEssayItemPanel({
           )}
           {submitEssay.error && (
             <p role="alert" className="text-xs text-destructive">
-              {submitEssay.error.message}
+              {getLocalizedErrorMessage(submitEssay.error, t("en", "vi") as "vi" | "en")}
             </p>
           )}
           {submitEssay.isSuccess && (

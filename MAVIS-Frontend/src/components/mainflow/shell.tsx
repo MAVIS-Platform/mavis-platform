@@ -10,6 +10,7 @@ import { api, contextHref, type Project, type Model } from "@/lib/mainflow-api";
 import { useSession } from "@/hooks/use-api";
 import { RequireSession } from "@/features/auth/access";
 import { MainflowProvider } from "./provider";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 export const panel = "rounded-xl border border-border bg-card p-5";
 export function ErrorNotice({ error }: { error: unknown }) {
   return error ? (
@@ -17,7 +18,7 @@ export function ErrorNotice({ error }: { error: unknown }) {
       role="alert"
       className="my-3 rounded-lg border border-destructive p-3 text-sm text-destructive"
     >
-      {error instanceof Error ? error.message : "Request failed"}
+      {getLocalizedErrorMessage(error)}
     </p>
   ) : null;
 }

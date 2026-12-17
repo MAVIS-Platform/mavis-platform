@@ -29,6 +29,7 @@ import { Button } from "@/components/ui/button";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { resolveSystemName } from "@/lib/architecture/system-name";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { ArchitecturePresentation } from "@/features/architecture/architecture-presentation";
 import { DiagramPreview } from "@/features/architecture/diagram-preview";
 import { useRuntimeSetupReadiness, useStudentLabContext } from "@/features/workspaces/course-access";
@@ -872,7 +873,7 @@ export function LabSourceSection({
             )}
             {save.error && (
               <p role="alert" className="border-b border-destructive/20 bg-destructive/5 px-5 py-2 text-xs text-destructive">
-                {save.error.message}
+                {getLocalizedErrorMessage(save.error, t("en", "vi") as "vi" | "en")}
               </p>
             )}
 
@@ -1115,9 +1116,7 @@ export function LabSourceSection({
                     </p>
                   ) : readiness.isError ? (
                     <p className="text-destructive">
-                      {readiness.error instanceof Error
-                        ? readiness.error.message
-                        : t("Could not inspect deployment readiness.", "Không kiểm tra được cấu hình triển khai.")}
+                      {getLocalizedErrorMessage(readiness.error, t("en", "vi") as "vi" | "en")}
                     </p>
                   ) : (
                     <>

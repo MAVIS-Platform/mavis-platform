@@ -61,6 +61,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useApiQuery } from "@/hooks/use-api";
 import { formatLocalizedTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { Response } from "@/lib/api/contracts";
 import {
   StudioObservability,
@@ -1442,11 +1443,11 @@ export function LiveStudioWorkbench({
     0,
   );
   const mutationError =
-    actionError?.message ??
-    (finish.error ? (finish.error instanceof Error ? finish.error.message : String(finish.error)) : null) ??
-    (cancel.error ? (cancel.error instanceof Error ? cancel.error.message : String(cancel.error)) : null) ??
-    (capture.error ? (capture.error instanceof Error ? capture.error.message : String(capture.error)) : null) ??
-    downloadError?.message ??
+    (actionError ? getLocalizedErrorMessage(actionError, locale) : null) ??
+    (finish.error ? getLocalizedErrorMessage(finish.error, locale) : null) ??
+    (cancel.error ? getLocalizedErrorMessage(cancel.error, locale) : null) ??
+    (capture.error ? getLocalizedErrorMessage(capture.error, locale) : null) ??
+    (downloadError ? getLocalizedErrorMessage(downloadError, locale) : null) ??
     authoring?.error ??
     null;
 

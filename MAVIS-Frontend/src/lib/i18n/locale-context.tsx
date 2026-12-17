@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { PUBLIC_ERROR_VI_DICTIONARY } from "@/lib/errors/error-messages";
 
 export type Locale = "en" | "vi";
 
@@ -1812,7 +1813,7 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
     "Lớp học này đã được lưu trữ nên không thể chỉnh sửa.",
   "This passkey already exists. Choose a different passkey.":
     "Passkey này đã tồn tại. Hãy chọn passkey khác.",
-  "Passkey format is invalid. Use letters, numbers, or hyphens.":
+  "Passkey format is invalid. Use letters, numbers, hyphens (-), or underscores (_).":
     "Định dạng passkey không hợp lệ. Chỉ dùng chữ cái, số hoặc dấu gạch ngang.",
   "Invalid or expired passkey. Check with your lecturer and try again.":
     "Passkey không hợp lệ hoặc đã hết hạn. Hãy kiểm tra lại với giảng viên.",
@@ -2192,6 +2193,7 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Node name": "Tên node",
   "Double-click to rename node": "Nhấp đúp để đổi tên node",
   "Clone node · Ctrl+C then Ctrl+V": "Nhân bản node · Ctrl+C rồi Ctrl+V",
+  ...PUBLIC_ERROR_VI_DICTIONARY,
 };
 
 export const PATTERN_REPLACEMENTS: Array<[RegExp, string]> = [

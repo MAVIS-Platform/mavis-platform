@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/shared/forms";
 import { useApi, useApiMutation, useSelection } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 
 export function ResourceDeleteAction({
   projectId,
@@ -95,7 +96,7 @@ export function ResourceDeleteAction({
         error={
           remove.error ? (
             <p role="alert" className="text-sm text-destructive">
-              {remove.error.message}
+              {getLocalizedErrorMessage(remove.error, t("en", "vi") as "vi" | "en")}
             </p>
           ) : undefined
         }

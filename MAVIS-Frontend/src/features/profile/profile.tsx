@@ -34,6 +34,7 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import { hasPermission } from "@/lib/auth/permissions";
 import { roleLabels } from "@/lib/navigation";
 import { normalizeError } from "@/lib/errors/api-error";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { Response } from "@/lib/api/contracts";
 type User = NonNullable<Response<"session">["user"]>;
 
@@ -700,7 +701,7 @@ export function ChangePasswordForm({
       onSuccess();
     } catch (error) {
       if (normalizeError(error).code === "PROFILE_CURRENT_PASSWORD")
-        setErrors({ current: normalizeError(error).message, next: "", confirm: "" });
+        setErrors({ current: getLocalizedErrorMessage(error), next: "", confirm: "" });
     } finally {
       inFlight.current = false;
       onBusyChange(false);
