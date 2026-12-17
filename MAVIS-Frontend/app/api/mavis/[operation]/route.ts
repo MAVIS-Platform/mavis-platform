@@ -15,6 +15,19 @@ import {
 export const dynamic = "force-dynamic";
 const cookieName = SESSION_COOKIE_NAME;
 const refreshCookieName = REFRESH_COOKIE_NAME;
+function isSameOriginMutation(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  const host = request.headers.get("host");
+  if (host && origin === `${request.nextUrl.protocol}//${host}`) return true;
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProtoRaw = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const forwardedProto = forwardedProtoRaw
+    ? `${forwardedProtoRaw.replace(/:$/, "")}:`
+    : request.nextUrl.protocol;
+  return Boolean(forwardedHost && origin === `${forwardedProto}//${forwardedHost}`);
+}
+
 async function handle(request: NextRequest, context: { params: Promise<{ operation: string }> }) {
   const { operation } = await context.params;
   const fail = (status: number) =>
@@ -30,10 +43,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     return fail(501);
   const contract = contracts[operation];
   if (request.method !== (contract.mutation ? "POST" : "GET")) return fail(405);
-  if (
-    contract.mutation &&
-    request.headers.get("origin") !== `${request.nextUrl.protocol}//${request.headers.get("host")}`
-  )
+  if (contract.mutation && !isSameOriginMutation(request))
     return fail(403);
   const token = request.cookies.get(cookieName)?.value;
   const refreshToken = request.cookies.get(refreshCookieName)?.value;
@@ -141,12 +151,19 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
       return response;
     }
     if (operation === "signOut") {
-      if (token)
-        await javaRequest("auth/logout", token, {
-          method: "POST",
-          headers: { "X-Refresh-Token": refreshToken ?? "" },
-          signal: request.signal,
-        });
+      if (token) {
+        try {
+          await javaRequest("auth/logout", token, {
+            method: "POST",
+            headers: { "X-Refresh-Token": refreshToken ?? "" },
+            signal: request.signal,
+          });
+        } catch (err) {
+          if (!(err instanceof ApiError && err.status === 401)) {
+            throw err;
+          }
+        }
+      }
       const response = NextResponse.json(
         { ok: true },
         { headers: { "Cache-Control": "no-store" } },
@@ -216,18 +233,27 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
   } catch (error) {
     if (error instanceof z.ZodError) return fail(502);
     if (error instanceof SyntaxError) return fail(400);
-    if (error instanceof ApiError && error.code)
-      return NextResponse.json(
-        { error: "Request unavailable", code: error.code },
-        {
-          status: error.status ?? 502,
-          headers: {
-            "Cache-Control": "no-store",
-            ...(error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {}),
+    if (error instanceof ApiError) {
+      if (error.code || error.fieldErrors || error.details || error.traceId || error.retryAfter) {
+        return NextResponse.json(
+          {
+            error: "Request unavailable",
+            ...(error.code ? { code: error.code } : {}),
+            ...(error.fieldErrors ? { fieldErrors: error.fieldErrors } : {}),
+            ...(error.details ? { details: error.details } : {}),
+            ...(error.traceId ? { traceId: error.traceId } : {}),
           },
-        },
-      );
-    if (error instanceof ApiError) return fail(error.status ?? 502);
+          {
+            status: error.status ?? 502,
+            headers: {
+              "Cache-Control": "no-store",
+              ...(error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {}),
+            },
+          },
+        );
+      }
+      return fail(error.status ?? 502);
+    }
     return fail(502);
   }
 }

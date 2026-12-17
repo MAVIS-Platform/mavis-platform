@@ -99,29 +99,50 @@ export class BackendAdapter implements ApiAdapter {
       });
       if (operation === "session" && response.status === 401) return { user: null } as Response<K>;
       if (!response.ok) {
-        {
-          try {
-            const error: unknown = await response.json();
-            const code = publicErrorCode(
-              error && typeof error === "object" && "code" in error ? error.code : undefined,
+        const retryAfter = retryAfterSeconds(response.headers.get("retry-after"));
+        try {
+          const errorBody: unknown = await response.json();
+          const errObj =
+            errorBody && typeof errorBody === "object"
+              ? (errorBody as Record<string, unknown>)
+              : undefined;
+          const code = publicErrorCode(errObj?.["code"] ?? errObj?.["errorCode"]);
+          const rawFieldErrors = errObj?.["fieldErrors"];
+          const fieldErrors =
+            rawFieldErrors && typeof rawFieldErrors === "object" && !Array.isArray(rawFieldErrors)
+              ? (Object.fromEntries(
+                  Object.entries(rawFieldErrors).filter(
+                    (e): e is [string, string] => typeof e[1] === "string",
+                  ),
+                ) as Record<string, string>)
+              : undefined;
+          const rawDetails = errObj?.["details"];
+          const details =
+            rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails)
+              ? (rawDetails as Record<string, unknown>)
+              : undefined;
+          const traceId = typeof errObj?.["traceId"] === "string" ? errObj["traceId"] : undefined;
+          if (code || fieldErrors || details || traceId) {
+            const base = fromStatus(response.status);
+            throw new ApiError(
+              base.kind,
+              response.status,
+              code ?? base.code,
+              retryAfter,
+              fieldErrors,
+              details,
+              traceId,
             );
-            if (code)
-              throw new ApiError(
-                fromStatus(response.status).kind,
-                response.status,
-                code,
-                retryAfterSeconds(response.headers.get("retry-after")),
-              );
-          } catch (error) {
-            if (error instanceof ApiError) throw error;
           }
+        } catch (error) {
+          if (error instanceof ApiError) throw error;
         }
         const failure = fromStatus(response.status);
         throw new ApiError(
           failure.kind,
           failure.status,
-          undefined,
-          retryAfterSeconds(response.headers.get("retry-after")),
+          failure.code,
+          retryAfter,
         );
       }
       let body: unknown;

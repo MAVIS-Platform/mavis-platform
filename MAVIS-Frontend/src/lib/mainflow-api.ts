@@ -1,12 +1,30 @@
-export class ApiError extends Error {
+import {
+  ApiError as BaseApiError,
+  fromStatus,
+  publicErrorCode,
+} from "@/lib/errors/api-error";
+
+export class ApiError extends BaseApiError {
+  public readonly errorCode: string | undefined;
+
   constructor(
-    public status: number,
+    public override readonly status: number,
     message: string,
-    public errorCode?: string,
+    errorCode?: string,
+    fieldErrors?: Record<string, string>,
+    details?: Record<string, unknown>,
+    traceId?: string,
   ) {
-    super(message);
+    const base = fromStatus(status);
+    const resolved = publicErrorCode(errorCode) ?? base.code;
+    super(base.kind, status, resolved, undefined, fieldErrors, details, traceId);
+    if (message && !resolved) {
+      this.message = message;
+    }
+    this.errorCode = errorCode;
   }
 }
+
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData))
@@ -15,7 +33,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const onAbort = () => controller.abort();
   init.signal?.addEventListener("abort", onAbort, { once: true });
   if (init.signal?.aborted) controller.abort();
-  const timer = setTimeout(() => controller.abort(), 90_000);
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 90_000);
   try {
     const response = await fetch(`/api/backend/${path}`, {
       ...init,
@@ -25,13 +47,35 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
       cache: "no-store",
     });
     const body = await response.json().catch(() => null);
-    if (!response.ok)
+    if (!response.ok) {
+      const fieldErrors =
+        body?.fieldErrors && typeof body.fieldErrors === "object" ? body.fieldErrors : undefined;
+      const details =
+        body?.details && typeof body.details === "object" ? body.details : undefined;
+      const traceId = typeof body?.traceId === "string" ? body.traceId : undefined;
       throw new ApiError(
         response.status,
         body?.message ?? `Request failed (${response.status})`,
-        typeof body?.errorCode === "string" ? body.errorCode : undefined,
+        typeof body?.errorCode === "string"
+          ? body.errorCode
+          : typeof body?.code === "string"
+            ? body.code
+            : undefined,
+        fieldErrors,
+        details,
+        traceId,
       );
+    }
     return body?.data as T;
+  } catch (error) {
+    if (error instanceof BaseApiError) throw error;
+    if (timedOut || (error instanceof DOMException && error.name === "TimeoutError")) {
+      throw new ApiError(408, "Request timed out", "REQUEST_TIMEOUT");
+    }
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw new BaseApiError("cancelled");
+    }
+    throw new BaseApiError("network");
   } finally {
     clearTimeout(timer);
     init.signal?.removeEventListener("abort", onAbort);

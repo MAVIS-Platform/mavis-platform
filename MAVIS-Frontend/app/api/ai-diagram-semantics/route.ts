@@ -5,6 +5,13 @@ import { createHash } from "node:crypto";
 import { reportAiUsage } from "@/lib/ai/usage-report";
 import { AiRateLimitError, aiDiagramRateLimiter } from "@/lib/ai/rate-limit";
 import { currentSession } from "@/lib/api/java-operations";
+import {
+  applySessionCookies,
+  REFRESH_COOKIE_NAME,
+  refreshSessionToken,
+  SESSION_COOKIE_NAME,
+} from "@/lib/auth/session-refresh";
+import { ApiError } from "@/lib/errors/api-error";
 import { hasAllowedEvidenceRefs, literalSourceContext, normalizeThreeE, normalizeC4, redactEvidenceText } from "@/lib/ai/evidence-grounding";
 import type { CompactFlowAiContext, SequenceAiEnrichment } from "@/features/architecture/scenario-design";
 import type { C4AiDiagramEnrichment, CompactC4AiContext } from "@/features/architecture/diagram-projections";
@@ -127,6 +134,15 @@ function cleanSourceLocator(raw: string): string {
     .trim();
 }
 
+class AiUpstreamError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: "AI_TIMEOUT" | "AI_RATE_LIMITED" | "AI_CREDITS_EXHAUSTED" | "AI_PROVIDER_UNAVAILABLE",
+  ) {
+    super(code);
+  }
+}
+
 async function callStructuredLlm<T>(
   resolved: { key: string; provider: "openai" | "gemini" },
   userId: string,
@@ -157,15 +173,23 @@ async function callStructuredLlm<T>(
     } else if (/^gpt-5/i.test(modelName)) {
       requestBody["reasoning_effort"] = "minimal";
     }
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${resolved.key}`,
-      },
-      body: JSON.stringify(requestBody),
-      signal: AbortSignal.timeout(15000),
-    });
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${resolved.key}`,
+        },
+        body: JSON.stringify(requestBody),
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "TimeoutError") {
+        throw new AiUpstreamError(504, "AI_TIMEOUT");
+      }
+      throw new AiUpstreamError(503, "AI_PROVIDER_UNAVAILABLE");
+    }
     if (res.ok) {
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -174,24 +198,35 @@ async function callStructuredLlm<T>(
       await reportAiUsage("openai", modelName, data.usage?.prompt_tokens, data.usage?.completion_tokens, userId);
       const content = data.choices?.[0]?.message?.content?.trim();
       if (content) return safeParseLlmJson<T>(content);
+      return null;
     }
-    return null;
+    if (res.status === 402) throw new AiUpstreamError(402, "AI_CREDITS_EXHAUSTED");
+    if (res.status === 429) throw new AiUpstreamError(429, "AI_RATE_LIMITED");
+    throw new AiUpstreamError(res.status >= 500 ? 503 : res.status, "AI_PROVIDER_UNAVAILABLE");
   }
 
   const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${resolved.key}`;
-  const res = await fetch(geminiUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPayload}` }] }],
-      generationConfig: {
-        temperature: 0.1,
-        responseMimeType: "application/json",
-        ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
-      },
-    }),
-    signal: AbortSignal.timeout(8000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(geminiUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `${systemPrompt}\n\n${userPayload}` }] }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: "application/json",
+          ...(maxTokens ? { maxOutputTokens: maxTokens } : {}),
+        },
+      }),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === "TimeoutError") {
+      throw new AiUpstreamError(504, "AI_TIMEOUT");
+    }
+    throw new AiUpstreamError(503, "AI_PROVIDER_UNAVAILABLE");
+  }
   if (res.ok) {
     const data = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -203,8 +238,11 @@ async function callStructuredLlm<T>(
     await reportAiUsage("gemini", "gemini-2.5-flash", data.usageMetadata?.promptTokenCount, outputTokens, userId);
     const content = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
     if (content) return safeParseLlmJson<T>(content);
+    return null;
   }
-  return null;
+  if (res.status === 402) throw new AiUpstreamError(402, "AI_CREDITS_EXHAUSTED");
+  if (res.status === 429) throw new AiUpstreamError(429, "AI_RATE_LIMITED");
+  throw new AiUpstreamError(res.status >= 500 ? 503 : res.status, "AI_PROVIDER_UNAVAILABLE");
 }
 
 function safeParseLlmJson<T>(raw: string): Partial<T> | null {
@@ -240,23 +278,51 @@ export async function POST(request: NextRequest) {
   } catch {
     return fail(403);
   }
-  const token = request.cookies.get("mavis_session")?.value;
-  if (!token) return fail(401);
+  let token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
+  const refreshToken = request.cookies.get(REFRESH_COOKIE_NAME)?.value;
+  if (!token && !refreshToken) return fail(401);
+  let rotatedToken: string | undefined;
+  let rotatedRefresh: string | undefined;
   let userId: string;
   try {
     let session;
+    if (!token && refreshToken) {
+      const refreshed = await refreshSessionToken(refreshToken);
+      token = refreshed.token;
+      rotatedToken = refreshed.token;
+      rotatedRefresh = refreshed.refreshToken;
+    }
     try {
-      session = await currentSession(token, request.signal);
+      session = token ? await currentSession(token, request.signal) : { user: null };
     } catch (firstErr) {
       if (request.signal.aborted) throw firstErr;
       await new Promise((resolve) => setTimeout(resolve, 200));
+      session = token ? await currentSession(token, request.signal) : { user: null };
+    }
+    if (!session.user && refreshToken && !rotatedRefresh) {
+      const refreshed = await refreshSessionToken(refreshToken);
+      token = refreshed.token;
+      rotatedToken = refreshed.token;
+      rotatedRefresh = refreshed.refreshToken;
       session = await currentSession(token, request.signal);
     }
     if (!session.user) return fail(401);
     userId = session.user.id;
-  } catch {
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return fail(401);
     return fail(503);
   }
+  const withSessionCookies = (res: NextResponse): NextResponse => {
+    if (rotatedToken) {
+      applySessionCookies(
+        res,
+        rotatedToken,
+        rotatedRefresh,
+        request.nextUrl.protocol === "https:",
+      );
+    }
+    return res;
+  };
   const MAX_BODY_BYTES = 512 * 1024;
   const declaredLength = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
@@ -482,6 +548,7 @@ export async function POST(request: NextRequest) {
           ? THREE_E_SYSTEM_PROMPT +
             `\n\nIMPORTANT LANGUAGE INSTRUCTION: Return all explanation text (explainSimple, exploreSimple, evaluateSimple, snippetNotes, assumptions, unknowns, answer) in clear, natural Vietnamese Software Engineering terminology, while keeping class names, method names, service names, and file paths unchanged.`
           : THREE_E_SYSTEM_PROMPT;
+      let degradedReason: string | undefined;
       const parsed3E = await callStructuredLlm<ThreeEAiSimplifiedExplanation>(
         resolved,
         userId,
@@ -489,6 +556,9 @@ export async function POST(request: NextRequest) {
         userPayload,
       ).catch((err) => {
         if (err instanceof AiRateLimitError) throw err;
+        if (err instanceof AiUpstreamError) {
+          degradedReason = err.code;
+        }
         return null;
       });
       const merged3E: ThreeEAiSimplifiedExplanation = {
@@ -512,7 +582,11 @@ export async function POST(request: NextRequest) {
         }
         threeEEnrichmentCache.set(cacheKey, merged3E);
       }
-      return NextResponse.json({ threeEEnrichment: merged3E, cached: false });
+      return withSessionCookies(NextResponse.json({
+        threeEEnrichment: merged3E,
+        cached: false,
+        ...(degradedReason ? { degradedReason } : {}),
+      }));
     }
 
     // Branch 0: UML Diagram Enrichment (Class / Package / Deployment / Activity / State)
@@ -759,7 +833,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ enrichment: merged, cached: false });
   } catch (err) {
     if (err instanceof AiRateLimitError) {
-      return NextResponse.json(
+      return withSessionCookies(NextResponse.json(
         {
           error: "Too many AI requests. Please wait a moment.",
           code: "AI_RATE_LIMITED",
@@ -772,8 +846,23 @@ export async function POST(request: NextRequest) {
             "Retry-After": String(err.retryAfterSeconds),
           },
         },
-      );
+      ));
     }
-    return NextResponse.json({ enrichment: {}, c4Enrichment: {}, cached: false });
+    if (err instanceof AiUpstreamError) {
+      return withSessionCookies(NextResponse.json(
+        { error: "AI assistant unavailable.", code: err.code },
+        { status: err.status, headers: { "Cache-Control": "no-store" } },
+      ));
+    }
+    if (err instanceof SyntaxError) {
+      return withSessionCookies(NextResponse.json(
+        { error: "Invalid request payload", code: "BAD_REQUEST" },
+        { status: 400, headers: { "Cache-Control": "no-store" } },
+      ));
+    }
+    return withSessionCookies(NextResponse.json(
+      { error: "Unable to process AI diagram semantics request.", code: "AI_PROVIDER_UNAVAILABLE" },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
+    ));
   }
 }

@@ -141,6 +141,44 @@ export const publicErrors = {
     "The Studio mission is configured, but its Docker runtime topology is not ready. Sync Docker before publishing.",
   COURSE_REFERENCE_INVALID:
     "The Lab Reference Model or pinned source is not ready for publishing.",
+  PAYMENT_REQUIRED:
+    "System AI or resource quota has been exhausted. Please wait or contact an administrator.",
+  PAYLOAD_TOO_LARGE:
+    "The uploaded file exceeds the maximum allowed size limit.",
+  UNSUPPORTED_MEDIA_TYPE:
+    "The uploaded file format or media type is not supported.",
+  BAD_GATEWAY:
+    "Unable to receive a valid response from the backend processing service. Please try again.",
+  SERVICE_UNAVAILABLE:
+    "The service is temporarily unavailable or overloaded. Please wait a moment and try again.",
+  GATEWAY_TIMEOUT:
+    "The backend processing service took too long to respond. Please try again.",
+  VALIDATION_ERROR:
+    "Some submitted fields are invalid. Review the highlighted fields and try again.",
+  AUTH_UNAUTHORIZED:
+    "Your session has expired or you are not signed in. Please sign in again to continue.",
+  ACCESS_DENIED:
+    "You do not have permission to perform this action or view this resource.",
+  NOTIFICATION_INVALID_REQUEST:
+    "The notification request is invalid. Refresh notifications and try again.",
+  NOTIFICATION_NOT_FOUND:
+    "This notification is no longer available.",
+  NOTIFICATION_STORAGE_UNAVAILABLE:
+    "Notification storage is temporarily unavailable. Please try again.",
+  INSUFFICIENT_AI_CREDITS:
+    "AI explanation credits are exhausted. You can still review static evidence or ask an administrator for more credits.",
+  PROJECT_LIMIT_EXCEEDED:
+    "You have reached the project limit for your current plan.",
+  AI_RATE_LIMITED:
+    "Too many AI requests in a short time. Please wait before asking again.",
+  AI_PROVIDER_UNAVAILABLE:
+    "The AI assistant provider is temporarily unavailable. Static fallback evidence is shown instead.",
+  AI_TIMEOUT:
+    "The AI assistant took too long to respond. Static fallback evidence is shown instead.",
+  AI_UNAUTHENTICATED:
+    "Your session has expired. Sign in again to continue using AI explanations.",
+  AI_CREDITS_EXHAUSTED:
+    "The configured AI provider quota has been exhausted. Contact an administrator.",
 } as const;
 export type PublicErrorCode = keyof typeof publicErrors;
 // Match only reviewed business messages. Arbitrary upstream text can contain secrets.
@@ -339,12 +377,17 @@ export function publicErrorCode(value: unknown): PublicErrorCode | undefined {
 export type ErrorKind =
   | "invalid"
   | "unauthorized"
+  | "quota"
   | "forbidden"
   | "not-found"
   | "conflict"
+  | "payload-too-large"
+  | "unsupported-media"
   | "validation"
   | "rate-limit"
   | "server"
+  | "bad-gateway"
+  | "service-unavailable"
   | "network"
   | "cancelled"
   | "timeout"
@@ -353,12 +396,17 @@ export type ErrorKind =
 const messages: Record<ErrorKind, string> = {
   invalid: "The request is invalid. Review your selections and try again.",
   unauthorized: "Your session has expired or sign-in is required.",
+  quota: "AI or system usage quota has been exhausted. Wait or contact an administrator.",
   forbidden: "You do not have permission to perform this action.",
   "not-found": "This resource is no longer available. Refresh your selection.",
   conflict: "This version has changed. Reload the latest version before saving again.",
+  "payload-too-large": "The uploaded file exceeds the allowed size limit.",
+  "unsupported-media": "This file format or request content type is not supported.",
   validation: "Some values could not be accepted. Review the form and try again.",
   "rate-limit": "Too many requests. Wait a moment before retrying.",
   server: "The service could not complete this request. Please retry.",
+  "bad-gateway": "The backend service returned an invalid response. Please retry.",
+  "service-unavailable": "The service is temporarily unavailable. Please wait and retry.",
   network: "The service could not be reached. Check your connection and retry.",
   cancelled: "The request was cancelled. You can try again.",
   timeout: "The service took too long to respond. Please retry.",
@@ -372,19 +420,27 @@ export class ApiError extends Error {
     public readonly status?: number,
     public readonly code?: PublicErrorCode,
     public readonly retryAfter?: number,
+    public readonly fieldErrors?: Record<string, string>,
+    public readonly details?: Record<string, unknown>,
+    public readonly traceId?: string,
   ) {
     super(code ? publicErrors[code] : messages[kind]);
     this.name = "ApiError";
   }
 }
 export function fromStatus(status: number) {
+  if (status === 502) return new ApiError("server", 502, "BAD_GATEWAY");
+  if (status === 503) return new ApiError("server", 503, "SERVICE_UNAVAILABLE");
   const kinds: Record<number, ErrorKind> = {
     400: "invalid",
     401: "unauthorized",
+    402: "quota",
     403: "forbidden",
     404: "not-found",
+    408: "timeout",
     409: "conflict",
-    413: "validation",
+    413: "payload-too-large",
+    415: "unsupported-media",
     422: "validation",
     429: "rate-limit",
     501: "unconfigured",
@@ -394,8 +450,41 @@ export function fromStatus(status: number) {
 }
 export function normalizeError(error: unknown): ApiError {
   if (error instanceof ApiError) return error;
-  if (error instanceof Error && "status" in error && typeof error.status === "number")
-    return fromStatus(error.status);
+  if (error instanceof Error && "status" in error && typeof error.status === "number") {
+    const base = fromStatus(error.status);
+    const maybeCode =
+      "code" in error
+        ? publicErrorCode(error.code)
+        : "errorCode" in error
+          ? publicErrorCode(error.errorCode)
+          : undefined;
+    const maybeFieldErrors =
+      "fieldErrors" in error && error.fieldErrors && typeof error.fieldErrors === "object"
+        ? (error.fieldErrors as Record<string, string>)
+        : undefined;
+    const maybeDetails =
+      "details" in error && error.details && typeof error.details === "object"
+        ? (error.details as Record<string, unknown>)
+        : undefined;
+    const maybeTraceId =
+      "traceId" in error && typeof error.traceId === "string" ? error.traceId : undefined;
+    const maybeRetryAfter =
+      "retryAfter" in error && typeof error.retryAfter === "number" ? error.retryAfter : undefined;
+    return new ApiError(
+      base.kind,
+      error.status,
+      maybeCode ?? base.code,
+      maybeRetryAfter,
+      maybeFieldErrors,
+      maybeDetails,
+      maybeTraceId,
+    );
+  }
+  if (
+    (error instanceof DOMException || error instanceof Error) &&
+    error.name === "TimeoutError"
+  )
+    return new ApiError("timeout", 408);
   if (
     (error instanceof DOMException || error instanceof Error) &&
     ["AbortError", "CancelledError"].includes(error.name)

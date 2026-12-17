@@ -28,8 +28,12 @@ export async function javaRequest(
           : AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
-      if (error instanceof DOMException && ["AbortError", "TimeoutError"].includes(error.name))
+      if (error instanceof DOMException && error.name === "TimeoutError")
         throw new ApiError("timeout", 504);
+      if (error instanceof DOMException && error.name === "AbortError") {
+        if (init.signal?.aborted) throw new ApiError("cancelled");
+        throw new ApiError("timeout", 504);
+      }
       if (attempt + 1 < maxAttempts) {
         await new Promise((resolve) => setTimeout(resolve, 250));
         continue;
@@ -47,28 +51,45 @@ export async function javaRequest(
       .clone()
       .json()
       .catch(() => null);
+    const errObj =
+      rawError && typeof rawError === "object" ? (rawError as Record<string, unknown>) : undefined;
+    const fieldErrors = parseFieldErrors(errObj?.["fieldErrors"]);
+    const rawDetails = errObj?.["details"];
+    const details =
+      rawDetails && typeof rawDetails === "object" && !Array.isArray(rawDetails)
+        ? (rawDetails as Record<string, unknown>)
+        : undefined;
+    const traceId = typeof errObj?.["traceId"] === "string" ? errObj["traceId"] : undefined;
+    const rawRetryAfter = details?.["retryAfterSeconds"];
+    const retryAfter =
+      retryAfterSeconds(response.headers.get("retry-after")) ??
+      (typeof rawRetryAfter === "number" && rawRetryAfter > 0
+        ? Math.ceil(rawRetryAfter)
+        : undefined);
     if (isPublicAuthPath(path)) {
       throw new ApiError(
         fromStatus(response.status).kind,
         response.status,
         authBackendCode(path, response.status, rawError),
-        retryAfterSeconds(response.headers.get("retry-after")),
+        retryAfter,
+        fieldErrors,
+        details,
+        traceId,
       );
     }
     const code =
-      publicErrorCode(
-        rawError && typeof rawError === "object" && "errorCode" in rawError
-          ? rawError.errorCode
-          : undefined,
-      ) ??
-      backendErrorCode(
-        path,
+      publicErrorCode(errObj?.["errorCode"]) ??
+      backendErrorCode(path, response.status, errObj?.["message"]);
+    if (code)
+      throw new ApiError(
+        fromStatus(response.status).kind,
         response.status,
-        rawError && typeof rawError === "object" && "message" in rawError
-          ? rawError.message
-          : undefined,
+        code,
+        retryAfter,
+        fieldErrors,
+        details,
+        traceId,
       );
-    if (code) throw new ApiError(fromStatus(response.status).kind, response.status, code);
     // Only expose this exact, known profile error; never forward arbitrary
     // upstream messages or validation bodies that could contain credentials.
     if (
@@ -83,9 +104,18 @@ export async function javaRequest(
         "message" in error &&
         error.message === "Current password is incorrect"
       )
-        throw new ApiError("invalid", 400, "PROFILE_CURRENT_PASSWORD");
+        throw new ApiError("invalid", 400, "PROFILE_CURRENT_PASSWORD", retryAfter, fieldErrors, details, traceId);
     }
-    throw fromStatus(response.status);
+    const fallback = fromStatus(response.status);
+    throw new ApiError(
+      fallback.kind,
+      fallback.status,
+      fallback.code,
+      retryAfter,
+      fieldErrors,
+      details,
+      traceId,
+    );
   }
   let raw: unknown;
   try {
@@ -96,4 +126,12 @@ export async function javaRequest(
   if (!raw || typeof raw !== "object" || !("code" in raw)) throw new ApiError("contract", 502);
   if (typeof raw.code !== "number" || raw.code >= 400) throw new ApiError("contract", 502);
   return "data" in raw ? raw.data : undefined;
+}
+
+function parseFieldErrors(raw: unknown): Record<string, string> | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const entries = Object.entries(raw).filter(
+    (entry): entry is [string, string] => typeof entry[0] === "string" && typeof entry[1] === "string",
+  );
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }

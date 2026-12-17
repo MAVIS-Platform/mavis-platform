@@ -1826,6 +1826,8 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "A published Lab keeps its pinned reference source.":
     "Lab đã xuất bản không thể thay đổi mã nguồn mẫu đã ghim.",
   "An account with this email already exists.": "Email này đã tồn tại trong hệ thống.",
+  "Your session has expired or you are not signed in. Please sign in again to continue.":
+    "Phiên đăng nhập đã hết hạn hoặc bạn chưa đăng nhập. Vui lòng đăng nhập lại để tiếp tục.",
   "The request is invalid. Review your selections and try again.":
     "Yêu cầu không hợp lệ. Vui lòng kiểm tra lại lựa chọn và thử lại.",
   "Your session has expired or sign-in is required.":

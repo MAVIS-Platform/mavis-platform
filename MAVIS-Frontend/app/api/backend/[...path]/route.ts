@@ -15,23 +15,40 @@ import {
 export const runtime = "nodejs";
 const cookieName = SESSION_COOKIE_NAME;
 const refreshCookieName = REFRESH_COOKIE_NAME;
+function isSameOriginMutation(request: NextRequest): boolean {
+  const origin = request.headers.get("origin");
+  if (!origin) return false;
+  const host = request.headers.get("host");
+  if (host && origin === `${request.nextUrl.protocol}//${host}`) return true;
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const forwardedProtoRaw = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const forwardedProto = forwardedProtoRaw
+    ? `${forwardedProtoRaw.replace(/:$/, "")}:`
+    : request.nextUrl.protocol;
+  return Boolean(forwardedHost && origin === `${forwardedProto}//${forwardedHost}`);
+}
+
 async function handler(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const path = (await context.params).path.join("/");
   const jar = await cookies();
-  if (
-    request.method !== "GET" &&
-    request.headers.get("origin") !== `${request.nextUrl.protocol}//${request.headers.get("host")}`
-  )
-    return NextResponse.json({ message: "Cross-origin request denied" }, { status: 403 });
+  if (request.method !== "GET" && !isSameOriginMutation(request))
+    return NextResponse.json({ errorCode: "ACCESS_DENIED", message: "Cross-origin request denied" }, { status: 403 });
   if (path === "logout" && request.method === "POST") {
     try {
       const token = jar.get(cookieName)?.value;
-      if (token)
-        await javaRequest("auth/logout", token, {
-          method: "POST",
-          headers: { "X-Refresh-Token": jar.get(refreshCookieName)?.value ?? "" },
-          signal: request.signal,
-        });
+      if (token) {
+        try {
+          await javaRequest("auth/logout", token, {
+            method: "POST",
+            headers: { "X-Refresh-Token": jar.get(refreshCookieName)?.value ?? "" },
+            signal: request.signal,
+          });
+        } catch (err) {
+          if (!(err instanceof ApiError && err.status === 401)) {
+            throw err;
+          }
+        }
+      }
       const response = NextResponse.json(
         { data: null },
         { headers: { "Cache-Control": "no-store" } },
@@ -40,7 +57,10 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
       response.cookies.delete(refreshCookieName);
       return response;
     } catch {
-      return NextResponse.json({ message: "Sign out unavailable. Please retry." }, { status: 503 });
+      return NextResponse.json(
+        { errorCode: "SERVICE_UNAVAILABLE", message: "Sign out unavailable. Please retry." },
+        { status: 503 },
+      );
     }
   }
   if (path === "session" && request.method === "GET") {
@@ -224,16 +244,27 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       const response = NextResponse.json(
-        { message: "Please sign in" },
+        { errorCode: "AUTH_UNAUTHORIZED", message: "Please sign in" },
         { status: 401, headers: { "Cache-Control": "no-store" } },
       );
       response.cookies.delete(cookieName);
       response.cookies.delete(refreshCookieName);
       return response;
     }
+    const isTimeout =
+      error instanceof DOMException && ["TimeoutError", "AbortError"].includes(error.name);
+    if (isTimeout) {
+      return NextResponse.json(
+        { errorCode: "GATEWAY_TIMEOUT", message: "The backend service took too long to respond." },
+        { status: 504, headers: { "Cache-Control": "no-store" } },
+      );
+    }
     return NextResponse.json(
-      { message: "Java API unavailable or request timed out. Retry the same analysis request." },
-      { status: 502 },
+      {
+        errorCode: "BAD_GATEWAY",
+        message: "Unable to reach the backend processing service. Please try again.",
+      },
+      { status: 502, headers: { "Cache-Control": "no-store" } },
     );
   }
 }

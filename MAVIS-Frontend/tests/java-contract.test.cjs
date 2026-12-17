@@ -1579,3 +1579,101 @@ test("submission lists gracefully fall back when a legacy row lacks model refs o
   e => e.kind === "contract",
  );
 });
+
+
+test("C02: BFF forwards fieldErrors/details/traceId/Retry-After, accepts x-forwarded origin and keeps generic 502 message", async t => {
+ environment(t);
+ const { javaRequest } = require("../src/lib/api/java-client.ts");
+ const { fromStatus } = require("../src/lib/errors/api-error.ts");
+ assert.equal(fromStatus(402).kind, "quota");
+ assert.equal(fromStatus(413).kind, "payload-too-large");
+ assert.equal(fromStatus(415).kind, "unsupported-media");
+ assert.equal(fromStatus(503).kind, "server");
+ assert.equal(fromStatus(503).code, "SERVICE_UNAVAILABLE");
+
+ t.mock.method(globalThis, "fetch", async () =>
+  Response.json(
+   {
+    code: 400,
+    errorCode: "VALIDATION_ERROR",
+    message: "Invalid input",
+    fieldErrors: { title: "Tên lớp là bắt buộc" },
+    details: { retryAfterSeconds: 30 },
+    traceId: "req-abc12345",
+   },
+   { status: 400, headers: { "Retry-After": "30" } },
+  ),
+ );
+
+ await assert.rejects(
+  javaRequest("workspaces", "jwt", { method: "POST", body: JSON.stringify({}) }),
+  err =>
+   err.status === 400 &&
+   err.fieldErrors?.title === "Tên lớp là bắt buộc" &&
+   err.details?.retryAfterSeconds === 30 &&
+   err.traceId === "req-abc12345" &&
+   err.retryAfter === 30,
+ );
+
+ t.mock.method(globalThis, "fetch", async (url) => {
+  if (String(url).endsWith("/api/v1/workspaces")) {
+   return Response.json(
+    {
+     code: 400,
+     errorCode: "WORKSPACE_CODE_EXISTS",
+     fieldErrors: { code: "Mã lớp đã tồn tại" },
+     details: { workspaceId: project },
+     traceId: "req-9988",
+    },
+    { status: 400 },
+   );
+  }
+  return Response.json({ message: "unexpected" }, { status: 401 });
+ });
+ const mavisReq = new NextRequest("http://127.0.0.1:3000/api/mavis/createWorkspace", {
+  method: "POST",
+  headers: {
+   host: "127.0.0.1:3000",
+   origin: "https://maviss.site",
+   "x-forwarded-host": "maviss.site",
+   "x-forwarded-proto": "https",
+   cookie: "mavis_session=valid-jwt",
+   "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ code: "SE1901", name: "MAVIS Test" }),
+ });
+ const res = await route.POST(mavisReq, { params: Promise.resolve({ operation: "createWorkspace" }) });
+ assert.equal(res.status, 400);
+ const body = await res.json();
+ assert.equal(body.code, "WORKSPACE_CODE_EXISTS");
+ assert.equal(body.fieldErrors?.code, "Mã lớp đã tồn tại");
+ assert.equal(body.details?.workspaceId, project);
+ assert.equal(body.traceId, "req-9988");
+
+ const Module = require("node:module");
+ const originalLoad = Module._load;
+ const backendFile = require.resolve("../app/api/backend/[...path]/route.ts");
+ let backend;
+ try {
+  Module._load = function (id, ...args) {
+   if (id === "next/headers") return { cookies: async () => ({ get: () => ({ value: "jwt" }) }) };
+   return originalLoad.call(this, id, ...args);
+  };
+  delete require.cache[backendFile];
+  backend = require(backendFile);
+ } finally {
+  Module._load = originalLoad;
+ }
+ t.after(() => delete require.cache[backendFile]);
+ t.mock.method(globalThis, "fetch", async () => {
+  throw new Error("ECONNREFUSED");
+ });
+ const proxyRes = await backend.GET(
+  new NextRequest("http://localhost:3000/api/backend/course-curriculum", { headers: { host: "localhost:3000" } }),
+  { params: Promise.resolve({ path: ["course-curriculum"] }) },
+ );
+ assert.equal(proxyRes.status, 502);
+ const proxyJson = await proxyRes.json();
+ assert.equal(proxyJson.errorCode, "BAD_GATEWAY");
+ assert.doesNotMatch(proxyJson.message, /Retry the same analysis request/i);
+});

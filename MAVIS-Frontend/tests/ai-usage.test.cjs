@@ -64,9 +64,11 @@ test("AI diagram rate limiter enforces per-minute and per-day sliding windows wi
  assert.equal(dayBlocked.allowed, false);
  assert.ok(dayBlocked.retryAfterSeconds > 3600);
 
- // Route wires rate limiter + 429 + 413 payload limit
+ // Route wires rate limiter + 429 + 413 payload limit + refresh + structured 400/502 error handling
  const routeText = fs.readFileSync(path.resolve(__dirname, "../app/api/ai-diagram-semantics/route.ts"), "utf8");
  assert.match(routeText, /aiDiagramRateLimiter\.assertAllowed\(userId\)/);
+ assert.match(routeText, /refreshSessionToken/);
+ assert.match(routeText, /AiUpstreamError/);
  assert.match(routeText, /status:\s*429/);
  assert.match(routeText, /Retry-After/);
  assert.match(routeText, /status:\s*413/);

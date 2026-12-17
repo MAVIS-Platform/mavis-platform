@@ -46,7 +46,15 @@ export function authClientError(error: ApiError, operation: unknown) {
         : ["validation", "invalid"].includes(error.kind)
           ? "AUTH_INPUT_INVALID"
           : "AUTH_SERVER";
-  return new ApiError(error.kind, error.status, code, error.retryAfter);
+  return new ApiError(
+    error.kind,
+    error.status,
+    code,
+    error.retryAfter,
+    error.fieldErrors,
+    error.details,
+    error.traceId,
+  );
 }
 
 export function retryAfterSeconds(value: string | null) {
