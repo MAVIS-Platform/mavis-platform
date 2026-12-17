@@ -196,7 +196,7 @@ export function githubImportRequest(
     url.password ||
     url.search ||
     url.hash ||
-    !/^\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+$/.test(path)
+    !/^\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(path)
   )
     throw new Error(
       "Use the HTTPS repository root: https://github.com/owner/repository (without /tree, credentials or query parameters)",

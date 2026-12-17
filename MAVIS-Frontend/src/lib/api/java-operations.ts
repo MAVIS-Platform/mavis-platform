@@ -1518,7 +1518,7 @@ export async function executeJava(
       try {
         imported = await post("analyzer/import/github", request);
       } catch (error) {
-        if (error instanceof ApiError && error.status === 400)
+        if (error instanceof ApiError && error.status === 400 && !error.code)
           throw new ApiError("invalid", 400, "GITHUB_IMPORT");
         throw error;
       }

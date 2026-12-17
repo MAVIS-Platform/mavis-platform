@@ -70,7 +70,7 @@ public class AnalyzerOrchestratorServiceImpl implements AnalyzerOrchestratorServ
         }catch(Exception exception) {
             Thread.interrupted();
             log.warn("Analysis attempt {} failed; no latest model promotion",attempt,exception);
-            if(started && jobId!=null)publisher.fail(jobId,attempt,"ANALYSIS_OR_PUBLICATION_FAILED");
+            if(started && jobId!=null)publisher.fail(jobId,attempt,classifyFailure(exception));
         }finally{
             if(started&&jobId!=null){Thread.interrupted();executions.unregister(jobId);publisher.acknowledgeCancellation(jobId,attempt);}
         }
@@ -87,5 +87,26 @@ public class AnalyzerOrchestratorServiceImpl implements AnalyzerOrchestratorServ
                 count();if(attrs.isRegularFile() && !attrs.isSymbolicLink() && file.getFileName().toString().endsWith(".java")){present.set(true);return FileVisitResult.TERMINATE;}return FileVisitResult.CONTINUE;
             }
         });return present.get();
+    }
+
+    private static String classifyFailure(Throwable exception) {
+        Throwable cursor = exception;
+        while (cursor != null) {
+            String message = cursor.getMessage() == null ? "" : cursor.getMessage().toLowerCase(java.util.Locale.ROOT);
+            if (message.contains("decompression budget") || message.contains("entry budget") || message.contains("directory budget")) {
+                return "ZIP_BOMB_LIMIT";
+            }
+            if (message.contains("contains no entries") || message.contains("no source")) {
+                return "ZIP_EMPTY_OR_NO_SOURCES";
+            }
+            if (cursor instanceof java.util.zip.ZipException || message.contains("archive") || message.contains("zip")) {
+                return "ZIP_INVALID_OR_CORRUPT";
+            }
+            if (message.contains("parse") || message.contains("syntax")) {
+                return "ANALYSIS_PARSE_FAILED";
+            }
+            cursor = cursor.getCause();
+        }
+        return "ANALYSIS_OR_PUBLICATION_FAILED";
     }
 }

@@ -25,7 +25,7 @@ export function ResourceDeleteAction({
     router = useRouter(),
     pathname = usePathname(),
     params = useSearchParams();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const remove = useApiMutation(snapshotId ? "deleteSnapshot" : "deleteProject");
   const [open, setOpen] = useState(false),
     [typed, setTyped] = useState("");
@@ -96,7 +96,7 @@ export function ResourceDeleteAction({
         error={
           remove.error ? (
             <p role="alert" className="text-sm text-destructive">
-              {getLocalizedErrorMessage(remove.error, t("en", "vi") as "vi" | "en")}
+              {getLocalizedErrorMessage(remove.error, locale)}
             </p>
           ) : undefined
         }

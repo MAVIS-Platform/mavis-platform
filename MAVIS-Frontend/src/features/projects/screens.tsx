@@ -17,6 +17,7 @@ import {
 } from "@/features/source-analysis/components";
 import { ResourceDeleteAction } from "./resource-delete-action";
 import { ProjectStatusBadge } from "./components";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import {
   analysisInProgress,
   snapshotAnalysisLabel,
@@ -267,6 +268,8 @@ export function ProjectOverview() {
 
 export function SourceSnapshots() {
   const { projectId } = useSelection();
+  const locale: "vi" | "en" =
+    typeof document !== "undefined" && document.documentElement.lang === "vi" ? "vi" : "en";
   const adapter = useApi();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -306,10 +309,21 @@ export function SourceSnapshots() {
 
   // Sync with backend reported progress & auto-navigate to Architecture Graph Explorer on completion
   useEffect(() => {
+    if (activeJobQuery.isError && analyzingSnapshotId) {
+      setAnalysisError(getLocalizedErrorMessage(activeJobQuery.error, locale));
+      setAnalyzingSnapshotId(null);
+      setActiveJobId("");
+      setProgressPct(null);
+      return;
+    }
     const job = activeJobQuery.data;
     if (!job || !analyzingSnapshotId || !projectId) return;
     if (job.projectId !== projectId || job.snapshotId !== analyzingSnapshotId) {
-      setAnalysisError("Analysis job does not match this project snapshot.");
+      setAnalysisError(
+        locale === "vi"
+          ? "Tiến trình phân tích không khớp với bản chụp mã nguồn này."
+          : "Analysis job does not match this project snapshot.",
+      );
       setAnalyzingSnapshotId(null);
       setActiveJobId("");
       setProgressPct(null);
@@ -369,12 +383,15 @@ export function SourceSnapshots() {
     }
   }, [
     activeJobQuery.data,
+    activeJobQuery.error,
+    activeJobQuery.isError,
     analyzingSnapshotId,
     projectId,
     adapter,
     queryClient,
     router,
     requestedJobId,
+    locale,
   ]);
 
   async function handleStartAnalysis(snapshotId: string) {
@@ -409,7 +426,7 @@ export function SourceSnapshots() {
       setProgressPct(startedJob.progress);
       void queryClient.invalidateQueries({ queryKey: ["api", "analysisJobs"] });
     } catch (err) {
-      setAnalysisError(err instanceof Error ? err.message : "Failed to start snapshot analysis.");
+      setAnalysisError(getLocalizedErrorMessage(err, locale));
       setAnalyzingSnapshotId(null);
       setActiveJobId("");
       setProgressPct(null);

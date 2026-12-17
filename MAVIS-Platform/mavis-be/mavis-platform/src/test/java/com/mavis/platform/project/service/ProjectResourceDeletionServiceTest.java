@@ -29,4 +29,13 @@ class ProjectResourceDeletionServiceTest {
  @AfterEach void clear(){org.springframework.security.core.context.SecurityContextHolder.clearContext();}
  @Test void snapshotDeletionRecordsIndependentAuditWithTargetIdentity(){service.deleteSnapshot(pid,sid);verify(sql).update(startsWith("INSERT INTO audit_logs"),any(UUID.class),eq("SNAPSHOT_DELETED"),eq("SOURCE_SNAPSHOT"),eq(sid),contains("HARD_DELETE"));}
  @Test void missingAuditInsertCannotReportDeletionSuccess(){when(sql.update(startsWith("INSERT INTO audit_logs"),any(UUID.class),anyString(),anyString(),any(UUID.class),anyString())).thenReturn(0);assertThatThrownBy(()->service.deleteSnapshot(pid,sid)).isInstanceOf(IllegalStateException.class).hasMessageContaining("audit was not persisted");}
+ @Test void workspaceReferenceDeletionBlockedWhenLinkedToAssignment(){
+  UUID wid=UUID.randomUUID();
+  var ref=Project.builder().id(pid).status("ACTIVE").projectType("TEACHER_REFERENCE").workspace(Workspace.builder().id(wid).build()).build();
+  when(projects.findLockedById(pid)).thenReturn(Optional.of(ref));
+  when(sql.queryForObject(contains("FROM assignments"),eq(Boolean.class),eq(pid))).thenReturn(true);
+  assertThatThrownBy(()->service.deleteWorkspaceReference(wid,pid))
+   .isInstanceOfSatisfying(BusinessException.class,ex->assertThat(ex.getStableCode()).isEqualTo("DELETE_REFERENCED"));
+  verify(projects,never()).delete(any());
+ }
 }

@@ -68,16 +68,22 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
         accessPolicy.requireWorkspaceLecturer(workspace.getId());
     }
 
+    private static final long MAX_ZIP_BYTES = 100L * 1024 * 1024;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public IngestionResponseDTO ingestZipUpload(UUID projectId, MultipartFile file) {
         if (file == null || file.isEmpty()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "File tải lên không được để trống");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "EMPTY_FILE", "File tải lên không được để trống");
         }
 
         String originalFilename = file.getOriginalFilename();
         if (originalFilename == null || !originalFilename.toLowerCase().endsWith(".zip")) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Chỉ chấp nhận file định dạng .zip");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ZIP_INVALID_OR_CORRUPT", "Chỉ chấp nhận file định dạng .zip");
+        }
+        if (file.getSize() > MAX_ZIP_BYTES) {
+            throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE, "ZIP_TOO_LARGE",
+                    "Uploaded ZIP archive exceeds the 100 MiB limit");
         }
 
         Project project = projectRepository.findLockedById(projectId)
@@ -92,6 +98,7 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
         if (project.getRepositoryUrl() != null && !project.getRepositoryUrl().isBlank()) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "This project is linked to GitHub. Import a branch or commit from its repository instead of uploading a ZIP.");
         }
+        verifyZipMagicBytes(file);
         String storagePath = storageService.store(file);
         String artifactHash = HashUtils.sha256Hex(Paths.get(storagePath));
 
@@ -113,6 +120,24 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
                 .build();
     }
 
+    private static void verifyZipMagicBytes(MultipartFile file) {
+        try (InputStream stream = file.getInputStream()) {
+            byte[] header = new byte[4];
+            int read = stream.read(header);
+            boolean isZipSignature = read >= 4 && header[0] == 0x50 && header[1] == 0x4B
+                    && ((header[2] == 0x03 && header[3] == 0x04)
+                    || (header[2] == 0x05 && header[3] == 0x06)
+                    || (header[2] == 0x07 && header[3] == 0x08));
+            if (!isZipSignature) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "ZIP_INVALID_OR_CORRUPT",
+                        "Uploaded file does not have a valid ZIP archive header");
+            }
+        } catch (IOException ex) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ZIP_INVALID_OR_CORRUPT",
+                    "Could not inspect uploaded ZIP archive");
+        }
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public IngestionResponseDTO ingestFromGitHub(GitHubImportRequest request) {
@@ -121,7 +146,7 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Thông tin import không hợp lệ: Project ID không được để trống");
         }
         if (request.getRepositoryUrl() == null || request.getRepositoryUrl().isBlank()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Repository URL không được để trống");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "GITHUB_URL", "Repository URL không được để trống");
         }
 
         Project project = projectRepository.findLockedById(request.getProjectId())
@@ -147,7 +172,7 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
         }
 
         if (request.getCommitSha() != null && !request.getCommitSha().isBlank() && !commitShaOrBranch.matches("[a-fA-F0-9]{40}")) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Commit SHA must be 40 hexadecimal characters");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "GITHUB_COMMIT", "Commit SHA must be 40 hexadecimal characters");
         }
         String archiveRef = java.util.Arrays.stream(commitShaOrBranch.split("/", -1))
                 .map(seg -> java.net.URLEncoder.encode(seg, java.nio.charset.StandardCharsets.UTF_8).replace("+", "%20"))
@@ -170,12 +195,29 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
                 Thread.currentThread().interrupt();
             }
             log.error("Lỗi kết nối khi tải mã nguồn từ GitHub: {}", downloadUrl, e);
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Lỗi kết nối khi tải mã nguồn từ GitHub: " + e.getMessage());
+            throw new BusinessException(ErrorCode.BAD_GATEWAY, "GITHUB_CONNECTION",
+                    "Could not connect to GitHub to download repository archive");
         }
 
-        if (response.statusCode() >= 400) {
-            log.error("Không thể tải mã nguồn từ GitHub URL: {}, HTTP Status: {}", downloadUrl, response.statusCode());
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Không thể tải mã nguồn từ GitHub URL: " + downloadUrl + " (HTTP " + response.statusCode() + ")");
+        int statusCode = response.statusCode();
+        if (statusCode >= 400) {
+            log.error("Không thể tải mã nguồn từ GitHub URL: {}, HTTP Status: {}", downloadUrl, statusCode);
+            if (statusCode == 404) {
+                boolean hasExplicitSha = request.getCommitSha() != null && !request.getCommitSha().isBlank();
+                boolean hasExplicitBranch = request.getBranchName() != null && !request.getBranchName().isBlank();
+                String code = hasExplicitSha ? "GITHUB_COMMIT_MISSING" : hasExplicitBranch ? "GITHUB_BRANCH" : "GITHUB_REPOSITORY";
+                throw new BusinessException(ErrorCode.NOT_FOUND, code, "GitHub repository, branch, or commit not found");
+            }
+            if (statusCode == 403 || statusCode == 429) {
+                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "GITHUB_LIMIT",
+                        "GitHub rate limit reached while fetching repository archive");
+            }
+            if (statusCode >= 500) {
+                throw new BusinessException(ErrorCode.BAD_GATEWAY, "GITHUB_CONNECTION",
+                        "GitHub returned an upstream server error");
+            }
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "GITHUB_IMPORT",
+                    "Could not import archive from GitHub");
         }
 
         String filename = "github-" + commitShaOrBranch.replace("/", "_") + ".zip";

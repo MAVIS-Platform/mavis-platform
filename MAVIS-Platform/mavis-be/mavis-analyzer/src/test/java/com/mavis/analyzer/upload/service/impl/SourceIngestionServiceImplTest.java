@@ -136,7 +136,7 @@ class SourceIngestionServiceImplTest {
     @DisplayName("ingestZipUpload - Thành công tạo snapshot và job")
     void ingestZipUpload_Success() {
         MockMultipartFile file = new MockMultipartFile(
-                "file", "project.zip", "application/zip", "dummy-zip-data".getBytes()
+                "file", "project.zip", "application/zip", new byte[]{'P', 'K', 3, 4, 0, 1, 2}
         );
 
         when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
@@ -270,7 +270,7 @@ class SourceIngestionServiceImplTest {
     }
 
     @Test
-    @DisplayName("UT-MT-02 [UTCID06_A]: ingestFromGitHub - Ném BAD_REQUEST khi GitHub trả lỗi HTTP >= 400")
+    @DisplayName("UT-MT-02 [UTCID06_A]: ingestFromGitHub - Ném NOT_FOUND với GITHUB_BRANCH khi GitHub trả 404")
     void ingestFromGitHub_HttpError_ThrowsBadRequest() throws IOException, InterruptedException {
         GitHubImportRequest request = GitHubImportRequest.builder()
                 .projectId(sampleProject.getId())
@@ -283,10 +283,47 @@ class SourceIngestionServiceImplTest {
         doReturn(httpResponse).when(httpClient).send(any(HttpRequest.class), any());
 
         assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(request))
-                .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST);
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND);
+                    assertThat(ex.getStableCode()).isEqualTo("GITHUB_BRANCH");
+                });
 
         verify(storageService, never()).store(any(InputStream.class), anyString());
+    }
+
+    @Test
+    @DisplayName("C14: classifies GitHub 429 rate limit, 404 repository, 5xx gateway, and invalid ZIP magic bytes")
+    void c14_classifiesGithubAndZipErrors() throws Exception {
+        when(projectRepository.findLockedById(sampleProject.getId())).thenReturn(Optional.of(sampleProject));
+        when(httpResponse.statusCode()).thenReturn(429);
+        doReturn(httpResponse).when(httpClient).send(any(HttpRequest.class), any());
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId())
+                .repositoryUrl("https://github.com/octocat/Hello-World")
+                .build()))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.TOO_MANY_REQUESTS);
+                    assertThat(ex.getStableCode()).isEqualTo("GITHUB_LIMIT");
+                });
+
+        when(httpResponse.statusCode()).thenReturn(502);
+        assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
+                .projectId(sampleProject.getId())
+                .repositoryUrl("https://github.com/octocat/Hello-World")
+                .build()))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.BAD_GATEWAY);
+                    assertThat(ex.getStableCode()).isEqualTo("GITHUB_CONNECTION");
+                });
+
+        MockMultipartFile spoofedZip = new MockMultipartFile(
+                "file", "fake.zip", "application/zip", "plain-text-not-zip".getBytes());
+        assertThatThrownBy(() -> sourceIngestionService.ingestZipUpload(sampleProject.getId(), spoofedZip))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                    assertThat(ex.getStableCode()).isEqualTo("ZIP_INVALID_OR_CORRUPT");
+                });
+        verify(storageService, never()).store(any(MockMultipartFile.class));
     }
 
     @Test
@@ -485,6 +522,9 @@ class SourceIngestionServiceImplTest {
         doThrow(new IOException("Connection reset")).when(httpClient).send(any(HttpRequest.class), any());
         assertThatThrownBy(() -> sourceIngestionService.ingestFromGitHub(GitHubImportRequest.builder()
                 .projectId(sampleProject.getId()).repositoryUrl("https://github.com/example/curated").build()))
-                .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST));
+                .isInstanceOfSatisfying(BusinessException.class, e -> {
+                    assertThat(e.getErrorCode()).isEqualTo(ErrorCode.BAD_GATEWAY);
+                    assertThat(e.getStableCode()).isEqualTo("GITHUB_CONNECTION");
+                });
     }
 }

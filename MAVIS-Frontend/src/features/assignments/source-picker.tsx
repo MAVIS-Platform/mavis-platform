@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApi, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { githubImportRequest } from "@/lib/mainflow-api";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/shared/forms";
@@ -121,7 +123,7 @@ export function AssignmentSourcePicker({
 }) {
   const api = useApi(),
     cache = useQueryClient();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const [mode, setMode] = useState(
       initialRepositoryUrl ? "github" : initial?.projectId ? "existing" : "github",
     ),
@@ -166,7 +168,17 @@ export function AssignmentSourcePicker({
     const timer = setTimeout(() => setLookup(repository.trim()), 500);
     return () => clearTimeout(timer);
   }, [repository]);
-  const validGithubUrl = /^https?:\/\/github\.com\/[^/\s]+\/[^/\s]+/i.test(lookup);
+  const validGithubUrl = (() => {
+    if (!lookup) return false;
+    try {
+      githubImportRequest("", lookup, "main", "");
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  const commitInvalid =
+    mode === "github" && Boolean(commit.trim()) && !/^[a-f0-9]{40}$/i.test(commit.trim());
   const branches = useApiQuery(
     "githubBranches",
     { repositoryUrl: lookup },
@@ -599,12 +611,21 @@ export function AssignmentSourcePicker({
                 <Input
                   value={commit}
                   aria-label="Commit SHA"
+                  aria-invalid={commitInvalid}
                   onChange={(e) => {
                     setCommit(e.target.value);
                     setModelId("");
                     setJobId("");
                   }}
                 />
+                {commitInvalid && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {t(
+                      "Commit SHA must be a full 40-character hexadecimal string.",
+                      "Mã Commit SHA phải gồm đúng 40 ký tự thập lục phân (0–9, a–f).",
+                    )}
+                  </p>
+                )}
               </label>
             </>
           ) : (
@@ -712,7 +733,7 @@ export function AssignmentSourcePicker({
         .filter(Boolean)
         .map((error, index) => (
           <p role="alert" key={index} className="text-sm text-destructive">
-            {error?.message}
+            {getLocalizedErrorMessage(error, locale)}
           </p>
         ))}
     </fieldset>

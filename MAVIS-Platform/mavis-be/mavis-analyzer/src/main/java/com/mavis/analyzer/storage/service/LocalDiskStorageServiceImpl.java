@@ -16,13 +16,16 @@ public class LocalDiskStorageServiceImpl implements StorageService {
     private String uploadDir;
 
     @Override public String store(MultipartFile file) {
-        if (file == null || file.getSize() > MAX_BYTES) throw rejected();
+        if (file == null) throw rejected();
+        if (file.getSize() > MAX_BYTES) throw tooLarge();
         try (InputStream input = file.getInputStream()) { return store(input, file.getOriginalFilename()); }
+        catch (BusinessException e) { throw e; }
         catch (IOException e) { throw rejected(); }
     }
 
     @Override public String store(byte[] data, String originalFilename) {
-        if (data == null || data.length > MAX_BYTES) throw rejected();
+        if (data == null) throw rejected();
+        if (data.length > MAX_BYTES) throw tooLarge();
         return store(new ByteArrayInputStream(data), originalFilename);
     }
 
@@ -42,13 +45,14 @@ public class LocalDiskStorageServiceImpl implements StorageService {
                 while ((count = input.read(buffer)) != -1) {
                     if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("Artifact upload cancelled");
                     total += count;
-                    if (total > MAX_BYTES) throw new IOException("Artifact byte budget exceeded");
+                    if (total > MAX_BYTES) throw tooLarge();
                     output.write(buffer, 0, count);
                 }
             }
             Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
             return target.toString();
-        } catch (IOException e) { throw rejected(); }
+        } catch (BusinessException e) { throw e; }
+        catch (IOException e) { throw rejected(); }
         finally {
             if (temporary != null) try { Files.deleteIfExists(temporary); } catch (IOException ignored) { }
         }
@@ -59,6 +63,11 @@ public class LocalDiskStorageServiceImpl implements StorageService {
             if (Files.isSymbolicLink(current)) throw new IOException("Artifact root contains a symbolic link");
     }
     private static BusinessException rejected() {
-        return new BusinessException(ErrorCode.FILE_UPLOAD_FAILED, "Artifact storage rejected or exceeded its 100 MiB budget");
+        return new BusinessException(ErrorCode.FILE_UPLOAD_FAILED, "FILE_UPLOAD_FAILED",
+                "Artifact storage failed");
+    }
+    private static BusinessException tooLarge() {
+        return new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE, "ZIP_TOO_LARGE",
+                "Uploaded ZIP archive exceeds the 100 MiB size limit");
     }
 }

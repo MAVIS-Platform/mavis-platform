@@ -84,8 +84,28 @@ export const publicErrors = {
   GITHUB_COMMIT_MISSING:
     "Commit not found in this public repository. Verify the repository URL and Commit SHA.",
   GITHUB_COMMIT: "Commit SHA must be a full 40-character hexadecimal string.",
+  GITHUB_REPO_MISMATCH:
+    "This project is already linked to a different GitHub repository. Create a separate project for another repository.",
   GITHUB_IMPORT:
     "Unable to download or process the GitHub repository archive. Verify the URL, branch, commit SHA, and Java/C# source files.",
+  ZIP_TOO_LARGE:
+    "The uploaded ZIP archive exceeds the 100 MB size limit. Remove build artifacts and upload a smaller archive.",
+  ZIP_INVALID_OR_CORRUPT:
+    "The uploaded file is not a valid ZIP archive or is corrupted. Re-compress your project folder as a standard .zip file.",
+  ZIP_EMPTY_OR_NO_SOURCES:
+    "The archive contains no readable source files. Ensure your repository or ZIP includes Java or C# project files.",
+  ZIP_BOMB_LIMIT:
+    "The ZIP archive exceeds safe extraction size or entry count limits. Remove compiled binaries (target/, node_modules/, bin/) and try again.",
+  ANALYSIS_PARSE_FAILED:
+    "Static code parsing failed due to unsupported syntax or malformed project files. Check source integrity and re-analyze.",
+  ANALYSIS_ALREADY_RUNNING:
+    "An analysis job is already running for this project. Wait for it to finish before starting another run.",
+  ANALYSIS_ARTIFACT_UNAVAILABLE:
+    "The stored source artifact for this snapshot is unavailable. Import a fresh snapshot and retry.",
+  ANALYSIS_OR_PUBLICATION_FAILED:
+    "Architecture analysis could not complete or publish this revision. Review the archive sources and retry analysis.",
+  FILE_UPLOAD_FAILED:
+    "Could not save the uploaded ZIP archive to storage. Verify the file and try again.",
   WORKSPACE_INACTIVE:
     "This class is currently inactive. Wait for your lecturer to publish or reactivate it.",
   PREREQUISITE_LOCKED:
@@ -293,7 +313,7 @@ export function backendErrorCode(
   message: unknown,
 ): PublicErrorCode | undefined {
   if (typeof message !== "string") return undefined;
-  if (path.startsWith("projects/") && status === 409) {
+  if (status === 409) {
     if (
       message ===
       "Deletion is blocked while analysis or runtime work is active or cleanup is unresolved."

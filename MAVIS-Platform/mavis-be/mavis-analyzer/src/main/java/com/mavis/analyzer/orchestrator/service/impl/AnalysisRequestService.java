@@ -61,10 +61,11 @@ public class AnalysisRequestService {
 
         // The project lock serializes requests with different idempotency keys as well.
         if (jobs.existsByProjectIdAndJobTypeAndStatusIn(project.getId(), "STATIC_ANALYSIS", List.of("PENDING", "RUNNING", "CANCELLING"))) {
-            throw new BusinessException(ErrorCode.CONFLICT, "This project already has an analysis in progress. Wait for it to finish before starting another analysis.");
+            throw new BusinessException(ErrorCode.CONFLICT, "ANALYSIS_ALREADY_RUNNING",
+                    "This project already has an analysis in progress. Wait for it to finish before starting another analysis.");
         }
         if (snapshot.getStoragePath() == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Snapshot artifact unavailable");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANALYSIS_ARTIFACT_UNAVAILABLE", "Snapshot artifact unavailable");
         }
         var job = jobs.save(Job.builder()
                 .project(project)

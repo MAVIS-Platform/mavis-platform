@@ -125,6 +125,12 @@ export function ImportFlow({
             "Vui lòng nhập tên dự án và chọn tệp nén ZIP.",
           ),
         );
+      const badCommit = Boolean(commit.trim()) && !/^[a-fA-F0-9]{40}$/.test(commit.trim());
+      if (badCommit) {
+        throw new Error(
+          t("Commit SHA must be 40 hexadecimal characters.", "Mã Commit SHA phải gồm đúng 40 ký tự hệ thập lục phân."),
+        );
+      }
       const candidate: Parameters<typeof importAndAnalyze>[1]["source"] =
         sourceType === "github"
           ? {
@@ -390,8 +396,17 @@ export function ImportFlow({
                   value={commit}
                   onChange={(e) => setCommit(e.target.value)}
                   pattern="[a-fA-F0-9]{40}"
+                  aria-invalid={Boolean(commit.trim()) && !/^[a-fA-F0-9]{40}$/.test(commit.trim())}
                   disabled={busy || !!importedSnapshot}
                 />
+                {Boolean(commit.trim()) && !/^[a-fA-F0-9]{40}$/.test(commit.trim()) && (
+                  <p role="alert" className="text-xs font-normal text-destructive">
+                    {t(
+                      "Commit SHA must contain exactly 40 hexadecimal characters (0–9, a–f).",
+                      "Mã Commit SHA phải gồm đúng 40 ký tự thập lục phân (0–9, a–f).",
+                    )}
+                  </p>
+                )}
                 <span className="block text-xs font-normal text-muted-foreground">
                   {t(
                     "Leave empty for the latest commit on the selected branch. A SHA overrides the branch selection.",

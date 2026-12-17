@@ -348,9 +348,49 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Mã Commit SHA chưa đúng định dạng chuẩn (cần đủ 40 ký tự thập lục phân 0–9 và a–f). Vui lòng để trống nếu muốn lấy commit mới nhất hoặc dán đủ 40 ký tự SHA.",
     en: publicErrors.GITHUB_COMMIT,
   },
+  GITHUB_REPO_MISMATCH: {
+    vi: "Dự án này đã được gắn cố định với một repository GitHub khác trước đó. Mỗi dự án chỉ theo dõi một kho mã nguồn duy nhất. Vui lòng giữ đúng đường dẫn cũ hoặc tạo dự án mới cho kho khác.",
+    en: publicErrors.GITHUB_REPO_MISMATCH,
+  },
   GITHUB_IMPORT: {
     vi: "Không thể tải về hoặc giải nén mã nguồn từ repository GitHub này. Hãy kiểm tra lại URL công khai, nhánh, mã Commit SHA và đảm bảo kho có tệp nguồn Java/C# hợp lệ.",
     en: publicErrors.GITHUB_IMPORT,
+  },
+  ZIP_TOO_LARGE: {
+    vi: "Tệp ZIP tải lên vượt quá giới hạn tối đa 100 MB của hệ thống. Vui lòng xóa thư mục build (target/, node_modules/, bin/, obj/) rồi nén và tải lên lại.",
+    en: publicErrors.ZIP_TOO_LARGE,
+  },
+  ZIP_INVALID_OR_CORRUPT: {
+    vi: "Tệp tải lên không phải định dạng nén .zip hợp lệ hoặc bị hỏng cấu trúc. Hãy nén lại thư mục mã nguồn bằng chuẩn ZIP thông thường rồi tải lên.",
+    en: publicErrors.ZIP_INVALID_OR_CORRUPT,
+  },
+  ZIP_EMPTY_OR_NO_SOURCES: {
+    vi: "Kho mã nguồn hoặc tệp ZIP không chứa tệp nguồn hợp lệ nào để phân tích. Vui lòng kiểm tra lại đúng thư mục chứa mã nguồn Java hoặc C# rồi thử lại.",
+    en: publicErrors.ZIP_EMPTY_OR_NO_SOURCES,
+  },
+  ZIP_BOMB_LIMIT: {
+    vi: "Tệp ZIP khi giải nén vượt quá giới hạn an toàn về dung lượng hoặc số lượng tệp. Hãy loại bỏ thư mục thư viện nặng rồi nén và tải lên lại.",
+    en: publicErrors.ZIP_BOMB_LIMIT,
+  },
+  ANALYSIS_PARSE_FAILED: {
+    vi: "Quá trình đọc cú pháp mã nguồn không thành công do cấu trúc tệp chưa hỗ trợ hoặc mã nguồn bị lỗi. Hãy kiểm tra tính nguyên vẹn của mã nguồn rồi chạy phân tích lại.",
+    en: publicErrors.ANALYSIS_PARSE_FAILED,
+  },
+  ANALYSIS_ALREADY_RUNNING: {
+    vi: "Dự án này hiện đang có một tiến trình phân tích chạy ngầm chưa kết thúc. Không thể khởi chạy thêm lượt phân tích song song. Vui lòng đợi lượt hiện tại xong rồi thử lại.",
+    en: publicErrors.ANALYSIS_ALREADY_RUNNING,
+  },
+  ANALYSIS_ARTIFACT_UNAVAILABLE: {
+    vi: "Tệp lưu trữ mã nguồn của bản chụp này hiện không còn khả dụng để phân tích. Vui lòng nhập một bản chụp mã nguồn mới rồi chạy phân tích.",
+    en: publicErrors.ANALYSIS_ARTIFACT_UNAVAILABLE,
+  },
+  ANALYSIS_OR_PUBLICATION_FAILED: {
+    vi: "Quá trình phân tích kiến trúc hoặc lưu phiên bản mô hình chưa thể hoàn tất. Hãy kiểm tra lại mã nguồn đầu vào và bấm Phân tích lại.",
+    en: publicErrors.ANALYSIS_OR_PUBLICATION_FAILED,
+  },
+  FILE_UPLOAD_FAILED: {
+    vi: "Không thể lưu tệp nén tải lên vào hệ thống lưu trữ. Vui lòng kiểm tra lại tệp .zip và thử tải lên lại.",
+    en: publicErrors.FILE_UPLOAD_FAILED,
   },
   WORKSPACE_INACTIVE: {
     vi: "Lớp học hiện đang ở trạng thái tạm ngưng hoặc đã lưu trữ. Bạn chỉ có thể xem lại các bài đã hoàn thành, không thể mở bài mới hoặc nộp bài. Vui lòng chờ Giảng viên kích hoạt lại lớp học.",
