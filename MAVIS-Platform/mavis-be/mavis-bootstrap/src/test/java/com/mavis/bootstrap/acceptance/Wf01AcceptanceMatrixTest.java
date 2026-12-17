@@ -526,7 +526,7 @@ class Wf01AcceptanceMatrixTest {
     }
 
     @Test
-    @DisplayName("F09-003: Invalid passkey code rejected with BAD_REQUEST")
+    @DisplayName("F09-003: Unknown passkey returns NOT_FOUND and malformed passkey returns BAD_REQUEST")
     void f09_003_invalidPasskeyRejectedWithBadRequest() {
         authenticate(lecturerA);
         courseAccess.publish(classA.getId(), lab01.getId());
@@ -534,7 +534,18 @@ class Wf01AcceptanceMatrixTest {
         authenticate(studentA);
         assertThatThrownBy(() -> courseAccess.redeem("WRONG-PASSKEY-000", UUID.randomUUID()))
                 .isInstanceOf(BusinessException.class)
-                .extracting("errorCode").isEqualTo(ErrorCode.BAD_REQUEST);
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.NOT_FOUND);
+                    assertThat(be.getStableCode()).isEqualTo("PASSKEY_NOT_FOUND");
+                });
+        assertThatThrownBy(() -> courseAccess.redeem("AB", UUID.randomUUID()))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                    assertThat(be.getStableCode()).isEqualTo("INVALID_PASSKEY_FORMAT");
+                });
     }
 
     @Test

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { Award, BookOpen, Check, ClipboardCheck, GraduationCap, KeyRound, Play, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -173,6 +174,16 @@ export function PasskeyEnrollmentModal({
   onClose: () => void;
 }) {
   const { t } = useLocale();
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
   return (
     <section
       id="course-passkey-form"
@@ -184,6 +195,11 @@ export function PasskeyEnrollmentModal({
       role={open ? "dialog" : undefined}
       aria-modal={open ? "true" : undefined}
       aria-labelledby="passkey-modal-title"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         id="course-passkey"
@@ -194,7 +210,7 @@ export function PasskeyEnrollmentModal({
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-teal-600" aria-hidden="true" />
             <h2 id="passkey-modal-title" className="text-base font-semibold">
-              {t("Join Class via Passkey", "Tham Gia Lớp Học Bằng Mã Passkey")}
+              {t("Join Class via Passkey", "Tham gia lớp bằng Mã tham gia lớp (Passkey)")}
             </h2>
           </div>
           <Button type="button" size="icon" variant="ghost" onClick={onClose} aria-label={t("Close", "Đóng")}>

@@ -630,13 +630,16 @@ public class CourseAccessService {
     public Enrollment redeem(String code, UUID requestId) {
         User actor = access.requireCurrentActiveUser();
         if (!CourseLabPolicy.isStudent(actor)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "Only students can redeem a course Passkey");
+            throw new BusinessException(ErrorCode.FORBIDDEN, "PASSKEY_STUDENT_ONLY", "Only students can redeem a course Passkey");
         }
         passkeyRateCheck(actor.getId());
         String normalizedCode = code == null ? "" : code.trim();
-        if (!normalizedCode.matches("[A-Za-z0-9_.-]{2,50}")) {
-            passkeyFailures.record(digest(actor.getId().toString()));
-            throw invalidKey();
+        if (!normalizedCode.matches("[A-Za-z0-9_-]{4,32}")) {
+            throw new BusinessException(
+                    ErrorCode.BAD_REQUEST,
+                    "INVALID_PASSKEY_FORMAT",
+                    "Passkey code must be 4-32 alphanumeric characters, hyphens, or underscores")
+                    .withFieldErrors(Map.of("code", "Passkey must be 4-32 characters using letters, digits, - or _"));
         }
         String keyDigest = digest(normalizedCode);
         UUID prior = replay(actor.getId(), requestId, keyDigest);
@@ -670,32 +673,43 @@ public class CourseAccessService {
         }
         if (workspaceId == null) {
             passkeyFailures.record(digest(actor.getId().toString()));
-            throw invalidKey();
+            throw new BusinessException(ErrorCode.NOT_FOUND, "PASSKEY_NOT_FOUND", "Invalid or unknown Passkey");
         }
         Workspace workspace = lock(workspaceId);
         prior = replay(actor.getId(), requestId, keyDigest);
         if (prior != null) {
             return new Enrollment(prior);
         }
+        if ("ARCHIVED".equals(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "PASSKEY_COURSE_ARCHIVED",
+                    "This class has been archived and is no longer accepting enrollments");
+        }
         if (matchedViaWorkspaceCode) {
             if (!"ACTIVE".equals(workspace.getStatus())) {
-                passkeyFailures.record(digest(actor.getId().toString()));
-                throw invalidKey();
+                throw pausedWorkspaceException(workspace);
             }
             if (!workspace.isCourseMode()) {
                 workspace.setCourseMode(true);
                 workspaces.save(workspace);
             }
         } else {
+            if (!workspace.isCourseMode() || !"ACTIVE".equals(workspace.getStatus())) {
+                throw pausedWorkspaceException(workspace);
+            }
             boolean valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS (SELECT 1 FROM course_passkeys WHERE workspace_id = ? AND digest = ?
                     AND is_active = TRUE AND revoked_at IS NULL AND expires_at > statement_timestamp()
                     AND (max_uses IS NULL OR used_count < max_uses))
                     """, Boolean.class, workspaceId, keyDigest));
-            if (!valid || !workspace.isCourseMode() || !"ACTIVE".equals(workspace.getStatus())) {
-                passkeyFailures.record(digest(actor.getId().toString()));
-                throw invalidKey();
+            if (!valid) {
+                throw inactivePasskeyException(workspaceId, keyDigest);
             }
+        }
+        boolean alreadyEnrolled = Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ? AND user_id = ?)",
+                Boolean.class, workspaceId, actor.getId()));
+        if (alreadyEnrolled) {
+            throw alreadyEnrolledException(workspaceId);
         }
         Integer capacity = workspace.getMaxStudents();
         if (capacity != null && jdbc.queryForObject("SELECT count(*) FROM workspace_members WHERE workspace_id=? AND member_role='STUDENT'", Integer.class, workspaceId) >= capacity)
@@ -707,7 +721,7 @@ public class CourseAccessService {
                 ON CONFLICT (workspace_id, user_id) DO NOTHING
                 """, workspaceId, actor.getId(), requestId, keyDigest);
         if (added == 0) {
-            throw new BusinessException(ErrorCode.CONFLICT, "ALREADY_ENROLLED", "Already enrolled in this course");
+            throw alreadyEnrolledException(workspaceId);
         }
         if (!matchedViaWorkspaceCode) {
             jdbc.update("UPDATE course_passkeys SET used_count = used_count + 1 WHERE workspace_id = ? AND digest = ?",
@@ -837,8 +851,66 @@ public class CourseAccessService {
         return digest(key.trim().toUpperCase(java.util.Locale.ROOT));
     }
 
-    private static BusinessException invalidKey() {
-        return new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_OR_EXPIRED_PASSKEY", "Invalid or expired Passkey");
+    private static BusinessException alreadyEnrolledException(UUID workspaceId) {
+        return new BusinessException(
+                ErrorCode.CONFLICT,
+                "ALREADY_ENROLLED",
+                "Already enrolled in this course")
+                .withDetails(Map.of("workspaceId", workspaceId.toString()));
     }
-    private void passkeyRateCheck(UUID actor){Boolean blocked=jdbc.queryForObject("SELECT coalesce((SELECT blocked_until>now() FROM auth_rate_limits WHERE scope='PASSKEY' AND subject_digest=?),false)",Boolean.class,digest(actor.toString()));if(Boolean.TRUE.equals(blocked))throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS,"PASSKEY_RATE_LIMITED","Too many invalid Passkeys. Try again later");}
+
+    private static BusinessException pausedWorkspaceException(Workspace workspace) {
+        Map<String, Object> details = new HashMap<>();
+        if (workspace.getCoursePauseReason() != null && !workspace.getCoursePauseReason().isBlank()) {
+            details.put("pauseReason", workspace.getCoursePauseReason());
+        }
+        if (workspace.getCourseResumeAt() != null) {
+            details.put("resumeAt", workspace.getCourseResumeAt().toString());
+        }
+        return new BusinessException(
+                ErrorCode.UNPROCESSABLE_ENTITY,
+                "PASSKEY_COURSE_PAUSED",
+                "This class is currently paused and not accepting enrollments")
+                .withDetails(details);
+    }
+
+    private BusinessException inactivePasskeyException(UUID workspaceId, String keyDigest) {
+        List<String> reasons = jdbc.query("""
+                SELECT CASE
+                    WHEN revoked_at IS NOT NULL OR is_active = FALSE THEN 'PASSKEY_REVOKED'
+                    WHEN expires_at <= statement_timestamp() THEN 'PASSKEY_EXPIRED'
+                    WHEN max_uses IS NOT NULL AND used_count >= max_uses THEN 'PASSKEY_MAX_USES_REACHED'
+                    ELSE 'PASSKEY_EXPIRED'
+                END AS reason
+                FROM course_passkeys
+                WHERE workspace_id = ? AND digest = ?
+                ORDER BY created_at DESC
+                """, (rs, rowNum) -> rs.getString("reason"), workspaceId, keyDigest);
+        String reason = reasons.isEmpty() ? "PASSKEY_EXPIRED" : reasons.getFirst();
+        return switch (reason) {
+            case "PASSKEY_REVOKED" -> new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "PASSKEY_REVOKED",
+                    "This passkey has been revoked by the lecturer");
+            case "PASSKEY_MAX_USES_REACHED" -> new BusinessException(ErrorCode.CONFLICT, "PASSKEY_MAX_USES_REACHED",
+                    "This passkey has reached its maximum number of uses");
+            default -> new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "PASSKEY_EXPIRED",
+                    "This passkey has expired");
+        };
+    }
+
+    private void passkeyRateCheck(UUID actor) {
+        String actorDigest = digest(actor.toString());
+        Boolean blocked = jdbc.queryForObject(
+                "SELECT coalesce((SELECT blocked_until>now() FROM auth_rate_limits WHERE scope='PASSKEY' AND subject_digest=?),false)",
+                Boolean.class, actorDigest);
+        if (Boolean.TRUE.equals(blocked)) {
+            int retryAfter = jdbc.queryForList(
+                    "SELECT GREATEST(1, CAST(CEIL(EXTRACT(EPOCH FROM (blocked_until - now()))) AS INTEGER)) FROM auth_rate_limits WHERE scope='PASSKEY' AND subject_digest=? AND blocked_until > now()",
+                    Integer.class, actorDigest).stream().findFirst().orElse(900);
+            throw new BusinessException(
+                    ErrorCode.TOO_MANY_REQUESTS,
+                    "PASSKEY_RATE_LIMITED",
+                    "Too many invalid Passkeys. Try again later")
+                    .withDetails(Map.of("retryAfterSeconds", retryAfter));
+        }
+    }
 }

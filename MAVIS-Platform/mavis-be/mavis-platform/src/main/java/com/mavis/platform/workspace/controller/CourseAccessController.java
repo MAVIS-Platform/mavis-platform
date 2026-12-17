@@ -41,7 +41,7 @@ public class CourseAccessController {
     public record BootstrapJavaCourseraResult(UUID workspaceId, String code, String name) {}
 
     public record IssueKey(@Min(1) @Max(168) int validHours, @Min(1) @Max(10000) Integer maxStudents) {}
-    public record RedeemKey(@NotBlank @Pattern(regexp = "[A-Za-z0-9_-]{4,32}") String code) {}
+    public record RedeemKey(String code) {}
     public record SeedCuratedRequest(String preset) {}
 
     @GetMapping("/workspaces/{workspaceId}/course-roadmap")

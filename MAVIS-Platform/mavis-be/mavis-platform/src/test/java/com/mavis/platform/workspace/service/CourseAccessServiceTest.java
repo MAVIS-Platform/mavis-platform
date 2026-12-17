@@ -627,11 +627,72 @@ class CourseAccessServiceTest {
         Workspace inactiveClass = Workspace.builder().id(workspaceId).code("1113").status("INACTIVE").courseMode(true).build();
         when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(inactiveClass));
         var inactiveEx = assertThrows(BusinessException.class, () -> courses.redeem("1113", UUID.randomUUID()));
-        assertEquals(ErrorCode.BAD_REQUEST, inactiveEx.getErrorCode());
+        assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, inactiveEx.getErrorCode());
+        assertEquals("PASSKEY_COURSE_PAUSED", inactiveEx.getStableCode());
 
         Workspace archivedClass = Workspace.builder().id(workspaceId).code("1113").status("ARCHIVED").courseMode(true).build();
         when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(archivedClass));
         var archivedEx = assertThrows(BusinessException.class, () -> courses.redeem("1113", UUID.randomUUID()));
-        assertEquals(ErrorCode.BAD_REQUEST, archivedEx.getErrorCode());
+        assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, archivedEx.getErrorCode());
+        assertEquals("PASSKEY_COURSE_ARCHIVED", archivedEx.getStableCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void redeemSplitsAllEightPasskeyErrorCodesAndReturnsWorkspaceIdOnAlreadyEnrolled() {
+        UUID studentId = UUID.randomUUID();
+        Role studentRole = Role.builder().code("STUDENT").build();
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(studentId).role(studentRole).build());
+        when(jdbc.queryForObject(contains("FROM auth_rate_limits"), eq(Boolean.class), any())).thenReturn(false);
+
+        var blankEx = assertThrows(BusinessException.class, () -> courses.redeem("  ", UUID.randomUUID()));
+        assertEquals(ErrorCode.BAD_REQUEST, blankEx.getErrorCode());
+        assertEquals("INVALID_PASSKEY_FORMAT", blankEx.getStableCode());
+        assertNotNull(blankEx.getFieldErrors());
+        assertTrue(blankEx.getFieldErrors().containsKey("code"));
+        verify(jdbc, never()).update(contains("INSERT INTO auth_rate_limits"), anyString());
+
+        when(jdbc.queryForList(contains("SELECT workspace_id FROM course_passkeys WHERE digest = ?"),
+                eq(UUID.class), any())).thenReturn(List.of());
+        when(jdbc.queryForList(contains("SELECT id FROM workspaces WHERE UPPER(BTRIM(code)) = UPPER(?)"),
+                eq(UUID.class), any())).thenReturn(List.of());
+        var notFoundEx = assertThrows(BusinessException.class, () -> courses.redeem("UNKNOWN1", UUID.randomUUID()));
+        assertEquals(ErrorCode.NOT_FOUND, notFoundEx.getErrorCode());
+        assertEquals("PASSKEY_NOT_FOUND", notFoundEx.getStableCode());
+        verify(jdbc).update(contains("INSERT INTO auth_rate_limits"), anyString());
+
+        when(jdbc.queryForList(contains("SELECT workspace_id FROM course_passkeys WHERE digest = ?"),
+                eq(UUID.class), any())).thenReturn(List.of(workspaceId));
+        workspace.setCourseMode(true);
+        workspace.setStatus("INACTIVE");
+        workspace.setCoursePauseReason("Bảo trì cuối tuần");
+        workspace.setCourseResumeAt(OffsetDateTime.parse("2026-12-20T09:00:00+07:00"));
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(workspace));
+        var pausedEx = assertThrows(BusinessException.class, () -> courses.redeem("JAVA2026", UUID.randomUUID()));
+        assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, pausedEx.getErrorCode());
+        assertEquals("PASSKEY_COURSE_PAUSED", pausedEx.getStableCode());
+        assertEquals("Bảo trì cuối tuần", pausedEx.getDetails().get("pauseReason"));
+
+        workspace.setStatus("ARCHIVED");
+        var archivedEx = assertThrows(BusinessException.class, () -> courses.redeem("JAVA2026", UUID.randomUUID()));
+        assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, archivedEx.getErrorCode());
+        assertEquals("PASSKEY_COURSE_ARCHIVED", archivedEx.getStableCode());
+
+        workspace.setStatus("ACTIVE");
+        workspace.setMaxStudents(1);
+        when(jdbc.queryForObject(contains("SELECT EXISTS (SELECT 1 FROM course_passkeys"),
+                eq(Boolean.class), eq(workspaceId), any())).thenReturn(true);
+        when(jdbc.queryForObject(contains("SELECT EXISTS (SELECT 1 FROM workspace_members"),
+                eq(Boolean.class), eq(workspaceId), eq(studentId))).thenReturn(true);
+        var alreadyEx = assertThrows(BusinessException.class, () -> courses.redeem("JAVA2026", UUID.randomUUID()));
+        assertEquals(ErrorCode.CONFLICT, alreadyEx.getErrorCode());
+        assertEquals("ALREADY_ENROLLED", alreadyEx.getStableCode());
+        assertEquals(workspaceId.toString(), alreadyEx.getDetails().get("workspaceId"));
+
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID())
+                .role(Role.builder().code("LECTURER").build()).build());
+        var roleEx = assertThrows(BusinessException.class, () -> courses.redeem("JAVA2026", UUID.randomUUID()));
+        assertEquals(ErrorCode.FORBIDDEN, roleEx.getErrorCode());
+        assertEquals("PASSKEY_STUDENT_ONLY", roleEx.getStableCode());
     }
 }

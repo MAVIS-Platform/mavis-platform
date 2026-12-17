@@ -113,7 +113,22 @@ export const publicErrors = {
   PASSKEY_ALREADY_EXISTS: "This passkey already exists. Choose a different passkey.",
   PASSKEY_RATE_LIMITED:
     "Too many invalid Passkey attempts. Please wait a moment before trying again.",
-  INVALID_PASSKEY_FORMAT: "Passkey format is invalid. Use letters, numbers, hyphens (-), or underscores (_).",
+  INVALID_PASSKEY_FORMAT:
+    "Passkey format is invalid. Use 4-32 letters, numbers, hyphens (-), or underscores (_).",
+  PASSKEY_NOT_FOUND:
+    "No class matches this Passkey. Check the code with your lecturer and try again.",
+  PASSKEY_COURSE_PAUSED:
+    "This class is currently paused and is not accepting new enrollments.",
+  PASSKEY_COURSE_ARCHIVED:
+    "This class has been archived and is no longer accepting new students.",
+  PASSKEY_EXPIRED:
+    "This Passkey has expired. Ask your lecturer for a new Passkey.",
+  PASSKEY_REVOKED:
+    "This Passkey has been revoked by your lecturer. Ask for the latest Passkey.",
+  PASSKEY_MAX_USES_REACHED:
+    "This Passkey has reached its maximum number of uses. Ask your lecturer for a new code.",
+  PASSKEY_STUDENT_ONLY:
+    "Only student accounts can enroll in a class using a Passkey.",
   INVALID_OR_EXPIRED_PASSKEY:
     "Invalid or expired passkey. Check with your lecturer and try again.",
   COURSE_CAPACITY_REACHED: "This class has reached its maximum student capacity.",

@@ -81,7 +81,7 @@ class CourseAccessPostgresTest {
                     () -> courses.redeem(key.code(), UUID.randomUUID())).getErrorCode());
             when(access.requireCurrentActiveUser()).thenReturn(student);
             assertFalse(policy.canOpen(first, student));
-            assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
+            assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, assertThrows(BusinessException.class,
                     () -> courses.redeem(oldKey.code(), UUID.randomUUID())).getErrorCode());
             UUID requestId = UUID.randomUUID();
             try (var pool = Executors.newFixedThreadPool(2)) {
@@ -100,7 +100,7 @@ class CourseAccessPostgresTest {
             when(access.requireCurrentActiveUser()).thenReturn(student);
             assertFalse(courses.keyStatus(workspaceId).active());
             assertEquals(workspaceId, courses.redeem(key.code(), requestId).workspaceId());
-            assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
+            assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, assertThrows(BusinessException.class,
                     () -> tx.execute(status -> courses.redeem(key.code(), UUID.randomUUID()))).getErrorCode());
             when(access.requireCurrentActiveUser()).thenReturn(teacher);
             var expiring = tx.execute(status -> courses.issue(workspaceId, 1));
@@ -111,11 +111,11 @@ class CourseAccessPostgresTest {
                         SELECT now() < expires_at AND expires_at < statement_timestamp()
                         FROM course_passkeys WHERE workspace_id = ? AND is_active = TRUE
                         """, Boolean.class, workspaceId));
-                assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
+                assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, assertThrows(BusinessException.class,
                         () -> courses.redeem(expiring.code(), UUID.randomUUID())).getErrorCode());
             });
             jdbc.update("UPDATE course_passkeys SET expires_at = now() - interval '1 minute' WHERE workspace_id = ?", workspaceId);
-            assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
+            assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, assertThrows(BusinessException.class,
                     () -> tx.execute(status -> courses.redeem(expiring.code(), UUID.randomUUID()))).getErrorCode());
             assertEquals(4, jdbc.queryForObject("SELECT count(*) FROM audit_logs WHERE action LIKE 'COURSE_PASSKEY_%'", Integer.class));
             assertTrue(policy.canOpen(first, student));
@@ -244,14 +244,18 @@ class CourseAccessPostgresTest {
                     mock(LabReferenceArchive.class), mock(com.mavis.common.repository.RuntimeConfigurationRepository.class),
                     failureRecorder(jdbc, tx)), tx, CourseAccessService.class);
 
+            assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
+                    () -> courses.redeem("", UUID.randomUUID())).getErrorCode());
+            assertEquals(0, jdbc.queryForObject(
+                    "SELECT count(*) FROM auth_rate_limits WHERE scope = 'PASSKEY'", Integer.class));
             for (int attempt = 1; attempt <= 5; attempt++) {
-                assertEquals(ErrorCode.BAD_REQUEST, assertThrows(BusinessException.class,
-                        () -> courses.redeem("", UUID.randomUUID())).getErrorCode());
+                assertEquals(ErrorCode.NOT_FOUND, assertThrows(BusinessException.class,
+                        () -> courses.redeem("NOKEY123", UUID.randomUUID())).getErrorCode());
                 assertEquals(attempt, jdbc.queryForObject(
                         "SELECT attempts FROM auth_rate_limits WHERE scope = 'PASSKEY'", Integer.class));
             }
             assertEquals(ErrorCode.TOO_MANY_REQUESTS, assertThrows(BusinessException.class,
-                    () -> courses.redeem("", UUID.randomUUID())).getErrorCode());
+                    () -> courses.redeem("NOKEY123", UUID.randomUUID())).getErrorCode());
             assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM workspace_members WHERE user_id = ?", Integer.class, studentId));
         });
     }

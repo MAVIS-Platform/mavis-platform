@@ -87,8 +87,16 @@ async function courseApi<T>(path: string, init?: RequestInit): Promise<T> {
     if (error instanceof ProxyError) {
       const code =
         publicErrorCode(error.errorCode) ?? backendErrorCode(path, error.status, error.message);
-      if (code) throw new ApiError(fromStatus(error.status).kind, error.status, code);
-      throw fromStatus(error.status);
+      const fallback = fromStatus(error.status);
+      throw new ApiError(
+        fallback.kind,
+        error.status,
+        code ?? fallback.code,
+        error.retryAfter,
+        error.fieldErrors,
+        error.details,
+        error.traceId,
+      );
     }
     throw error;
   }
@@ -975,11 +983,13 @@ export function CourseEnrollment({
   embedded?: boolean;
 }) {
   const t = useCourseText();
+  const { locale } = useLocale();
   const client = useApi();
   const router = useRouter();
   const cache = useQueryClient();
   const [code, setCode] = useState("");
   const [requestId, setRequestId] = useState<string>();
+  const [showFormatError, setShowFormatError] = useState(false);
   const redeem = useMutation({
     mutationFn: (id: string) =>
       courseApi<{ workspaceId: string }>("course-enrollments/redeem", {
@@ -990,19 +1000,83 @@ export function CourseEnrollment({
     onSuccess: async ({ workspaceId }) => {
       setCode("");
       setRequestId(undefined);
+      setShowFormatError(false);
       await cache.refetchQueries({ queryKey: ["api", "workspaces"] });
       router.push(`/${destination}?workspace=${encodeURIComponent(workspaceId)}`);
     },
   });
   if (client.mode !== "backend") return null;
-  const status = redeem.error instanceof ApiError ? redeem.error.status : undefined;
-  const formatInvalid = code.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(code);
+  const trimmedCode = code.trim();
+  const isValidFormat = /^[A-Za-z0-9_-]{4,32}$/.test(trimmedCode);
+  const apiError = redeem.error instanceof ApiError ? redeem.error : undefined;
+  const errorCode = apiError?.code;
+  const errorDetails = apiError?.details;
+  const enrolledWorkspaceId =
+    errorDetails && typeof errorDetails["workspaceId"] === "string"
+      ? errorDetails["workspaceId"]
+      : undefined;
+  const pauseReason =
+    errorDetails && typeof errorDetails["pauseReason"] === "string"
+      ? errorDetails["pauseReason"]
+      : undefined;
+  const resumeAt =
+    errorDetails && typeof errorDetails["resumeAt"] === "string"
+      ? errorDetails["resumeAt"]
+      : undefined;
+  const retryAfterSeconds =
+    errorDetails && typeof errorDetails["retryAfterSeconds"] === "number"
+      ? errorDetails["retryAfterSeconds"]
+      : apiError?.retryAfter;
+  const formattedResumeAt = (() => {
+    if (!resumeAt) return undefined;
+    const parsed = new Date(resumeAt);
+    return Number.isNaN(parsed.getTime())
+      ? resumeAt
+      : parsed.toLocaleString(locale === "vi" ? "vi-VN" : "en-US");
+  })();
+
+  const errorMessage = (() => {
+    if (!redeem.error) return null;
+    if (errorCode === "COURSE_CAPACITY_REACHED") {
+      return getLocalizedErrorMessage(redeem.error, locale);
+    }
+    if (errorCode === "ALREADY_ENROLLED") {
+      return getLocalizedErrorMessage(redeem.error, locale);
+    }
+    if (errorCode === "PASSKEY_RATE_LIMITED") {
+      if (retryAfterSeconds && retryAfterSeconds > 0) {
+        const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+        return locale === "vi"
+          ? `Bạn đã nhập sai mã tham gia quá nhiều lần liên tiếp. Hệ thống tạm khóa nhập mã để bảo vệ tài khoản. Vui lòng đợi khoảng ${mins} phút rồi thử lại.`
+          : `Too many invalid Passkey attempts. Enrollment is temporarily locked for about ${mins} minute(s) before you can retry.`;
+      }
+      return getLocalizedErrorMessage(redeem.error, locale);
+    }
+    if (errorCode === "PASSKEY_COURSE_PAUSED") {
+      const reasonPart = pauseReason
+        ? locale === "vi"
+          ? ` Lý do: ${pauseReason}.`
+          : ` Reason: ${pauseReason}.`
+        : "";
+      const resumePart = formattedResumeAt
+        ? locale === "vi"
+          ? ` Dự kiến mở lại lúc ${formattedResumeAt}.`
+          : ` Expected reopen at ${formattedResumeAt}.`
+        : "";
+      return locale === "vi"
+        ? `Lớp học đang tạm ngưng hoạt động nên chưa thể ghi danh lúc này.${reasonPart}${resumePart} Vui lòng quay lại sau hoặc liên hệ Giảng viên.`
+        : `This class is currently paused and not accepting enrollments.${reasonPart}${resumePart} Please check back later or contact your lecturer.`;
+    }
+    return getLocalizedErrorMessage(redeem.error, locale);
+  })();
+
+  const hasFieldError = showFormatError || Boolean(redeem.error);
   const body = (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
         {t(
-          "Enter the 4–32 character class code issued by your Lecturer to enroll immediately.",
-          "Nhập mã lớp (4–32 ký tự) do Giảng viên cấp để ghi danh ngay vào lớp học.",
+          "Enter the 4–32 character Passkey issued by your Lecturer to enroll immediately.",
+          "Nhập Mã tham gia lớp (Passkey) gồm 4–32 ký tự do Giảng viên cấp để ghi danh ngay vào lớp học.",
         )}
       </p>
       <form
@@ -1010,9 +1084,11 @@ export function CourseEnrollment({
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (code.length < 4 || code.length > 32 || !/^[A-Za-z0-9_-]{4,32}$/.test(code)) {
+          if (!isValidFormat) {
+            setShowFormatError(true);
             return;
           }
+          setShowFormatError(false);
           const id = requestId ?? crypto.randomUUID();
           setRequestId(id);
           redeem.mutate(id);
@@ -1020,7 +1096,7 @@ export function CourseEnrollment({
       >
         <div className="min-w-[260px] flex-1 max-w-md">
           <FormField
-            label={t("Class code", "Mã lớp")}
+            label={t("Class Passkey", "Mã tham gia lớp (Passkey)")}
             hint={t(
               "4–32 characters (letters, digits, - or _).",
               "Từ 4–32 ký tự (chữ cái, số, - hoặc _).",
@@ -1030,16 +1106,27 @@ export function CourseEnrollment({
               <Input
                 {...props}
                 required
-                className="font-mono tracking-wider"
-                placeholder={t("Enter class code", "Nhập mã lớp")}
+                aria-invalid={hasFieldError}
+                className={
+                  hasFieldError
+                    ? "border-destructive font-mono tracking-wider focus-visible:ring-destructive"
+                    : "font-mono tracking-wider"
+                }
+                placeholder={t("Enter Passkey", "Nhập mã tham gia lớp (Passkey)")}
                 minLength={4}
                 maxLength={32}
                 autoComplete="off"
                 spellCheck={false}
                 disabled={redeem.isPending}
                 value={code}
+                onBlur={() => {
+                  if (trimmedCode.length > 0 && !isValidFormat) {
+                    setShowFormatError(true);
+                  }
+                }}
                 onChange={(event) => {
                   setCode(event.target.value.replace(/\s+/g, "").slice(0, 32));
+                  setShowFormatError(false);
                   setRequestId(undefined);
                   redeem.reset();
                 }}
@@ -1047,70 +1134,52 @@ export function CourseEnrollment({
             )}
           </FormField>
         </div>
-        <Button disabled={redeem.isPending || code.length < 4 || code.length > 32 || formatInvalid}>
+        <Button type="submit" disabled={redeem.isPending}>
           {redeem.isPending ? t("Joining…", "Đang tham gia…") : t("Join class", "Vào lớp")}
         </Button>
       </form>
-      {formatInvalid && (
+      {showFormatError && (
         <p
           role="alert"
           className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
         >
           {t(
-            "Class code must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
-            "Mã lớp phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
+            "Passkey must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_). Review and enter the full code.",
+            "Mã tham gia lớp (Passkey) phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_). Vui lòng kiểm tra và nhập đủ mã.",
           )}
         </p>
       )}
-      {redeem.error && (
-        <p
+      {errorMessage && (
+        <div
           role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
+          className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2.5 text-sm font-medium text-destructive"
         >
-          {(() => {
-            const errorCode = redeem.error instanceof ApiError ? redeem.error.code : undefined;
-            if (errorCode === "COURSE_CAPACITY_REACHED") {
-              return t(
-                "This class has reached its maximum student capacity.",
-                "Lớp học đã đủ số lượng sinh viên tối đa.",
-              );
-            }
-            if (errorCode === "ALREADY_ENROLLED" || status === 409) {
-              return t(
-                "You are already enrolled in this class. Open My Courses to continue learning.",
-                "Bạn đã ghi danh vào lớp học này rồi. Hãy mở Khóa học của tôi để tiếp tục học.",
-              );
-            }
-            if (errorCode === "PASSKEY_RATE_LIMITED" || status === 429) {
-              return t(
-                "Too many invalid class-code attempts. Please wait a moment before trying again.",
-                "Bạn đã nhập sai mã lớp quá nhiều lần. Vui lòng đợi một lát rồi thử lại.",
-              );
-            }
-            if (status === 403) {
-              return t(
-                "Only student accounts can enroll with a class code.",
-                "Chỉ tài khoản Sinh viên mới có thể ghi danh bằng mã lớp.",
-              );
-            }
-            if (status === 400 || status === 422 || status === 404) {
-              return t(
-                "This class code is invalid or the class is not active. Please check with your Lecturer and try again.",
-                "Mã lớp không hợp lệ hoặc lớp chưa kích hoạt. Vui lòng kiểm tra lại với Giảng viên.",
-              );
-            }
-            return t(
-              "Could not join the class. Please retry.",
-              "Chưa thể tham gia lớp. Vui lòng thử lại.",
-            );
-          })()}
-        </p>
+          <p>{errorMessage}</p>
+          {errorCode === "ALREADY_ENROLLED" && (
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  router.push(
+                    enrolledWorkspaceId
+                      ? `/${destination}?workspace=${encodeURIComponent(enrolledWorkspaceId)}`
+                      : "/home",
+                  )
+                }
+              >
+                {t("Enter class →", "Vào lớp ngay →")}
+              </Button>
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
   if (embedded) return body;
   return (
-    <DetailPanel title={t("Join a class with a class code", "Tham gia lớp bằng mã lớp")}>
+    <DetailPanel title={t("Join a class with a Passkey", "Tham gia lớp bằng Mã tham gia lớp (Passkey)")}>
       {body}
     </DetailPanel>
   );

@@ -417,8 +417,36 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     en: publicErrors.PASSKEY_RATE_LIMITED,
   },
   INVALID_PASSKEY_FORMAT: {
-    vi: "Định dạng mã tham gia lớp (Passkey) chưa hợp lệ. Mã cần dài từ 4 đến 32 ký tự và chỉ gồm chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_). Vui lòng kiểm tra và nhập lại.",
+    vi: "Định dạng mã tham gia lớp (Passkey) chưa hợp lệ. Mã phải gồm 4–32 ký tự chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_). Vui lòng kiểm tra và nhập lại.",
     en: publicErrors.INVALID_PASSKEY_FORMAT,
+  },
+  PASSKEY_NOT_FOUND: {
+    vi: "Không tìm thấy lớp học ứng với mã tham gia này. Bạn có thể đã gõ nhầm ký tự hoặc dùng mã cũ. Hãy đối chiếu lại mã tham gia lớp (Passkey) với Giảng viên rồi nhập lại.",
+    en: publicErrors.PASSKEY_NOT_FOUND,
+  },
+  PASSKEY_COURSE_PAUSED: {
+    vi: "Lớp học này hiện đang tạm ngưng hoạt động nên chưa mở ghi danh. Vui lòng xem thời gian dự kiến mở lại hoặc liên hệ Giảng viên để biết lịch học.",
+    en: publicErrors.PASSKEY_COURSE_PAUSED,
+  },
+  PASSKEY_COURSE_ARCHIVED: {
+    vi: "Lớp học này đã kết thúc và được chuyển sang trạng thái lưu trữ. Lớp không còn tiếp nhận sinh viên mới. Hãy liên hệ Giảng viên nếu bạn cần vào lớp đang mở.",
+    en: publicErrors.PASSKEY_COURSE_ARCHIVED,
+  },
+  PASSKEY_EXPIRED: {
+    vi: "Mã tham gia lớp (Passkey) này đã hết thời hạn sử dụng. Để đảm bảo bảo mật, mã cũ không còn hiệu lực. Vui lòng liên hệ Giảng viên để xin mã mới.",
+    en: publicErrors.PASSKEY_EXPIRED,
+  },
+  PASSKEY_REVOKED: {
+    vi: "Mã tham gia lớp (Passkey) này đã bị Giảng viên thu hồi. Hệ thống không chấp nhận ghi danh bằng mã đã khóa. Hãy liên hệ Giảng viên để nhận mã mới nhất.",
+    en: publicErrors.PASSKEY_REVOKED,
+  },
+  PASSKEY_MAX_USES_REACHED: {
+    vi: "Mã tham gia lớp (Passkey) này đã dùng hết số lượt ghi danh cho phép. Không thể dùng thêm lượt cho sinh viên mới. Vui lòng báo Giảng viên cấp mã khác hoặc tăng giới hạn.",
+    en: publicErrors.PASSKEY_MAX_USES_REACHED,
+  },
+  PASSKEY_STUDENT_ONLY: {
+    vi: "Chỉ tài khoản Sinh viên mới có thể ghi danh bằng mã tham gia lớp (Passkey). Tài khoản hiện tại thuộc vai trò khác nên không thể tự ghi danh. Hãy dùng chức năng quản lý lớp hoặc đổi sang tài khoản Sinh viên.",
+    en: publicErrors.PASSKEY_STUDENT_ONLY,
   },
   INVALID_OR_EXPIRED_PASSKEY: {
     vi: "Mã tham gia lớp không đúng, đã hết hạn hoặc lớp chưa mở nhận sinh viên. Bạn có thể đã gõ nhầm ký tự hoặc dùng mã cũ. Hãy đối chiếu lại mã với Giảng viên rồi nhập lại.",

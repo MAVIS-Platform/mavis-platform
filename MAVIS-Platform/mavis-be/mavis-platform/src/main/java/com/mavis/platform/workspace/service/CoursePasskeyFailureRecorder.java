@@ -16,9 +16,15 @@ public class CoursePasskeyFailureRecorder {
         jdbc.update("""
                 INSERT INTO auth_rate_limits(scope,subject_digest,attempts) VALUES ('PASSKEY',?,1)
                 ON CONFLICT(scope,subject_digest) DO UPDATE SET
-                    attempts=auth_rate_limits.attempts+1,
-                    blocked_until=CASE WHEN auth_rate_limits.attempts+1>=5
-                        THEN now()+interval '15 minutes' ELSE auth_rate_limits.blocked_until END
+                    attempts=CASE
+                        WHEN auth_rate_limits.blocked_until IS NOT NULL AND auth_rate_limits.blocked_until <= now() THEN 1
+                        ELSE auth_rate_limits.attempts+1
+                    END,
+                    blocked_until=CASE
+                        WHEN auth_rate_limits.blocked_until IS NOT NULL AND auth_rate_limits.blocked_until <= now() THEN NULL
+                        WHEN auth_rate_limits.attempts+1>=5 THEN now()+interval '15 minutes'
+                        ELSE auth_rate_limits.blocked_until
+                    END
                 """, actorDigest);
     }
 }
