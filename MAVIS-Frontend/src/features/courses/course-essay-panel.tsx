@@ -245,6 +245,9 @@ export function LecturerEssayRow({
   const grade = useGradeCourseEssay(workspaceId);
   const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "85");
   const [feedback, setFeedback] = useState<string>(submission.feedback ?? "");
+  const [validationError, setValidationError] = useState("");
+  const parsedScore = score.trim() === "" ? Number.NaN : Number(score);
+  const scoreInvalid = !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 100;
 
   return (
     <div className="space-y-3 rounded-xl border bg-background p-3.5 text-xs">
@@ -272,9 +275,15 @@ export function LecturerEssayRow({
           max={100}
           step={0.5}
           aria-label={t("Essay score out of 100", "Điểm tự luận (/100)")}
-          className="h-9 rounded-md border bg-background px-2.5 text-xs font-semibold"
+          aria-invalid={Boolean(validationError) && scoreInvalid}
+          className={`h-9 rounded-md border bg-background px-2.5 text-xs font-semibold ${
+            validationError && scoreInvalid ? "border-destructive" : ""
+          }`}
           value={score}
-          onChange={(e) => setScore(e.target.value)}
+          onChange={(e) => {
+            setValidationError("");
+            setScore(e.target.value);
+          }}
         />
         <input
           type="text"
@@ -288,17 +297,33 @@ export function LecturerEssayRow({
           type="button"
           size="sm"
           disabled={grade.isPending}
-          onClick={() =>
+          onClick={() => {
+            if (scoreInvalid) {
+              setValidationError(
+                t(
+                  "Enter a valid essay score between 0 and 100.",
+                  "Hãy nhập điểm tự luận hợp lệ trong thang 0 đến 100.",
+                ),
+              );
+              return;
+            }
+            setValidationError("");
             grade.mutate({
               submissionId: submission.id,
-              score: Math.min(100, Math.max(0, Number(score) || 0)),
+              score: parsedScore,
               feedback: feedback.trim(),
-            })
-          }
+            });
+          }}
         >
           {grade.isPending ? t("Saving…", "Đang lưu…") : t("Save Grade", "Lưu Điểm")}
         </Button>
       </div>
+      {validationError && (
+        <p role="alert" className="text-xs text-destructive">
+          {validationError}
+        </p>
+      )}
+      {grade.error && <ErrorState error={grade.error} />}
       {grade.isSuccess && (
         <p role="status" className="text-[11px] font-medium text-emerald-700">
           {t("Grade saved.", "Đã lưu điểm & nhận xét.")}

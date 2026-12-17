@@ -153,7 +153,18 @@ class CourseEssayServiceTest {
 
         when(jdbc.query(contains("SELECT student_id FROM course_item_submissions"), any(RowMapper.class),
                 eq(subId), eq(workspaceId))).thenReturn(List.of(studentId));
-        assertEquals(ErrorCode.FORBIDDEN, assertThrows(BusinessException.class,
-                () -> service.gradeEssay(workspaceId, subId, new GradeEssayRequest(new BigDecimal("85"), "Self", "GRADED"))).getErrorCode());
+        var selfEx = assertThrows(BusinessException.class,
+                () -> service.gradeEssay(workspaceId, subId, new GradeEssayRequest(new BigDecimal("85"), "Self", "GRADED")));
+        assertEquals(ErrorCode.FORBIDDEN, selfEx.getErrorCode());
+        assertEquals("REVIEW_SELF_GRADING_FORBIDDEN", selfEx.getStableCode());
+
+        UUID otherStudentId = UUID.randomUUID();
+        when(jdbc.query(contains("SELECT student_id FROM course_item_submissions"), any(RowMapper.class),
+                eq(subId), eq(workspaceId))).thenReturn(List.of(otherStudentId));
+        var returnedEx = assertThrows(BusinessException.class,
+                () -> service.gradeEssay(workspaceId, subId, new GradeEssayRequest(new BigDecimal("50"), "   ", "RETURNED")));
+        assertEquals(ErrorCode.BAD_REQUEST, returnedEx.getErrorCode());
+        assertEquals("ESSAY_FEEDBACK_REQUIRED", returnedEx.getStableCode());
+        assertTrue(returnedEx.getFieldErrors().containsKey("feedback"));
     }
 }

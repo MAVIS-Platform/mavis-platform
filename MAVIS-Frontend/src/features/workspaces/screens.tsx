@@ -822,6 +822,9 @@ export function WorkspaceMembers() {
                 />
               </div>
               {remove.error && <ErrorState error={remove.error} />}
+              {gradebookFailed && (
+                <ErrorState error={gradebook.error} onRetry={() => void gradebook.refetch()} />
+              )}
               <DataTable
                 rows={filteredStudents}
                 rowKey={(m) => m.id}

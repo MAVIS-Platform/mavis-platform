@@ -30,7 +30,7 @@ import {
   toTenScaleScore,
 } from "@/lib/format/course-display";
 import { formatLocalizedDate, formatLocalizedDateTime } from "@/lib/format/date-time";
-import { EmptyState, RequestState } from "@/components/shared/request-state";
+import { EmptyState, ErrorState, RequestState } from "@/components/shared/request-state";
 import { DataTable, DetailPanel, StatusBadge, StatusLabel } from "@/components/shared/data";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { ScreenHelpTrigger } from "@/components/shared/screen-guided-tour";
@@ -405,7 +405,7 @@ function TeachingSubmissions() {
   );
   const requestedStatus = (params.get("status") ?? "").toUpperCase();
   const [reviewStatusFilter, setReviewStatusFilter] = useState(
-    ["PENDING", "DRAFT", "GRADED"].includes(requestedStatus) ? requestedStatus : "ALL",
+    ["PENDING", "DRAFT", "RETURNED", "GRADED"].includes(requestedStatus) ? requestedStatus : "ALL",
   );
   const [outcomeFilter, setOutcomeFilter] = useState(
     params.get("outcome") === "NEEDS_REVISION" ? "NEEDS_REVISION" : "ALL",
@@ -547,10 +547,14 @@ function TeachingSubmissions() {
                     { value: "ALL", label: t("All statuses", "Tất cả trạng thái") },
                     { value: "PENDING", label: t("Pending review", "Chờ chấm") },
                     { value: "DRAFT", label: t("Draft", "Bản nháp") },
+                    { value: "RETURNED", label: t("Returned for revision", "Trả lại sửa") },
                     { value: "GRADED", label: t("Graded", "Đã chấm") },
                   ]}
                 />
               </div>
+              {allClassSubs.isError && (
+                <ErrorState error={allClassSubs.error} onRetry={() => void allClassSubs.refetch()} />
+              )}
               <AssignmentSubmissionList
                 key={`${workspaceId}:${selectedAssignmentId}:${reviewStatusFilter}:${outcomeFilter}`}
                 workspaceId={workspaceId}
@@ -605,7 +609,7 @@ function ClassGradebookMatrix({
   workspaceId: string;
   workspaceCode: string;
 }) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const gradebook = useWorkspaceGradebook(workspaceId);
   const gradebookColumns = [
     ...(gradebook.data?.quizzes ?? []).map((quiz) => ({
@@ -637,14 +641,24 @@ function ClassGradebookMatrix({
   const exportCsv = () => {
     const data = gradebook.data;
     if (!data) return;
+    const isVi = locale === "vi";
     const headers = [
-      "Student",
+      isVi ? "Sinh viên" : "Student",
       "Email",
-      "Progress",
+      isVi ? "Tiến độ" : "Progress",
       ...gradebookColumns.map(
         (column) => `${column.kind === "lab" ? "Lab" : "Quiz"} · ${column.title}`,
       ),
     ];
+    const notSubmittedText = isVi ? "Chưa nộp" : "Not submitted";
+    const outcomeText = (raw: string) => {
+      if (!isVi) return raw;
+      if (raw === "PASSED") return "Đạt";
+      if (raw === "NEEDS_REVISION") return "Cần sửa lại";
+      if (raw === "PENDING") return "Chờ chấm";
+      if (raw === "NOT_SUBMITTED") return "Chưa nộp";
+      return raw;
+    };
     const lines = [
       headers.map(escapeGradebookCsvCell).join(","),
       ...data.students.map((student) => {
@@ -660,21 +674,21 @@ function ClassGradebookMatrix({
               const quizCell = student.quizCells.find((cell) => cell.itemId === column.itemId);
               return quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
                 ? `${formatQuizTenScaleScore(quizCell.bestScore)} / 10`
-                : "Not submitted";
+                : notSubmittedText;
             }
             const cell = cellMap.get(column.assignmentId);
             if (!cell) return "";
             if (column.kind === "labQuiz") {
               return cell.quizBestScore !== null
                 ? `${formatQuizTenScaleScore(cell.quizBestScore)} / 10`
-                : "Not submitted";
+                : notSubmittedText;
             }
             const score =
               cell.reviewScore !== null
                 ? formatTenScaleScore(cell.reviewScore, cell.reviewScoreTenScale)
                 : "—";
             const outcome = cell.labOutcome ?? (cell.submissionId ? "PENDING" : "NOT_SUBMITTED");
-            return `${score} (${outcome})`;
+            return `${score} (${outcomeText(outcome)})`;
           }),
         ]
           .map(escapeGradebookCsvCell)
@@ -768,9 +782,11 @@ function ClassGradebookMatrix({
                         if (column.kind === "courseQuiz") {
                           const quizCell = inlineQuizCellMap.get(column.itemId);
                           const quizPassed =
-                            quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
-                              ? isQuizTenScalePassed(quizCell.bestScore)
-                              : false;
+                            typeof quizCell?.passed === "boolean"
+                              ? quizCell.passed
+                              : quizCell?.bestScore !== null && quizCell?.bestScore !== undefined
+                                ? isQuizTenScalePassed(quizCell.bestScore)
+                                : false;
                           return (
                             <td key={column.key} className="px-2.5 py-2.5 align-top">
                               {quizCell?.bestScore !== null && quizCell?.bestScore !== undefined ? (
@@ -794,9 +810,11 @@ function ClassGradebookMatrix({
                           );
                         if (column.kind === "labQuiz") {
                           const quizPassed =
-                            cell.quizBestScore !== null
-                              ? isQuizTenScalePassed(cell.quizBestScore)
-                              : false;
+                            typeof cell.quizPassed === "boolean"
+                              ? cell.quizPassed
+                              : cell.quizBestScore !== null
+                                ? isQuizTenScalePassed(cell.quizBestScore)
+                                : false;
                           return (
                             <td key={column.key} className="px-2.5 py-2.5 align-top">
                               {cell.quizBestScore !== null ? (
@@ -1423,6 +1441,11 @@ export function SubmissionReview({ submissionId }: { submissionId: string }) {
   }, [returnToParam, defaultBackHref]);
   return (
     <RequestState query={query}>
+      {canReview && pendingQueue.isError && (
+        <div className="mb-3">
+          <ErrorState error={pendingQueue.error} onRetry={() => void pendingQueue.refetch()} />
+        </div>
+      )}
       {query.data && (
         <SubmissionReviewContent
           submission={query.data}

@@ -18,7 +18,9 @@ import java.math.RoundingMode;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service @RequiredArgsConstructor
@@ -94,9 +96,9 @@ public class SubmissionReviewService {
     public View save(UUID id,Save request) {
         var submission=submission(id);access.requireWorkspaceLecturer(submission.getAssignment().getWorkspace().getId());
         var actor=access.requireCurrentActiveUser();
-        if(actor.getId().equals(submission.getSubmittedBy().getId()))throw new BusinessException(ErrorCode.FORBIDDEN,"Cannot grade your own submission");
+        if(actor.getId().equals(submission.getSubmittedBy().getId()))throw new BusinessException(ErrorCode.FORBIDDEN,"REVIEW_SELF_GRADING_FORBIDDEN","Cannot grade your own submission");
         if(!java.util.Set.of("DRAFT","RETURNED","GRADED").contains(request.status()) || request.expectedRevision()<0 || request.summary()==null || request.summary().length()>10000 ||
-            (request.score()!=null && (request.score().signum()<0 || request.score().compareTo(new BigDecimal("100"))>0 || request.score().scale()>2)))throw new BusinessException(ErrorCode.BAD_REQUEST,"Invalid review");
+            (request.score()!=null && (request.score().signum()<0 || request.score().compareTo(new BigDecimal("100"))>0 || request.score().scale()>2)))throw new BusinessException(ErrorCode.BAD_REQUEST,"REVIEW_SCORE_OUT_OF_RANGE","Invalid review");
 
         boolean guidedLab = submission.isGuidedLab();
         boolean publishing = "GRADED".equals(request.status());
@@ -106,17 +108,28 @@ public class SubmissionReviewService {
         BigDecimal resolvedScore = request.score();
 
         if (hasSnapshotGrades) {
+            Map<String, String> snapshotFieldErrors = new LinkedHashMap<>();
             BigDecimal total = BigDecimal.ZERO;
-            for (SnapshotGrade grade : normalizedGrades) {
+            for (int index = 0; index < normalizedGrades.size(); index++) {
+                SnapshotGrade grade = normalizedGrades.get(index);
                 if (grade == null || grade.snapshotId() == null || grade.snapshotId().isBlank()
                         || grade.score() == null || grade.score().signum() < 0
                         || grade.score().compareTo(new BigDecimal("10")) > 0 || grade.score().scale() > 2) {
-                    throw new BusinessException(ErrorCode.BAD_REQUEST, "Each snapshot score must be between 0 and 10");
+                    String key = (grade != null && grade.snapshotId() != null && !grade.snapshotId().isBlank())
+                            ? "snapshotGrades[" + grade.snapshotId() + "]"
+                            : "snapshotGrades[" + index + "]";
+                    snapshotFieldErrors.put(key, "Each snapshot score must be between 0 and 10 (up to 2 decimal places)");
+                    continue;
                 }
                 if (grade.score().compareTo(SNAPSHOT_PASS_EXCLUSIVE_THRESHOLD) <= 0) {
                     allSnapshotsPassed = false;
                 }
                 total = total.add(grade.score());
+            }
+            if (!snapshotFieldErrors.isEmpty()) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "REVIEW_SCORE_OUT_OF_RANGE",
+                        "Each snapshot score must be between 0 and 10")
+                        .withFieldErrors(snapshotFieldErrors);
             }
             if ((guidedLab && publishing) || (!guidedLab && resolvedScore == null)) {
                 resolvedScore = total.multiply(BigDecimal.TEN)
@@ -125,15 +138,15 @@ public class SubmissionReviewService {
         }
         if (guidedLab && !publishing) resolvedScore = null;
 
-        if("GRADED".equals(request.status())&&resolvedScore==null)throw new BusinessException(ErrorCode.BAD_REQUEST,"A published grade requires a rubric score (0-10 per snapshot)");
-        if("GRADED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"APPROVAL_SUMMARY_REQUIRED");
-        if("RETURNED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"REJECTION_REASON_REQUIRED");
+        if("GRADED".equals(request.status())&&resolvedScore==null)throw new BusinessException(ErrorCode.BAD_REQUEST,"REVIEW_SCORE_OUT_OF_RANGE","A published grade requires a rubric score (0-10 per snapshot)");
+        if("GRADED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"APPROVAL_SUMMARY_REQUIRED","APPROVAL_SUMMARY_REQUIRED");
+        if("RETURNED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"REJECTION_REASON_REQUIRED","REJECTION_REASON_REQUIRED");
         entityManager.lock(submission,LockModeType.PESSIMISTIC_WRITE);
         var review=reviews.findBySubmissionId(id).orElseGet(SubmissionReview::new);
-        if(review.getRevision()!=request.expectedRevision())throw new BusinessException(ErrorCode.CONFLICT,"Review changed. Reload before saving");
+        if(review.getRevision()!=request.expectedRevision())throw new BusinessException(ErrorCode.CONFLICT,"REVIEW_VERSION_CONFLICT","Review changed. Reload before saving");
 
         if (guidedLab && "GRADED".equals(review.getStatus()) && "PASSED".equals(review.getLabOutcome())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "PASSED_LAB_REVIEW_FINAL");
+            throw new BusinessException(ErrorCode.CONFLICT, "REVIEW_PASSED_FINAL", "PASSED_LAB_REVIEW_FINAL");
         }
         if (guidedLab && (publishing || hasSnapshotGrades)) {
             var allowed = new HashSet<String>();
@@ -143,7 +156,7 @@ public class SubmissionReviewService {
                 for (JsonNode snapshot : snapshots) {
                     String snapshotId = snapshot.path("snapshotId").textValue();
                     if (snapshotId == null || snapshotId.isBlank() || !allowed.add(snapshotId)) {
-                        throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_SUBMISSION_SNAPSHOTS");
+                        throw new BusinessException(ErrorCode.BAD_REQUEST, "REVIEW_FROZEN_SNAPSHOTS_REQUIRED", "INVALID_SUBMISSION_SNAPSHOTS");
                     }
                     if (!isStudentSubmissionSnapshot(snapshotId, snapshot.path("title").textValue())) {
                         nonSubmissionSnapshots.add(snapshotId);
@@ -151,19 +164,19 @@ public class SubmissionReviewService {
                 }
             }
             if (allowed.isEmpty()) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "SUBMISSION_SNAPSHOTS_REQUIRED");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "REVIEW_FROZEN_SNAPSHOTS_REQUIRED", "SUBMISSION_SNAPSHOTS_REQUIRED");
             }
             // Independent Studio snapshot grading omits THEORY_* when concrete snapshots exist; theory-only labs still require THEORY_*.
             var required = new HashSet<String>(nonSubmissionSnapshots.isEmpty() ? allowed : nonSubmissionSnapshots);
             var seen = new HashSet<String>();
             for (SnapshotGrade grade : normalizedGrades) {
                 if (!allowed.contains(grade.snapshotId()) || !seen.add(grade.snapshotId())) {
-                    throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_SNAPSHOT_GRADE_IDS");
+                    throw new BusinessException(ErrorCode.BAD_REQUEST, "REVIEW_SNAPSHOT_GRADES_INVALID", "INVALID_SNAPSHOT_GRADE_IDS");
                 }
                 required.remove(grade.snapshotId());
             }
             if (publishing && !required.isEmpty()) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "SNAPSHOT_GRADES_INCOMPLETE");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "REVIEW_SNAPSHOT_GRADES_INCOMPLETE", "SNAPSHOT_GRADES_INCOMPLETE");
             }
         }
 

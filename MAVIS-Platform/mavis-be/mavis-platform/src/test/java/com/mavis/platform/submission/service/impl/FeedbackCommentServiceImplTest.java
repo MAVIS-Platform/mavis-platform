@@ -315,4 +315,22 @@ class FeedbackCommentServiceImplTest {
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(feedbackCommentRepository);
     }
+
+    @Test
+    void updateFeedbackHandlesNullSubmissionModelVersionWithoutNpe() {
+        UUID feedbackId = UUID.randomUUID();
+        SubmissionSnapshot noModelSubmission = SubmissionSnapshot.builder().id(submissionId).modelVersion(null).build();
+        FeedbackComment existing = FeedbackComment.builder()
+                .id(feedbackId).submission(noModelSubmission).lecturer(lecturer).commentText("Cũ").build();
+        when(feedbackCommentRepository.findById(feedbackId)).thenReturn(Optional.of(existing));
+        when(modelElementRepository.findById(elementId)).thenReturn(Optional.of(element));
+
+        FeedbackUpdateRequest req = FeedbackUpdateRequest.builder().elementId(elementId).commentText("Mới").build();
+        assertThatThrownBy(() -> feedbackCommentService.updateFeedback(feedbackId, req))
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getErrorCode()).isEqualTo(com.mavis.common.exception.ErrorCode.BAD_REQUEST);
+                    assertThat(ex.getStableCode()).isEqualTo("FEEDBACK_INVALID");
+                });
+        verify(feedbackCommentRepository, never()).save(any());
+    }
 }

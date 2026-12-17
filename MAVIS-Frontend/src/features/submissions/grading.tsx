@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { ApiError } from "@/lib/errors/api-error";
 import { formatTenScaleScore } from "@/lib/format/course-display";
 import { stripLegacySubmissionNoise } from "./submission-text";
 import type { Response } from "@/lib/api/contracts";
@@ -485,13 +486,19 @@ export function GradeForm({
           </div>
           <div className="space-y-2">
             {snapshotRows.map((row, idx) => {
-                  const num = row.score.trim() === "" ? null : Number(row.score);
+                  const trimmedCell = row.score.trim();
+                  const num = trimmedCell === "" ? null : Number(trimmedCell);
                   const isValidCell =
                     num !== null &&
                     Number.isFinite(num) &&
                     num >= 0 &&
                     num <= 10 &&
-                    /^\d+(\.\d{1,2})?$/.test(row.score.trim());
+                    /^\d+(\.\d{1,2})?$/.test(trimmedCell);
+                  const isInvalidCell = trimmedCell !== "" && !isValidCell;
+                  const serverCellError =
+                    save.error instanceof ApiError
+                      ? save.error.fieldErrors?.[`snapshotGrades[${row.snapshotId}]`]
+                      : undefined;
                   const displayTitle = formatGradeRowTitle(
                     row.title,
                     locale,
@@ -500,7 +507,9 @@ export function GradeForm({
                   return (
                     <div
                       key={`${row.snapshotId}-${idx}`}
-                      className="space-y-1.5 rounded-md border bg-background p-2.5"
+                      className={`space-y-1.5 rounded-md border bg-background p-2.5 ${
+                        isInvalidCell || serverCellError ? "border-destructive" : ""
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-medium">{displayTitle}</span>
@@ -517,6 +526,7 @@ export function GradeForm({
                           max={10}
                           step="0.01"
                           aria-label={`${t("Score", "Điểm")} — ${row.title}`}
+                          aria-invalid={isInvalidCell || Boolean(serverCellError)}
                           placeholder="0.0 – 10.0"
                           value={row.score}
                           onChange={(e) => {
@@ -529,6 +539,15 @@ export function GradeForm({
                           }}
                         />
                       </div>
+                      {(isInvalidCell || serverCellError) && (
+                        <p role="alert" className="text-[11px] text-destructive">
+                          {serverCellError ||
+                            t(
+                              "Enter a score from 0 to 10 (up to 2 decimal places).",
+                              "Nhập điểm từ 0 đến 10 (tối đa 2 chữ số thập phân).",
+                            )}
+                        </p>
+                      )}
                     </div>
                   );
                 })}
@@ -644,12 +663,15 @@ export function GradeForm({
           )}
         </p>
       )}
-      {!summary.trim() && value !== null && (
+      {!summary.trim() && (
         <p
           role="status"
           className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-xs font-medium text-foreground"
         >
-          {t("Add an overall review before publishing or returning this snapshot.")}
+          {t(
+            "Add an overall review before publishing or returning this snapshot.",
+            "Hãy nhập nhận xét tổng quan trước khi công bố hoặc trả bài.",
+          )}
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -696,11 +718,31 @@ export function GradeForm({
       {save.error && (
         <ErrorState
           error={save.error}
-          onRetry={() => {
-            save.reset();
-            setDirty(false);
-            onReloadLatest?.();
-          }}
+          onRetry={
+            save.error instanceof ApiError && save.error.status === 409
+              ? () => {
+                  save.reset();
+                  setDirty(false);
+                  onReloadLatest?.();
+                }
+              : () => save.reset()
+          }
+          action={
+            !(save.error instanceof ApiError && save.error.status === 409) && onReloadLatest ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  save.reset();
+                  setDirty(false);
+                  onReloadLatest();
+                }}
+              >
+                {t("Load latest version", "Tải bản mới nhất")}
+              </Button>
+            ) : undefined
+          }
         />
       )}
     </div>

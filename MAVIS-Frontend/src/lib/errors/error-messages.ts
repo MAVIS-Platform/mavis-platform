@@ -272,6 +272,42 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Kết quả bài Lab này đã được chốt Đạt và mở khóa bài học tiếp theo nên không thể chỉnh sửa điểm lại. Hãy tải lại trang để xem điểm số đã công bố.",
     en: publicErrors.REVIEW_PASSED_FINAL,
   },
+  REVIEW_SELF_GRADING_FORBIDDEN: {
+    vi: "Bạn không thể tự chấm điểm cho bài nộp của chính tài khoản đang đăng nhập. Vui lòng nhờ một Giảng viên khác trong lớp đánh giá.",
+    en: publicErrors.REVIEW_SELF_GRADING_FORBIDDEN,
+  },
+  REVIEW_SCORE_OUT_OF_RANGE: {
+    vi: "Điểm số chưa hợp lệ. Điểm từng Snapshot phải nằm trong thang 0–10 (tối đa 2 chữ số thập phân). Vui lòng chỉnh lại các ô được đánh dấu đỏ rồi lưu.",
+    en: publicErrors.REVIEW_SCORE_OUT_OF_RANGE,
+  },
+  REVIEW_VERSION_CONFLICT: {
+    vi: "Phiếu chấm này vừa được cập nhật ở một phiên hoặc tab khác. Dữ liệu hiện tại đã cũ để tránh ghi đè. Hãy bấm Tải bản mới nhất trước khi chấm lại.",
+    en: publicErrors.REVIEW_VERSION_CONFLICT,
+  },
+  ESSAY_SCORE_INVALID: {
+    vi: "Điểm bài tự luận chưa hợp lệ. Điểm bắt buộc là một số từ 0 đến 100. Vui lòng nhập lại đúng thang điểm trước khi lưu.",
+    en: publicErrors.ESSAY_SCORE_INVALID,
+  },
+  ESSAY_FEEDBACK_REQUIRED: {
+    vi: "Bạn chưa nhập nhận xét hướng dẫn chỉnh sửa khi trả lại bài tự luận cho sinh viên. Vui lòng ghi rõ nội dung cần bổ sung rồi lưu.",
+    en: publicErrors.ESSAY_FEEDBACK_REQUIRED,
+  },
+  FEEDBACK_NOT_FOUND: {
+    vi: "Không tìm thấy nhận xét hoặc thành phần kiến trúc được gắn kèm. Dữ liệu có thể đã bị xóa trước đó. Hãy tải lại trang để cập nhật.",
+    en: publicErrors.FEEDBACK_NOT_FOUND,
+  },
+  FEEDBACK_FORBIDDEN: {
+    vi: "Bạn không có quyền chỉnh sửa hoặc xóa nhận xét do Giảng viên khác tạo. Bạn chỉ có thể thao tác trên nhận xét của chính mình.",
+    en: publicErrors.FEEDBACK_FORBIDDEN,
+  },
+  FEEDBACK_INVALID: {
+    vi: "Thành phần hoặc liên kết kiến trúc được chọn không thuộc phiên bản mô hình của bài nộp này. Hãy tải lại sơ đồ và gắn đúng nhận xét.",
+    en: publicErrors.FEEDBACK_INVALID,
+  },
+  SUBMISSION_NOT_FOUND: {
+    vi: "Không tìm thấy bài nộp được yêu cầu. Bài nộp có thể chưa tồn tại hoặc không thuộc lớp học hiện tại. Vui lòng quay lại danh sách bài nộp.",
+    en: publicErrors.SUBMISSION_NOT_FOUND,
+  },
   SUBMISSION_EVALUATION_MISMATCH: {
     vi: "Kết quả kiểm tra quy tắc kiến trúc không thuộc về phiên bản mô hình đã chọn. Hãy chạy đánh giá lại trên mô hình hiện tại rồi nộp bài.",
     en: publicErrors.SUBMISSION_EVALUATION_MISMATCH,

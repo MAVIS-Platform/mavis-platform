@@ -38,7 +38,8 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
 
         SubmissionSnapshot submission = submissionSnapshotRepository.findWithDetailsById(submissionId)
                 .or(() -> submissionSnapshotRepository.findById(submissionId))
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy bài nộp với ID: " + submissionId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "SUBMISSION_NOT_FOUND",
+                        "Không tìm thấy bài nộp với ID: " + submissionId));
 
         if (submission.getAssignment() != null && submission.getAssignment().getWorkspace() != null) {
             accessPolicyService.requireWorkspaceLecturer(submission.getAssignment().getWorkspace().getId());
@@ -49,18 +50,24 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         ModelElement element = null;
         if (request.getElementId() != null) {
             element = modelElementRepository.findById(request.getElementId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phần tử kiến trúc với ID: " + request.getElementId()));
-            if (submission.getModelVersion() == null || !element.getModelVersion().getId().equals(submission.getModelVersion().getId())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "Phần tử nhận xét không thuộc về phiên bản mô hình đã nộp");
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
+                            "Không tìm thấy phần tử kiến trúc với ID: " + request.getElementId()));
+            if (submission.getModelVersion() == null || element.getModelVersion() == null
+                    || !element.getModelVersion().getId().equals(submission.getModelVersion().getId())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
+                        "Phần tử nhận xét không thuộc về phiên bản mô hình đã nộp");
             }
         }
 
         ModelRelationship relationship = null;
         if (request.getRelationshipId() != null) {
             relationship = modelRelationshipRepository.findById(request.getRelationshipId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy mối quan hệ kiến trúc với ID: " + request.getRelationshipId()));
-            if (submission.getModelVersion() == null || !relationship.getModelVersion().getId().equals(submission.getModelVersion().getId())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "Quan hệ nhận xét không thuộc về phiên bản mô hình đã nộp");
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
+                            "Không tìm thấy mối quan hệ kiến trúc với ID: " + request.getRelationshipId()));
+            if (submission.getModelVersion() == null || relationship.getModelVersion() == null
+                    || !relationship.getModelVersion().getId().equals(submission.getModelVersion().getId())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
+                        "Quan hệ nhận xét không thuộc về phiên bản mô hình đã nộp");
             }
         }
 
@@ -99,24 +106,32 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
 
         FeedbackComment comment = feedbackCommentRepository.findById(feedbackId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy nhận xét với ID: " + feedbackId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
+                        "Không tìm thấy nhận xét với ID: " + feedbackId));
 
         validateAuthorPermission(comment, currentUserId, "sửa");
 
+        ModelVersion submissionModelVersion = comment.getSubmission() == null ? null : comment.getSubmission().getModelVersion();
         if (request.getElementId() != null) {
             ModelElement element = modelElementRepository.findById(request.getElementId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phần tử kiến trúc với ID: " + request.getElementId()));
-            if (!element.getModelVersion().getId().equals(comment.getSubmission().getModelVersion().getId())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "Phần tử kiến trúc không thuộc phiên bản mô hình của bài nộp");
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
+                            "Không tìm thấy phần tử kiến trúc với ID: " + request.getElementId()));
+            if (submissionModelVersion == null || element.getModelVersion() == null
+                    || !element.getModelVersion().getId().equals(submissionModelVersion.getId())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
+                        "Phần tử kiến trúc không thuộc phiên bản mô hình của bài nộp");
             }
             comment.setElement(element);
         }
 
         if (request.getRelationshipId() != null) {
             ModelRelationship relationship = modelRelationshipRepository.findById(request.getRelationshipId())
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy mối quan hệ kiến trúc với ID: " + request.getRelationshipId()));
-            if (!relationship.getModelVersion().getId().equals(comment.getSubmission().getModelVersion().getId())) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "Mối quan hệ kiến trúc không thuộc phiên bản mô hình của bài nộp");
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
+                            "Không tìm thấy mối quan hệ kiến trúc với ID: " + request.getRelationshipId()));
+            if (submissionModelVersion == null || relationship.getModelVersion() == null
+                    || !relationship.getModelVersion().getId().equals(submissionModelVersion.getId())) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
+                        "Mối quan hệ kiến trúc không thuộc phiên bản mô hình của bài nộp");
             }
             comment.setRelationship(relationship);
         }
@@ -134,7 +149,8 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
 
         FeedbackComment comment = feedbackCommentRepository.findById(feedbackId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy nhận xét với ID: " + feedbackId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
+                        "Không tìm thấy nhận xét với ID: " + feedbackId));
 
         validateAuthorPermission(comment, currentUserId, "xóa");
 
@@ -143,7 +159,8 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
 
     private void validateAuthorPermission(FeedbackComment comment, UUID currentUserId, String action) {
         if (comment.getLecturer() == null || !comment.getLecturer().getId().equals(currentUserId)) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "Bạn không có quyền " + action + " nhận xét của giảng viên khác");
+            throw new BusinessException(ErrorCode.FORBIDDEN, "FEEDBACK_FORBIDDEN",
+                    "Bạn không có quyền " + action + " nhận xét của giảng viên khác");
         }
     }
 }

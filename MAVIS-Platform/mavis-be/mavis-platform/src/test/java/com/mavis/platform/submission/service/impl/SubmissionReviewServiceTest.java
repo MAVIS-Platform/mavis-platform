@@ -206,4 +206,16 @@ class SubmissionReviewServiceTest {
   assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(0, "GRADED", new BigDecimal("90"), "Missing theory", List.of())))
           .isInstanceOf(BusinessException.class).hasMessage("SNAPSHOT_GRADES_INCOMPLETE");
  }
+
+ @Test
+ void invalidSnapshotScoreReturnsFieldErrorsAndStableCodes() {
+  when(access.requireCurrentActiveUser()).thenReturn(teacher);
+  assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(
+          0, "GRADED", null, "Ok",
+          List.of(new SubmissionReviewService.SnapshotGrade("STUDIO_1", "Snap 1", new BigDecimal("11.00"), "")))))
+          .isInstanceOfSatisfying(BusinessException.class, ex -> {
+           assertThat(ex.getStableCode()).isEqualTo("REVIEW_SCORE_OUT_OF_RANGE");
+           assertThat(ex.getFieldErrors()).containsKey("snapshotGrades[STUDIO_1]");
+          });
+ }
 }

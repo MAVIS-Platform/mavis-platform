@@ -52,6 +52,18 @@ export const publicErrors = {
   REVIEW_SNAPSHOT_GRADES_INVALID: "The Snapshot grades do not match this submission. Refresh the review.",
   REVIEW_FROZEN_SNAPSHOTS_REQUIRED: "Return this submission with instructions to resubmit the required Snapshots.",
   REVIEW_PASSED_FINAL: "This Lab result is finalized. Refresh the review to see the published grade.",
+  REVIEW_SELF_GRADING_FORBIDDEN: "You cannot grade your own submission.",
+  REVIEW_SCORE_OUT_OF_RANGE:
+    "Review scores must be between 0 and 10 per snapshot (or 0–100 overall) with at most 2 decimal places.",
+  REVIEW_VERSION_CONFLICT:
+    "This review was modified in another session. Reload the latest version before saving.",
+  ESSAY_SCORE_INVALID: "Essay score must be a valid number between 0 and 100.",
+  ESSAY_FEEDBACK_REQUIRED:
+    "Enter revision instructions before returning an essay submission.",
+  FEEDBACK_NOT_FOUND: "This feedback comment or target element could not be found.",
+  FEEDBACK_FORBIDDEN: "You can only edit or delete feedback comments you authored.",
+  FEEDBACK_INVALID: "This feedback target does not belong to the submission's model version.",
+  SUBMISSION_NOT_FOUND: "The selected submission could not be found.",
   SUBMISSION_EVALUATION_MISMATCH:
     "The selected evaluation run does not belong to this model version.",
   SUBMISSION_RUNTIME_MISMATCH:

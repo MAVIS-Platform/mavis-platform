@@ -136,21 +136,29 @@ public class CourseEssayService {
         access.requireWorkspaceLecturer(workspaceId);
         User lecturer = access.requireCurrentActiveUser();
         if (req == null || req.score() == null) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Score is required");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_SCORE_INVALID", "Score is required")
+                    .withFieldErrors(java.util.Map.of("score", "Essay score is required"));
         }
         if (req.score().compareTo(java.math.BigDecimal.ZERO) < 0
                 || req.score().compareTo(new java.math.BigDecimal("100")) > 0) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Score must be between 0 and 100");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_SCORE_INVALID", "Score must be between 0 and 100")
+                    .withFieldErrors(java.util.Map.of("score", "Score must be between 0 and 100"));
         }
         List<UUID> ownerIds = jdbc.query(
                 "SELECT student_id FROM course_item_submissions WHERE id = ? AND workspace_id = ?",
                 (rs, rowNum) -> UUID.fromString(rs.getString(1)), submissionId, workspaceId);
         if (!ownerIds.isEmpty() && lecturer.getId().equals(ownerIds.get(0))) {
-            throw new BusinessException(ErrorCode.FORBIDDEN, "Lecturers cannot grade their own essay submission");
+            throw new BusinessException(ErrorCode.FORBIDDEN, "REVIEW_SELF_GRADING_FORBIDDEN",
+                    "Lecturers cannot grade their own essay submission");
         }
         String nextStatus = (req.status() != null && ("RETURNED".equalsIgnoreCase(req.status().trim()) || "GRADED".equalsIgnoreCase(req.status().trim())))
                 ? req.status().trim().toUpperCase(java.util.Locale.ROOT)
                 : "GRADED";
+        if ("RETURNED".equals(nextStatus) && (req.feedback() == null || req.feedback().isBlank())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_FEEDBACK_REQUIRED",
+                    "Feedback is required when returning an essay submission for revision")
+                    .withFieldErrors(java.util.Map.of("feedback", "Revision instructions are required"));
+        }
         OffsetDateTime now = OffsetDateTime.now();
         int updated = jdbc.update("""
                 UPDATE course_item_submissions

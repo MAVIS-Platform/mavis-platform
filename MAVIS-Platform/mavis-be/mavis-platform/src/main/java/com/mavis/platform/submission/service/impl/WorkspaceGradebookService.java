@@ -19,6 +19,8 @@ import com.mavis.common.repository.SubmissionSnapshotRepository;
 import com.mavis.common.repository.WorkspaceMemberRepository;
 import com.mavis.common.repository.WorkspaceRepository;
 import com.mavis.common.security.AccessPolicyService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +37,8 @@ import java.util.UUID;
 @Service
 @Transactional(readOnly = true)
 public class WorkspaceGradebookService {
+
+    private static final Logger log = LoggerFactory.getLogger(WorkspaceGradebookService.class);
 
     public record GradebookLabColumnDTO(
             UUID assignmentId,
@@ -354,8 +358,8 @@ public class WorkspaceGradebookService {
                         }
                     },
                     args.toArray());
-        } catch (Exception ignored) {
-            // The gradebook remains available when the optional progress table is absent in isolated tests.
+        } catch (Exception ex) {
+            log.warn("Could not load inline quiz progress for workspace {}: {}", workspaceId, ex.getMessage());
         }
         return new InlineQuizGradebook(List.copyOf(columns), attempts);
     }
@@ -410,8 +414,8 @@ public class WorkspaceGradebookService {
                         map.put(aId, new QuizSummary(passPercent, count));
                     },
                     assignmentIds.toArray());
-        } catch (Exception ignored) {
-            // Optional fallback when unit-test JdbcTemplate has no quiz table.
+        } catch (Exception ex) {
+            log.warn("Could not load quiz metadata for assignments {}: {}", assignmentIds, ex.getMessage());
         }
         return map;
     }
@@ -442,8 +446,8 @@ public class WorkspaceGradebookService {
                         }
                     },
                     assignmentIds.toArray());
-        } catch (Exception ignored) {
-            // Optional fallback when unit-test JdbcTemplate has no attempts table.
+        } catch (Exception ex) {
+            log.warn("Could not load quiz attempt summaries for assignments {}: {}", assignmentIds, ex.getMessage());
         }
         return map;
     }
