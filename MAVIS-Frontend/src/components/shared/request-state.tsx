@@ -1,5 +1,5 @@
 "use client";
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -40,21 +40,55 @@ export function EmptyState({
 export function ErrorState({
   error,
   onRetry,
+  action,
 }: {
   error: unknown;
   onRetry?: (() => void) | undefined;
+  action?: ReactNode;
 }) {
   const { locale, t } = useLocale();
+  const normalized = normalizeError(error);
+  const initialWait =
+    normalized.kind === "rate-limit" && normalized.retryAfter && normalized.retryAfter > 0
+      ? normalized.retryAfter
+      : 0;
+  const [countdown, setCountdown] = useState(initialWait);
+
+  useEffect(() => {
+    setCountdown(initialWait);
+    if (initialWait <= 0) return;
+    const id = setInterval(() => {
+      setCountdown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [initialWait]);
+
+  const hideRetry = ["forbidden", "not-found", "unauthorized"].includes(normalized.kind);
+
   return (
     <div
       role="alert"
       className="space-y-3 rounded-lg border border-destructive/30 bg-destructive-subtle p-4 text-sm text-red-900 dark:text-red-200"
     >
       <p className="font-medium">{getLocalizedErrorMessage(error, locale)}</p>
-      {onRetry && (
-        <Button variant="outline" size="sm" onClick={onRetry}>
-          {t("Retry")}
-        </Button>
+      {normalized.traceId && (
+        <p className="font-mono text-xs opacity-80">
+          {locale === "vi" ? `Mã tham chiếu: ${normalized.traceId}` : `Reference: ${normalized.traceId}`}
+        </p>
+      )}
+      {(action || (onRetry && !hideRetry)) && (
+        <div className="flex flex-wrap items-center gap-2">
+          {onRetry && !hideRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry} disabled={countdown > 0}>
+              {countdown > 0
+                ? locale === "vi"
+                  ? `Thử lại sau ${countdown}s`
+                  : `Retry in ${countdown}s`
+                : t("Retry", "Thử lại")}
+            </Button>
+          )}
+          {action}
+        </div>
       )}
     </div>
   );

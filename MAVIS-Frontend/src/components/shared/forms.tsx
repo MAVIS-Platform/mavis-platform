@@ -108,6 +108,7 @@ export function SelectField({
   onChange,
   options,
   disabled = false,
+  error,
 }: {
   label: string;
   sublabel?: string | undefined;
@@ -115,17 +116,18 @@ export function SelectField({
   onChange: (value: string) => void;
   options: readonly { value: string; label: string }[];
   disabled?: boolean;
+  error?: string | undefined;
 }) {
   const { t } = useLocale();
   return (
-    <FormField label={label} sublabel={sublabel}>
+    <FormField label={label} sublabel={sublabel} error={error}>
       {(props) => (
         <select
           {...props}
           value={value}
           onChange={(event) => onChange(event.target.value)}
           disabled={disabled}
-          className="h-9 w-full min-w-0 rounded-md border bg-card px-3 text-sm disabled:opacity-50"
+          className="h-9 w-full min-w-0 rounded-md border bg-card px-3 text-sm aria-invalid:border-destructive aria-invalid:ring-1 aria-invalid:ring-destructive/30 disabled:opacity-50"
         >
           {!value && !options.some((option) => option.value === "") && (
             <option value="" disabled>

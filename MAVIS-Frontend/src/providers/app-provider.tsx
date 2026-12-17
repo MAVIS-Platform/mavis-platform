@@ -10,6 +10,7 @@ import type { ApiAdapter } from "@/lib/api/contracts";
 import { normalizeError } from "@/lib/errors/api-error";
 import { createSessionRecovery } from "@/lib/auth/session-recovery";
 import { StudentGuidedTourProvider } from "@/components/shared/student-guided-tour";
+import { NetworkStatusBanner } from "@/components/shared/network-status-banner";
 import { ApiContext, SelectionContext } from "./app-context";
 export function AppProvider({
   children,
@@ -57,6 +58,7 @@ export function AppProvider({
   return (
     <ApiContext.Provider value={api}>
       <QueryClientProvider client={client}>
+        <NetworkStatusBanner />
         <Suspense fallback={<p className="p-8">Loading workspace…</p>}>
           <UrlSelection mode={mode}>{children}</UrlSelection>
         </Suspense>
