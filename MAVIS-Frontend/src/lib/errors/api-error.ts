@@ -195,6 +195,8 @@ export const publicErrors = {
   COURSE_ACTIVE_READ_ONLY: "This course is archived or locked and cannot be edited.",
   COURSE_ESSAY_INVALID: "An Essay item is missing its prompt or grading criteria.",
   COURSE_ESSAY_EMPTY: "An Essay item requires a prompt before publishing.",
+  ESSAY_ANSWER_REQUIRED: "Enter your answer before submitting.",
+  DIAGRAM_EXPORT_EMPTY: "No diagram is available to export.",
   COURSE_ITEM_CONTENT_INVALID: "A learning item has invalid or incomplete content.",
   ESSAY_NOT_FOUND: "This essay submission could not be found.",
   QUIZ_INVALID: "Some Quiz questions or answers are incomplete. Review highlighted fields.",

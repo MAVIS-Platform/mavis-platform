@@ -1077,6 +1077,14 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Cấu hình tích hợp vừa thay đổi ở phiên khác. Tải lại và thử lại.",
     en: publicErrors.INTEGRATION_CONFLICT,
   },
+  ESSAY_ANSWER_REQUIRED: {
+    vi: "Vui lòng nhập nội dung bài làm trước khi nộp.",
+    en: publicErrors.ESSAY_ANSWER_REQUIRED,
+  },
+  DIAGRAM_EXPORT_EMPTY: {
+    vi: "Chưa có sơ đồ nào để xuất.",
+    en: publicErrors.DIAGRAM_EXPORT_EMPTY,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

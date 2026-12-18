@@ -1953,6 +1953,7 @@ export async function executeJava(
           aiModelName: z.string().nullish(),
           epistemicBadge: z.string(),
           cached: z.boolean().optional(),
+          degradedReason: z.string().nullish(),
         })
         .parse(
           await post("analyzer/ai/explain", {
@@ -1996,6 +1997,7 @@ export async function executeJava(
         ...(a.aiModelName !== undefined ? { aiModelName: a.aiModelName } : {}),
         epistemicBadge: a.epistemicBadge,
         ...(a.cached !== undefined ? { cached: a.cached } : {}),
+        ...(a.degradedReason ? { degradedReason: a.degradedReason } : {}),
       };
     }
     case "deleteProject": {

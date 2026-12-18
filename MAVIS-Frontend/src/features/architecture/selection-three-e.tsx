@@ -192,7 +192,7 @@ export function SelectionThreeE({
       });
       const result = explanationSchema.parse(raw);
       if (!ctx.validateExplainResponse(result, f, runId, requestScopeKey)) {
-        throw Error("Response does not match the current selection. Please try again.");
+        throw new ApiError("contract", 502);
       }
       return result;
     },
@@ -532,6 +532,7 @@ export function SelectionThreeE({
                   >
                     <input
                       type="text"
+                      maxLength={2000}
                       value={chatInput}
                       onChange={(e) => setChatInput(e.target.value)}
                       aria-label="Question about this selection"

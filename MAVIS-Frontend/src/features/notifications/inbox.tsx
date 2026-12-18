@@ -123,7 +123,7 @@ function NotificationList({
 }) {
   const { locale, t } = useLocale();
   const apiClient = useApi();
-  const read = useApiMutation("readNotification");
+  const read = useApiMutation("readNotification", { suppressToast: true });
   const [groupReadError, setGroupReadError] = useState<unknown>(null);
   const groupedItems = groupDuplicateNotifications(items.filter((item) => item.category !== "RUNTIME"));
   return (
@@ -246,22 +246,26 @@ function InboxEmpty({ unreadOnly, lecturer = false }: { unreadOnly: boolean; lec
   );
 }
 function InboxFailure({
+  error,
   refresh,
   onResetPage,
   showResetPage = false,
 }: {
+  error?: unknown;
   refresh: () => void;
   onResetPage?: () => void;
   showResetPage?: boolean;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   return (
     <div role="alert" className="space-y-3 p-5 text-sm">
       <p>
-        {t(
-          "Notifications could not be loaded. Your other work is unaffected.",
-          "Chưa thể tải thông báo. Các thao tác khác vẫn hoạt động bình thường.",
-        )}
+        {error
+          ? getLocalizedErrorMessage(error, locale)
+          : t(
+              "Could not load notifications right now.",
+              "Không tải được thông báo lúc này.",
+            )}
       </p>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="sm" onClick={refresh}>
@@ -291,7 +295,7 @@ function ConnectedNotificationBell() {
     { page: 0, size: 5, unreadOnly: lecturer ? false : unreadOnly },
     { enabled: !!session.data?.user, refreshMs: 25000 },
   );
-  const all = useApiMutation("readAllNotifications");
+  const all = useApiMutation("readAllNotifications", { suppressToast: true });
   const count = q.isError ? undefined : q.data?.unreadCount;
   return (
     <Popover
@@ -382,7 +386,7 @@ function ConnectedNotificationBell() {
               {t("Loading notifications…", "Đang tải thông báo…")}
             </p>
           ) : q.isError ? (
-            <InboxFailure refresh={() => void q.refetch()} />
+            <InboxFailure error={q.error} refresh={() => void q.refetch()} />
           ) : q.data?.items.length ? (
             <NotificationList items={q.data.items} compact onNavigate={() => setOpen(false)} />
           ) : q.isFetching && unreadOnly && (q.data?.unreadCount ?? 0) > 0 ? (
@@ -457,7 +461,7 @@ export function NotificationCenter() {
     },
     { refreshMs: 25000 },
   );
-  const all = useApiMutation("readAllNotifications");
+  const all = useApiMutation("readAllNotifications", { suppressToast: true });
   useEffect(() => {
     if (q.data) {
       const last = Math.max(0, Math.ceil(q.data.total / 20) - 1);
@@ -566,6 +570,7 @@ export function NotificationCenter() {
           </p>
         ) : q.isError ? (
           <InboxFailure
+            error={q.error}
             refresh={() => void q.refetch()}
             showResetPage={page > 0}
             onResetPage={() => {

@@ -111,17 +111,38 @@ class CourseEssayServiceTest {
     }
 
     @Test
-    void rejectsSubmissionWhenWorkspaceIsArchived() {
+    void rejectsSubmissionWhenWorkspaceIsArchivedOrPausedOrBlank() {
         UUID workspaceId = UUID.randomUUID();
         UUID itemId = UUID.randomUUID();
-        Workspace ws = Workspace.builder().id(workspaceId).status("ARCHIVED").build();
+        Workspace archived = Workspace.builder().id(workspaceId).status("ARCHIVED").build();
         when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID()).build());
-        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(ws));
+        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(archived));
+
+        var archivedEx = assertThrows(BusinessException.class,
+                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("text")));
+        assertEquals(ErrorCode.CONFLICT, archivedEx.getErrorCode());
+        assertEquals("WORKSPACE_ARCHIVED", archivedEx.getStableCode());
+
+        Workspace paused = Workspace.builder().id(workspaceId).status("PAUSED").build();
+        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(paused));
 
         var pausedEx = assertThrows(BusinessException.class,
                 () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("text")));
         assertEquals(ErrorCode.CONFLICT, pausedEx.getErrorCode());
         assertEquals("WORKSPACE_INACTIVE", pausedEx.getStableCode());
+
+        Workspace active = Workspace.builder().id(workspaceId).status("ACTIVE").build();
+        CourseDefinition course = CourseDefinition.builder().id(UUID.randomUUID()).workspace(active).build();
+        CourseModule module = CourseModule.builder().id(UUID.randomUUID()).course(course).build();
+        CourseItem essayItem = CourseItem.builder()
+                .id(itemId).module(module).itemType("ESSAY").title("Essay 1").build();
+        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(active));
+        when(courseItems.findById(itemId)).thenReturn(Optional.of(essayItem));
+
+        var blankEx = assertThrows(BusinessException.class,
+                () -> service.submitEssay(workspaceId, itemId, new SubmitEssayRequest("   ")));
+        assertEquals(ErrorCode.BAD_REQUEST, blankEx.getErrorCode());
+        assertEquals("ESSAY_ANSWER_REQUIRED", blankEx.getStableCode());
     }
 
     @Test

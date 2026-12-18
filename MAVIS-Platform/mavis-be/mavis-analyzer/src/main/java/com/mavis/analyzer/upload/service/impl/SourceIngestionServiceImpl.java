@@ -79,7 +79,10 @@ public class SourceIngestionServiceImpl implements SourceIngestionService {
 
         String originalFilename = file.getOriginalFilename();
         if (originalFilename == null || !originalFilename.toLowerCase().endsWith(".zip")) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "ZIP_INVALID_OR_CORRUPT", "Chỉ chấp nhận file định dạng .zip");
+            throw new BusinessException(
+                    ErrorCode.UNSUPPORTED_MEDIA_TYPE,
+                    "ZIP_INVALID_OR_CORRUPT",
+                    "Only .zip archive files are supported.");
         }
         if (file.getSize() > MAX_ZIP_BYTES) {
             throw new BusinessException(ErrorCode.PAYLOAD_TOO_LARGE, "ZIP_TOO_LARGE",

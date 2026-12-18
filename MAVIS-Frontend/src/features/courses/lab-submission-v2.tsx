@@ -108,7 +108,7 @@ export function LabSubmissionV2({
   const userId = session.data?.user?.id;
   const draftKey = labSubmissionDraftKey(userId, workspaceId, assignmentId);
   const submissions = useApiQuery("submissions", { workspaceId });
-  const submit = useApiMutation("submit");
+  const submit = useApiMutation("submit", { suppressToast: true });
   const [answer, setAnswer] = useState("");
   const [revising, setRevising] = useState(false);
 
@@ -613,6 +613,7 @@ export function LabSubmissionV2({
               onChange={(event) => {
                 const next = event.target.value;
                 setAnswer(next);
+                submit.reset();
                 try {
                   if (next) window.localStorage.setItem(draftKey, next);
                   else window.localStorage.removeItem(draftKey);
@@ -716,7 +717,7 @@ export function LabSubmissionV2({
                 type="button"
                 size="lg"
                 className="bg-teal-600 px-6 font-semibold text-white hover:bg-teal-700"
-              disabled={submit.isPending || missingStudioSnapshot}
+              disabled={submit.isPending || missingStudioSnapshot || isPastDeadline || isOverLimit}
               onClick={() => {
                 if (isPastDeadline || isOverLimit) return;
                 if (!canSubmit) {

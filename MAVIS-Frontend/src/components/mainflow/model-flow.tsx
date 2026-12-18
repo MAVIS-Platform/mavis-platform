@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ApiError } from "@/lib/errors/api-error";
 import {
   api,
   isImpactService,
@@ -43,7 +44,7 @@ function useModelGraph() {
       detail.error ||
       graph.error ||
       (detail.data && !matches
-        ? new Error("This model belongs to another project. Choose a model above.")
+        ? new ApiError("invalid", 400, "SUBMISSION_MODEL_MISMATCH")
         : null),
   };
 }
@@ -141,12 +142,12 @@ function ModelContent({
   const exportFile = useMutation({
     mutationFn: async () => {
       const id = diagram || diagrams.data?.[0]?.id;
-      if (!id) throw new Error("No diagram available for this model");
+      if (!id) throw new ApiError("not-found", 404, "DIAGRAM_EXPORT_EMPTY");
       const result = await api<{ content: string; format: string; modelVersionId: string }>(
         `analyzer/diagrams/${id}/export?format=${format}`,
       );
       if (result.modelVersionId !== model || typeof result.content !== "string")
-        throw new Error("Export does not match the selected model");
+        throw new ApiError("contract", 502);
       const ext: Record<string, string> = {
         MERMAID: "mmd",
         PLANTUML: "puml",
@@ -467,7 +468,7 @@ function ModelContent({
                     ...(impact.data.adapterWarnings ?? []),
                   ].map((w, i) => (
                     <p key={i} className="text-sm">
-                      {w}
+                      {impactWarning(w)}
                     </p>
                   ))}
                 </>
@@ -479,6 +480,7 @@ function ModelContent({
               <h2 className="font-semibold">Grounded explanation</h2>
               <Input
                 aria-label="Question"
+                maxLength={2000}
                 placeholder="Optional question about this selection"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}

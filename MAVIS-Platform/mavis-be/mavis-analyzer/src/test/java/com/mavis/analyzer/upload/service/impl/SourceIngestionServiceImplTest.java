@@ -180,15 +180,15 @@ class SourceIngestionServiceImplTest {
     }
 
     @Test
-    @DisplayName("ingestZipUpload - Ném BAD_REQUEST khi file không phải định dạng .zip")
-    void ingestZipUpload_InvalidExtension_ThrowsBadRequest() {
+    @DisplayName("ingestZipUpload - Ném UNSUPPORTED_MEDIA_TYPE khi file không phải định dạng .zip")
+    void ingestZipUpload_InvalidExtension_ThrowsUnsupportedMediaType() {
         MockMultipartFile nonZipFile = new MockMultipartFile(
                 "file", "script.sh", "text/plain", "echo hello".getBytes()
         );
 
         assertThatThrownBy(() -> sourceIngestionService.ingestZipUpload(sampleProject.getId(), nonZipFile))
                 .isInstanceOf(BusinessException.class)
-                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST);
+                .hasFieldOrPropertyWithValue("errorCode", ErrorCode.UNSUPPORTED_MEDIA_TYPE);
     }
 
     @Test

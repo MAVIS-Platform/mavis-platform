@@ -65,12 +65,10 @@ export function Step2StaticImpact({
   const { t } = useLocale();
   const [selectedTargetId, setSelectedTargetId] = useState<string>("");
   const [scope, setScope] = useState<ImpactScopeMode>("all");
-  const [demoLeafActive, setDemoLeafActive] = useState(false);
 
   useEffect(() => {
     if (initialTargetId) {
       setSelectedTargetId(initialTargetId);
-      setDemoLeafActive(false);
     }
   }, [initialTargetId]);
 
@@ -176,7 +174,7 @@ export function Step2StaticImpact({
   const totalScopedNodes = impact
     ? Math.max(1, 1 + impact.upstreamImpacted.length + impact.unaffectedElements.length)
     : 1;
-  const blastRadiusCount = demoLeafActive ? 1 : (impact?.blastRadiusCount ?? 1);
+  const blastRadiusCount = impact?.blastRadiusCount ?? 1;
   const blastRadiusPercent = Math.min(100, Math.round((blastRadiusCount / totalScopedNodes) * 100));
 
   return (
@@ -353,7 +351,6 @@ export function Step2StaticImpact({
                   className="w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground"
                   value={activeTargetId}
                   onChange={(event) => {
-                    setDemoLeafActive(false);
                     setSelectedTargetId(event.target.value);
                   }}
                 >
@@ -371,7 +368,6 @@ export function Step2StaticImpact({
                   className="w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground"
                   value={scope}
                   onChange={(event) => {
-                    setDemoLeafActive(false);
                     setScope(event.target.value as ImpactScopeMode);
                   }}
                 >
@@ -406,33 +402,9 @@ export function Step2StaticImpact({
                   )}
                 </span>
               </div>
-              <details className="text-right">
-                <summary className="cursor-pointer select-none text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                  ⚙ {t("QA / Demo Edge Cases", "Kiểm thử / Demo")}
-                </summary>
-                <div className="mt-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={demoLeafActive ? "default" : "outline"}
-                    className={
-                      demoLeafActive
-                        ? "h-7 bg-amber-600 px-2.5 text-xs text-white hover:bg-amber-700"
-                        : "h-7 border-amber-300 px-2.5 text-xs text-amber-800 hover:bg-amber-50 dark:border-amber-800 dark:text-amber-300"
-                    }
-                    onClick={() => setDemoLeafActive((cur) => !cur)}
-                  >
-                    🧪{" "}
-                    {t(
-                      "Test Isolated 0-Upstream Node",
-                      "Thử Node cô lập (0 Upstream)",
-                    )}
-                  </Button>
-                </div>
-              </details>
             </div>
 
-            {(demoLeafActive || impact.upstreamImpacted.length === 0) && (
+            {impact.upstreamImpacted.length === 0 && (
               <div
                 role="status"
                 className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50/90 p-3 text-xs leading-5 text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-100"
@@ -444,7 +416,7 @@ export function Step2StaticImpact({
                 <div>
                   <p className="font-bold">
                     {t("Zero Upstream Impact", "Không ảnh hưởng Upstream")} ·{" "}
-                    {demoLeafActive ? "audit-archiver-cron (Leaf Node)" : impact.targetName}
+                    {impact.targetName}
                   </p>
                   <p>
                     {t(

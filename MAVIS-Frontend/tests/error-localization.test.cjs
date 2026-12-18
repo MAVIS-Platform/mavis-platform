@@ -198,3 +198,30 @@ test("C3.1: Passkey modal resets on close, splits client validation, quiz storag
   const frozenSrc = fs.readFileSync(path.join(root, "src/features/submissions/frozen-artifacts.tsx"), "utf8");
   assert.match(frozenSrc, />= \$\{quizEv\.passPercent\}%/);
 });
+
+test("C3.2: AI explain preserves degradedReason & suppressToast, RETURNED essay shows feedback, and alerts are deduplicated", () => {
+  const domainSrc = fs.readFileSync(path.join(root, "src/types/domain.ts"), "utf8");
+  assert.match(domainSrc, /degradedReason:\s*z\.string\(\)\.nullish\(\)\.optional\(\)/);
+
+  const opsSrc = fs.readFileSync(path.join(root, "src/lib/api/java-operations.ts"), "utf8");
+  assert.match(opsSrc, /\.\.\.\(a\.degradedReason \? \{ degradedReason: a\.degradedReason \} : \{\}\)/);
+
+  const aiCompSrc = fs.readFileSync(path.join(root, "src/features/ai-explanations/components.tsx"), "utf8");
+  assert.match(aiCompSrc, /useApiMutation\("explain",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(aiCompSrc, /maxLength=\{2000\}/);
+
+  const essaySrc = fs.readFileSync(path.join(root, "src/features/courses/course-essay-panel.tsx"), "utf8");
+  assert.match(essaySrc, /mySubmission\?\.status === "RETURNED"/);
+  assert.match(essaySrc, /Revision Feedback from Lecturer/);
+
+  const labSubSrc = fs.readFileSync(path.join(root, "src/features/courses/lab-submission-v2.tsx"), "utf8");
+  assert.match(labSubSrc, /useApiMutation\("submit",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(labSubSrc, /disabled=\{submit\.isPending \|\| missingStudioSnapshot \|\| isPastDeadline \|\| isOverLimit\}/);
+
+  const inboxSrc = fs.readFileSync(path.join(root, "src/features/notifications/inbox.tsx"), "utf8");
+  assert.match(inboxSrc, /useApiMutation\("readNotification",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(inboxSrc, /useApiMutation\("readAllNotifications",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+
+  const step2Src = fs.readFileSync(path.join(root, "src/features/courses/step2-static-impact.tsx"), "utf8");
+  assert.doesNotMatch(step2Src, /QA \/ Demo|demoLeafActive/);
+});

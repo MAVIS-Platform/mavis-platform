@@ -71,4 +71,14 @@ class NotificationControllerTest {
   controller.list(0,20,false,"");
   verify(jdbc,times(3)).queryForObject(contains("AND category = 'SUBMISSION' AND action_required"),eq(Long.class),eq(user),any(Timestamp.class));
  }
+ @Test void storageUnavailableStatusMapsToStorageUnavailableCode() throws Exception {
+  var mvc=MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new GlobalExceptionHandler()).build();
+  when(jdbc.queryForObject(contains("FROM user_notifications"),eq(Long.class),any(),any())).thenReturn(0L);
+  when(jdbc.update(contains("UPDATE user_notifications"),any(Timestamp.class),any(),eq(user))).thenReturn(1);
+  when(jdbc.queryForObject(eq("SELECT read_at FROM user_notifications WHERE id=? AND recipient_id=?"),eq(Timestamp.class),any(),eq(user))).thenReturn(null);
+  mvc.perform(patch("/api/v1/notifications/"+UUID.randomUUID()+"/read"))
+    .andExpect(status().isServiceUnavailable())
+    .andExpect(jsonPath("$.code").value(503))
+    .andExpect(jsonPath("$.errorCode").value("NOTIFICATION_STORAGE_UNAVAILABLE"));
+ }
 }

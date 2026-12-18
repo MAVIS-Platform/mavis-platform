@@ -113,4 +113,22 @@ class ImpactControllerTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data[0].name").value("order-service"));
     }
+
+    @Test
+    @DisplayName("GET /api/v1/analyzer/impact should return 503 IMPACT_WORKER_UNAVAILABLE when worker is down")
+    void shouldReturn503WhenImpactWorkerUnavailable() throws Exception {
+        UUID sessionId = UUID.randomUUID();
+        UUID nodeId = UUID.randomUUID();
+
+        when(graphService.analyzeDetailedImpact(sessionId, nodeId))
+                .thenThrow(new com.mavis.workerclient.ImpactWorkerClient.Unavailable());
+
+        mockMvc.perform(get("/api/v1/analyzer/impact")
+                        .param("sessionId", sessionId.toString())
+                        .param("nodeId", nodeId.toString())
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value(503))
+                .andExpect(jsonPath("$.errorCode").value("IMPACT_WORKER_UNAVAILABLE"));
+    }
 }

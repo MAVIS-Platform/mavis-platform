@@ -266,6 +266,7 @@ export const explanationSchema = z.object({
   aiModelName: z.string().nullable().optional(),
   epistemicBadge: z.string().optional(),
   cached: z.boolean().optional(),
+  degradedReason: z.string().nullish().optional(),
 });
 export const workspaceSchema = z.object({
   createdById: z.string().optional(),

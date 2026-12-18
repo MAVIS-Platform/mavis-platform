@@ -14,7 +14,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 @Component
 public class RateLimitInterceptor implements HandlerInterceptor {
 
-    private static final int MAX_REQUESTS_PER_MINUTE = 5;
+    private static final int MAX_UPLOAD_REQUESTS_PER_MINUTE = 5;
+    private static final int MAX_AI_REQUESTS_PER_MINUTE = 30;
     private static final long WINDOW_IN_MS = 60000;
 
     private final ConcurrentHashMap<String, RequestData> requestCounts = new ConcurrentHashMap<>();
@@ -25,16 +26,23 @@ public class RateLimitInterceptor implements HandlerInterceptor {
             @NonNull HttpServletResponse response,
             @NonNull Object handler
     ) {
-        String clientIp = request.getRemoteAddr();
+        String uri = request.getRequestURI();
+        boolean isAiExplain = uri != null && uri.contains("/ai/explain");
+        int limit = isAiExplain ? MAX_AI_REQUESTS_PER_MINUTE : MAX_UPLOAD_REQUESTS_PER_MINUTE;
+        String scope = isAiExplain ? "ai-explain" : "upload";
+        String clientKey = request.getRemoteAddr() + ":" + scope;
         long currentTime = System.currentTimeMillis();
 
-        requestCounts.compute(clientIp, (key, requestData) -> {
+        requestCounts.compute(clientKey, (key, requestData) -> {
             if (requestData == null || (currentTime - requestData.startTime) > WINDOW_IN_MS) {
                 return new RequestData(currentTime, new AtomicInteger(1));
             }
 
-            if (requestData.count.incrementAndGet() > MAX_REQUESTS_PER_MINUTE) {
-                throw new BusinessException(ErrorCode.TOO_MANY_REQUESTS, "Bạn thao tác quá nhanh, vui lòng thử lại sau");
+            if (requestData.count.incrementAndGet() > limit) {
+                throw new BusinessException(
+                        ErrorCode.TOO_MANY_REQUESTS,
+                        isAiExplain ? "AI_RATE_LIMITED" : "RATE_LIMITED",
+                        "Too many requests. Please wait a moment before trying again.");
             }
 
             return requestData;

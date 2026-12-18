@@ -4,9 +4,12 @@ import com.mavis.analyzer.graph.dto.ImpactAnalysisResponseDTO;
 import com.mavis.analyzer.graph.dto.NodeDTO;
 import com.mavis.analyzer.graph.service.GraphService;
 import com.mavis.common.dto.ApiResponse;
+import com.mavis.workerclient.ImpactWorkerClient;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -39,5 +42,13 @@ public class ImpactController {
             @RequestParam UUID sessionId,
             @RequestParam UUID nodeId) {
         return ApiResponse.success("Lấy danh sách node ảnh hưởng thành công", graphService.analyzeImpact(sessionId, nodeId));
+    }
+
+    @ExceptionHandler(ImpactWorkerClient.Unavailable.class)
+    public ResponseEntity<ApiResponse<Void>> workerUnavailable() {
+        return ResponseEntity.status(503).body(ApiResponse.error(
+                503,
+                "IMPACT_WORKER_UNAVAILABLE",
+                "Impact analysis service is temporarily unavailable"));
     }
 }

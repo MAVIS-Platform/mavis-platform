@@ -3,6 +3,7 @@ package com.mavis.analyzer.aiexplain.dto;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.*;
 
 import java.util.UUID;
@@ -34,6 +35,7 @@ public class AiExplainRequestDTO {
     private UUID runtimeSessionId;
 
     @com.fasterxml.jackson.annotation.JsonAlias("question")
+    @Size(max = 2000, message = "Question must be 2000 characters or fewer")
     @Schema(description = "Câu hỏi bổ sung từ người dùng (nếu có)")
     private String userQuestion;
     private UUID findingId;

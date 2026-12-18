@@ -126,7 +126,7 @@ public class ProjectServiceImpl implements ProjectService {
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Reference source not found"));
             if (!Boolean.TRUE.equals(refSnapshot.getIsPublished())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "Bản chụp mã nguồn mẫu chưa được Giảng viên công bố (BR-11)");
+                        "Reference source snapshot has not been published by the lecturer");
             }
             if (guidedStudent) {
                 referenceArchive.resolve(refSnapshot, true);

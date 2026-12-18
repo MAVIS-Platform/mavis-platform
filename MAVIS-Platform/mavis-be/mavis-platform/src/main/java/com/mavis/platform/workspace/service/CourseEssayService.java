@@ -70,6 +70,10 @@ public class CourseEssayService {
         User actor = access.requireCurrentActiveUser();
         var workspace = workspaces.findById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED",
+                    "Class is archived and essay submissions are closed");
+        }
         if (!"ACTIVE".equalsIgnoreCase(workspace.getStatus())) {
             throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_INACTIVE",
                     "Workspace is not active; essay submissions are closed");
@@ -88,7 +92,7 @@ public class CourseEssayService {
         }
         String markdown = req == null || req.answerMarkdown() == null ? "" : req.answerMarkdown().trim();
         if (markdown.isEmpty()) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Essay answer cannot be blank");
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_ANSWER_REQUIRED", "Essay answer cannot be blank");
         }
 
         List<String> existingStatuses = jdbc.query(

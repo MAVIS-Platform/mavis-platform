@@ -39,7 +39,7 @@ export function AIExplanationPanel({
 }) {
   const api = useApi();
   const { locale, t } = useLocale();
-  const generate = useApiMutation("explain");
+  const generate = useApiMutation("explain", { suppressToast: true });
   const isEdge = useMemo(
     () => !model.elements.some((e) => e.id === elementId) && model.edges.some((e) => e.id === elementId),
     [model, elementId],
@@ -350,10 +350,11 @@ export function AIExplanationPanel({
           <div className="flex flex-wrap gap-2">
             <input
               type="text"
+              maxLength={2000}
               value={userQuestion}
               onChange={(e) => setUserQuestion(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") {
+                if (e.key === "Enter" && !generate.isPending) {
                   e.preventDefault();
                   triggerExplain(Boolean(current));
                 }

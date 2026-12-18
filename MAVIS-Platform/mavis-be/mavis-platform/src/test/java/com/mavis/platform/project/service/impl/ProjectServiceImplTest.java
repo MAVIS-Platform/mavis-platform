@@ -273,7 +273,7 @@ class ProjectServiceImplTest {
         assertThatThrownBy(() -> projectService.createProject(request))
                 .isInstanceOf(BusinessException.class)
                 .hasFieldOrPropertyWithValue("errorCode", ErrorCode.BAD_REQUEST)
-                .hasMessageContaining("BR-11");
+                .hasMessageContaining("not been published");
 
         verify(projectRepository, never()).save(any());
         verify(sourceSnapshotRepository, never()).save(any());

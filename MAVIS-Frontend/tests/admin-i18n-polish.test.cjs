@@ -390,7 +390,7 @@ test("Task #13 Studio Snapshot Sync, Zero-Snapshot Submit Guard, Live Stats & Co
 
   assert.match(courseScreens, /capturedSnapshotCount=\{/);
   assert.match(labSubmission, /missingStudioSnapshot/);
-  assert.match(labSubmission, /disabled=\{submit\.isPending \|\| missingStudioSnapshot\}/);
+  assert.match(labSubmission, /disabled=\{submit\.isPending \|\| missingStudioSnapshot[^}]*\}/);
   assert.doesNotMatch(labSubmission, /WF-04 readiness|DS-04b|QA \/ Demo Dossier Presets/);
 
   assert.match(workbench, /hasAnyReplicaSample/);

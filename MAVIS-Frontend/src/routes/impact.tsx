@@ -443,7 +443,9 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
       <div data-tour="impact-paths" className="space-y-6">
         <div className="space-y-6">
           <DetailPanel
-            title={`Impacted if ${impact.targetName} changes (${impact.upstreamImpacted.length})`}
+            title={t(
+              `Impacted if ${impact.targetName} changes (${impact.upstreamImpacted.length})`,
+            )}
           >
             {impact.upstreamImpacted.length > 0 ? (
               <div className="divide-y rounded-lg border bg-background/40">
@@ -455,9 +457,11 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant={entry.distance === 1 ? "warning" : "secondary"}>
-                          {entry.distance === 1
-                            ? "Direct · 1 hop"
-                            : `Indirect · ${entry.distance} hops`}
+                          {t(
+                            entry.distance === 1
+                              ? "Direct · 1 hop"
+                              : `Indirect · ${entry.distance} hops`,
+                          )}
                         </Badge>
                         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
                           {TYPE_BADGE[entry.elementType] ?? entry.elementType}
@@ -513,15 +517,13 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
               </div>
             ) : (
               <div className="rounded-lg border bg-muted/20 p-4 text-xs text-muted-foreground">
-                No upstream elements depend on{" "}
-                <strong className="font-mono text-foreground">{impact.targetName}</strong> under the
-                selected scope.{" "}
+                {t(`No upstream elements depend on ${impact.targetName} under the selected scope.`)}
                 {impact.downstreamCount > 0 && (
                   <span>
-                    However,{" "}
-                    <strong className="font-mono text-foreground">{impact.targetName}</strong>{" "}
-                    depends on <strong>{impact.downstreamCount}</strong> downstream element(s)
-                    listed below.
+                    {" "}
+                    {t(
+                      `However, ${impact.targetName} depends on ${impact.downstreamCount} downstream element(s) listed below.`,
+                    )}
                   </span>
                 )}
               </div>
@@ -529,7 +531,9 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
           </DetailPanel>
 
           <DetailPanel
-            title={`Downstream dependencies of ${impact.targetName} (${impact.downstreamDependencies.length})`}
+            title={t(
+              `Downstream dependencies of ${impact.targetName} (${impact.downstreamDependencies.length})`,
+            )}
           >
             {impact.downstreamDependencies.length > 0 ? (
               <div className="divide-y rounded-lg border bg-background/40">
@@ -541,9 +545,11 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant={entry.distance === 1 ? "source" : "secondary"}>
-                          {entry.distance === 1
-                            ? "Direct · 1 hop"
-                            : `Transitive · ${entry.distance} hops`}
+                          {t(
+                            entry.distance === 1
+                              ? "Direct · 1 hop"
+                              : `Transitive · ${entry.distance} hops`,
+                          )}
                         </Badge>
                         <span className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-primary">
                           {TYPE_BADGE[entry.elementType] ?? entry.elementType}
@@ -599,8 +605,9 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
               </div>
             ) : (
               <p className="rounded-lg border bg-muted/20 p-4 text-xs text-muted-foreground">
-                <strong className="font-mono text-foreground">{impact.targetName}</strong> has no
-                outgoing dependencies in the selected scope (leaf / infrastructure node).
+                {t(
+                  `${impact.targetName} has no outgoing dependencies in the selected scope (leaf / infrastructure node).`,
+                )}
               </p>
             )}
           </DetailPanel>
@@ -611,26 +618,28 @@ function ImpactResults({ model }: { model: ArchitecturalModel }) {
         <div className="fixed inset-0 z-50" role="presentation">
           <button
             type="button"
-            aria-label="Close element details"
+            aria-label={t("Close element details")}
             className="absolute inset-0 bg-slate-950/35 backdrop-blur-[1px]"
             onClick={() => setInspectedId(null)}
           />
           <aside
             role="dialog"
             aria-modal="true"
-            aria-label="Element details"
+            aria-label={t("Element details")}
             className="absolute inset-y-0 right-0 flex w-full max-w-[560px] flex-col border-l bg-background shadow-2xl"
           >
             <div className="sticky top-0 z-10 flex items-center justify-between border-b bg-background/95 px-5 py-3 backdrop-blur">
               <div>
-                <p className="text-sm font-semibold">Element details</p>
-                <p className="text-xs text-muted-foreground">Relationships and saved evidence</p>
+                <p className="text-sm font-semibold">{t("Element details")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("Relationships and saved evidence")}
+                </p>
               </div>
               <Button
                 type="button"
                 size="icon"
                 variant="ghost"
-                aria-label="Close element details"
+                aria-label={t("Close element details")}
                 onClick={() => setInspectedId(null)}
               >
                 <X className="size-4" />

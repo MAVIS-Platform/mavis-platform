@@ -90,7 +90,11 @@ public class NotificationController {
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<com.mavis.common.dto.ApiResponse<Void>> status(ResponseStatusException error) {
         int code = error.getStatusCode().value();
-        String errorCode = code == 404 ? "NOTIFICATION_NOT_FOUND" : "NOTIFICATION_INVALID_REQUEST";
+        String errorCode = code == 404
+                ? "NOTIFICATION_NOT_FOUND"
+                : code == 503
+                    ? "NOTIFICATION_STORAGE_UNAVAILABLE"
+                    : "NOTIFICATION_INVALID_REQUEST";
         String message = error.getReason() != null && !error.getReason().isBlank()
                 ? error.getReason()
                 : "Notification request unavailable";

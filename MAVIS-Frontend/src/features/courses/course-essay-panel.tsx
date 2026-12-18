@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Clock3, FileText, Send } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock3, FileText, Send } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ErrorState } from "@/components/shared/request-state";
@@ -70,13 +70,23 @@ export function CourseEssayItemPanel({
             {t("Architectural Case Study Essay", "Bài Tập Tự Luận Kiến Trúc (Case Study)")}
           </span>
           {mySubmission && (
-            <Badge variant={mySubmission.status === "GRADED" ? "success" : "secondary"}>
+            <Badge
+              variant={
+                mySubmission.status === "GRADED"
+                  ? "success"
+                  : mySubmission.status === "RETURNED"
+                    ? "destructive"
+                    : "secondary"
+              }
+            >
               {mySubmission.status === "GRADED"
                 ? t(
                     `Graded: ${mySubmission.score ?? 0}/100`,
-                    `✅ Đã chấm: ${mySubmission.score ?? 0}/100 điểm`,
+                    `Đã chấm: ${mySubmission.score ?? 0}/100 điểm`,
                   )
-                : t("Submitted · Pending Review", "⏳ Đã nộp — Đang chờ Giảng viên chấm")}
+                : mySubmission.status === "RETURNED"
+                  ? t("Revision Requested", "Cần chỉnh sửa")
+                  : t("Submitted · Pending Review", "Đã nộp · Chờ chấm")}
             </Badge>
           )}
         </div>
@@ -117,6 +127,27 @@ export function CourseEssayItemPanel({
           error={essaysQuery.error}
           onRetry={() => void essaysQuery.refetch()}
         />
+      )}
+
+      {mySubmission?.status === "RETURNED" && (
+        <div
+          role="status"
+          className="space-y-1.5 rounded-lg border border-amber-400 bg-amber-50/80 p-3 text-xs text-amber-950 dark:border-amber-700 dark:bg-amber-950/35 dark:text-amber-100"
+        >
+          <p className="flex items-center gap-1.5 font-semibold">
+            <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            {t("Revision Feedback from Lecturer", "Yêu cầu chỉnh sửa từ Giảng viên")}
+          </p>
+          {mySubmission.feedback && (
+            <p className="whitespace-pre-wrap leading-5">{mySubmission.feedback}</p>
+          )}
+          <p className="text-[11px] opacity-85">
+            {t(
+              "Update your answer below and resubmit when ready.",
+              "Chỉnh sửa bài làm bên dưới và nộp lại khi sẵn sàng.",
+            )}
+          </p>
+        </div>
       )}
 
       {mySubmission?.status === "GRADED" && (
@@ -179,7 +210,10 @@ export function CourseEssayItemPanel({
                 "Write your architectural analysis, code snippets, or Saga/Gateway configuration here…",
                 "Nhập bài phân tích kiến trúc, đoạn mã Java/C#/YAML hoặc bảng trạng thái tại đây…",
               )}
-              onChange={(event) => setAnswer(event.target.value)}
+              onChange={(event) => {
+                setAnswer(event.target.value);
+                submitEssay.reset();
+              }}
             />
           )}
           {submitEssay.error && (
