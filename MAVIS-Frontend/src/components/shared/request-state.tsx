@@ -37,6 +37,11 @@ export function EmptyState({
     </div>
   );
 }
+export function useErrorMessage(error: unknown): string {
+  const { locale } = useLocale();
+  return error ? getLocalizedErrorMessage(error, locale) : "";
+}
+
 export function ErrorState({
   error,
   onRetry,
@@ -48,10 +53,18 @@ export function ErrorState({
 }) {
   const { locale, t } = useLocale();
   const normalized = normalizeError(error);
+  const rawCooldown =
+    (normalized.code === "RUN_COOLDOWN_ACTIVE" ||
+      normalized.code === "OBSERVATION_WINDOW_ACTIVE") &&
+    typeof normalized.details?.["retryAfterSeconds"] === "number"
+      ? Math.ceil(normalized.details["retryAfterSeconds"])
+      : 0;
   const initialWait =
     normalized.kind === "rate-limit" && normalized.retryAfter && normalized.retryAfter > 0
       ? normalized.retryAfter
-      : 0;
+      : rawCooldown > 0
+        ? rawCooldown
+        : 0;
   const [countdown, setCountdown] = useState(initialWait);
 
   useEffect(() => {
@@ -71,11 +84,6 @@ export function ErrorState({
       className="space-y-3 rounded-lg border border-destructive/30 bg-destructive-subtle p-4 text-sm text-red-900 dark:text-red-200"
     >
       <p className="font-medium">{getLocalizedErrorMessage(error, locale)}</p>
-      {normalized.traceId && (
-        <p className="font-mono text-xs opacity-80">
-          {locale === "vi" ? `Mã tham chiếu: ${normalized.traceId}` : `Reference: ${normalized.traceId}`}
-        </p>
-      )}
       {(action || (onRetry && !hideRetry)) && (
         <div className="flex flex-wrap items-center gap-2">
           {onRetry && !hideRetry && (

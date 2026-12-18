@@ -31,6 +31,7 @@ class GlobalExceptionHandlerTest {
   assertEquals(402, aiQuota.getStatusCode().value());
   assertEquals("INSUFFICIENT_AI_CREDITS", aiQuota.getBody().getErrorCode());
   assertNotNull(aiQuota.getBody().getTraceId());
+  assertEquals(aiQuota.getBody().getTraceId(), aiQuota.getHeaders().getFirst("X-Request-Id"));
 
   var projectLimit = handler.handleBusinessException(new BusinessException(ErrorCode.PROJECT_LIMIT_EXCEEDED));
   assertEquals(403, projectLimit.getStatusCode().value());
@@ -44,6 +45,13 @@ class GlobalExceptionHandlerTest {
   assertEquals("45", rateLimited.getHeaders().getFirst("Retry-After"));
   assertEquals("AUTH_RATE_LIMIT", rateLimited.getBody().getErrorCode());
   assertEquals("Đợi 45 giây", rateLimited.getBody().getFieldErrors().get("otpCode"));
+
+  var cooldownConflict = handler.handleBusinessException(
+          new BusinessException(ErrorCode.CONFLICT, "RUN_COOLDOWN_ACTIVE", "Cooldown active")
+                  .withDetails(java.util.Map.of("retryAfterSeconds", 12)));
+  assertEquals(409, cooldownConflict.getStatusCode().value());
+  assertEquals("12", cooldownConflict.getHeaders().getFirst("Retry-After"));
+  assertEquals(cooldownConflict.getBody().getTraceId(), cooldownConflict.getHeaders().getFirst("X-Request-Id"));
  }
 
  @Test void newHandlersPreserveStatusAndHideInternalJavaMessages() {
@@ -71,6 +79,7 @@ class GlobalExceptionHandlerTest {
   var unavailable = handler.handleUpstreamUnavailable(
           new org.springframework.web.client.ResourceAccessException("I/O error", new java.net.ConnectException("refused")));
   assertEquals(503, unavailable.getStatusCode().value());
+  assertEquals(unavailable.getBody().getTraceId(), unavailable.getHeaders().getFirst("X-Request-Id"));
 
   var timedOut = handler.handleUpstreamUnavailable(
           new org.springframework.web.client.ResourceAccessException("I/O timeout", new java.net.SocketTimeoutException("read timed out")));

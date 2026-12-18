@@ -96,7 +96,7 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Scale replicas": "Điều chỉnh số bản chạy",
   "Target service": "Dịch vụ mục tiêu",
   "Replicas (1–3)": "Số bản chạy (1–3)",
-  "Replicas (1–8)": "Số bản chạy (1–3)",
+  "Replicas (1–8)": "Số bản chạy (1–8)",
   "Action not confirmed": "Chưa xác nhận được thao tác",
   "Studio Action Palette": "Bảng công cụ kéo thả Studio",
   "Drag an action block onto any service node on the 2D/3D canvas":

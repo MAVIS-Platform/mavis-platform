@@ -23,27 +23,52 @@ function registerTsLoader() {
       filename,
     );
   };
+  require.extensions[".tsx"] = (module, filename) => {
+    const output = ts.transpileModule(fs.readFileSync(filename, "utf8"), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        jsx: ts.JsxEmit.ReactJSX,
+        esModuleInterop: true,
+      },
+    }).outputText;
+    module._compile(
+      output.replace(
+        /require\(["']@\/([^"']+)["']\)/g,
+        (_, name) => `require(${JSON.stringify(path.join(root, "src", name))})`,
+      ),
+      filename,
+    );
+  };
 }
 
 test("C03: 100% of publicErrors and ErrorKinds have distinct VI/EN human-friendly copy without internal markers", () => {
   registerTsLoader();
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
   const { publicErrors, ApiError, fromStatus } = require("../src/lib/errors/api-error.ts");
   const {
     ERROR_CODE_MESSAGES,
     ERROR_KIND_MESSAGES,
     getLocalizedErrorMessage,
+    localizeFieldErrors,
     PUBLIC_ERROR_VI_DICTIONARY,
   } = require("../src/lib/errors/error-messages.ts");
+  const { LocaleProvider } = require("../src/lib/i18n/locale-context.tsx");
+  const { ErrorState } = require("../src/components/shared/request-state.tsx");
 
-  const forbiddenInternal = /\b(BR-\d+|STEP_\d+|DOCKER_UP_FAILED|Exception|StackTrace)\b/;
+  const forbiddenInternal = /\b(BR-\d+|STEP_\d+|DOCKER_UP_FAILED|Exception|StackTrace|HTTP \d{3}|req-[a-f0-9]+|migration V\d+|RUNNING)\b/;
 
   for (const code of Object.keys(publicErrors)) {
     const entry = ERROR_CODE_MESSAGES[code];
     assert.ok(entry, `Missing ERROR_CODE_MESSAGES entry for ${code}`);
     assert.ok(entry.vi && entry.vi.trim().length > 15, `Missing VI translation for ${code}`);
+    assert.ok(entry.vi.trim().length <= 145, `Verbose VI translation (${entry.vi.length} chars) for ${code}`);
     assert.ok(entry.en && entry.en.trim().length > 10, `Missing EN translation for ${code}`);
+    assert.ok(entry.en.trim().length <= 140, `Verbose EN translation (${entry.en.length} chars) for ${code}`);
     assert.notEqual(entry.vi, entry.en, `VI translation must differ from EN for ${code}`);
     assert.doesNotMatch(entry.vi, forbiddenInternal, `Internal code leaked in VI for ${code}`);
+    assert.doesNotMatch(entry.en, forbiddenInternal, `Internal code leaked in EN for ${code}`);
     assert.ok(PUBLIC_ERROR_VI_DICTIONARY[publicErrors[code]], `Missing dictionary entry for ${code}`);
   }
 
@@ -71,8 +96,8 @@ test("C03: 100% of publicErrors and ErrorKinds have distinct VI/EN human-friendl
   for (const kind of allKinds) {
     const entry = ERROR_KIND_MESSAGES[kind];
     assert.ok(entry, `Missing ERROR_KIND_MESSAGES entry for ${kind}`);
-    assert.ok(entry.vi.trim().length > 15, `Missing VI translation for kind=${kind}`);
-    assert.ok(entry.en.trim().length > 10, `Missing EN translation for kind=${kind}`);
+    assert.ok(entry.vi.trim().length > 15 && entry.vi.trim().length <= 145, `Invalid VI length for kind=${kind}`);
+    assert.ok(entry.en.trim().length > 10 && entry.en.trim().length <= 140, `Invalid EN length for kind=${kind}`);
     assert.notEqual(entry.vi, entry.en, `VI translation must differ from EN for kind=${kind}`);
   }
 
@@ -84,4 +109,14 @@ test("C03: 100% of publicErrors and ErrorKinds have distinct VI/EN human-friendl
   const sizeErr = new ApiError("payload-too-large", 413, "PAYLOAD_TOO_LARGE", undefined, undefined, { maxMb: 20 });
   assert.match(getLocalizedErrorMessage(sizeErr, "vi"), /20 MB/);
   assert.match(getLocalizedErrorMessage(fromStatus(402), "vi"), /AI|hạn mức/i);
+
+  const loginErr = new ApiError("unauthorized", 401, "LOGIN_CREDENTIALS", undefined, undefined, undefined, "req-deadbeef");
+  const html = renderToStaticMarkup(
+    React.createElement(LocaleProvider, null, React.createElement(ErrorState, { error: loginErr })),
+  );
+  assert.doesNotMatch(html, /req-deadbeef/);
+  assert.doesNotMatch(html, /Mã tham chiếu|Reference:/);
+
+  const localizedFields = localizeFieldErrors({ email: "Invalid email format" }, "vi");
+  assert.equal(localizedFields?.email, "Email không đúng định dạng.");
 });
