@@ -1936,7 +1936,7 @@ test("Bug #02: CourseBuilder resolves linked Lab assignment tiers and keeps modu
   assert.match(builder, /RUNTIME_LAB:\s*\{\s*en: "Practice"/);
   assert.match(outline, /RUNTIME_LAB:\s*\{ en: "Practice"/);
   assert.match(lecturerPreview, /RUNTIME_LAB:\s*\{\s*en: "Practice"/);
-  assert.match(builder, /t\("Course", "Khóa học"\)/);
+  assert.match(builder, /t\("Curriculum Builder", "Trình tạo giáo trình"\)/);
   assert.match(builder, /DndContext/);
   assert.match(builder, /SortableContext/);
   assert.doesNotMatch(builder, /Link to Lab \(optional\)/);

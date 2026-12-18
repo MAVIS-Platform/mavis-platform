@@ -34,35 +34,13 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   );
   const shell = read("src/features/courses/course-workspace-shell.tsx");
   const navigation = read("src/lib/navigation.ts");
-  const hub = read("src/features/courses/course-content-hub.tsx");
-  const flowNavigation = read("src/features/courses/course-setup-flow-navigation.tsx");
   const referenceManager = read("src/features/workspaces/reference-manage.tsx");
   const lesson = read("src/features/workspaces/theory-library.tsx");
   const quiz = read("src/features/courses/quiz-library.tsx");
   const lab = read("src/features/assignments/lab-authoring.tsx");
   const courseBuilder = read("src/features/courses/course-builder.tsx");
-  const courseOutline = read("src/features/courses/course-outline.tsx");
   assert.doesNotMatch(shell, /en: "Modules"|en: "Labs"/);
   assert.doesNotMatch(navigation, /label: "Modules"|label: "Labs"/);
-  assert.doesNotMatch(hub, /Add Repository/);
-  assert.match(hub, /Add Lesson/);
-  assert.match(hub, /Add Quiz/);
-  assert.match(hub, /Add Lab/);
-  assert.match(hub, /Curriculum Composer/);
-  assert.doesNotMatch(hub, /Update Course/);
-  assert.match(flowNavigation, /Repository/);
-  assert.match(flowNavigation, /Lesson/);
-  assert.match(flowNavigation, /Quiz/);
-  assert.match(flowNavigation, /MAVIS Studio Lab/);
-  assert.match(flowNavigation, /Update Course/);
-  assert.doesNotMatch(flowNavigation, /Publish Changes/);
-  assert.match(flowNavigation, /Back to Add content/);
-  assert.match(flowNavigation, /Next:/);
-  assert.match(flowNavigation, /flowMode: CourseSetupFlowMode = "content"/);
-  assert.match(flowNavigation, /flowMode === "setup"/);
-  assert.match(flowNavigation, /entryStep === "repository"/);
-  assert.match(flowNavigation, /step\.id === "repository"/);
-  assert.doesNotMatch(flowNavigation, /Course content flow|Add content and update your course/);
   assert.match(referenceManager, /onAnalysisStarted/);
   assert.match(referenceManager, /ReferenceImportProgress/);
   assert.match(referenceManager, /const referenceJobQueries = useQueries/);
@@ -88,23 +66,18 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   assert.match(lesson, /theory-assets\/import-file/);
   assert.match(lesson, /theory-assets\/import-url/);
   assert.match(lesson, /Smart Format/);
-  assert.match(workspace, /currentStep=\{requestedFlowStep\}/);
-  assert.match(workspace, /contentStep=\{contentStep\}/);
-  assert.match(
+  assert.match(workspaceOverview, /const activeTab = canManage \? "authoring" : "outline"/);
+  assert.match(workspaceOverview, /<CourseAuthoringFlow/);
+  assert.doesNotMatch(
     workspaceOverview,
-    /const isQuizSetupFlow = activeTab === "quiz-library" && params\.get\("flow"\) === "setup"/,
+    /CourseContentHub|CourseSetupPanel|QuizLibrary|CourseSetupFlowFrame/,
   );
-  assert.match(workspaceOverview, /showHeader=\{!isQuizSetupFlow\}/);
   assert.match(shell, /showHeader = true/);
   assert.doesNotMatch(workspace, /CourseFirstSetupFlow/);
   assert.doesNotMatch(workspaceOverview, /Start course setup|Bắt đầu thiết lập khóa học/);
-  assert.match(
-    courseOutline,
-    /courseSetupStepHref\(workspaceId, "repository", undefined, "setup"\)/,
-  );
-  assert.match(courseOutline, /Click to start setting up your course/);
   assert.doesNotMatch(workspaceOverview, /Review submissions|Update Course/);
-  assert.match(courseBuilder, /isArrangeStep/);
+  assert.match(courseBuilder, /Curriculum Builder/);
+  assert.doesNotMatch(courseBuilder, /isArrangeStep/);
   assert.match(courseBuilder, /window\.location\.assign/);
   assert.match(courseBuilder, /workspace-overview\?workspace=/);
 });

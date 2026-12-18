@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   buildUrlWithParams,
   parsePositiveIntParam,
@@ -34,27 +34,13 @@ import { ConfirmDialog, Pagination, SearchInput } from "@/components/shared/form
 import { DataTable, DetailPanel } from "@/components/shared/data";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { CreateWorkspace, WorkspaceControls } from "./manage";
-import {
-  CourseClassCode,
-  CourseRoadmap,
-  useCourseAuthoring,
-  useWorkspaceGradebook,
-} from "./course-access";
+import { CourseClassCode, useCourseAuthoring, useWorkspaceGradebook } from "./course-access";
 import { ReferenceManagement } from "./reference-manage";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
-import { LecturerCurriculumManager } from "@/features/courses/lecturer-curriculum-manager";
 import { Courses, CourseRoadmap as CourseRoadmapScreen } from "@/features/courses/screens";
 import { CourseOutline } from "@/features/courses/course-outline";
 import { CourseBuilder } from "@/features/courses/course-builder";
-import { CourseContentHub } from "@/features/courses/course-content-hub";
-import {
-  CourseSetupFlowFrame,
-  courseSetupStepHref,
-  type CourseContentStep,
-} from "@/features/courses/course-setup-flow-navigation";
-import { QuizLibrary } from "@/features/courses/quiz-library";
-import { CourseSetupPanel } from "@/features/courses/course-setup";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
   decodePlainTextEntities,
@@ -564,68 +550,30 @@ function CourseAuthoringFlow({
   workspaceId,
   workspaceName,
   canCreateModules,
-  currentStep,
-  contentStep,
-  flowMode,
 }: {
   workspaceId: string;
   workspaceName: string;
   canCreateModules: boolean;
-  currentStep: "arrange";
-  contentStep: CourseContentStep;
-  flowMode: "setup" | "content";
 }) {
-  const [footerAction, setFooterAction] = useState<ReactNode | null>(null);
   return (
-    <CourseSetupFlowFrame
+    <CourseBuilder
       workspaceId={workspaceId}
-      currentStep={currentStep}
-      contentStep={contentStep}
-      flowMode={flowMode}
-      footerAction={footerAction}
-    >
-      <CourseBuilder
-        workspaceId={workspaceId}
-        workspaceName={workspaceName}
-        canCreateModules={canCreateModules}
-        onFooterActionChange={setFooterAction}
-      />
-    </CourseSetupFlowFrame>
+      workspaceName={workspaceName}
+      canCreateModules={canCreateModules}
+    />
   );
 }
 
 export function WorkspaceOverview() {
   const { t } = useLocale();
   const { workspaceId } = useSelection();
-  const params = useSearchParams();
   const session = useSession();
   const query = useApiQuery("workspaces", {});
   const workspace = query.data?.find((w) => w.id === workspaceId);
   const canManage = workspace?.myRole === "LECTURER" || session.data?.user?.role === "admin";
   const canEdit = canEditLecturerCourse(workspace?.status, canManage);
   const courseAccess = lecturerCourseAccess(workspace?.status);
-  const requestedView = params.get("view");
-  const requestedFlowStep = "arrange" as const;
-  const requestedContentStep = params.get("contentStep");
-  const contentStep: CourseContentStep =
-    requestedContentStep === "repository" ||
-    requestedContentStep === "interactive-diagram" ||
-    requestedContentStep === "lesson" ||
-    requestedContentStep === "quiz" ||
-    requestedContentStep === "lab"
-      ? requestedContentStep
-      : "lesson";
-  const activeTab =
-    canManage && requestedView === "course-authoring"
-      ? "authoring"
-      : canManage && requestedView === "quiz-library"
-        ? "quiz-library"
-        : canManage && (requestedView === "content-actions" || requestedView === "course-flow")
-          ? "content-actions"
-          : canManage && requestedView === "course-setup"
-            ? "setup"
-            : "outline";
-  const isQuizSetupFlow = activeTab === "quiz-library" && params.get("flow") === "setup";
+  const activeTab = canManage ? "authoring" : "outline";
 
   if (session.data?.user?.role === "student" && !query.isPending && !canManage) {
     return (
@@ -648,82 +596,27 @@ export function WorkspaceOverview() {
     <RequestState query={query} empty={!workspace}>
       {workspace && !canManage && <CourseRoadmapScreen />}
       {workspace && canManage && (
-        <CourseWorkspaceShell
-          workspace={workspace}
-          active={activeTab === "authoring" ? "authoring" : "content"}
-          showHeader={!isQuizSetupFlow}
-        >
+        <CourseWorkspaceShell workspace={workspace} active="authoring">
           <div className="space-y-5">
-            {activeTab === "outline" && !canManage && (
-              <CourseRoadmap
-                key={`student-roadmap-${workspace.id}`}
-                workspaceId={workspace.id}
-                canManage={false}
-                active={workspace.status === "ACTIVE"}
-              />
-            )}
-            {activeTab === "outline" && canManage && (
-              <>
-                <LecturerCurriculumManager
-                  workspaceId={workspace.id}
-                  active={workspace.status === "ACTIVE"}
-                  editable={canEdit}
-                />
-              </>
-            )}
-            {activeTab === "outline" && !canManage && (
-              <CourseOutline
-                workspaceId={workspace.id}
-                canManage={false}
-                active={workspace.status === "ACTIVE"}
-              />
-            )}
             {activeTab === "authoring" && canManage && canEdit && (
               <CourseAuthoringFlow
                 workspaceId={workspace.id}
                 workspaceName={workspace.name}
                 canCreateModules={courseAccess.canCreateModules}
-                currentStep={requestedFlowStep}
-                contentStep={contentStep}
-                flowMode={params.get("flow") === "setup" ? "setup" : "content"}
               />
             )}
-            {activeTab === "content-actions" && canManage && canEdit && (
-              <CourseContentHub workspaceId={workspace.id} />
-            )}
-            {activeTab === "quiz-library" && canManage && canEdit && (
-              <QuizLibrary workspaceId={workspace.id} />
-            )}
-            {(activeTab === "quiz-library" ||
-              activeTab === "content-actions" ||
-              activeTab === "authoring") &&
-              canManage &&
-              !canEdit && (
-                <div className="space-y-4">
-                  <div
-                    role="status"
-                    className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
-                  >
-                    {t(
-                      "This class course is already published (Active), so syllabus editing, Quiz editing, and Lab creation are locked to protect student progress. Open an Inactive draft class or create a new class to build and publish changes.",
-                      "Khóa học của lớp đã được công bố (Active), nên phần chỉnh sửa đề cương, Quiz và tạo Lab được khóa để bảo vệ tiến độ sinh viên. Hãy mở một lớp ở trạng thái nháp (Inactive) hoặc tạo lớp mới để biên soạn nội dung.",
-                    )}
-                  </div>
-                  <CourseOutline workspaceId={workspace.id} canManage={false} active />
+            {activeTab === "authoring" && canManage && !canEdit && (
+              <div className="space-y-4">
+                <div
+                  role="status"
+                  className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm text-amber-900 dark:text-amber-200"
+                >
+                  {t(
+                    "This class course is already published (Active), so syllabus editing, Quiz editing, and Lab creation are locked to protect student progress. Open an Inactive draft class or create a new class to build and publish changes.",
+                    "Khóa học của lớp đã được công bố (Active), nên phần chỉnh sửa đề cương, Quiz và tạo Lab được khóa để bảo vệ tiến độ sinh viên. Hãy mở một lớp ở trạng thái nháp (Inactive) hoặc tạo lớp mới để biên soạn nội dung.",
+                  )}
                 </div>
-              )}
-            {activeTab === "setup" && canManage && canEdit && (
-              <div className="space-y-5">
-                <CourseSetupPanel workspaceId={workspace.id} />
-                <div id="class-code">
-                  <CourseClassCode workspaceId={workspace.id} />
-                </div>
-                <CourseRoadmap
-                  key={workspace.id}
-                  workspaceId={workspace.id}
-                  canManage
-                  active={workspace.status === "ACTIVE"}
-                />
+                <CourseOutline workspaceId={workspace.id} canManage={false} active />
               </div>
             )}
           </div>

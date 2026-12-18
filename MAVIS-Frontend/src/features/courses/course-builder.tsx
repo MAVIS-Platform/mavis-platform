@@ -1442,7 +1442,6 @@ export function CourseBuilder({
   const { t, locale } = useLocale();
   const params = useSearchParams();
   const intent = params?.get("intent") ?? null;
-  const isArrangeStep = params?.get("flowStep") === "arrange";
   const course = useCourseAuthoring(workspaceId);
   const activateCourse = useApiMutation("updateWorkspace", { suppressToast: true });
   const assignments = useApiQuery(
@@ -1652,10 +1651,7 @@ export function CourseBuilder({
     course.moveItem.isPending ||
     course.deleteItem.isPending;
   const showPublishAction = Boolean(
-    isDraft &&
-    isArrangeStep &&
-    workspaceName &&
-    data?.modules.some((module) => module.items.length > 0),
+    isDraft && workspaceName && data?.modules.some((module) => module.items.length > 0),
   );
 
   useEffect(() => {
@@ -2112,12 +2108,25 @@ export function CourseBuilder({
       className="overflow-hidden rounded-2xl border border-slate-300 bg-card shadow-sm dark:border-border"
     >
       {/* Compact Unified Workspace Header */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-card px-5 py-3.5 dark:border-border">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <h2 id="course-builder-title" className="text-base font-bold text-foreground">
-            {t("Course", "Khóa học")}
+            {t("Curriculum Builder", "Trình tạo giáo trình")}
           </h2>
         </div>
+        {showPublishAction && (
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || activateCourse.isPending}
+            onClick={publishChanges}
+          >
+            <Send className="mr-1.5 size-4" aria-hidden="true" />
+            {activateCourse.isPending
+              ? t("Publishing…", "Đang công bố…")
+              : t("Publish Changes", "Công bố khóa học")}
+          </Button>
+        )}
       </div>
 
       {/* Alerts (0px when idle) */}
