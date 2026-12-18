@@ -137,7 +137,7 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(courseBuilder, /Interactive Diagram/);
   assert.match(courseBuilder, /t\("Studio Lab", "Studio Lab"\)/);
   assert.match(composer, /AssignmentSourcePicker/);
-  assert.match(composer, /Source repository/);
+  assert.match(composer, /Choose a repository first/);
   assert.match(composer, /InteractiveDiagramPreview/);
   assert.match(composer, /embedded/);
   assert.match(composer, /TheoryLibrary/);
