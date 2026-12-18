@@ -158,8 +158,8 @@ public class RuntimePlanningService {
   profileNode.set("effectiveRunnerIssues",json.valueToTree(effectiveIssues));
   boolean composeRunnerReady=effectiveIssues.isEmpty();
   boolean imagesReady=runnerImagesConfigured()||profileHasPinnedRunnerImages(profileNode);
-  if(!imagesReady)warnings.add("Sandbox runner images are not configured (MAVIS_RUNNER_COLLECTOR_IMAGE, MAVIS_RUNNER_SCENARIO_RUNNER_IMAGE); runs cannot start until an operator sets them");
-  if(!environments.isConfigured())warnings.add("MAVIS_RUNTIME_ENVIRONMENT_KEY is not configured; changed environment values, generated sandbox secrets and request bodies cannot be delivered to the runner");
+  if(!imagesReady)warnings.add("Sandbox runner images are not configured; runs cannot start until an operator configures them");
+  if(!environments.isConfigured())warnings.add("Runtime environment encryption key is not configured; changed environment values, generated sandbox secrets and request bodies cannot be delivered to the runner");
   return new ConfigurationView(id,snapshot,c==null?null:c.getModelVersionId(),c==null?"SPRING_BOOT_DOTNET_COMPOSE_V1":c.getProfileId(),profileNode,c==null?0:c.getRevision(),c!=null,supported,c!=null&&supported&&enabled&&imagesReady&&composeRunnerReady,warnings,warnings,true);
  }
 
@@ -2303,7 +2303,7 @@ public class RuntimePlanningService {
   if(!profileCopy.hasNonNull("collectorImage")&&runnerCollectorImage!=null&&!runnerCollectorImage.isBlank())profileCopy.put("collectorImage",runnerCollectorImage.trim());
   if(!profileCopy.hasNonNull("scenarioRunnerImage")&&runnerScenarioImage!=null&&!runnerScenarioImage.isBlank())profileCopy.put("scenarioRunnerImage",runnerScenarioImage.trim());
   if(profileCopy.has("approvedForLocalPoc")&&!profileHasPinnedRunnerImages(profileCopy)){
-   throw new BusinessException(ErrorCode.BAD_REQUEST,"Sandbox runner images are not configured. An operator must set MAVIS_RUNNER_COLLECTOR_IMAGE and MAVIS_RUNNER_SCENARIO_RUNNER_IMAGE to digest-pinned images");
+   throw new BusinessException(ErrorCode.BAD_REQUEST,"Sandbox runner images are not configured with digest-pinned container references.");
   }
   if(!execEnv.bindings().isEmpty())profileCopy.set("environmentBindings",execEnv.bindings());
   config.set("profile",profileCopy);
@@ -2854,7 +2854,7 @@ public class RuntimePlanningService {
   }
   if(!missing.isEmpty()){
    throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY,"SANDBOX_IMAGE_MISSING",
-     "Docker image for service(s) ["+String.join(", ",missing)+"] is missing on the Runner host. Open Studio Settings -> Sync Docker to rebuild before running.");
+     "Required container image(s) for ["+String.join(", ",missing)+"] are missing. Ask your lecturer or administrator to sync Studio container images before running.");
   }
   return resolved;
  }

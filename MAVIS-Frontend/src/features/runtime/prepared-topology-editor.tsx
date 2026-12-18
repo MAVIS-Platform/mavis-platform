@@ -6,6 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useApiMutation } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import {
+  getLocalizedErrorMessage,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import type { Response } from "@/lib/api/contracts";
 
 type Block = {
@@ -76,11 +81,11 @@ export function PreparedTopologyEditor({ projectId, configuration, onSaved }: {
   configuration: Response<"runtimeConfiguration">;
   onSaved: () => void;
 }) {
-  const { t } = useLocale();
-  const save = useApiMutation("saveRuntimeConfiguration");
+  const { locale, t } = useLocale();
+  const save = useApiMutation("saveRuntimeConfiguration", { suppressToast: true });
   const [topology, setTopology] = useState<Topology>(() => readTopology(configuration.profile?.["studioTopology"]));
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
+  const [error, setError] = useState<unknown>(null);
+  const [message, setMessage] = useState<LocalizedMessage | null>(null);
 
   useEffect(() => {
     setTopology(readTopology(configuration.profile?.["studioTopology"]));
@@ -101,19 +106,30 @@ export function PreparedTopologyEditor({ projectId, configuration, onSaved }: {
     ...topology.connections.flatMap((link) => [link.from, link.to, link.controllerService]),
   ].filter(Boolean))).sort();
 
-  const addBlock = () =>
+  const addBlock = () => {
+    setError(null);
+    setMessage(null);
     setTopology((current) => ({
       ...current,
       blocks: [...current.blocks, { service: services[0] ?? "", label: services[0] ?? "", canScale: false, initiallyStopped: false }],
     }));
-  const updateBlock = (index: number, patch: Partial<Block>) =>
+  };
+  const updateBlock = (index: number, patch: Partial<Block>) => {
+    setError(null);
+    setMessage(null);
     setTopology((current) => ({
       ...current,
       blocks: current.blocks.map((block, position) => (position === index ? { ...block, ...patch } : block)),
     }));
-  const removeBlock = (index: number) =>
+  };
+  const removeBlock = (index: number) => {
+    setError(null);
+    setMessage(null);
     setTopology((current) => ({ ...current, blocks: current.blocks.filter((_, position) => position !== index) }));
-  const addConnection = () =>
+  };
+  const addConnection = () => {
+    setError(null);
+    setMessage(null);
     setTopology((current) => ({
       ...current,
       connections: [...current.connections, {
@@ -124,34 +140,53 @@ export function PreparedTopologyEditor({ projectId, configuration, onSaved }: {
         initiallyStopped: true,
       }],
     }));
-  const updateConnection = (index: number, patch: Partial<Connection>) =>
+  };
+  const updateConnection = (index: number, patch: Partial<Connection>) => {
+    setError(null);
+    setMessage(null);
     setTopology((current) => ({
       ...current,
       connections: current.connections.map((link, position) => (position === index ? { ...link, ...patch } : link)),
     }));
-  const removeConnection = (index: number) =>
+  };
+  const removeConnection = (index: number) => {
+    setError(null);
+    setMessage(null);
     setTopology((current) => ({ ...current, connections: current.connections.filter((_, position) => position !== index) }));
+  };
 
   const saveTopology = async () => {
-    setError("");
-    setMessage("");
+    setError(null);
+    setMessage(null);
     const blocks = topology.blocks.filter((block) => block.service.trim());
     if (blocks.length === 0) {
-      setError(t("Add at least one prepared block before saving.", "Thêm ít nhất một block đã chuẩn bị trước khi lưu."));
+      setError({
+        en: "Add at least one prepared block before saving.",
+        vi: "Thêm ít nhất một block đã chuẩn bị trước khi lưu.",
+      });
       return;
     }
     const blockServices = new Set(blocks.map((block) => block.service.trim()));
     if (blockServices.size !== blocks.length) {
-      setError(t("Each prepared block must use a unique service.", "Mỗi block phải dùng service duy nhất."));
+      setError({
+        en: "Each prepared block must use a unique service.",
+        vi: "Mỗi block phải dùng service duy nhất.",
+      });
       return;
     }
     for (const link of topology.connections) {
       if (!link.from.trim() || !link.to.trim() || !link.controllerService.trim()) {
-        setError(t("Each connection needs from, to and a route-controller service.", "Mỗi kết nối cần from, to và route-controller."));
+        setError({
+          en: "Each connection needs from, to and a route-controller service.",
+          vi: "Mỗi kết nối cần from, to và route-controller.",
+        });
         return;
       }
       if (link.from.trim() === link.to.trim()) {
-        setError(t("A connection cannot point to the same service.", "Kết nối không thể trỏ cùng một service."));
+        setError({
+          en: "A connection cannot point to the same service.",
+          vi: "Kết nối không thể trỏ cùng một service.",
+        });
         return;
       }
     }
@@ -188,17 +223,10 @@ export function PreparedTopologyEditor({ projectId, configuration, onSaved }: {
         expectedRevision: configuration.revision,
         profile: { ...baseProfile, studioTopology: compiled(topology) },
       });
-      setMessage(t("Prepared topology saved.", "Đã lưu topology Studio."));
+      setMessage({ en: "Prepared topology saved.", vi: "Đã lưu topology Studio." });
       onSaved();
     } catch (cause) {
-      setError(
-        cause instanceof Error && cause.message
-          ? cause.message
-          : t(
-              "Could not save the topology. Check the pinned service names, route-controller mappings and runtime configuration.",
-              "Không lưu được topology. Kiểm tra service đã ghim, mapping route-controller và cấu hình runtime.",
-            ),
-      );
+      setError(cause);
     }
   };
 
@@ -380,8 +408,18 @@ export function PreparedTopologyEditor({ projectId, configuration, onSaved }: {
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
         <div className="text-xs">
-          {error && <span role="alert" className="text-destructive">{error}</span>}
-          {message && <span role="status" className="text-emerald-600 dark:text-emerald-300">{message}</span>}
+          {Boolean(error) && (
+            <span role="alert" className="text-destructive">
+              {typeof error === "object" && error !== null && "vi" in error && "en" in error
+                ? resolveLocalizedMessage(error as LocalizedMessage, locale)
+                : getLocalizedErrorMessage(error, locale)}
+            </span>
+          )}
+          {message && (
+            <span role="status" className="text-emerald-600 dark:text-emerald-300">
+              {resolveLocalizedMessage(message, locale)}
+            </span>
+          )}
         </div>
         <Button
           type="button"

@@ -225,3 +225,35 @@ test("C3.2: AI explain preserves degradedReason & suppressToast, RETURNED essay 
   const step2Src = fs.readFileSync(path.join(root, "src/features/courses/step2-static-impact.tsx"), "utf8");
   assert.doesNotMatch(step2Src, /QA \/ Demo|demoLeafActive/);
 });
+
+test("C4.1 & C4.2: Studio Live strips BR-07 & raw diagnostics, handles sealing failure, SSE watchdog & paused resume", () => {
+  const paritySrc = fs.readFileSync(path.join(root, "src/features/runtime/live-sandbox-parity.tsx"), "utf8");
+  assert.doesNotMatch(paritySrc, /BR-07/);
+  assert.match(paritySrc, /"RESUME"/);
+
+  const wbSrc = fs.readFileSync(path.join(root, "src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  assert.match(wbSrc, /isSealingFailed/);
+  assert.match(wbSrc, /Start new session/);
+  assert.match(wbSrc, /studio\.browserOffline/);
+  assert.match(wbSrc, /lastObserveAnchorMs \+ 4000/);
+
+  const standaloneSrc = fs.readFileSync(path.join(root, "src/features/runtime/standalone-studio-live.tsx"), "utf8");
+  assert.match(standaloneSrc, /setConflictActiveSessionId/);
+  assert.match(standaloneSrc, /setCooldownRemainingSec/);
+  assert.match(standaloneSrc, /STUDIO_TOPOLOGY_MISSING/);
+
+  const hookSrc = fs.readFileSync(path.join(root, "src/features/runtime/use-studio-session.ts"), "utf8");
+  assert.match(hookSrc, /useApiMutation\("studioAction",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(hookSrc, /normalizeError\(error\)/);
+  assert.match(hookSrc, /\/api\/backend\/auth\/me/);
+
+  const termSrc = fs.readFileSync(path.join(root, "src/features/runtime/live-terminal-console.tsx"), "utf8");
+  assert.doesNotMatch(termSrc, /\(\{entry\.message\}\)/);
+
+  const { publicErrors } = require("../src/lib/errors/api-error.ts");
+  const { ERROR_CODE_MESSAGES } = require("../src/lib/errors/error-messages.ts");
+  for (const code of ["RUNTIME_RUNNER_UNAVAILABLE", "RUNTIME_EXECUTION_FAILED"]) {
+    assert.ok(publicErrors[code], `Missing publicErrors.${code}`);
+    assert.ok(ERROR_CODE_MESSAGES[code]?.vi, `Missing VI translation for ${code}`);
+  }
+});

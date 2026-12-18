@@ -634,7 +634,6 @@ export function LiveTerminalConsole({
     lastTrackedErrorRef.current = trimmed;
     const now = new Date();
     const seq = eventSeqRef.current++;
-    const friendly = explainRuntimeDiagnostic(trimmed, locale) ?? undefined;
     setRunnerEvents((prev) => [
       ...prev.slice(-49),
       {
@@ -646,15 +645,19 @@ export function LiveTerminalConsole({
         timestampLabel: formatClock(now),
         level: "ERROR",
         message: trimmed,
-        ...(friendly ? { friendlyMessage: friendly } : {}),
       },
     ]);
-  }, [systemError, locale]);
+  }, [systemError]);
 
   const entries = useMemo(() => {
+    const localizedRunnerEvents = runnerEvents.map((ev) => {
+      if (ev.level !== "ERROR") return ev;
+      const friendly = explainRuntimeDiagnostic(ev.message, locale) ?? undefined;
+      return friendly ? { ...ev, friendlyMessage: friendly } : ev;
+    });
     const base = buildTerminalEntries(data, diagnosticLines, locale);
-    if (runnerEvents.length === 0) return base;
-    return [...runnerEvents, ...base].sort(compareTerminalEntries);
+    if (localizedRunnerEvents.length === 0) return base;
+    return [...localizedRunnerEvents, ...base].sort(compareTerminalEntries);
   }, [data, diagnosticLines, runnerEvents, locale]);
   const spans = data.telemetry?.spans ?? [];
 
@@ -1034,16 +1037,7 @@ export function LiveTerminalConsole({
                     )}
                     <span className="min-w-0 flex-1 whitespace-pre-wrap break-words pl-1">
                       {entry.friendlyMessage ? (
-                        <>
-                          <span className="font-sans font-medium">{entry.friendlyMessage}</span>
-                          <span
-                            className={`ml-1.5 text-[10px] opacity-70 ${
-                              isLight ? "text-slate-500" : "text-slate-400"
-                            }`}
-                          >
-                            ({entry.message})
-                          </span>
-                        </>
+                        <span className="font-sans font-medium">{entry.friendlyMessage}</span>
                       ) : (
                         entry.message
                       )}

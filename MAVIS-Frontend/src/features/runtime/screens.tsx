@@ -245,15 +245,15 @@ export function RuntimeConfiguration() {
 }
 
 function RuntimeConfigurationView({ projectId }: { projectId: string }) {
-  const { locale } = useLocale();
+  const { locale, t } = useLocale();
   const router = useRouter();
   const params = useSearchParams();
   const assignmentId = params?.get("assignment") ?? "";
   const snapshots = useApiQuery("snapshots", { projectId });
   const config = useApiQuery("runtimeConfiguration", { projectId });
-  const preflight = useApiMutation("runtimePreflight");
-  const save = useApiMutation("saveRuntimeConfiguration");
-  const buildImages = useApiMutation("buildRuntimeSandboxImages");
+  const preflight = useApiMutation("runtimePreflight", { suppressToast: true });
+  const save = useApiMutation("saveRuntimeConfiguration", { suppressToast: true });
+  const buildImages = useApiMutation("buildRuntimeSandboxImages", { suppressToast: true });
 
   const models = useApiQuery("modelVersions", { projectId });
   const staticModels = (models.data ?? []).filter(
@@ -285,6 +285,7 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
   const [showStep1Details, setShowStep1Details] = useState(false);
   const [showMissingKeyPrompt, setShowMissingKeyPrompt] = useState(false);
   const [step1StatusMsg, setStep1StatusMsg] = useState("");
+  const [step1Error, setStep1Error] = useState<unknown>(null);
   const [step1StatusIsError, setStep1StatusIsError] = useState(false);
   const [isAutoBuilding, setIsAutoBuilding] = useState(false);
   const autoBuildTriggeredRef = useRef("");
@@ -694,6 +695,7 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
           : servicesNeedingImage;
     setIsAutoBuilding(true);
     setStep1StatusMsg("");
+    setStep1Error(null);
     setStep1StatusIsError(false);
     const builtTotal: Record<string, string> = {};
     const errorsTotal: string[] = [];
@@ -739,7 +741,8 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
       }
     } catch (err) {
       setStep1StatusIsError(true);
-      setStep1StatusMsg(getLocalizedErrorMessage(err, locale));
+      setStep1StatusMsg("");
+      setStep1Error(err);
     } finally {
       setIsAutoBuilding(false);
     }
@@ -811,7 +814,8 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
     if (effectiveModelId && effectiveSnapshotId) {
       try {
         setStep1StatusMsg("");
-    setStep1StatusIsError(false);
+        setStep1Error(null);
+        setStep1StatusIsError(false);
         const currentRev = Math.max(
           config.data?.revision ?? 0,
           readStep1Target(projectId).savedRevision ?? 0,
@@ -849,9 +853,9 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
         }
         writeStep1Target(projectId, { savedRevision: savedCfg.revision });
       } catch (err) {
-        setStep1StatusMsg(
-          `Could not persist Step 1 configuration: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        setStep1StatusIsError(true);
+        setStep1StatusMsg("");
+        setStep1Error(err);
         return;
       }
     }
@@ -941,11 +945,11 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
           </div>
         </div>
       )}
-      {step1StatusMsg && !(buildImages.isPending || isAutoBuilding) && (
+      {(Boolean(step1Error) || step1StatusMsg) && !(buildImages.isPending || isAutoBuilding) && (
         <div
-          role={step1StatusIsError ? "alert" : "status"}
+          role={Boolean(step1Error) || step1StatusIsError ? "alert" : "status"}
           className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
-            step1StatusIsError
+            Boolean(step1Error) || step1StatusIsError
               ? "border-destructive/40 bg-destructive/10 text-destructive font-medium"
               : "border-sky-500/30 bg-sky-500/5 text-foreground"
           }`}
@@ -956,7 +960,7 @@ function RuntimeConfigurationView({ projectId }: { projectId: string }) {
               aria-hidden="true"
             />
           )}
-          <span>{step1StatusMsg}</span>
+          <span>{step1Error ? getLocalizedErrorMessage(step1Error, locale) : step1StatusMsg}</span>
         </div>
       )}
 
@@ -1788,6 +1792,7 @@ function isValidJsonPayloadString(raw: string | undefined): boolean {
 }
 
 function RuntimeScenariosView({ projectId }: { projectId: string }) {
+  const { locale, t } = useLocale();
   const router = useRouter();
   const params = useSearchParams();
   const assignmentId = params?.get("assignment") || "";
@@ -1795,12 +1800,12 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
   const models = useApiQuery("modelVersions", { projectId });
   const scenarios = useApiQuery("scenarios", { projectId });
   const config = useApiQuery("runtimeConfiguration", { projectId });
-  const start = useApiMutation("startRuntime");
-  const saveDraft = useApiMutation("createScenario");
-  const updateDraft = useApiMutation("saveScenario");
-  const buildImages = useApiMutation("buildRuntimeSandboxImages");
-  const generateAiDraft = useApiMutation("generateRuntimeScenario");
-  const autoSaveConfig = useApiMutation("saveRuntimeConfiguration");
+  const start = useApiMutation("startRuntime", { suppressToast: true });
+  const saveDraft = useApiMutation("createScenario", { suppressToast: true });
+  const updateDraft = useApiMutation("saveScenario", { suppressToast: true });
+  const buildImages = useApiMutation("buildRuntimeSandboxImages", { suppressToast: true });
+  const generateAiDraft = useApiMutation("generateRuntimeScenario", { suppressToast: true });
+  const autoSaveConfig = useApiMutation("saveRuntimeConfiguration", { suppressToast: true });
   const submitting = useRef(false);
   const autoGenTriggered = useRef<string>("");
   const restoredDraftRef = useRef(false);
@@ -1900,6 +1905,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
   );
   const [environment, setEnvironment] = useState<Record<string, string>>({});
   const [runMessage, setRunMessage] = useState("");
+  const [runError, setRunError] = useState<unknown>(null);
   const [openPayloads, setOpenPayloads] = useState<Record<number, boolean>>({});
 
   const discoveredEndpoints = useMemo(() => {
@@ -2738,18 +2744,19 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
         );
       }
     } catch (err) {
-      setRunMessage(
-        `Local image build failed: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      setRunMessage("");
+      setRunError(err);
     }
   };
 
   const handleCreateAndRun = async (approveAndDispatch: boolean) => {
     if (submitting.current) return;
+    setRunError(null);
     const chosenModel = selectableModels.find((m) => m.id === modelId);
     const effectiveSnapshotId = chosenModel?.snapshotId || snapshotId;
     if (!chosenModel || !effectiveSnapshotId || !steps.length) {
-      setRunMessage("Select an analyzed model and at least one request.");
+      setRunMessage("");
+      setRunError("Select an analyzed model and at least one request.");
       return;
     }
     if (
@@ -2765,8 +2772,9 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
           Number(step.status) > 599,
       )
     ) {
-      setRunMessage(
-        "Complete request services, relative paths (starting with '/', no '\\'), and 3-digit status codes.",
+      setRunMessage("");
+      setRunError(
+        "Complete request services, relative paths (starting with '/'), and HTTP status codes (100–599).",
       );
       return;
     }
@@ -2899,9 +2907,8 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
           writeStep1Target(projectId, { savedRevision: pinned.revision });
         }
       } catch (pinErr) {
-        setRunMessage(
-          `Could not save runtime configuration: ${pinErr instanceof Error ? pinErr.message : String(pinErr)}`,
-        );
+        setRunMessage("");
+        setRunError(pinErr);
         return;
       }
     }
@@ -2914,7 +2921,8 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
         return !isValidJsonPayloadString(environment[input.name] || defaultJsonPayload);
       })
     ) {
-      setRunMessage(
+      setRunMessage("");
+      setRunError(
         "A JSON request body is not valid JSON. Fix or click Format on the highlighted payload.",
       );
       return;
@@ -2931,7 +2939,8 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
       ]),
     );
     if (new TextEncoder().encode(JSON.stringify(protectedValues)).length > 65536) {
-      setRunMessage("Runtime inputs exceed the supported size.");
+      setRunMessage("");
+      setRunError("Runtime inputs exceed the supported size.");
       return;
     }
     const normalizedName =
@@ -3036,7 +3045,8 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
       if (returnTo) next.set("returnTo", returnTo);
       router.push(`/sessions?${next.toString()}`);
     } catch (error) {
-      setRunMessage(getLocalizedErrorMessage(error));
+      setRunMessage("");
+      setRunError(error);
     } finally {
       submitting.current = false;
     }
@@ -3182,7 +3192,14 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
               </div>
             );
           })()}
-          {runMessage && <p className="text-xs font-medium text-primary">{runMessage}</p>}
+          {Boolean(runError) && (
+            <p role="alert" className="text-xs font-medium text-destructive">
+              {typeof runError === "string"
+                ? t(runError)
+                : getLocalizedErrorMessage(runError, locale)}
+            </p>
+          )}
+          {runMessage && <p role="status" className="text-xs font-medium text-primary">{t(runMessage)}</p>}
 
           {(scenarios.data ?? []).length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-xs">

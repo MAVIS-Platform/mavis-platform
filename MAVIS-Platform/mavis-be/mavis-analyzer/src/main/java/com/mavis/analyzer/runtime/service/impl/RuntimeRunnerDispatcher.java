@@ -233,12 +233,13 @@ public class RuntimeRunnerDispatcher {
                     && isManagedCliEnvironmentAvailable();
 
             if (!managedAvailable) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST, "Runtime runner unavailable. No application was executed and no observed trace was generated.");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "RUNTIME_RUNNER_UNAVAILABLE",
+                        "Runtime runner unavailable. No application was executed and no observed trace was generated.");
             }
 
             if (!hasValidRunnerServiceKey()) {
-                throw new BusinessException(ErrorCode.BAD_REQUEST,
-                        "Dedicated runner credential (MAVIS_RUNNER_SERVICE_KEY) is not configured on backend. No synthetic trace was generated.");
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "RUNTIME_RUNNER_UNAVAILABLE",
+                        "Dedicated runner credential is not configured on backend. No synthetic trace was generated.");
             }
 
             if ("NOT_STARTED".equalsIgnoreCase(session.getExecutionStatus()) || "PENDING".equalsIgnoreCase(session.getScenarioStatus())) {
@@ -250,12 +251,12 @@ public class RuntimeRunnerDispatcher {
             try {
                 executeManagedCli(session);
             } catch (Exception failure) {
-                log.warn("Managed runtime execution failed for {}", sessionId, failure);
                 String detail = failure.getMessage() != null && !failure.getMessage().isBlank()
                         ? SecretRedactor.redactString(failure.getMessage())
                         : "Check runner status.";
-                throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR,
-                        "Runtime execution failed. No synthetic trace was substituted. " + detail);
+                log.warn("Managed runtime execution failed for {}: {}", sessionId, detail, failure);
+                throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "RUNTIME_EXECUTION_FAILED",
+                        "Runtime execution failed. No synthetic trace was substituted.");
             }
         } catch (BusinessException be) {
             throw be;
@@ -738,10 +739,12 @@ public class RuntimeRunnerDispatcher {
         if (exitCode != 0) {
             List<String> logTail = readRedactedRunnerLogTail(session.getId());
             String detail = logTail.isEmpty() ? "" : (" - " + logTail.get(logTail.size() - 1));
-            throw new RuntimeException("MAVIS.Runner CLI exited with code " + exitCode + detail);
+            log.warn("MAVIS.Runner CLI exited with code {} for session {}{}", exitCode, session.getId(), detail);
+            throw new RuntimeException("Runtime execution did not complete.");
         }
         // Exit 0 without a committed receipt would leave the session RUNNING/CANCELLING forever.
-        throw new RuntimeException("MAVIS.Runner CLI exited successfully but no runtime receipt was committed.");
+        log.warn("MAVIS.Runner CLI exited cleanly without committing a runtime receipt for session {}", session.getId());
+        throw new RuntimeException("Runtime execution did not commit a receipt.");
     }
 
     /** Safe bounded retry only when the runner exited before reserving any Docker allocation or failing preflight. */

@@ -227,8 +227,12 @@ public sealed class LiveProbeRunner
             inFlight.Release();
             return;
         }
-        catch
+        catch (Exception ex)
         {
+            if (Environment.GetEnvironmentVariable("MAVIS_RUNNER_DEBUG") == "1")
+            {
+                Console.Error.WriteLine($"[LiveProbe] Request to {step.Service}{step.Path} failed: {ex.Message}");
+            }
             passed = false;
         }
         finally
@@ -280,8 +284,12 @@ public sealed class LiveProbeRunner
             var text = await client.GetStringAsync(metricsUrl, scrapeCts.Token);
             return scraper.Update(text, windowSeconds);
         }
-        catch
+        catch (Exception ex)
         {
+            if (Environment.GetEnvironmentVariable("MAVIS_RUNNER_DEBUG") == "1")
+            {
+                Console.Error.WriteLine($"[LiveProbe] Service graph scrape failed: {ex.Message}");
+            }
             return scraper.HoldOnTransientError(windowSeconds);
         }
     }

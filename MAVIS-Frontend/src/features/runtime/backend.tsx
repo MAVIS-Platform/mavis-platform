@@ -38,6 +38,7 @@ import { useApiMutation, useApiQuery, useSelection } from "@/hooks/use-api";
 import { DetailPanel, StatusLabel } from "@/components/shared/data";
 import { translatedStatusLabel } from "@/lib/status-label";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { ErrorState } from "@/components/shared/request-state";
 import { ConfirmDialog, Pagination, SearchInput, SelectField } from "@/components/shared/forms";
 import { AdminToolbar } from "@/features/administration/operations";
@@ -1664,10 +1665,10 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
   const [traceGroupPages, setTraceGroupPages] = useState<Record<string, number>>({});
   const snapshots = useApiQuery("snapshots", { projectId }, { enabled: !!projectId });
   const config = useApiQuery("runtimeConfiguration", { projectId }, { enabled: !!projectId });
-  const autoSaveConfig = useApiMutation("saveRuntimeConfiguration");
-  const buildImages = useApiMutation("buildRuntimeSandboxImages");
-  const saveDraft = useApiMutation("createScenario");
-  const updateScenario = useApiMutation("saveScenario");
+  const autoSaveConfig = useApiMutation("saveRuntimeConfiguration", { suppressToast: true });
+  const buildImages = useApiMutation("buildRuntimeSandboxImages", { suppressToast: true });
+  const saveDraft = useApiMutation("createScenario", { suppressToast: true });
+  const updateScenario = useApiMutation("saveScenario", { suppressToast: true });
   const list = useApiQuery(
     "runtimeReadSessions",
     { projectId: administrative ? "*" : projectId },
@@ -1748,8 +1749,8 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
     { sessionId: selectedId },
     { enabled: sequenceEnabled },
   );
-  const stop = useApiMutation("runtimeStop");
-  const approve = useApiMutation("runtimeApprove");
+  const stop = useApiMutation("runtimeStop", { suppressToast: true });
+  const approve = useApiMutation("runtimeApprove", { suppressToast: true });
   const [action, setAction] = useState<"stop" | "approve" | null>(null);
   const models = useApiQuery("modelVersions", { projectId }, { enabled: !!projectId });
   const scenarios = useApiQuery("scenarios", { projectId }, { enabled: !!projectId });
@@ -1779,10 +1780,10 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
       ? sessionModel.data
       : modelDetail.data
     : undefined;
-  const startRuntime = useApiMutation("startRuntime");
+  const startRuntime = useApiMutation("startRuntime", { suppressToast: true });
   const [quickRunRunning, setQuickRunRunning] = useState(false);
   const [quickRunMsg, setQuickRunMsg] = useState("");
-  const [quickRunError, setQuickRunError] = useState("");
+  const [quickRunError, setQuickRunError] = useState<unknown>(null);
   const [studioAction, setStudioAction] = useState<"OBSERVE" | "STOP" | "START" | "SCALE">("OBSERVE");
   const [studioService, setStudioService] = useState("");
   const [studioReplicas, setStudioReplicas] = useState(2);
@@ -2024,8 +2025,8 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
     const effReplicas = override?.replicas ?? studioReplicas;
     if (effAction !== "OBSERVE" && !runtimeApplicationServices.includes(effService)) return;
     setQuickRunRunning(true);
-    setQuickRunMsg("Saving Step 1 & Step 2 runtime configuration and launching workflow...");
-    setQuickRunError("");
+    setQuickRunMsg(t("Saving Step 1 & Step 2 runtime configuration and launching workflow..."));
+    setQuickRunError(null);
 
     const [snapshotsList, modelsList, configData, scenariosList] = await Promise.all([
       snapshots.data
@@ -2435,9 +2436,8 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
       void session.refetch();
       void sequence.refetch();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
       setQuickRunMsg("");
-      setQuickRunError("Runtime launch failed: " + msg);
+      setQuickRunError(err);
     } finally {
       setQuickRunRunning(false);
     }
@@ -2556,13 +2556,17 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
                   {quickRunMsg}
                 </p>
               )}
-              {quickRunError && (
+              {Boolean(quickRunError) && (
                 <div
                   role="alert"
                   className="rounded-md border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive flex items-center gap-2 mt-2"
                 >
                   <AlertTriangle className="h-4 w-4 shrink-0" />
-                  <span>{quickRunError}</span>
+                  <span>
+                    {typeof quickRunError === "string"
+                      ? t(quickRunError)
+                      : getLocalizedErrorMessage(quickRunError, locale)}
+                  </span>
                 </div>
               )}
             </div>

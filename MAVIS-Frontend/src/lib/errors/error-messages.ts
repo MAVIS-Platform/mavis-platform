@@ -1077,6 +1077,14 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Cấu hình tích hợp vừa thay đổi ở phiên khác. Tải lại và thử lại.",
     en: publicErrors.INTEGRATION_CONFLICT,
   },
+  RUNTIME_RUNNER_UNAVAILABLE: {
+    vi: "Dịch vụ thực thi Studio tạm thời không khả dụng. Vui lòng thử lại sau.",
+    en: publicErrors.RUNTIME_RUNNER_UNAVAILABLE,
+  },
+  RUNTIME_EXECUTION_FAILED: {
+    vi: "Không thể thực thi phiên Studio. Hãy xem nhật ký hoặc mở phiên mới.",
+    en: publicErrors.RUNTIME_EXECUTION_FAILED,
+  },
   ESSAY_ANSWER_REQUIRED: {
     vi: "Vui lòng nhập nội dung bài làm trước khi nộp.",
     en: publicErrors.ESSAY_ANSWER_REQUIRED,

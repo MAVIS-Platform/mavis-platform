@@ -753,6 +753,23 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Element details": "Chi tiết phần tử",
   "Relationships and saved evidence": "Quan hệ và bằng chứng đã lưu",
   "Close element details": "Đóng chi tiết phần tử",
+  "Select an analyzed model and at least one request.":
+    "Chọn một mô hình đã phân tích và ít nhất một yêu cầu kiểm thử.",
+  "Complete request services, relative paths (starting with '/'), and HTTP status codes (100–599).":
+    "Kiểm tra lại service, đường dẫn (bắt đầu bằng '/') và mã HTTP (100–599).",
+  "A JSON request body is not valid JSON. Fix or click Format on the highlighted payload.":
+    "Nội dung JSON không hợp lệ. Vui lòng sửa hoặc bấm Định dạng lại.",
+  "Runtime inputs exceed the supported size.":
+    "Dữ liệu tham số vượt quá kích thước cho phép.",
+  "Saving complete Step 1 & Step 2 runtime configuration...":
+    "Đang lưu cấu hình thực thi Bước 1 và Bước 2...",
+  "Saving confirmed scenario...": "Đang lưu kịch bản kiểm thử...",
+  "Approving the confirmed scenario and dispatching execution...":
+    "Đang phê duyệt kịch bản và điều phối phiên chạy...",
+  "Select an analyzed snapshot and model in Step 1 first.":
+    "Hãy chọn bản chụp và mô hình đã phân tích ở Bước 1 trước.",
+  "Saving Step 1 & Step 2 runtime configuration and launching workflow...":
+    "Đang lưu cấu hình Bước 1–2 và khởi chạy quy trình kiểm thử...",
   "Element kind": "Loại phần tử",
   "Element name": "Tên phần tử",
   "Element to edit": "Phần tử cần chỉnh sửa",

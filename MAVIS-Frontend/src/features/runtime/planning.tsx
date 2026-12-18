@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { resolveLocalizedMessage, type LocalizedMessage } from "@/lib/errors/error-messages";
 import type { Response } from "@/lib/api/contracts";
 export function RuntimePlanEditor() {
   const { t } = useLocale();
@@ -39,18 +40,19 @@ export function RuntimePlanEditor() {
   );
 }
 function Configuration({ c }: { c: Response<"runtimeConfiguration"> }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const snapshots = useApiQuery("snapshots", { projectId: c.projectId }),
     models = useApiQuery("models", { projectId: c.projectId });
-  const save = useApiMutation("saveRuntimeConfiguration");
+  const save = useApiMutation("saveRuntimeConfiguration", { suppressToast: true });
   const [snapshotId, setSnapshot] = useState(c.snapshotId ?? ""),
     [modelId, setModel] = useState(c.modelId ?? ""),
     [profileId, setProfileId] = useState(c.profileId),
     [profile, setProfile] = useState(JSON.stringify(c.profile ?? {}, null, 2)),
-    [error, setError] = useState("");
+    [error, setError] = useState<LocalizedMessage | null>(null);
   return (
     <DetailPanel title={`${t("Runtime configuration")} · ${t("Revision")} ${c.revision}`}>
       <form
+        noValidate
         className="space-y-3"
         onSubmit={(e) => {
           e.preventDefault();
@@ -59,15 +61,13 @@ function Configuration({ c }: { c: Response<"runtimeConfiguration"> }) {
             value = JSON.parse(profile);
             if (!value || typeof value !== "object" || Array.isArray(value)) throw Error();
           } catch {
-            setError(
-              t(
-                "Execution profile must be a valid JSON object.",
-                "Cấu hình thực thi (Profile) phải là một đối tượng JSON hợp lệ.",
-              ),
-            );
+            setError({
+              en: "Execution profile must be a valid JSON object.",
+              vi: "Cấu hình thực thi (Profile) phải là một đối tượng JSON hợp lệ.",
+            });
             return;
           }
-          setError("");
+          setError(null);
           save.mutate({
             projectId: c.projectId,
             snapshotId,
@@ -118,23 +118,27 @@ function Configuration({ c }: { c: Response<"runtimeConfiguration"> }) {
             required
             maxLength={50000}
             value={profile}
-            onChange={(e) => setProfile(e.target.value)}
+            onChange={(e) => {
+              setProfile(e.target.value);
+              if (error) setError(null);
+            }}
           />
         </label>
         <p className="text-xs text-muted-foreground">
-          Use real digest-pinned collectorImage and scenarioRunnerImage, an installed
-          instrumentationVolume, approvedForLocalPoc and applications with runtime/containerPort.
-          Saving does not start Docker or verify installed images.
+          {t(
+            "Use digest-pinned images, an installed instrumentation volume, and services with runtime and port settings. Saving does not start Docker.",
+            "Sử dụng image đã ghim digest và cấu hình cổng/runtime hợp lệ cho từng service. Thao tác lưu chưa khởi động Docker.",
+          )}
         </p>
         <Button disabled={!snapshotId || !modelId || save.isPending}>
           {t("Save pinned configuration")}
         </Button>
         {error && (
           <p role="alert" className="text-xs font-medium text-destructive">
-            {error}
+            {resolveLocalizedMessage(error, locale)}
           </p>
         )}
-        {save.error && <ErrorState error={save.error} onRetry={() => setError("")} />}
+        {save.error && <ErrorState error={save.error} onRetry={() => setError(null)} />}
       </form>
     </DetailPanel>
   );
@@ -146,29 +150,35 @@ function Scenario({
   projectId: string;
   scenario?: Response<"scenarios">[number];
 }) {
-  const { t } = useLocale();
-  const create = useApiMutation("createScenario"),
-    update = useApiMutation("saveScenario");
+  const { locale, t } = useLocale();
+  const create = useApiMutation("createScenario", { suppressToast: true }),
+    update = useApiMutation("saveScenario", { suppressToast: true });
   const [name, setName] = useState(scenario?.name ?? ""),
     [steps, setSteps] = useState(scenario?.steps.join("\n") ?? ""),
-    [stepError, setStepError] = useState("");
+    [stepError, setStepError] = useState<LocalizedMessage | null>(null);
   const pending = create.isPending || update.isPending;
   return (
     <form
+      noValidate
       className="space-y-3 border rounded p-3 my-3"
       onSubmit={(e) => {
         e.preventDefault();
+        if (!name.trim()) {
+          setStepError({
+            en: "Enter a scenario name.",
+            vi: "Vui lòng nhập tên kịch bản.",
+          });
+          return;
+        }
         const lines = steps
           .split("\n")
           .map((s) => s.trim())
           .filter(Boolean);
         if (lines.length === 0) {
-          setStepError(
-            t(
-              "Enter at least one valid HTTP step JSON object.",
-              "Vui lòng nhập ít nhất một bước kiểm thử HTTP dưới dạng JSON hợp lệ.",
-            ),
-          );
+          setStepError({
+            en: "Enter at least one valid HTTP step JSON object.",
+            vi: "Vui lòng nhập ít nhất một bước kiểm thử HTTP dưới dạng JSON hợp lệ.",
+          });
           return;
         }
         for (let idx = 0; idx < lines.length; idx++) {
@@ -178,16 +188,14 @@ function Scenario({
               throw new Error("invalid");
             }
           } catch {
-            setStepError(
-              t(
-                `HTTP step on line #${idx + 1} is not a valid JSON object. Fix the syntax before saving.`,
-                `Kịch bản HTTP ở dòng #${idx + 1} chưa đúng định dạng JSON hợp lệ. Vui lòng chỉnh lại rồi lưu.`,
-              ),
-            );
+            setStepError({
+              en: `HTTP step on line #${idx + 1} is not valid JSON. Fix it before saving.`,
+              vi: `Kịch bản HTTP ở dòng #${idx + 1} chưa đúng định dạng JSON hợp lệ.`,
+            });
             return;
           }
         }
-        setStepError("");
+        setStepError(null);
         const fields = {
           projectId,
           name,
@@ -226,7 +234,7 @@ function Scenario({
         value={steps}
         onChange={(e) => {
           setSteps(e.target.value);
-          if (stepError) setStepError("");
+          if (stepError) setStepError(null);
         }}
       />
       <Button disabled={pending}>
@@ -236,7 +244,7 @@ function Scenario({
       </Button>
       {stepError && (
         <p role="alert" className="text-xs font-medium text-destructive">
-          {stepError}
+          {resolveLocalizedMessage(stepError, locale)}
         </p>
       )}
       {(create.error || update.error) && <ErrorState error={create.error ?? update.error} />}
@@ -251,7 +259,7 @@ function QueueRun({
   scenarios: Response<"scenarios">;
 }) {
   const { t } = useLocale();
-  const start = useApiMutation("startRuntime");
+  const start = useApiMutation("startRuntime", { suppressToast: true });
   const [selected, setSelected] = useState(""),
     [approved, setApproved] = useState(false);
   const scenario = scenarios.find((s) => s.id === selected);

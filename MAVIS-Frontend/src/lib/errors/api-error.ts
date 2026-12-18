@@ -123,6 +123,8 @@ export const publicErrors = {
   STUDIO_TOPOLOGY_MISSING: "Runtime topology is not configured yet for this Lab.",
   STUDIO_TOPOLOGY_INVALID: "Only application services in the runtime profile can be added.",
   RUNTIME_PROFILE_INVALID: "Runtime configuration is invalid or exceeds resource limits.",
+  RUNTIME_RUNNER_UNAVAILABLE: "Runtime runner is temporarily unavailable. Try again shortly.",
+  RUNTIME_EXECUTION_FAILED: "Runtime session failed to execute. Check session logs or start a new session.",
   SANDBOX_IMAGE_MISSING: "Required container images are missing. Ask your lecturer to sync Studio setup.",
   STUDIO_QUEUE_FULL: "Studio queue is full. Please try again shortly.",
   LAB_PUBLISH_CONTENT_REQUIRED:
