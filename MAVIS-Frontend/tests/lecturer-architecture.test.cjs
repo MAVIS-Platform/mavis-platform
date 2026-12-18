@@ -44,10 +44,11 @@ test("Lecturer Course navigation centralizes authoring in Overview", () => {
   const courseOutline = read("src/features/courses/course-outline.tsx");
   assert.doesNotMatch(shell, /en: "Modules"|en: "Labs"/);
   assert.doesNotMatch(navigation, /label: "Modules"|label: "Labs"/);
-  assert.match(hub, /Add Repository/);
+  assert.doesNotMatch(hub, /Add Repository/);
   assert.match(hub, /Add Lesson/);
   assert.match(hub, /Add Quiz/);
   assert.match(hub, /Add Lab/);
+  assert.match(hub, /Curriculum Composer/);
   assert.doesNotMatch(hub, /Update Course/);
   assert.match(flowNavigation, /Repository/);
   assert.match(flowNavigation, /Lesson/);
@@ -157,7 +158,9 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(courseBuilder, /Add content to this milestone/);
   assert.match(courseBuilder, /Interactive Diagram/);
   assert.match(courseBuilder, /t\("Studio Lab", "Studio Lab"\)/);
-  assert.match(courseBuilder, /C1–C3 Architecture Theory/);
+  assert.match(courseBuilder, /AssignmentSourcePicker/);
+  assert.match(courseBuilder, /Source repository/);
+  assert.match(courseBuilder, /Write in Composer/);
   assert.match(courseBuilder, /referenceVersions/);
   assert.match(courseBuilder, /Select Quiz/);
   assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
@@ -165,7 +168,7 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(courseBuilder, /managed in MAVIS Studio/);
   assert.match(courseBuilder, /Due date \(optional\)/);
   assert.doesNotMatch(courseBuilder, /Estimated duration \(min\)/);
-  assert.match(courseBuilder, /t\("Preview", "Xem trước"\)/);
+  assert.match(courseBuilder, /Student Preview/);
   assert.match(courseBuilder, /role="alert"/);
   assert.match(courseBuilder, /toast\.success/);
   assert.match(courseBuilder, /toast\.error/);
