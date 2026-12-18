@@ -1,20 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, Boxes, FileQuestion, GitBranch, Network, Plus } from "lucide-react";
+import { BookOpen, Boxes, FileQuestion, Network, Plus } from "lucide-react";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { courseSetupStepHref } from "./course-setup-flow-navigation";
 
 const actions = [
-  {
-    id: "repository",
-    icon: GitBranch,
-    en: "Add Repository",
-    vi: "Thêm Repository",
-    detailEn: "Import a repository for Interactive Diagrams and MAVIS Studio Live Labs.",
-    detailVi: "Nhập repository dùng cho Sơ đồ tương tác và Lab MAVIS Studio Live.",
-    href: (workspaceId: string) => courseSetupStepHref(workspaceId, "repository"),
-  },
   {
     id: "interactive-diagram",
     icon: Network,
@@ -67,8 +58,8 @@ export function CourseContentHub({ workspaceId }: { workspaceId: string }) {
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
             {t(
-              "Create content independently, then arrange it into the current Modules.",
-              "Tạo nội dung độc lập, sau đó sắp xếp nội dung vào các Module hiện tại.",
+              "Create content, then attach it directly to a Module in the Curriculum Composer.",
+              "Tạo nội dung, sau đó gắn trực tiếp vào một Chương trong Curriculum Composer.",
             )}
           </p>
         </div>
