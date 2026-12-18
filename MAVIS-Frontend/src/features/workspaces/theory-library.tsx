@@ -134,15 +134,19 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
     composer?.onChange({ title: next.title, body: next.body, theoryAssetId });
   };
 
+  const isComposerMode = Boolean(composer);
+  const composerTitle = composer?.title ?? "";
+  const composerBody = composer?.body ?? "";
+
   useEffect(() => {
-    if (!composer) return;
-    setEditorId("new");
+    if (!isComposerMode) return;
+    setEditorId((current) => current ?? "new");
     setDraft((current) =>
-      current.title === composer.title && current.body === composer.body
+      current.title === composerTitle && current.body === composerBody
         ? current
-        : { ...current, title: composer.title, body: composer.body, language: locale },
+        : { ...current, title: composerTitle, body: composerBody, language: locale },
     );
-  }, [composer, composer?.body, composer?.title, locale]);
+  }, [isComposerMode, composerTitle, composerBody, locale]);
 
   const assets = useQuery({
     queryKey: ["api", "theory-assets", workspaceId],

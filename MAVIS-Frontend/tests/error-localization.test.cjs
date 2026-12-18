@@ -367,4 +367,31 @@ test("C6.1 & C6.2: Admin index, oversight, reactive forms, no-traceId-on-4xx acr
   assert.match(dataCompSrc, /Hãy thử bộ lọc khác hoặc tạo bản ghi đầu tiên\./);
   const localeSrc = fs.readFileSync(path.join(root, "src/lib/i18n/locale-context.tsx"), "utf8");
   assert.match(localeSrc, /"Try another filter or create your first record\.":/);
+
+  // Live production QA regression guards
+  const nextConfigSrc = fs.readFileSync(path.join(root, "next.config.ts"), "utf8");
+  assert.match(nextConfigSrc, /source:\s*"\/administration"[\s\S]*destination:\s*"\/administration\/health"/);
+
+  const notFoundSrc = fs.readFileSync(path.join(root, "app/not-found.tsx"), "utf8");
+  assert.match(notFoundSrc, /<LocaleSwitchButton\s*\/>/);
+  const errorBoundarySrc = fs.readFileSync(path.join(root, "app/error.tsx"), "utf8");
+  assert.match(errorBoundarySrc, /<LocaleSwitchButton\s*\/>/);
+
+  assert.match(opsSrc, /formatRuntimeWarning\(w,\s*locale,\s*t\)/);
+  assert.match(localeSrc, /"Remote worker mode is active without a shared container registry/);
+  const regEntryMatch = localeSrc.match(/"REMOTE_WORKER mode without MAVIS_RUNNER_SANDBOX_REGISTRY[^"]*":\s*\n?\s*"([^"]+)"/);
+  assert.ok(regEntryMatch, "Missing legacy registry warning key");
+  assert.doesNotMatch(regEntryMatch[1], /MAVIS_RUNNER_|REMOTE_WORKER/);
+
+  const courseBuilder = fs.readFileSync(path.join(root, "src/features/courses/course-builder.tsx"), "utf8");
+  assert.match(
+    courseBuilder,
+    /<form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit=\{onSubmit\}>/,
+  );
+  assert.doesNotMatch(courseBuilder, /setAddContentError\(message\);\s*toast\.error\(message\)/);
+  assert.doesNotMatch(courseBuilder, /setEditContentError\(message\);\s*toast\.error\(message\)/);
+
+  const theoryLibSrc = fs.readFileSync(path.join(root, "src/features/workspaces/theory-library.tsx"), "utf8");
+  assert.doesNotMatch(theoryLibSrc, /\[composer,\s*composer\?\.body/);
+  assert.match(theoryLibSrc, /setEditorId\(\(current\)\s*=>\s*current\s*\?\?\s*"new"\)/);
 });

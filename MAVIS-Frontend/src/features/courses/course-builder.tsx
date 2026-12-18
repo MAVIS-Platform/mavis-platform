@@ -64,7 +64,11 @@ import {
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { ApiError } from "@/lib/errors/api-error";
-import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import {
+  getLocalizedErrorMessage,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import { api } from "@/lib/mainflow-api";
 import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
@@ -1001,11 +1005,26 @@ function AddContentDialog({
   assignments: AssignmentRow[];
   loading: boolean;
   loadError: string | null;
-  submitError: string | null;
+  submitError: unknown;
   saving: boolean;
   onSubmit: (event: React.FormEvent) => void;
   t: (en: string, vi: string) => string;
 }) {
+  const { locale, t: translate } = useLocale();
+  const activeLocale = locale === "vi" ? "vi" : "en";
+  const resolvedSubmitError = (() => {
+    if (!submitError) return "";
+    if (typeof submitError === "string") return translate(submitError);
+    if (
+      typeof submitError === "object" &&
+      submitError !== null &&
+      ("en" in submitError || "vi" in submitError || "code" in submitError) &&
+      !(submitError instanceof Error)
+    ) {
+      return resolveLocalizedMessage(submitError as LocalizedMessage, activeLocale, translate);
+    }
+    return getLocalizedErrorMessage(submitError, locale);
+  })();
   const [quizMode, setQuizMode] = useState<"library" | "compose">("library");
   const [showRepositoryPicker, setShowRepositoryPicker] = useState(false);
   const contentKind =
@@ -1049,7 +1068,7 @@ function AddContentDialog({
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent className="flex h-[min(94svh,64rem)] w-[min(96vw,88rem)] max-w-none flex-col overflow-hidden p-0">
-        <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
+        <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
           <DialogHeader className="border-b px-6 py-5">
             <DialogTitle>
               {mode === "edit"
@@ -1313,12 +1332,12 @@ function AddContentDialog({
               </section>
             )}
 
-            {submitError && (
+            {resolvedSubmitError && (
               <div
                 role="alert"
                 className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
               >
-                {submitError}
+                {resolvedSubmitError}
               </div>
             )}
           </div>
@@ -1381,8 +1400,8 @@ export function CourseBuilder({
 
   const [addingItemModuleId, setAddingItemModuleId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
-  const [addContentError, setAddContentError] = useState<string | null>(null);
-  const [editContentError, setEditContentError] = useState<string | null>(null);
+  const [addContentError, setAddContentError] = useState<unknown>(null);
+  const [editContentError, setEditContentError] = useState<unknown>(null);
   const [editingItem, setEditingItem] = useState<{
     moduleId: string;
     itemId: string;
@@ -1817,19 +1836,21 @@ export function CourseBuilder({
     const draft = draftFor(moduleId);
     setAddContentError(null);
     if (!draft.title.trim()) {
-      setAddContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
+      setAddContentError({ en: "Enter a display title.", vi: "Hãy nhập tên hiển thị." });
       return;
     }
     if (draft.type === "THEORY" && !draft.theoryAssetId && !draft.body.trim()) {
-      setAddContentError(
-        t("Select a Lesson or write its content.", "Hãy chọn bài học hoặc soạn nội dung."),
-      );
+      setAddContentError({
+        en: "Select a Lesson or write its content.",
+        vi: "Hãy chọn bài học hoặc soạn nội dung.",
+      });
       return;
     }
     if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
-      setAddContentError(
-        t("Select an analyzed Repository version.", "Hãy chọn phiên bản Repository đã phân tích."),
-      );
+      setAddContentError({
+        en: "Select an analyzed Repository version.",
+        vi: "Hãy chọn phiên bản Repository đã phân tích.",
+      });
       return;
     }
     if (
@@ -1838,17 +1859,24 @@ export function CourseBuilder({
       !draft.assignmentId &&
       draft.quizQuestions.length < 1
     ) {
-      setAddContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
+      setAddContentError({
+        en: "Select a Quiz from the library.",
+        vi: "Hãy chọn Quiz từ thư viện.",
+      });
       return;
     }
     if (draft.type === "RUNTIME_LAB" && !draft.assignmentId) {
-      setAddContentError(t("Select a Runtime/Studio Lab.", "Hãy chọn Lab có Runtime/Studio."));
+      setAddContentError({
+        en: "Select a Runtime/Studio Lab.",
+        vi: "Hãy chọn Lab có Runtime/Studio.",
+      });
       return;
     }
     if (!draftValid(draft)) {
-      setAddContentError(
-        t("Complete all required content fields.", "Hãy hoàn thành các trường nội dung bắt buộc."),
-      );
+      setAddContentError({
+        en: "Complete all required content fields.",
+        vi: "Hãy hoàn thành các trường nội dung bắt buộc.",
+      });
       return;
     }
     const body: {
@@ -1881,9 +1909,7 @@ export function CourseBuilder({
         toast.success(t(`${label} added to the milestone.`, `Đã thêm ${label} vào mốc.`));
       },
       onError: (cause) => {
-        const message = getLocalizedErrorMessage(cause, locale);
-        setAddContentError(message);
-        toast.error(message);
+        setAddContentError(cause);
       },
     });
   };
@@ -1894,22 +1920,21 @@ export function CourseBuilder({
     const draft = editingItem.draft;
     setEditContentError(null);
     if (!draft.title.trim()) {
-      setEditContentError(t("Enter a display title.", "Hãy nhập tên hiển thị."));
+      setEditContentError({ en: "Enter a display title.", vi: "Hãy nhập tên hiển thị." });
       return;
     }
     if (draft.type === "THEORY" && !draft.body.trim() && !draft.theoryAssetId) {
-      setEditContentError(
-        t(
-          "Select a Lesson from the library or enter lesson content.",
-          "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc.",
-        ),
-      );
+      setEditContentError({
+        en: "Select a Lesson from the library or enter lesson content.",
+        vi: "Hãy chọn bài học từ thư viện hoặc nhập nội dung bài đọc.",
+      });
       return;
     }
     if (draft.type === "STATIC_LAB" && !draft.referenceModelId && !draft.assignmentId) {
-      setEditContentError(
-        t("Select an analyzed Repository version.", "Hãy chọn phiên bản Repository đã phân tích."),
-      );
+      setEditContentError({
+        en: "Select an analyzed Repository version.",
+        vi: "Hãy chọn phiên bản Repository đã phân tích.",
+      });
       return;
     }
     if (
@@ -1918,17 +1943,24 @@ export function CourseBuilder({
       !draft.assignmentId &&
       draft.quizQuestions.length < 1
     ) {
-      setEditContentError(t("Select a Quiz from the library.", "Hãy chọn Quiz từ thư viện."));
+      setEditContentError({
+        en: "Select a Quiz from the library.",
+        vi: "Hãy chọn Quiz từ thư viện.",
+      });
       return;
     }
     if (draft.type === "RUNTIME_LAB" && !draft.assignmentId) {
-      setEditContentError(t("Select a Runtime/Studio Lab.", "Hãy chọn Lab có Runtime/Studio."));
+      setEditContentError({
+        en: "Select a Runtime/Studio Lab.",
+        vi: "Hãy chọn Lab có Runtime/Studio.",
+      });
       return;
     }
     if (!draftValid(draft)) {
-      setEditContentError(
-        t("Complete all required content fields.", "Hãy hoàn thành các trường nội dung bắt buộc."),
-      );
+      setEditContentError({
+        en: "Complete all required content fields.",
+        vi: "Hãy hoàn thành các trường nội dung bắt buộc.",
+      });
       return;
     }
     const body: {
@@ -1957,9 +1989,7 @@ export function CourseBuilder({
         toast.success(t("Learning content updated.", "Đã cập nhật nội dung học."));
       },
       onError: (cause) => {
-        const message = getLocalizedErrorMessage(cause, locale);
-        setEditContentError(message);
-        toast.error(message);
+        setEditContentError(cause);
       },
     });
   };
@@ -2580,7 +2610,7 @@ export function CourseBuilder({
                 className="flex max-h-[min(90svh,56rem)] min-h-0 w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-border bg-background shadow-2xl"
               >
                 {isDraft && canCreateModules && showAddModule ? (
-                  <form onSubmit={addModule} className="flex min-h-0 flex-1 flex-col">
+                  <form noValidate onSubmit={addModule} className="flex min-h-0 flex-1 flex-col">
                     <div className="flex items-center justify-between gap-2 border-b bg-card/60 px-5 py-3">
                       <div>
                         <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">

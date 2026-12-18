@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { useLocale } from "@/lib/i18n/locale-context";
+import { LocaleSwitchButton, useLocale } from "@/lib/i18n/locale-context";
 
 export default function ErrorBoundary({
   error,
@@ -11,21 +11,14 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const { locale, setLocale } = useLocale();
+  const { locale } = useLocale();
   const isVi = locale === "vi";
 
   return (
     <main role="alert" className="mx-auto max-w-lg space-y-4 p-8">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs font-semibold uppercase tracking-wider text-destructive">MAVIS</p>
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          onClick={() => setLocale(isVi ? "en" : "vi")}
-        >
-          {isVi ? "EN" : "VI"}
-        </Button>
+        <LocaleSwitchButton />
       </div>
       <h1 className="text-xl font-semibold">
         {isVi ? "Không thể hiển thị trang này" : "Something went wrong"}

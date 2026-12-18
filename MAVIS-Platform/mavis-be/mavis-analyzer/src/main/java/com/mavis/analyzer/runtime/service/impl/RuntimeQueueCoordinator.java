@@ -959,7 +959,7 @@ public class RuntimeQueueCoordinator {
             Instant lastPoll = lastWorkerPollAt;
             if (lastPoll == null) {
                 if ("READY".equals(readiness)) readiness = "DEGRADED";
-                warnings.add("No remote worker poll received yet in REMOTE_WORKER mode.");
+                warnings.add("No remote worker poll received yet.");
             } else {
                 long pollAgeSec = Math.max(0L, Duration.between(lastPoll, now).getSeconds());
                 if (pollAgeSec >= 30L) {
@@ -970,7 +970,7 @@ public class RuntimeQueueCoordinator {
         }
         if (isRemoteWorkerMode() && (sandboxRegistry == null || sandboxRegistry.isBlank())) {
             if ("READY".equals(readiness)) readiness = "DEGRADED";
-            warnings.add("REMOTE_WORKER mode without MAVIS_RUNNER_SANDBOX_REGISTRY: Dockerfile-built Labs need a shared registry so remote Worker VPSs can pull images.");
+            warnings.add("Remote worker mode is active without a shared container registry: custom Dockerfile labs require a shared image registry.");
         }
 
         long oldestWaitSec = computeOldestQueuedWaitSeconds(now);

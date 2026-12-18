@@ -152,7 +152,7 @@ test("Bug #10: Admin Health diagnostics and Accounts filter controls are localiz
   const locale = read("src/lib/i18n/locale-context.tsx");
 
   assert.match(ops, /\{t\(data\.scope\)\}/);
-  assert.match(ops, /\{t\(w\)\}/);
+  assert.match(ops, /\{formatRuntimeWarning\(w,\s*locale,\s*t\)\}/);
   assert.match(admin, /label=\{t\("Search name or email"/);
   assert.match(admin, /label=\{t\("Account status"/);
   assert.match(locale, /"Application API":\s*"API Ứng dụng"/);

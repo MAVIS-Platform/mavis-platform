@@ -531,6 +531,14 @@ class RuntimeQueueCoordinatorTest {
         var beforePoll = stub.getRuntimeHealth(Instant.now());
         assertThat(beforePoll.surveyReadiness()).isEqualTo("DEGRADED");
         assertThat(beforePoll.warnings()).anyMatch(w -> w.contains("No remote worker poll"));
+        assertThat(beforePoll.warnings()).noneMatch(w -> w.contains("MAVIS_RUNNER_") || w.contains("REMOTE_WORKER"));
+
+        ReflectionTestUtils.setField(stub, "sandboxRegistry", "");
+        var missingRegistry = stub.getRuntimeHealth(Instant.now());
+        assertThat(missingRegistry.surveyReadiness()).isEqualTo("DEGRADED");
+        assertThat(missingRegistry.warnings()).anyMatch(w -> w.contains("shared container registry"));
+        assertThat(missingRegistry.warnings()).noneMatch(w -> w.contains("MAVIS_RUNNER_") || w.contains("REMOTE_WORKER"));
+        ReflectionTestUtils.setField(stub, "sandboxRegistry", "ghcr.io/org/mavis-sandbox");
 
         stub.claimNextQueuedForRemoteWorker("worker-vps-1", "runc");
         Instant polledAt = stub.getLastWorkerPollAt();

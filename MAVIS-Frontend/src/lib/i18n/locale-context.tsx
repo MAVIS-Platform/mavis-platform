@@ -501,7 +501,11 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Audit Records": "Nhật ký hệ thống & Quản trị",
   "Audit Trail": "Nhật ký hệ thống",
   "REMOTE_WORKER mode without MAVIS_RUNNER_SANDBOX_REGISTRY: Dockerfile-built Labs need a shared registry so remote Worker VPSs can pull images.":
-    "Chế độ REMOTE_WORKER chưa cấu hình MAVIS_RUNNER_SANDBOX_REGISTRY: các bài Lab build từ Dockerfile cần một Registry dùng chung để Worker VPS từ xa có thể kéo image.",
+    "Chế độ Worker từ xa chưa cấu hình kho chứa image dùng chung: các bài Lab dùng Dockerfile cần một Registry chung để Worker tải image.",
+  "Remote worker mode is active without a shared container registry: custom Dockerfile labs require a shared image registry.":
+    "Chế độ Worker từ xa chưa cấu hình kho chứa image dùng chung: các bài Lab dùng Dockerfile cần một Registry chung để Worker tải image.",
+  "No remote worker poll received yet.":
+    "Chưa nhận được tín hiệu hoạt động từ Worker từ xa.",
   "Author & Analyze Projects": "Tạo & phân tích dự án",
   "Auto-confirm high confidence": "Tự động xác nhận mục có độ tin cậy cao",
   "Auto-detected scenario": "Kịch bản tự động nhận diện",

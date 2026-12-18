@@ -902,7 +902,9 @@ export function AdminStudioSetup() {
     readiness === "DEGRADED" &&
     Boolean(rt?.dockerReachable) &&
     (rt?.warnings?.length ?? 0) > 0 &&
-    (rt?.warnings ?? []).every((w) => /MAVIS_RUNNER_SANDBOX_REGISTRY/i.test(w));
+    (rt?.warnings ?? []).every((w) =>
+      /shared (container |image )?registry|MAVIS_RUNNER_SANDBOX_REGISTRY/i.test(w),
+    );
   const runnerHealthy = readiness === "READY" || onlyRegistryAdvisory;
   const runnerDegraded = readiness === "DEGRADED" && !onlyRegistryAdvisory;
 

@@ -107,6 +107,43 @@ export function Notice({ children }: { children: ReactNode }) {
 }
 const bytes = (n: number) => `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`;
 
+export function formatRuntimeWarning(
+  warning: string,
+  locale: string,
+  t: (en: string, vi?: string) => string,
+): string {
+  const isVi = locale === "vi";
+  if (/MAVIS_RUNNER_SANDBOX_REGISTRY|shared (container |image )?registry/i.test(warning)) {
+    return isVi
+      ? "Chế độ Worker từ xa chưa cấu hình kho chứa image dùng chung: các bài Lab dùng Dockerfile cần một Registry chung để Worker tải image."
+      : "Remote worker mode is active without a shared container registry: custom Dockerfile labs require a shared image registry.";
+  }
+  if (/No remote worker poll received yet/i.test(warning)) {
+    return isVi
+      ? "Chưa nhận được tín hiệu hoạt động từ Worker từ xa."
+      : "No remote worker poll received yet.";
+  }
+  const diskMatch = warning.match(/Host free disk space is low \((\d+)\s*MiB free;\s*threshold\s*(\d+)\s*MiB\)/i);
+  if (diskMatch) {
+    return isVi
+      ? `Dung lượng ổ đĩa trống trên máy chủ đang thấp (còn ${diskMatch[1]} MiB; ngưỡng ${diskMatch[2]} MiB).`
+      : warning;
+  }
+  const staleMatch = warning.match(/Remote worker heartbeat is stale \((\d+)s since last poll;\s*threshold\s*(\d+)s\)/i);
+  if (staleMatch) {
+    return isVi
+      ? `Tín hiệu Worker từ xa bị chậm (${staleMatch[1]} giây chưa phản hồi; ngưỡng ${staleMatch[2]} giây).`
+      : warning;
+  }
+  const waitMatch = warning.match(/Oldest queued Studio session has waited (\d+)s \(threshold (\d+)s\)/i);
+  if (waitMatch) {
+    return isVi
+      ? `Phiên Studio chờ lâu nhất đã đợi ${waitMatch[1]} giây (ngưỡng ${waitMatch[2]} giây).`
+      : warning;
+  }
+  return t(warning);
+}
+
 export function AdminCommandHeader({
   active,
   onRefresh,
@@ -680,7 +717,7 @@ export function SystemHealth() {
               {rt.warnings.length > 0 && (
                 <ul className="space-y-1.5 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-200">
                   {rt.warnings.map((w) => (
-                    <li key={w}>• {t(w)}</li>
+                    <li key={w}>• {formatRuntimeWarning(w, locale, t)}</li>
                   ))}
                 </ul>
               )}
