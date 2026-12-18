@@ -110,8 +110,14 @@ export function DataTable<T>({
   if (!rows.length)
     return (
       <EmptyState
-        title="No matching records"
-        description={emptyDescription ?? "Try another filter or create your first record."}
+        title={t("No matching records", "Không có bản ghi phù hợp")}
+        description={
+          emptyDescription ??
+          t(
+            "Try another filter or create your first record.",
+            "Hãy thử bộ lọc khác hoặc tạo bản ghi đầu tiên.",
+          )
+        }
       />
     );
   return (

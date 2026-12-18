@@ -362,4 +362,9 @@ test("C6.1 & C6.2: Admin index, oversight, reactive forms, no-traceId-on-4xx acr
   const contractsSrc = fs.readFileSync(path.join(root, "src/lib/api/contracts.ts"), "utf8");
   assert.match(contractsSrc, /createAccount:[\s\S]*fullName:\s*z\.string\(\)\.trim\(\)\.min\(1\)\.max\(255\)/);
   assert.match(contractsSrc, /createAccount:[\s\S]*password:\s*z\.string\(\)\.min\(8\)\.max\(100\)\.optional\(\)/);
+
+  const dataCompSrc = fs.readFileSync(path.join(root, "src/components/shared/data.tsx"), "utf8");
+  assert.match(dataCompSrc, /Hãy thử bộ lọc khác hoặc tạo bản ghi đầu tiên\./);
+  const localeSrc = fs.readFileSync(path.join(root, "src/lib/i18n/locale-context.tsx"), "utf8");
+  assert.match(localeSrc, /"Try another filter or create your first record\.":/);
 });

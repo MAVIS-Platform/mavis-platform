@@ -1121,6 +1121,8 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "No matching connections.": "Không có kết nối nào khớp bộ lọc.",
   "No matching items found": "Không tìm thấy mục nào phù hợp",
   "No matching records": "Không có bản ghi phù hợp",
+  "Try another filter or create your first record.":
+    "Hãy thử bộ lọc khác hoặc tạo bản ghi đầu tiên.",
   "No model published": "Chưa có mô hình",
   "No notifications": "Không có thông báo mới",
   "No notifications yet": "Chưa có thông báo nào",
