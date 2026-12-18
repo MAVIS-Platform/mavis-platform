@@ -83,15 +83,20 @@ export function QuizBuilder({
   onSaveAsset,
   onCancel,
   onImportQuiz,
+  onDraftChange,
+  hideSaveActions = false,
 }: {
   workspaceId: string;
   assignmentId?: string | undefined;
   defaultTitle?: string | undefined;
   footerAction?: React.ReactNode | undefined;
-  asset?: { id?: string; title: string; passPercent: number; questions: QuizQuestion[] } | undefined;
+  asset?:
+    { id?: string; title: string; passPercent: number; questions: QuizQuestion[] } | undefined;
   onSaveAsset?: ((draft: QuizDraft) => Promise<unknown>) | undefined;
   onCancel?: (() => void) | undefined;
   onImportQuiz?: (() => void) | undefined;
+  onDraftChange?: ((draft: QuizDraft) => void) | undefined;
+  hideSaveActions?: boolean | undefined;
 }) {
   const { t, locale } = useLocale();
   const cache = useQueryClient();
@@ -106,7 +111,10 @@ export function QuizBuilder({
   });
   const versions = useQuery({
     queryKey: ["api", "quiz-versions", workspaceId, assignmentId],
-    queryFn: ({ signal }) => api<Version[]>(`workspaces/${workspaceId}/course-labs/${assignmentId}/quiz/versions`, { signal }),
+    queryFn: ({ signal }) =>
+      api<Version[]>(`workspaces/${workspaceId}/course-labs/${assignmentId}/quiz/versions`, {
+        signal,
+      }),
     enabled: !assetMode && Boolean(assignmentId),
     retry: false,
   });
@@ -124,6 +132,11 @@ export function QuizBuilder({
   const [generationOpen, setGenerationOpen] = useState(false);
   const [showAnswerKey, setShowAnswerKey] = useState(false);
   const hydrated = useRef(false);
+  const draftChangeRef = useRef(onDraftChange);
+
+  useEffect(() => {
+    draftChangeRef.current = onDraftChange;
+  }, [onDraftChange]);
 
   useEffect(() => {
     hydrated.current = false;
@@ -149,9 +162,18 @@ export function QuizBuilder({
     }
   }, [asset, assetMode, defaultTitle, draft.data, draft.error, draft.isError]);
 
+  useEffect(() => {
+    if (!draftChangeRef.current || !hydrated.current) return;
+    draftChangeRef.current({ lesson, passPercent, questions });
+  }, [lesson, passPercent, questions]);
+
   const saveDraft = useMutation({
     mutationFn: () => {
-      const payload = { lesson: lesson.trim() || defaultTitle?.trim() || "Quiz", passPercent, questions };
+      const payload = {
+        lesson: lesson.trim() || defaultTitle?.trim() || "Quiz",
+        passPercent,
+        questions,
+      };
       return onSaveAsset
         ? onSaveAsset(payload)
         : api<QuizDraft>(draftPath, { method: "PUT", body: JSON.stringify(payload) });
@@ -160,7 +182,10 @@ export function QuizBuilder({
       setShowValidation(false);
       setMessage({ en: "Quiz draft saved.", vi: "Đã lưu bản nháp Quiz." });
       if (assetMode) onCancel?.();
-      else void cache.invalidateQueries({ queryKey: ["api", "quiz-draft", workspaceId, assignmentId] });
+      else
+        void cache.invalidateQueries({
+          queryKey: ["api", "quiz-draft", workspaceId, assignmentId],
+        });
     },
   });
   const publish = useMutation({
@@ -171,7 +196,9 @@ export function QuizBuilder({
         vi: `Đã công bố Quiz phiên bản ${result.version}.`,
       });
       void cache.invalidateQueries({ queryKey: ["api", "quiz-draft", workspaceId, assignmentId] });
-      void cache.invalidateQueries({ queryKey: ["api", "quiz-versions", workspaceId, assignmentId] });
+      void cache.invalidateQueries({
+        queryKey: ["api", "quiz-versions", workspaceId, assignmentId],
+      });
       void cache.invalidateQueries({ queryKey: ["api", "course-quiz", workspaceId, assignmentId] });
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
     },
@@ -245,7 +272,11 @@ export function QuizBuilder({
 
   const update = (index: number, patch: Partial<QuizQuestion>) => {
     setMessage(null);
-    setQuestions((current) => current.map((question, position) => (position === index ? { ...question, ...patch } : question)));
+    setQuestions((current) =>
+      current.map((question, position) =>
+        position === index ? { ...question, ...patch } : question,
+      ),
+    );
   };
   const add = (type: QuizQuestionType) => {
     setMessage(null);
@@ -413,7 +444,9 @@ export function QuizBuilder({
                 min={1}
                 max={20}
                 value={aiCount}
-                onChange={(event) => setAiCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))}
+                onChange={(event) =>
+                  setAiCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))
+                }
               />
             </label>
             {generateFromTheory.error && (
@@ -433,7 +466,9 @@ export function QuizBuilder({
               onClick={() => generateFromTheory.mutate()}
             >
               <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
-              {generateFromTheory.isPending ? t("Generating…", "Đang tạo…") : t("Generate Quiz", "Tạo Quiz")}
+              {generateFromTheory.isPending
+                ? t("Generating…", "Đang tạo…")
+                : t("Generate Quiz", "Tạo Quiz")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -445,11 +480,13 @@ export function QuizBuilder({
             getLocalizedErrorMessage(generateFromTheory.error, locale)}
         </p>
       )}
-      {!assetMode && draft.isError && !(draft.error instanceof ApiError && draft.error.status === 404) && (
-        <p role="alert" className="text-xs text-destructive">
-          {getLocalizedErrorMessage(draft.error, locale)}
-        </p>
-      )}
+      {!assetMode &&
+        draft.isError &&
+        !(draft.error instanceof ApiError && draft.error.status === 404) && (
+          <p role="alert" className="text-xs text-destructive">
+            {getLocalizedErrorMessage(draft.error, locale)}
+          </p>
+        )}
 
       <div className="min-w-0">
         <label className="block space-y-1 text-xs font-medium">
@@ -465,11 +502,13 @@ export function QuizBuilder({
       </div>
 
       <div className="flex flex-wrap gap-1 border-b pb-2">
-        {([
-          ["questions", t("Questions", "Câu hỏi")],
-          ["preview", t("Preview", "Xem trước")],
-          ...(!assetMode ? [["versions", t("Versions", "Phiên bản")]] : []),
-        ] as Array<[Tab, string]>).map(([id, label]) => (
+        {(
+          [
+            ["questions", t("Questions", "Câu hỏi")],
+            ["preview", t("Preview", "Xem trước")],
+            ...(!assetMode ? [["versions", t("Versions", "Phiên bản")]] : []),
+          ] as Array<[Tab, string]>
+        ).map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -498,28 +537,31 @@ export function QuizBuilder({
             </Button>
             <ol className="space-y-1">
               {questions.map((question, index) => {
-                const hasQuestionError = showValidation && questionErrors(question, index, locale).length > 0;
+                const hasQuestionError =
+                  showValidation && questionErrors(question, index, locale).length > 0;
                 return (
-                <li key={index}>
-                  <button
-                    type="button"
-                    onClick={() => setSelected(index)}
-                    className={`min-w-0 w-full rounded-md border px-2 py-2 text-left text-xs ${
-                      hasQuestionError
-                        ? "border-destructive bg-destructive/5"
-                        : selected === index
-                          ? "border-primary bg-primary/5"
-                          : "hover:bg-muted/50"
-                    }`}
-                  >
-                    <span className="block break-words font-semibold">
-                      {index + 1}. {question.prompt || t("Untitled question", "Câu hỏi chưa có tiêu đề")}
-                    </span>
-                    <span className="block text-muted-foreground">
-                      {t(TYPE_LABELS[question.type].en, TYPE_LABELS[question.type].vi)} · {question.points ?? 1} {t("pt", "điểm")}
-                    </span>
-                  </button>
-                </li>
+                  <li key={index}>
+                    <button
+                      type="button"
+                      onClick={() => setSelected(index)}
+                      className={`min-w-0 w-full rounded-md border px-2 py-2 text-left text-xs ${
+                        hasQuestionError
+                          ? "border-destructive bg-destructive/5"
+                          : selected === index
+                            ? "border-primary bg-primary/5"
+                            : "hover:bg-muted/50"
+                      }`}
+                    >
+                      <span className="block break-words font-semibold">
+                        {index + 1}.{" "}
+                        {question.prompt || t("Untitled question", "Câu hỏi chưa có tiêu đề")}
+                      </span>
+                      <span className="block text-muted-foreground">
+                        {t(TYPE_LABELS[question.type].en, TYPE_LABELS[question.type].vi)} ·{" "}
+                        {question.points ?? 1} {t("pt", "điểm")}
+                      </span>
+                    </button>
+                  </li>
                 );
               })}
             </ol>
@@ -640,7 +682,9 @@ export function QuizBuilder({
                           title={t("Remove option", "Xóa đáp án")}
                           onClick={() => {
                             update(selected, {
-                              options: active.options.filter((_, position) => position !== optionIndex),
+                              options: active.options.filter(
+                                (_, position) => position !== optionIndex,
+                              ),
                               ...(active.type === "MULTI_CHOICE"
                                 ? {
                                     correctOptions: (active.correctOptions ?? [])
@@ -695,16 +739,20 @@ export function QuizBuilder({
                     value={active.points ?? 1}
                     onChange={(event) =>
                       update(selected, {
-                        points: Math.min(100, Math.max(1, Math.round(Number(event.target.value) || 1))),
+                        points: Math.min(
+                          100,
+                          Math.max(1, Math.round(Number(event.target.value) || 1)),
+                        ),
                       })
                     }
                   />
                 </label>
               </div>
-
             </div>
           ) : (
-            <p className="text-sm text-muted-foreground">{t("Add a question to start.", "Thêm câu hỏi để bắt đầu.")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("Add a question to start.", "Thêm câu hỏi để bắt đầu.")}
+            </p>
           )}
         </div>
       )}
@@ -726,11 +774,17 @@ export function QuizBuilder({
               {t("Show answer key", "Hiện đáp án đúng")}
             </label>
           </div>
-          {lesson && <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">{lesson}</p>}
+          {lesson && (
+            <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">
+              {lesson}
+            </p>
+          )}
           <ol className="space-y-3">
             {questions.map((question, index) => (
               <li key={index} className="space-y-2 rounded-lg border p-3">
-                <p className="text-sm font-medium">{index + 1}. {question.prompt}</p>
+                <p className="text-sm font-medium">
+                  {index + 1}. {question.prompt}
+                </p>
                 <ul className="space-y-1 text-sm">
                   {question.options.map((option, optionIndex) => {
                     const correct =
@@ -739,7 +793,12 @@ export function QuizBuilder({
                         : question.correctOption === optionIndex;
                     const reveal = showAnswerKey && correct;
                     return (
-                      <li key={optionIndex} className={reveal ? "font-medium text-emerald-700 dark:text-emerald-300" : ""}>
+                      <li
+                        key={optionIndex}
+                        className={
+                          reveal ? "font-medium text-emerald-700 dark:text-emerald-300" : ""
+                        }
+                      >
                         {reveal ? "✓ " : "○ "}
                         {option}
                       </li>
@@ -747,7 +806,9 @@ export function QuizBuilder({
                   })}
                 </ul>
                 {showAnswerKey && question.explanation && (
-                  <p className="text-xs text-muted-foreground">{t("Explanation", "Giải thích")}: {question.explanation}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {t("Explanation", "Giải thích")}: {question.explanation}
+                  </p>
                 )}
               </li>
             ))}
@@ -761,17 +822,29 @@ export function QuizBuilder({
             <History className="size-4 text-primary" aria-hidden="true" />
             <h3 className="font-semibold">{t("Published versions", "Phiên bản đã công bố")}</h3>
           </div>
-          {versions.isPending && <p className="text-sm text-muted-foreground">{t("Loading versions…", "Đang tải phiên bản…")}</p>}
-          {versions.isError && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(versions.error, locale)}</p>}
+          {versions.isPending && (
+            <p className="text-sm text-muted-foreground">
+              {t("Loading versions…", "Đang tải phiên bản…")}
+            </p>
+          )}
+          {versions.isError && (
+            <p role="alert" className="text-sm text-destructive">
+              {getLocalizedErrorMessage(versions.error, locale)}
+            </p>
+          )}
           {!versions.isPending && !versions.isError && !versions.data?.length && (
-            <p className="text-sm text-muted-foreground">{t("No published Quiz yet.", "Chưa công bố Quiz.")}</p>
+            <p className="text-sm text-muted-foreground">
+              {t("No published Quiz yet.", "Chưa công bố Quiz.")}
+            </p>
           )}
           <ul className="divide-y rounded-lg border">
             {versions.data?.map((version) => (
               <li key={version.version} className="flex flex-wrap items-center gap-2 p-3 text-sm">
                 <Badge variant="outline">v{version.version}</Badge>
                 <span className="min-w-0 flex-1 truncate">{version.lesson}</span>
-                <span className="text-xs text-muted-foreground">{version.passPercent}% · {formatLocalizedDateTime(version.publishedAt, locale)}</span>
+                <span className="text-xs text-muted-foreground">
+                  {version.passPercent}% · {formatLocalizedDateTime(version.publishedAt, locale)}
+                </span>
               </li>
             ))}
           </ul>
@@ -779,35 +852,67 @@ export function QuizBuilder({
       )}
 
       {showValidation && errors.length > 0 && (
-        <ul role="alert" className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
-          {errors.map((error) => <li key={error}>{error}</li>)}
+        <ul
+          role="alert"
+          className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive"
+        >
+          {errors.map((error) => (
+            <li key={error}>{error}</li>
+          ))}
         </ul>
       )}
-      {message && <p role="status" className="break-words text-sm text-success">{t(message.en, message.vi)}</p>}
-      {saveDraft.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(saveDraft.error, locale)}</p>}
-      {!assetMode && publish.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(publish.error, locale)}</p>}
+      {message && (
+        <p role="status" className="break-words text-sm text-success">
+          {t(message.en, message.vi)}
+        </p>
+      )}
+      {saveDraft.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {getLocalizedErrorMessage(saveDraft.error, locale)}
+        </p>
+      )}
+      {!assetMode && publish.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {getLocalizedErrorMessage(publish.error, locale)}
+        </p>
+      )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
-        {assetMode && onCancel && (
-          <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
-            {t("Cancel", "Hủy")}
+      {!hideSaveActions && (
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+          {assetMode && onCancel && (
+            <Button type="button" size="sm" variant="ghost" onClick={onCancel}>
+              {t("Cancel", "Hủy")}
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="default"
+            disabled={saveDraft.isPending}
+            onClick={saveDraftNow}
+          >
+            <Save className="mr-1 size-4" aria-hidden="true" />
+            {saveDraft.isPending
+              ? t("Saving…", "Đang lưu…")
+              : assetMode
+                ? t("Save quiz", "Lưu Quiz")
+                : t("Save draft", "Lưu nháp")}
           </Button>
-        )}
-        <Button type="button" size="sm" variant="default" disabled={saveDraft.isPending} onClick={saveDraftNow}>
-          <Save className="mr-1 size-4" aria-hidden="true" />
-          {saveDraft.isPending
-            ? t("Saving…", "Đang lưu…")
-            : assetMode
-              ? t("Save quiz", "Lưu Quiz")
-              : t("Save draft", "Lưu nháp")}
-        </Button>
-        {!assetMode && (
-          <Button type="button" size="sm" disabled={publish.isPending || saveDraft.isPending} onClick={() => void publishNow()}>
-            {publish.isPending ? t("Publishing…", "Đang công bố…") : t("Publish version", "Công bố phiên bản")}
-          </Button>
-        )}
-        {footerAction}
-      </div>
+          {!assetMode && (
+            <Button
+              type="button"
+              size="sm"
+              disabled={publish.isPending || saveDraft.isPending}
+              onClick={() => void publishNow()}
+            >
+              {publish.isPending
+                ? t("Publishing…", "Đang công bố…")
+                : t("Publish version", "Công bố phiên bản")}
+            </Button>
+          )}
+          {footerAction}
+        </div>
+      )}
     </section>
   );
 }

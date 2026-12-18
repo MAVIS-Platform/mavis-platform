@@ -2585,7 +2585,8 @@ test("Quiz Module owns the full Quiz Builder and Lab Creation no longer owns Qui
   assert.doesNotMatch(lab, /LabQuizSection|id: "quiz"|en: "Quiz"/);
   assert.match(library, /<QuizBuilder/);
   assert.match(library, /quiz-assets/);
-  assert.doesNotMatch(library, /Add to Module|quizAssetId/);
+  assert.doesNotMatch(library, /Add to Module/);
+  assert.match(library, /composer/);
   assert.match(library, /Import Quiz/);
   assert.match(builder, /assetMode/);
   assert.match(builder, /quiz-assets\/generate/);

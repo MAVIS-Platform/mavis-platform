@@ -1,13 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { GitBranch, Network, PanelsTopLeft } from "lucide-react";
+import { GitBranch, Network, PanelsTopLeft, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { ErrorState, LoadingState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { ArchitecturePresentation } from "./architecture-presentation";
+import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 
 type PreviewMode = "diagram" | "graph";
 
@@ -38,6 +46,7 @@ export function InteractiveDiagramPreview({
   const [modelId, setModelId] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<PreviewMode>("diagram");
+  const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -48,12 +57,7 @@ export function InteractiveDiagramPreview({
   const preparedVersions = useApiQuery("referenceVersions", { workspaceId });
   const publish = useApiMutation("publishReference");
 
-  const referenceProjects = (projects.data ?? []).filter(
-    (project) =>
-      project.status === "ready" &&
-      (project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate === true),
-  );
-  const selectedProject = referenceProjects.find((project) => project.id === projectId);
+  const selectedProject = (projects.data ?? []).find((project) => project.id === projectId);
   const selectedVersion = [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision)[0];
   const isPrepared = Boolean(
     selectedVersion &&
@@ -61,12 +65,6 @@ export function InteractiveDiagramPreview({
       (version) => version.snapshot.id === selectedVersion.snapshotId,
     ),
   );
-
-  const chooseProject = (nextProjectId: string) => {
-    setProjectId(nextProjectId);
-    setModelId("");
-    setSelectedId(null);
-  };
 
   useEffect(() => {
     if (!selectedVersion || modelId === selectedVersion.id) return;
@@ -135,37 +133,68 @@ export function InteractiveDiagramPreview({
               {t("Interactive Diagram Preview", "Xem trước sơ đồ tương tác")}
             </h2>
           </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setRepositoryDialogOpen(true)}
+          >
+            <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
+            {projectId
+              ? t("Change repository", "Đổi repository")
+              : t("Add repository", "Thêm repository")}
+          </Button>
         </div>
 
-        <div className="mt-5 max-w-2xl">
-          <label className="block space-y-1.5 text-sm font-medium">
-            <span>{t("Repository", "Repository")}</span>
-            <select
-              value={projectId}
-              onChange={(event) => chooseProject(event.target.value)}
-              className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-            >
-              <option value="">
-                {t("Select a ready repository…", "Chọn repository sẵn sàng…")}
-              </option>
-              {referenceProjects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {repositoryName(project)}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
+          <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>{t("Select repository", "Chọn repository")}</DialogTitle>
+              <DialogDescription>
+                {t(
+                  "Import and analyze a new repository, or use one that is already ready in this class.",
+                  "Nhập và phân tích repository mới, hoặc dùng repository đã sẵn sàng trong lớp này.",
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <AssignmentSourcePicker
+              workspaceId={workspaceId}
+              title={t("Repository for Interactive Diagram", "Repository cho Sơ đồ tương tác")}
+              usageContext="repository"
+              onChange={() => undefined}
+              onVersionChange={(version, pending) => {
+                if (pending || !version.projectId || !version.modelId) return;
+                setProjectId(version.projectId);
+                setModelId(version.modelId);
+                setRepositoryDialogOpen(false);
+              }}
+              onAnalysisComplete={(version) => {
+                setProjectId(version.projectId);
+                setModelId(version.modelId);
+                setRepositoryDialogOpen(false);
+                void projects.refetch();
+                void preparedVersions.refetch();
+              }}
+            />
+          </DialogContent>
+        </Dialog>
 
-        {referenceProjects.length === 0 && (
+        {!projectId && (
           <p
             role="status"
             className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground"
           >
             {t(
-              "Add and analyze a reference repository before reviewing an interactive diagram.",
-              "Hãy thêm và phân tích repository tham chiếu trước khi xem sơ đồ tương tác.",
+              "Add or select a repository first. Its analyzed architecture will be used to create this interactive diagram.",
+              "Hãy thêm hoặc chọn repository trước. Kiến trúc đã phân tích của nó sẽ được dùng để tạo sơ đồ tương tác.",
             )}
+          </p>
+        )}
+        {projectId && selectedProject && (
+          <p className="mt-4 flex items-center gap-2 rounded-xl border bg-muted/20 p-3 text-sm">
+            <GitBranch className="size-4 text-primary" aria-hidden="true" />
+            <span>{t("Repository ready:", "Repository đã chọn:")}</span>
+            <strong>{repositoryName(selectedProject)}</strong>
           </p>
         )}
         {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 && (

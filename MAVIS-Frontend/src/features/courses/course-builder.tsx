@@ -75,6 +75,7 @@ import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { TheoryLibrary } from "@/features/workspaces/theory-library";
+import { QuizLibrary } from "@/features/courses/quiz-library";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
@@ -231,14 +232,6 @@ type AssignmentRow = {
       }
     | null
     | undefined;
-};
-
-type QuizAssetRow = {
-  id: string;
-  title: string;
-  description: string | null;
-  passPercent: number;
-  questions: InlineQuizQuestion[];
 };
 
 type InlineQuizQuestion = {
@@ -814,37 +807,6 @@ function ItemFields({
   );
 }
 
-function ComposerModeSwitch({
-  value,
-  onChange,
-  libraryLabel,
-  createLabel,
-}: {
-  value: "library" | "compose";
-  onChange: (value: "library" | "compose") => void;
-  libraryLabel: string;
-  createLabel: string;
-}) {
-  return (
-    <div className="inline-flex rounded-lg border bg-muted/30 p-1 text-xs font-semibold">
-      <button
-        type="button"
-        onClick={() => onChange("library")}
-        className={`rounded-md px-3 py-1.5 ${value === "library" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`}
-      >
-        {libraryLabel}
-      </button>
-      <button
-        type="button"
-        onClick={() => onChange("compose")}
-        className={`rounded-md px-3 py-1.5 ${value === "compose" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"}`}
-      >
-        {createLabel}
-      </button>
-    </div>
-  );
-}
-
 function ComposerStep({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-3 rounded-xl border bg-muted/[0.12] p-4">
@@ -876,107 +838,6 @@ function ComposerTitleInput({
   );
 }
 
-function InlineQuizComposer({
-  draft,
-  onChange,
-  t,
-}: {
-  draft: ItemDraft;
-  onChange: (patch: Partial<ItemDraft>) => void;
-  t: (en: string, vi: string) => string;
-}) {
-  const questions = draft.quizQuestions;
-  const updateQuestion = (index: number, patch: Partial<InlineQuizQuestion>) =>
-    onChange({
-      quizAssetId: "",
-      quizQuestions: questions.map((question, current) =>
-        current === index ? { ...question, ...patch } : question,
-      ),
-    });
-  return (
-    <div className="space-y-3 rounded-xl border bg-muted/15 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm font-semibold">{t("Quiz questions", "Câu hỏi Quiz")}</p>
-        <label className="flex items-center gap-2 text-xs font-medium">
-          {t("Pass", "Điểm đạt")}
-          <Input
-            className="h-8 w-20"
-            type="number"
-            min={1}
-            max={100}
-            value={draft.passPercent}
-            onChange={(event) =>
-              onChange({ quizAssetId: "", passPercent: Number(event.target.value) })
-            }
-          />
-          %
-        </label>
-      </div>
-      {questions.map((question, index) => (
-        <div key={index} className="space-y-2 rounded-lg border bg-background p-3">
-          <div className="flex gap-2">
-            <Input
-              value={question.prompt}
-              placeholder={t("Question prompt", "Nội dung câu hỏi")}
-              onChange={(event) => updateQuestion(index, { prompt: event.target.value })}
-            />
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              aria-label={t("Remove question", "Xóa câu hỏi")}
-              onClick={() =>
-                onChange({ quizQuestions: questions.filter((_, current) => current !== index) })
-              }
-            >
-              <Trash2 className="size-4" />
-            </Button>
-          </div>
-          <Textarea
-            rows={3}
-            value={question.options.join("\n")}
-            placeholder={t("One answer option per line", "Mỗi dòng là một phương án")}
-            onChange={(event) => updateQuestion(index, { options: event.target.value.split("\n") })}
-          />
-          <label className="block space-y-1 text-xs font-medium">
-            <span>{t("Correct option", "Đáp án đúng")}</span>
-            <select
-              className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-              value={question.correctOption}
-              onChange={(event) =>
-                updateQuestion(index, { correctOption: Number(event.target.value) })
-              }
-            >
-              {question.options.map((option, optionIndex) => (
-                <option key={optionIndex} value={optionIndex}>
-                  {optionIndex + 1}. {option || t("Option", "Phương án")}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-      ))}
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        onClick={() =>
-          onChange({
-            quizAssetId: "",
-            quizQuestions: [
-              ...questions,
-              { prompt: "", options: ["", ""], correctOption: 0, explanation: "", points: 1 },
-            ],
-          })
-        }
-      >
-        <Plus className="mr-1.5 size-3.5" />
-        {t("Add question", "Thêm câu hỏi")}
-      </Button>
-    </div>
-  );
-}
-
 function AddContentDialog({
   mode = "create",
   open,
@@ -985,7 +846,6 @@ function AddContentDialog({
   module,
   draft,
   onChange,
-  quizAssets,
   assignments,
   loading,
   loadError,
@@ -1001,7 +861,6 @@ function AddContentDialog({
   module: Module | null;
   draft: ItemDraft;
   onChange: (patch: Partial<ItemDraft>) => void;
-  quizAssets: QuizAssetRow[];
   assignments: AssignmentRow[];
   loading: boolean;
   loadError: string | null;
@@ -1025,8 +884,7 @@ function AddContentDialog({
     }
     return getLocalizedErrorMessage(submitError, locale);
   })();
-  const [quizMode, setQuizMode] = useState<"library" | "compose">("library");
-  const [showRepositoryPicker, setShowRepositoryPicker] = useState(false);
+  const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
   const contentKind =
     draft.type === "THEORY"
       ? "LESSON"
@@ -1036,7 +894,6 @@ function AddContentDialog({
           ? "QUIZ"
           : "PRACTICE";
   const studioLabs = assignments.filter((assignment) => assignment.requireRuntimeTrace);
-  const selectedQuiz = quizAssets.find((asset) => asset.id === draft.quizAssetId);
   const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
     (assignment) => assignment.id === draft.assignmentId,
   );
@@ -1052,13 +909,12 @@ function AddContentDialog({
             : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
 
   const selectKind = (kind: "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE") => {
-    setShowRepositoryPicker(kind === "PRACTICE");
+    setRepositoryDialogOpen(false);
     if (kind === "LESSON") {
       onChange({ ...emptyDraft(), type: "THEORY", lessonKind: "THEORY" });
     } else if (kind === "DIAGRAM") {
       onChange({ ...emptyDraft(), type: "STATIC_LAB", lessonKind: "ARCHITECTURE" });
     } else if (kind === "QUIZ") {
-      setQuizMode("library");
       onChange({ ...emptyDraft(), type: "QUIZ" });
     } else {
       onChange({ ...emptyDraft(), type: "RUNTIME_LAB" });
@@ -1173,65 +1029,25 @@ function AddContentDialog({
 
             {contentKind === "QUIZ" && (
               <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
-                <ComposerTitleInput
-                  label={t("Quiz title", "Tên Quiz")}
-                  value={draft.title}
-                  onChange={(title) => onChange({ title })}
+                <QuizLibrary
+                  embedded
+                  workspaceId={workspaceId}
+                  composer={{
+                    quizAssetId: draft.quizAssetId,
+                    title: draft.title,
+                    description: draft.description,
+                    passPercent: draft.passPercent,
+                    questions: draft.quizQuestions,
+                    onChange: ({ quizAssetId, title, description, passPercent, questions }) =>
+                      onChange({
+                        quizAssetId,
+                        title,
+                        description,
+                        passPercent,
+                        quizQuestions: questions,
+                      }),
+                  }}
                 />
-                <ComposerModeSwitch
-                  value={quizMode}
-                  onChange={setQuizMode}
-                  libraryLabel={t("Choose from Library", "Chọn từ Thư viện")}
-                  createLabel={t("Create in Composer", "Tạo ngay tại đây")}
-                />
-                {quizMode === "library" ? (
-                  <label className="block space-y-1.5 text-sm font-medium">
-                    <span>{t("Select Quiz", "Chọn Quiz")}</span>
-                    <select
-                      className="w-full rounded-md border bg-background px-3 py-2.5"
-                      value={draft.quizAssetId}
-                      onChange={(event) => {
-                        const asset = quizAssets.find((entry) => entry.id === event.target.value);
-                        onChange({
-                          quizAssetId: event.target.value,
-                          title: asset?.title ?? draft.title,
-                          description: asset?.description ?? draft.description,
-                          passPercent: asset?.passPercent ?? draft.passPercent,
-                          quizQuestions: asset?.questions ?? draft.quizQuestions,
-                        });
-                      }}
-                    >
-                      <option value="">{t("Choose a Quiz…", "Chọn một Quiz…")}</option>
-                      {quizAssets.map((asset) => (
-                        <option key={asset.id} value={asset.id}>
-                          {asset.title}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : (
-                  <InlineQuizComposer draft={draft} onChange={onChange} t={t} />
-                )}
-                {draft.assignmentId && !draft.quizAssetId && (
-                  <p className="rounded-lg border bg-muted/20 p-3 text-xs text-muted-foreground">
-                    {t(
-                      "This Quiz uses the questions published for its linked Lab module. You can update its display title or required setting directly.",
-                      "Bài Quiz này dùng bộ câu hỏi đã xuất bản theo Lab của chương. Bạn có thể cập nhật tên hiển thị hoặc tùy chọn bắt buộc.",
-                    )}
-                  </p>
-                )}
-                {selectedQuiz && (
-                  <div className="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2">
-                    <p className="text-sm">
-                      <strong>{t("Questions", "Số câu hỏi")}:</strong>{" "}
-                      {selectedQuiz.questions.length}
-                    </p>
-                    <p className="text-sm">
-                      <strong>{t("Pass percentage", "Điểm đạt")}:</strong>{" "}
-                      {selectedQuiz.passPercent}%
-                    </p>
-                  </div>
-                )}
               </section>
             )}
 
@@ -1253,82 +1069,107 @@ function AddContentDialog({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setShowRepositoryPicker((open) => !open)}
+                    onClick={() => setRepositoryDialogOpen(true)}
                   >
                     <GitFork className="mr-1.5 size-3.5" aria-hidden="true" />
-                    {showRepositoryPicker
-                      ? t("Use prepared repository", "Dùng repository đã chuẩn bị")
+                    {draft.referenceModelId
+                      ? t("Change repository", "Đổi repository")
                       : t("Add repository", "Thêm repository")}
                   </Button>
-                  {showRepositoryPicker && (
-                    <div className="rounded-xl border bg-muted/15 p-3">
-                      <AssignmentSourcePicker
-                        workspaceId={workspaceId}
-                        title={t("Repository for Studio Live", "Repository cho Studio Live")}
-                        usageContext="lab"
-                        onChange={(modelId, pending) => {
-                          if (!pending && modelId) onChange({ referenceModelId: modelId });
-                        }}
-                        onVersionChange={(version, pending) => {
-                          if (!pending) onChange({ referenceModelId: version.modelId });
-                        }}
-                        onAnalysisComplete={(version) =>
-                          onChange({ referenceModelId: version.modelId })
-                        }
-                      />
-                    </div>
-                  )}
                 </ComposerStep>
-                <ComposerStep title={t("2. Studio Lab", "2. Studio Lab")}>
-                  <label className="block space-y-1.5 text-sm font-medium">
-                    <span>{t("Select Studio Lab", "Chọn Studio Lab")}</span>
-                    <select
-                      className="w-full rounded-md border bg-background px-3 py-2.5"
-                      value={draft.assignmentId}
-                      onChange={(event) => {
-                        const lab = studioLabs.find((entry) => entry.id === event.target.value);
-                        onChange({
-                          assignmentId: event.target.value,
-                          title: lab?.title ?? "",
-                          referenceModelId: lab?.referenceSource?.modelId ?? draft.referenceModelId,
-                          description:
-                            lab?.instructions
-                              ?.split("\n")[0]
-                              ?.replace(/^#+\s*/, "")
-                              .slice(0, 160) ?? "",
-                        });
+                <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
+                  <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
+                    <DialogHeader>
+                      <DialogTitle>{t("Select repository", "Chọn repository")}</DialogTitle>
+                      <DialogDescription>
+                        {t(
+                          "Import and analyze a new repository, or use one that is already ready in this class.",
+                          "Nhập và phân tích repository mới, hoặc dùng repository đã sẵn sàng trong lớp này.",
+                        )}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <AssignmentSourcePicker
+                      workspaceId={workspaceId}
+                      title={t("Repository for Studio Live", "Repository cho Studio Live")}
+                      usageContext="lab"
+                      onChange={(modelId, pending) => {
+                        if (!pending && modelId) onChange({ referenceModelId: modelId });
                       }}
-                    >
-                      <option value="">
-                        {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
-                      </option>
-                      {studioLabs.map((lab) => (
-                        <option key={lab.id} value={lab.id}>
-                          {lab.title}
+                      onVersionChange={(version, pending) => {
+                        if (pending || !version.modelId) return;
+                        onChange({ referenceModelId: version.modelId });
+                        setRepositoryDialogOpen(false);
+                      }}
+                      onAnalysisComplete={(version) => {
+                        onChange({ referenceModelId: version.modelId });
+                        setRepositoryDialogOpen(false);
+                      }}
+                    />
+                  </DialogContent>
+                </Dialog>
+                {!draft.referenceModelId ? (
+                  <p
+                    role="status"
+                    className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground"
+                  >
+                    {t(
+                      "Add or select a repository before choosing a Studio Lab.",
+                      "Hãy thêm hoặc chọn repository trước khi chọn Studio Lab.",
+                    )}
+                  </p>
+                ) : (
+                  <ComposerStep title={t("2. Studio Lab", "2. Studio Lab")}>
+                    <label className="block space-y-1.5 text-sm font-medium">
+                      <span>{t("Select Studio Lab", "Chọn Studio Lab")}</span>
+                      <select
+                        className="w-full rounded-md border bg-background px-3 py-2.5"
+                        value={draft.assignmentId}
+                        onChange={(event) => {
+                          const lab = studioLabs.find((entry) => entry.id === event.target.value);
+                          onChange({
+                            assignmentId: event.target.value,
+                            title: lab?.title ?? "",
+                            referenceModelId:
+                              lab?.referenceSource?.modelId ?? draft.referenceModelId,
+                            description:
+                              lab?.instructions
+                                ?.split("\n")[0]
+                                ?.replace(/^#+\s*/, "")
+                                .slice(0, 160) ?? "",
+                          });
+                        }}
+                      >
+                        <option value="">
+                          {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
                         </option>
-                      ))}
-                    </select>
-                  </label>
-                  {!loading && studioLabs.length === 0 && (
-                    <p
-                      role="alert"
-                      className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
-                    >
-                      {t(
-                        "No Runtime/Studio Lab is ready. Configure Studio Live first.",
-                        "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.",
-                      )}
-                    </p>
-                  )}
-                  {selectedLab && (
-                    <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
-                      {t(
-                        "The student mission and completion criteria are managed in MAVIS Studio.",
-                        "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
-                      )}
-                    </p>
-                  )}
-                </ComposerStep>
+                        {studioLabs.map((lab) => (
+                          <option key={lab.id} value={lab.id}>
+                            {lab.title}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {!loading && studioLabs.length === 0 && (
+                      <p
+                        role="alert"
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
+                      >
+                        {t(
+                          "No Runtime/Studio Lab is ready. Configure Studio Live first.",
+                          "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.",
+                        )}
+                      </p>
+                    )}
+                    {selectedLab && (
+                      <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
+                        {t(
+                          "The student mission and completion criteria are managed in MAVIS Studio.",
+                          "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
+                        )}
+                      </p>
+                    )}
+                  </ComposerStep>
+                )}
               </section>
             )}
 
@@ -1414,14 +1255,6 @@ export function CourseBuilder({
     moduleId: string;
     item: Item;
   } | null>(null);
-  const quizAssets = useQuery({
-    queryKey: ["api", "quiz-assets", workspaceId],
-    queryFn: ({ signal }) =>
-      api<QuizAssetRow[]>(`workspaces/${workspaceId}/quiz-assets`, { signal }),
-    enabled: Boolean(workspaceId && (addingItemModuleId || editingItem)),
-    retry: false,
-  });
-
   const [selectedItem, setSelectedItem] = useState<{ moduleId: string; itemId: string } | null>(
     null,
   );
@@ -2000,13 +1833,12 @@ export function CourseBuilder({
   const editingItemModule = editingItem
     ? (modules.find((mod) => mod.id === editingItem.moduleId) ?? null)
     : null;
-  const contentLibraryError =
-    quizAssets.isError || assignments.isError
-      ? t(
-          "Some content libraries could not be loaded. Close the popup and try again.",
-          "Không tải được một số thư viện nội dung. Hãy đóng popup và thử lại.",
-        )
-      : null;
+  const contentLibraryError = assignments.isError
+    ? t(
+        "Some content libraries could not be loaded. Close the popup and try again.",
+        "Không tải được một số thư viện nội dung. Hãy đóng popup và thử lại.",
+      )
+    : null;
 
   const isDrawerVisible = Boolean(
     (isDraft && canCreateModules && showAddModule) ||
@@ -2928,9 +2760,8 @@ export function CourseBuilder({
             setAddContentError(null);
           }
         }}
-        quizAssets={quizAssets.data ?? []}
         assignments={assignmentRows}
-        loading={quizAssets.isPending || assignments.isPending}
+        loading={assignments.isPending}
         loadError={contentLibraryError}
         submitError={addContentError}
         saving={course.addItem.isPending}
@@ -2960,9 +2791,8 @@ export function CourseBuilder({
           );
           setEditContentError(null);
         }}
-        quizAssets={quizAssets.data ?? []}
         assignments={assignmentRows}
-        loading={quizAssets.isPending || assignments.isPending}
+        loading={assignments.isPending}
         loadError={contentLibraryError}
         submitError={editContentError}
         saving={course.updateItem.isPending}

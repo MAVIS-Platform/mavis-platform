@@ -1,30 +1,88 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileQuestion, Library, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmDialog } from "@/components/shared/forms";
 import { ErrorState } from "@/components/shared/request-state";
 import { QuizBuilder } from "@/features/assignments/quiz-builder";
-import { emptyQuestion, parseNotebookLmQuiz, parseQuizCsv, parseQuizJson, type QuizDraft, type QuizQuestion } from "@/features/assignments/quiz-types";
+import {
+  emptyQuestion,
+  parseNotebookLmQuiz,
+  parseQuizCsv,
+  parseQuizJson,
+  type QuizDraft,
+  type QuizQuestion,
+} from "@/features/assignments/quiz-types";
 import { api } from "@/lib/mainflow-api";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "./course-setup-flow-navigation";
 
-type QuizAsset = { id: string; title: string; description: string | null; passPercent: number; questions: QuizQuestion[]; updatedAt: string };
-type QuizCatalog = { reusableQuizzes: Array<{ id: string; sourceWorkspaceId: string; sourceWorkspaceName: string; title: string; description: string | null; passPercent: number; questions: QuizQuestion[]; updatedAt: string }> };
+type QuizAsset = {
+  id: string;
+  title: string;
+  description: string | null;
+  passPercent: number;
+  questions: QuizQuestion[];
+  updatedAt: string;
+};
+type QuizCatalog = {
+  reusableQuizzes: Array<{
+    id: string;
+    sourceWorkspaceId: string;
+    sourceWorkspaceName: string;
+    title: string;
+    description: string | null;
+    passPercent: number;
+    questions: QuizQuestion[];
+    updatedAt: string;
+  }>;
+};
 type ImportFormat = "notebooklm" | "json" | "csv";
 
-const NEW_ASSET: QuizAsset = { id: "new", title: "", description: "", passPercent: 80, questions: [emptyQuestion()], updatedAt: "" };
+const NEW_ASSET: QuizAsset = {
+  id: "new",
+  title: "",
+  description: "",
+  passPercent: 80,
+  questions: [emptyQuestion()],
+  updatedAt: "",
+};
 
-export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
+type QuizLibraryProps = {
+  workspaceId: string;
+  embedded?: boolean;
+  composer?: {
+    quizAssetId: string;
+    title: string;
+    description: string;
+    passPercent: number;
+    questions: QuizQuestion[];
+    onChange: (draft: {
+      quizAssetId: string;
+      title: string;
+      description: string;
+      passPercent: number;
+      questions: QuizQuestion[];
+    }) => void;
+  };
+};
+
+export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLibraryProps) {
   const params = useSearchParams();
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const { locale, t } = useLocale();
@@ -41,32 +99,111 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
   const [error, setError] = useState<unknown>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizAsset | null>(null);
 
-  const assets = useQuery({ queryKey: ["api", "quiz-assets", workspaceId], queryFn: ({ signal }) => api<QuizAsset[]>(`workspaces/${workspaceId}/quiz-assets`, { signal }) });
-  const catalog = useQuery({ queryKey: ["api", "quiz-catalog", workspaceId], queryFn: ({ signal }) => api<QuizCatalog>(`workspaces/${workspaceId}/quiz-assets/catalog`, { signal }), enabled: Boolean(workspaceId && catalogOpen), retry: false });
-  const existingTitles = useMemo(() => new Set((assets.data ?? []).map((item) => item.title.trim().toLowerCase())), [assets.data]);
-  const invalidate = async () => cache.invalidateQueries({ queryKey: ["api", "quiz-assets", workspaceId] });
-  const remove = useMutation({ mutationFn: (id: string) => api<null>(`workspaces/${workspaceId}/quiz-assets/${id}`, { method: "DELETE" }), onSuccess: () => void invalidate() });
+  useEffect(() => {
+    if (!composer) return;
+    setEditing((current) => {
+      const next = {
+        id: composer.quizAssetId || "composer",
+        title: composer.title,
+        description: composer.description,
+        passPercent: composer.passPercent,
+        questions: composer.questions.length ? composer.questions : [emptyQuestion()],
+        updatedAt: "",
+      };
+      return current &&
+        current.id === next.id &&
+        current.title === next.title &&
+        current.passPercent === next.passPercent &&
+        JSON.stringify(current.questions) === JSON.stringify(next.questions)
+        ? current
+        : next;
+    });
+  }, [composer]);
+
+  const assets = useQuery({
+    queryKey: ["api", "quiz-assets", workspaceId],
+    queryFn: ({ signal }) => api<QuizAsset[]>(`workspaces/${workspaceId}/quiz-assets`, { signal }),
+  });
+  const catalog = useQuery({
+    queryKey: ["api", "quiz-catalog", workspaceId],
+    queryFn: ({ signal }) =>
+      api<QuizCatalog>(`workspaces/${workspaceId}/quiz-assets/catalog`, { signal }),
+    enabled: Boolean(workspaceId && catalogOpen),
+    retry: false,
+  });
+  const existingTitles = useMemo(
+    () => new Set((assets.data ?? []).map((item) => item.title.trim().toLowerCase())),
+    [assets.data],
+  );
+  const invalidate = async () =>
+    cache.invalidateQueries({ queryKey: ["api", "quiz-assets", workspaceId] });
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      api<null>(`workspaces/${workspaceId}/quiz-assets/${id}`, { method: "DELETE" }),
+    onSuccess: () => void invalidate(),
+  });
   const importPreset = useMutation({
-    mutationFn: (preset: Omit<QuizAsset, "id" | "updatedAt">) => api<QuizAsset>(`workspaces/${workspaceId}/quiz-assets`, { method: "POST", body: JSON.stringify(preset) }),
-    onSuccess: () => { void invalidate(); setError(null); },
+    mutationFn: (preset: Omit<QuizAsset, "id" | "updatedAt">) =>
+      api<QuizAsset>(`workspaces/${workspaceId}/quiz-assets`, {
+        method: "POST",
+        body: JSON.stringify(preset),
+      }),
+    onSuccess: (asset) => {
+      void invalidate();
+      if (composer) {
+        setEditing(asset);
+        composer.onChange({
+          quizAssetId: asset.id,
+          title: asset.title,
+          description: asset.description ?? "",
+          passPercent: asset.passPercent,
+          questions: asset.questions,
+        });
+        setCatalogOpen(false);
+      }
+      setError(null);
+    },
     onError: (cause) => setError(cause),
   });
   const saveAsset = async (draft: QuizDraft) => {
     const isUpdate = Boolean(editing && editing.id !== "new");
-    const saved = await api<QuizAsset>(isUpdate ? `workspaces/${workspaceId}/quiz-assets/${editing!.id}` : `workspaces/${workspaceId}/quiz-assets`, {
-      method: isUpdate ? "PUT" : "POST",
-      body: JSON.stringify({ title: draft.lesson, description: editing?.description ?? "", passPercent: draft.passPercent, questions: draft.questions }),
-    });
-    await invalidate(); setError(null); return saved;
+    const saved = await api<QuizAsset>(
+      isUpdate
+        ? `workspaces/${workspaceId}/quiz-assets/${editing!.id}`
+        : `workspaces/${workspaceId}/quiz-assets`,
+      {
+        method: isUpdate ? "PUT" : "POST",
+        body: JSON.stringify({
+          title: draft.lesson,
+          description: editing?.description ?? "",
+          passPercent: draft.passPercent,
+          questions: draft.questions,
+        }),
+      },
+    );
+    await invalidate();
+    setError(null);
+    return saved;
   };
   const submitImportedQuiz = () => {
     setImportErrors([]);
     try {
-      const parsed = importFormat === "json" ? parseQuizJson(importText) : importFormat === "csv" ? parseQuizCsv(importText) : parseNotebookLmQuiz(importText);
+      const parsed =
+        importFormat === "json"
+          ? parseQuizJson(importText)
+          : importFormat === "csv"
+            ? parseQuizCsv(importText)
+            : parseNotebookLmQuiz(importText);
       const title = parsed.draft.lesson.trim() || importTitle.trim();
       const errors = [...parsed.errors];
-      if (!title) errors.unshift(t("Quiz title is required for this import.", "Cần có tiêu đề Quiz khi nhập."));
-      if (errors.length) { setImportErrors(errors); return; }
+      if (!title)
+        errors.unshift(
+          t("Quiz title is required for this import.", "Cần có tiêu đề Quiz khi nhập."),
+        );
+      if (errors.length) {
+        setImportErrors(errors);
+        return;
+      }
       setEditing({
         ...NEW_ASSET,
         title,
@@ -78,62 +215,313 @@ export function QuizLibrary({ workspaceId }: { workspaceId: string }) {
       setImportText("");
       setImportTitle("");
       setImportErrors([]);
-    } catch (cause) { setImportErrors([getLocalizedErrorMessage(cause, locale)]); }
+    } catch (cause) {
+      setImportErrors([getLocalizedErrorMessage(cause, locale)]);
+    }
   };
 
-  const content = <section className="space-y-5" aria-labelledby="quiz-library-title">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 id="quiz-library-title" className="text-2xl font-bold">{t("Quizzes", "Danh sách Quiz")}</h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}><Library className="mr-1.5 size-4" aria-hidden="true" />{t("Quiz Library", "Thư viện Quiz")}</Button>
+  const content = (
+    <section className="space-y-5" aria-labelledby="quiz-library-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="quiz-library-title" className="text-2xl font-bold">
+          {t("Quizzes", "Danh sách Quiz")}
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
+            <Library className="mr-1.5 size-4" aria-hidden="true" />
+            {t("Quiz Library", "Thư viện Quiz")}
+          </Button>
+        </div>
       </div>
-    </div>
 
-    <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}><DialogContent className="sm:max-w-2xl"><DialogHeader><DialogTitle>{t("Quiz Library", "Thư viện Quiz")}</DialogTitle><DialogDescription>{t("Reuse Quizzes created earlier in your other classes.", "Dùng lại các Quiz đã tạo trước đó ở lớp khác.")}</DialogDescription></DialogHeader>
-      <Input value={catalogSearch} onChange={(event) => setCatalogSearch(event.target.value)} placeholder={t("Search quizzes…", "Tìm kiếm Quiz…")} />
-      <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
-        {(catalog.data?.reusableQuizzes ?? []).filter((item) => { const term = catalogSearch.trim().toLowerCase(); return !term || item.title.toLowerCase().includes(term) || item.sourceWorkspaceName.toLowerCase().includes(term); }).map((item) => {
-          const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
-          return <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm"><div className="min-w-0 flex-1 space-y-0.5"><div className="flex flex-wrap items-center gap-1.5"><Badge variant="secondary" className="text-[10px]">{item.sourceWorkspaceName}</Badge><span className="truncate font-semibold">{item.title}</span></div><p className="text-xs text-muted-foreground">{item.questions.length} {t("questions", "câu hỏi")} · {item.passPercent}%</p></div><Button type="button" size="sm" variant={alreadyAdded ? "secondary" : "default"} disabled={importPreset.isPending || alreadyAdded} onClick={() => importPreset.mutate({ title: item.title, description: item.description, passPercent: item.passPercent, questions: item.questions })}>{alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}</Button></div>;
-        })}
-        {!catalog.isPending && !(catalog.data?.reusableQuizzes ?? []).length && <p className="py-4 text-center text-sm text-muted-foreground">{t("No reusable Quizzes yet.", "Chưa có Quiz nào để dùng lại.")}</p>}
-      </div>
-    </DialogContent></Dialog>
+      <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t("Quiz Library", "Thư viện Quiz")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Reuse Quizzes created earlier in your other classes.",
+                "Dùng lại các Quiz đã tạo trước đó ở lớp khác.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            value={catalogSearch}
+            onChange={(event) => setCatalogSearch(event.target.value)}
+            placeholder={t("Search quizzes…", "Tìm kiếm Quiz…")}
+          />
+          <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+            {(catalog.data?.reusableQuizzes ?? [])
+              .filter((item) => {
+                const term = catalogSearch.trim().toLowerCase();
+                return (
+                  !term ||
+                  item.title.toLowerCase().includes(term) ||
+                  item.sourceWorkspaceName.toLowerCase().includes(term)
+                );
+              })
+              .map((item) => {
+                const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="secondary" className="text-[10px]">
+                          {item.sourceWorkspaceName}
+                        </Badge>
+                        <span className="truncate font-semibold">{item.title}</span>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {item.questions.length} {t("questions", "câu hỏi")} · {item.passPercent}%
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={alreadyAdded ? "secondary" : "default"}
+                      disabled={importPreset.isPending || alreadyAdded}
+                      onClick={() =>
+                        importPreset.mutate({
+                          title: item.title,
+                          description: item.description,
+                          passPercent: item.passPercent,
+                          questions: item.questions,
+                        })
+                      }
+                    >
+                      {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
+                    </Button>
+                  </div>
+                );
+              })}
+            {!catalog.isPending && !(catalog.data?.reusableQuizzes ?? []).length && (
+              <p className="py-4 text-center text-sm text-muted-foreground">
+                {t("No reusable Quizzes yet.", "Chưa có Quiz nào để dùng lại.")}
+              </p>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
 
-    {!editing && <button type="button" onClick={() => setEditing({ ...NEW_ASSET, questions: [emptyQuestion()] })} className="flex min-h-32 w-full flex-col items-center justify-center rounded-xl border border-dashed border-primary/45 bg-primary/[0.03] p-5 text-center transition-colors hover:border-primary hover:bg-primary/[0.06]"><span className="mb-2 grid size-9 place-items-center rounded-full border border-dashed border-primary/60 text-primary"><Plus className="size-5" aria-hidden="true" /></span><span className="font-semibold">{t("Add Quiz", "Thêm Quiz")}</span><span className="mt-1 text-xs text-muted-foreground">{t("Create a new Quiz.", "Tạo một Quiz mới.")}</span></button>}
-    {editing && <QuizBuilder key={`${editing.id}-${editorRevision}`} workspaceId={workspaceId} asset={editing} onSaveAsset={saveAsset} onCancel={() => setEditing(null)} onImportQuiz={() => setImportOpen(true)} />}
-    {Boolean(error) && <ErrorState error={error} />}
-    <div className="grid gap-3">
-      {(assets.data ?? []).map((asset) => <article key={asset.id} className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card p-4"><span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary"><FileQuestion className="size-5" aria-hidden="true" /></span><div className="min-w-48 flex-1"><h3 className="font-bold">{asset.title}</h3><p className="text-sm text-muted-foreground">{asset.questions.length} {t("questions", "câu hỏi")} · {asset.passPercent}%</p></div><Button size="icon" variant="ghost" aria-label={t("Edit Quiz", "Sửa Quiz")} onClick={() => setEditing(asset)}><Pencil className="size-4" aria-hidden="true" /></Button><Button size="icon" variant="ghost" aria-label={t("Delete Quiz", "Xóa Quiz")} onClick={() => { remove.reset(); setDeleteTarget(asset); }}><Trash2 className="size-4" aria-hidden="true" /></Button></article>)}
-      {!assets.isLoading && !assets.data?.length && <p className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">{t("No Quizzes yet.", "Chưa có Quiz nào.")}</p>}
-    </div>
-
-    <ConfirmDialog
-      open={Boolean(deleteTarget)}
-      onOpenChange={(open) => {
-        if (!open && !remove.isPending) {
-          setDeleteTarget(null);
-          remove.reset();
-        }
-      }}
-      title={t("Delete Quiz?", "Xóa bài Quiz?")}
-      description={t(
-        "This permanently removes this Quiz from the library.",
-        "Thao tác này sẽ xóa vĩnh viễn bài Quiz khỏi thư viện.",
+      {!composer && !editing && (
+        <button
+          type="button"
+          onClick={() => setEditing({ ...NEW_ASSET, questions: [emptyQuestion()] })}
+          className="flex min-h-32 w-full flex-col items-center justify-center rounded-xl border border-dashed border-primary/45 bg-primary/[0.03] p-5 text-center transition-colors hover:border-primary hover:bg-primary/[0.06]"
+        >
+          <span className="mb-2 grid size-9 place-items-center rounded-full border border-dashed border-primary/60 text-primary">
+            <Plus className="size-5" aria-hidden="true" />
+          </span>
+          <span className="font-semibold">{t("Add Quiz", "Thêm Quiz")}</span>
+          <span className="mt-1 text-xs text-muted-foreground">
+            {t("Create a new Quiz.", "Tạo một Quiz mới.")}
+          </span>
+        </button>
       )}
-      pending={remove.isPending}
-      error={remove.error ? <ErrorState error={remove.error} /> : undefined}
-      onConfirm={() => {
-        if (!deleteTarget) return;
-        remove.mutate(deleteTarget.id, {
-          onSuccess: () => setDeleteTarget(null),
-        });
-      }}
-    >
-      <p className="text-sm font-medium">{deleteTarget?.title ?? ""}</p>
-    </ConfirmDialog>
+      {editing && (
+        <QuizBuilder
+          key={`${editing.id}-${editorRevision}`}
+          workspaceId={workspaceId}
+          asset={editing}
+          onSaveAsset={composer ? async () => undefined : saveAsset}
+          onCancel={composer ? undefined : () => setEditing(null)}
+          onImportQuiz={() => setImportOpen(true)}
+          hideSaveActions={Boolean(composer)}
+          onDraftChange={
+            composer
+              ? (draft) =>
+                  composer.onChange({
+                    quizAssetId: composer.quizAssetId,
+                    title: draft.lesson,
+                    description: composer.description,
+                    passPercent: draft.passPercent,
+                    questions: draft.questions,
+                  })
+              : undefined
+          }
+        />
+      )}
+      {Boolean(error) && <ErrorState error={error} />}
+      {!composer && (
+        <div className="grid gap-3">
+          {(assets.data ?? []).map((asset) => (
+            <article
+              key={asset.id}
+              className="flex flex-wrap items-center gap-4 rounded-2xl border bg-card p-4"
+            >
+              <span className="grid size-10 place-items-center rounded-xl bg-primary/10 text-primary">
+                <FileQuestion className="size-5" aria-hidden="true" />
+              </span>
+              <div className="min-w-48 flex-1">
+                <h3 className="font-bold">{asset.title}</h3>
+                <p className="text-sm text-muted-foreground">
+                  {asset.questions.length} {t("questions", "câu hỏi")} · {asset.passPercent}%
+                </p>
+              </div>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={t("Edit Quiz", "Sửa Quiz")}
+                onClick={() => setEditing(asset)}
+              >
+                <Pencil className="size-4" aria-hidden="true" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={t("Delete Quiz", "Xóa Quiz")}
+                onClick={() => {
+                  remove.reset();
+                  setDeleteTarget(asset);
+                }}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+              </Button>
+            </article>
+          ))}
+          {!assets.isLoading && !assets.data?.length && (
+            <p className="rounded-2xl border border-dashed p-8 text-center text-sm text-muted-foreground">
+              {t("No Quizzes yet.", "Chưa có Quiz nào.")}
+            </p>
+          )}
+        </div>
+      )}
 
-    <Dialog open={importOpen} onOpenChange={(open) => { setImportOpen(open); if (!open) setImportErrors([]); }}><DialogContent className="sm:max-w-xl"><DialogHeader><DialogTitle>{t("Import Quiz", "Nhập Quiz")}</DialogTitle><DialogDescription>{t("Import a complete Quiz from JSON, CSV, or NotebookLM Markdown/JSON.", "Nhập một Quiz hoàn chỉnh từ JSON, CSV hoặc NotebookLM Markdown/JSON.")}</DialogDescription></DialogHeader><div className="space-y-4"><label className="space-y-1 text-sm font-medium"><span>{t("Format", "Định dạng")}</span><select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={importFormat} onChange={(event) => { setImportFormat(event.target.value as ImportFormat); setImportErrors([]); }}><option value="notebooklm">{t("NotebookLM Markdown / JSON", "NotebookLM Markdown / JSON")}</option><option value="json">JSON</option><option value="csv">CSV</option></select></label><label className="space-y-1 text-sm font-medium"><span>{t("Quiz title (used if imported content has no title)", "Tiêu đề Quiz (dùng khi nội dung nhập không có tiêu đề)")}</span><Input value={importTitle} onChange={(event) => { setImportTitle(event.target.value); setImportErrors([]); }} /></label><Textarea rows={9} value={importText} onChange={(event) => { setImportText(event.target.value); setImportErrors([]); }} placeholder={t("Paste the Quiz content here…", "Dán nội dung Quiz vào đây…")} /><label className="inline-flex cursor-pointer items-center rounded-md border px-3 py-2 text-sm font-medium"><Upload className="mr-1.5 size-4" aria-hidden="true" />{t("Choose file", "Chọn tệp")}<input className="sr-only" type="file" accept=".json,.csv,.md,.txt,application/json,text/csv,text/markdown,text/plain" onChange={(event) => { const file = event.target.files?.[0]; if (!file) return; setImportErrors([]); const extension = file.name.split(".").pop()?.toLowerCase(); if (extension === "csv") setImportFormat("csv"); else if (extension === "json") setImportFormat("json"); else setImportFormat("notebooklm"); if (!importTitle.trim()) setImportTitle(file.name.replace(/\.[^.]+$/, "")); void file.text().then(setImportText); }} /></label>{importErrors.length > 0 && <ul role="alert" className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive">{importErrors.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}</ul>}</div><DialogFooter><Button type="button" variant="outline" onClick={() => setImportOpen(false)}>{t("Cancel", "Hủy")}</Button><Button type="button" disabled={!importText.trim()} onClick={submitImportedQuiz}>{t("Import Quiz", "Nhập Quiz")}</Button></DialogFooter></DialogContent></Dialog>
-  </section>;
-  return <CourseSetupFlowFrame workspaceId={workspaceId} currentStep="quiz" flowMode={flowMode}>{content}</CourseSetupFlowFrame>;
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) {
+            setDeleteTarget(null);
+            remove.reset();
+          }
+        }}
+        title={t("Delete Quiz?", "Xóa bài Quiz?")}
+        description={t(
+          "This permanently removes this Quiz from the library.",
+          "Thao tác này sẽ xóa vĩnh viễn bài Quiz khỏi thư viện.",
+        )}
+        pending={remove.isPending}
+        error={remove.error ? <ErrorState error={remove.error} /> : undefined}
+        onConfirm={() => {
+          if (!deleteTarget) return;
+          remove.mutate(deleteTarget.id, {
+            onSuccess: () => setDeleteTarget(null),
+          });
+        }}
+      >
+        <p className="text-sm font-medium">{deleteTarget?.title ?? ""}</p>
+      </ConfirmDialog>
+
+      <Dialog
+        open={importOpen}
+        onOpenChange={(open) => {
+          setImportOpen(open);
+          if (!open) setImportErrors([]);
+        }}
+      >
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("Import Quiz", "Nhập Quiz")}</DialogTitle>
+            <DialogDescription>
+              {t(
+                "Import a complete Quiz from JSON, CSV, or NotebookLM Markdown/JSON.",
+                "Nhập một Quiz hoàn chỉnh từ JSON, CSV hoặc NotebookLM Markdown/JSON.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <label className="space-y-1 text-sm font-medium">
+              <span>{t("Format", "Định dạng")}</span>
+              <select
+                className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                value={importFormat}
+                onChange={(event) => {
+                  setImportFormat(event.target.value as ImportFormat);
+                  setImportErrors([]);
+                }}
+              >
+                <option value="notebooklm">
+                  {t("NotebookLM Markdown / JSON", "NotebookLM Markdown / JSON")}
+                </option>
+                <option value="json">JSON</option>
+                <option value="csv">CSV</option>
+              </select>
+            </label>
+            <label className="space-y-1 text-sm font-medium">
+              <span>
+                {t(
+                  "Quiz title (used if imported content has no title)",
+                  "Tiêu đề Quiz (dùng khi nội dung nhập không có tiêu đề)",
+                )}
+              </span>
+              <Input
+                value={importTitle}
+                onChange={(event) => {
+                  setImportTitle(event.target.value);
+                  setImportErrors([]);
+                }}
+              />
+            </label>
+            <Textarea
+              rows={9}
+              value={importText}
+              onChange={(event) => {
+                setImportText(event.target.value);
+                setImportErrors([]);
+              }}
+              placeholder={t("Paste the Quiz content here…", "Dán nội dung Quiz vào đây…")}
+            />
+            <label className="inline-flex cursor-pointer items-center rounded-md border px-3 py-2 text-sm font-medium">
+              <Upload className="mr-1.5 size-4" aria-hidden="true" />
+              {t("Choose file", "Chọn tệp")}
+              <input
+                className="sr-only"
+                type="file"
+                accept=".json,.csv,.md,.txt,application/json,text/csv,text/markdown,text/plain"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  if (!file) return;
+                  setImportErrors([]);
+                  const extension = file.name.split(".").pop()?.toLowerCase();
+                  if (extension === "csv") setImportFormat("csv");
+                  else if (extension === "json") setImportFormat("json");
+                  else setImportFormat("notebooklm");
+                  if (!importTitle.trim()) setImportTitle(file.name.replace(/\.[^.]+$/, ""));
+                  void file.text().then(setImportText);
+                }}
+              />
+            </label>
+            {importErrors.length > 0 && (
+              <ul
+                role="alert"
+                className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
+              >
+                {importErrors.map((item, index) => (
+                  <li key={`${item}-${index}`}>{item}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
+              {t("Cancel", "Hủy")}
+            </Button>
+            <Button type="button" disabled={!importText.trim()} onClick={submitImportedQuiz}>
+              {t("Import Quiz", "Nhập Quiz")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+  return embedded ? (
+    content
+  ) : (
+    <CourseSetupFlowFrame workspaceId={workspaceId} currentStep="quiz" flowMode={flowMode}>
+      {content}
+    </CourseSetupFlowFrame>
+  );
 }

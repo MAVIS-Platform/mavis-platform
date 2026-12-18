@@ -143,7 +143,8 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(composer, /TheoryLibrary/);
   assert.doesNotMatch(composer, /Write in Composer/);
   assert.match(composer, /ComposerTitleInput/);
-  assert.match(courseBuilder, /Select Quiz/);
+  assert.match(composer, /QuizLibrary/);
+  assert.doesNotMatch(composer, /Select Quiz/);
   assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
   assert.doesNotMatch(courseBuilder, /Require a student explanation|Assignment requirements/);
   assert.match(courseBuilder, /managed in MAVIS Studio/);
