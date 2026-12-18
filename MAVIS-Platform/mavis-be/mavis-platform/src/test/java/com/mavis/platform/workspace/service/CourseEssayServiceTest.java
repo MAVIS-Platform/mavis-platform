@@ -188,4 +188,44 @@ class CourseEssayServiceTest {
         assertEquals("ESSAY_FEEDBACK_REQUIRED", returnedEx.getStableCode());
         assertTrue(returnedEx.getFieldErrors().containsKey("feedback"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void returnsEssayWithoutScoreBlocksOverwriteOfGradedAndRejectsArchivedWorkspace() {
+        UUID workspaceId = UUID.randomUUID();
+        UUID submissionId = UUID.randomUUID();
+        UUID lecturerId = UUID.randomUUID();
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(lecturerId).build());
+        when(jdbc.query(contains("SELECT student_id FROM course_item_submissions"), any(RowMapper.class),
+                eq(submissionId), eq(workspaceId))).thenReturn(List.of(UUID.randomUUID()));
+        when(jdbc.query(contains("SELECT status FROM course_item_submissions WHERE id"), any(RowMapper.class),
+                eq(submissionId), eq(workspaceId))).thenReturn(List.of("SUBMITTED"));
+        when(jdbc.update(contains("UPDATE course_item_submissions"), isNull(), eq("Please add Saga details"),
+                eq("RETURNED"), eq(lecturerId), any(), eq(submissionId), eq(workspaceId))).thenReturn(1);
+        EssaySubmissionView returnedView = new EssaySubmissionView(
+                submissionId, workspaceId, UUID.randomUUID(), "Essay 1",
+                UUID.randomUUID(), "Triet", "sv@mavis.edu.vn", "Answer",
+                "RETURNED", null, "Please add Saga details", lecturerId,
+                OffsetDateTime.now(), OffsetDateTime.now());
+        when(jdbc.query(contains("FROM course_item_submissions s"), any(RowMapper.class),
+                eq(submissionId), eq(workspaceId))).thenReturn(List.of(returnedView));
+
+        var result = service.gradeEssay(workspaceId, submissionId,
+                new GradeEssayRequest(null, "Please add Saga details", "RETURNED"));
+        assertEquals("RETURNED", result.status());
+        assertNull(result.score());
+
+        when(jdbc.query(contains("SELECT status FROM course_item_submissions WHERE id"), any(RowMapper.class),
+                eq(submissionId), eq(workspaceId))).thenReturn(List.of("GRADED"));
+        var lockedEx = assertThrows(BusinessException.class,
+                () -> service.gradeEssay(workspaceId, submissionId, new GradeEssayRequest(new BigDecimal("90"), "Late", "GRADED")));
+        assertEquals(ErrorCode.CONFLICT, lockedEx.getErrorCode());
+        assertEquals("ESSAY_ALREADY_GRADED", lockedEx.getStableCode());
+
+        when(workspaces.findById(workspaceId)).thenReturn(Optional.of(Workspace.builder().id(workspaceId).status("ARCHIVED").build()));
+        var archivedEx = assertThrows(BusinessException.class,
+                () -> service.gradeEssay(workspaceId, submissionId, new GradeEssayRequest(new BigDecimal("90"), "Note", "GRADED")));
+        assertEquals(ErrorCode.CONFLICT, archivedEx.getErrorCode());
+        assertEquals("WORKSPACE_ARCHIVED", archivedEx.getStableCode());
+    }
 }

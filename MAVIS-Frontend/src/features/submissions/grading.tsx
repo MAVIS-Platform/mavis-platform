@@ -4,13 +4,14 @@ import Link from "next/link";
 import { useApiMutation, useApiQuery, usePermission } from "@/hooks/use-api";
 import { DetailPanel, StatusBadge } from "@/components/shared/data";
 import { ErrorState, RequestState } from "@/components/shared/request-state";
-import { FormField } from "@/components/shared/forms";
+import { FormField, ConfirmDialog } from "@/components/shared/forms";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { ApiError } from "@/lib/errors/api-error";
+import { translateFieldMessage } from "@/lib/errors/error-messages";
 import { formatTenScaleScore } from "@/lib/format/course-display";
 import { stripLegacySubmissionNoise } from "./submission-text";
 import type { Response } from "@/lib/api/contracts";
@@ -203,7 +204,6 @@ export function GradingPanel({
               </p>
             )}
             {canReview &&
-              guidedLab &&
               query.data.status === "GRADED" &&
               query.data.labOutcome === "PASSED" && (
                 <p className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
@@ -215,7 +215,6 @@ export function GradingPanel({
               )}
             {canReview &&
               !(
-                guidedLab &&
                 query.data.status === "GRADED" &&
                 query.data.labOutcome === "PASSED"
               ) && (
@@ -317,7 +316,8 @@ export function GradeForm({
   onReloadLatest?: (() => void) | undefined;
 }) {
   const { locale, t } = useLocale();
-  const save = useApiMutation("gradeSubmission");
+  const save = useApiMutation("gradeSubmission", { suppressToast: true });
+  const [pendingConfirmStatus, setPendingConfirmStatus] = useState<"GRADED" | "RETURNED" | null>(null);
   const initialUseSnapshots = Boolean(
     (review.snapshotGrades && review.snapshotGrades.length > 0) ||
     (studentSnapshots && studentSnapshots.length > 0),
@@ -396,32 +396,7 @@ export function GradeForm({
       : null
     : resolveSubmissionOutcome({ score: value });
 
-  function submit(status: "DRAFT" | "RETURNED" | "GRADED") {
-    if (
-      save.isPending ||
-      (usePerSnapshot && parsedSnapshots.invalid) ||
-      (status === "GRADED" && (!valid || !canPublish))
-    )
-      return;
-    if (status !== "DRAFT" && !summary.trim()) return;
-    if (!usePerSnapshot) {
-      if (status === "GRADED" && (value === null || value <= PASSING_SCORE)) return;
-      if (
-        !guidedLab &&
-        status === "RETURNED" &&
-        (!valid || (value !== null && value > PASSING_SCORE))
-      )
-        return;
-    }
-    if (
-      status !== "DRAFT" &&
-      !window.confirm(
-        status === "GRADED"
-          ? t("Publish this score and summary to the student?", "Công bố điểm số và nhận xét này cho sinh viên?")
-          : t("Return this submission with change requests?", "Trả lại bài nộp này kèm yêu cầu chỉnh sửa?"),
-      )
-    )
-      return;
+  function executeSubmit(status: "DRAFT" | "RETURNED" | "GRADED") {
     save.mutate(
       {
         submissionId: review.submissionId,
@@ -439,6 +414,30 @@ export function GradeForm({
         },
       },
     );
+  }
+
+  function submit(status: "DRAFT" | "RETURNED" | "GRADED") {
+    if (
+      save.isPending ||
+      (usePerSnapshot && parsedSnapshots.invalid) ||
+      (status === "GRADED" && (!valid || !canPublish))
+    )
+      return;
+    if (status !== "DRAFT" && !summary.trim()) return;
+    if (!usePerSnapshot) {
+      if (status === "GRADED" && (value === null || value <= PASSING_SCORE)) return;
+      if (
+        !guidedLab &&
+        status === "RETURNED" &&
+        (!valid || (value !== null && value > PASSING_SCORE))
+      )
+        return;
+    }
+    if (status !== "DRAFT") {
+      setPendingConfirmStatus(status);
+      return;
+    }
+    executeSubmit("DRAFT");
   }
 
   return (
@@ -531,6 +530,7 @@ export function GradeForm({
                           value={row.score}
                           onChange={(e) => {
                             setDirty(true);
+                            if (save.error) save.reset();
                             setSnapshotRows((prev) =>
                               prev.map((item, i) =>
                                 i === idx ? { ...item, score: e.target.value } : item,
@@ -541,11 +541,12 @@ export function GradeForm({
                       </div>
                       {(isInvalidCell || serverCellError) && (
                         <p role="alert" className="text-[11px] text-destructive">
-                          {serverCellError ||
-                            t(
-                              "Enter a score from 0 to 10 (up to 2 decimal places).",
-                              "Nhập điểm từ 0 đến 10 (tối đa 2 chữ số thập phân).",
-                            )}
+                          {serverCellError
+                            ? translateFieldMessage(serverCellError, locale)
+                            : t(
+                                "Enter a score from 0 to 10 (up to 2 decimal places).",
+                                "Nhập điểm từ 0 đến 10 (tối đa 2 chữ số thập phân).",
+                              )}
                         </p>
                       )}
                     </div>
@@ -566,6 +567,7 @@ export function GradeForm({
                 value={score}
                 onChange={(e) => {
                   setDirty(true);
+                  if (save.error) save.reset();
                   setScore(e.target.value);
                 }}
                 className="max-w-28 bg-background font-mono text-sm font-semibold"
@@ -593,6 +595,7 @@ export function GradeForm({
             maxLength={10000}
             onChange={(e) => {
               setDirty(true);
+              if (save.error) save.reset();
               setSummary(e.target.value);
             }}
           />
@@ -660,6 +663,7 @@ export function GradeForm({
         >
           {t(
             "At least one snapshot scored <= 5.0 / 10 — publishing or returning this review will set Lab Outcome to NEEDS REVISION.",
+            "Có ít nhất một mục ≤ 5.0 / 10 — khi công bố hoặc trả bài, kết quả Lab sẽ là Cần sửa lại.",
           )}
         </p>
       )}
@@ -745,6 +749,29 @@ export function GradeForm({
           }
         />
       )}
+      <ConfirmDialog
+        open={pendingConfirmStatus !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingConfirmStatus(null);
+        }}
+        title={
+          pendingConfirmStatus === "GRADED"
+            ? t("Publish grade & feedback?", "Công bố điểm và nhận xét?")
+            : t("Return submission for revision?", "Trả bài yêu cầu chỉnh sửa?")
+        }
+        description={
+          pendingConfirmStatus === "GRADED"
+            ? t("Publish this score and summary to the student?", "Công bố điểm số và nhận xét này cho sinh viên?")
+            : t("Return this submission with change requests?", "Trả lại bài nộp này kèm yêu cầu chỉnh sửa?")
+        }
+        pending={save.isPending}
+        onConfirm={() => {
+          if (!pendingConfirmStatus) return;
+          const next = pendingConfirmStatus;
+          setPendingConfirmStatus(null);
+          executeSubmit(next);
+        }}
+      />
     </div>
   );
 }

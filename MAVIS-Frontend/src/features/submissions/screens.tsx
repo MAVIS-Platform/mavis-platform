@@ -850,9 +850,13 @@ function ClassGradebookMatrix({
                                       )
                                     : cell.labOutcome === "PASSED"
                                       ? t("Passed", "Đạt")
-                                      : cell.reviewStatus === "PENDING" || !cell.reviewStatus
-                                        ? t("Pending", "Chờ chấm")
-                                        : cell.reviewStatus}
+                                      : cell.reviewStatus === "DRAFT"
+                                        ? t("Draft", "Nháp")
+                                        : cell.reviewStatus === "RETURNED"
+                                          ? t("Returned", "Trả bài")
+                                          : cell.reviewStatus === "GRADED"
+                                            ? t("Graded", "Đã chấm")
+                                            : t("Pending", "Chờ chấm")}
                                 </Badge>
                               </Link>
                             ) : (
@@ -1050,7 +1054,9 @@ function SubmissionList({
                   >
                     {isPending
                       ? t("Grade Now", "Chấm Điểm Ngay")
-                      : t("Open review", "Xem & Sửa Điểm")}
+                      : s.reviewStatus === "GRADED" && s.labOutcome === "PASSED"
+                        ? t("View review", "Xem kết quả")
+                        : t("Open review", "Xem & Sửa Điểm")}
                   </Link>
                 </Button>
               );

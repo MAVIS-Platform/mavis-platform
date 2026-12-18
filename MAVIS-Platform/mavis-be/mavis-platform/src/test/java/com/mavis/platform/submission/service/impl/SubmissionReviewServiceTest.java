@@ -218,4 +218,29 @@ class SubmissionReviewServiceTest {
            assertThat(ex.getFieldErrors()).containsKey("snapshotGrades[STUDIO_1]");
           });
  }
+
+ @Test
+ void locksNonGuidedPassedReviewBlocksArchivedWorkspaceAndAttachesSummaryFieldErrors() {
+  when(access.requireCurrentActiveUser()).thenReturn(teacher);
+
+  assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(0, "GRADED", new BigDecimal("80"), "   ")))
+          .isInstanceOfSatisfying(BusinessException.class, ex -> {
+           assertThat(ex.getStableCode()).isEqualTo("APPROVAL_SUMMARY_REQUIRED");
+           assertThat(ex.getFieldErrors()).containsKey("summary");
+          });
+
+  var passed = new SubmissionReview();
+  passed.setStatus("GRADED");
+  passed.setLabOutcome("PASSED");
+  passed.setRevision(1);
+  when(reviews.findBySubmissionId(id)).thenReturn(Optional.of(passed));
+  assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(1, "GRADED", new BigDecimal("60"), "Override")))
+          .isInstanceOfSatisfying(BusinessException.class, ex ->
+                  assertThat(ex.getStableCode()).isEqualTo("REVIEW_PASSED_FINAL"));
+
+  submission.getAssignment().getWorkspace().setStatus("ARCHIVED");
+  assertThatThrownBy(() -> service.save(id, new SubmissionReviewService.Save(1, "DRAFT", new BigDecimal("80"), "Notes")))
+          .isInstanceOfSatisfying(BusinessException.class, ex ->
+                  assertThat(ex.getStableCode()).isEqualTo("WORKSPACE_ARCHIVED"));
+ }
 }

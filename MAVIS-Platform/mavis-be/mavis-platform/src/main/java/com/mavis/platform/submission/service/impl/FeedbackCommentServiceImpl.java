@@ -39,7 +39,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         SubmissionSnapshot submission = submissionSnapshotRepository.findWithDetailsById(submissionId)
                 .or(() -> submissionSnapshotRepository.findById(submissionId))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "SUBMISSION_NOT_FOUND",
-                        "Không tìm thấy bài nộp với ID: " + submissionId));
+                        "Không tìm thấy bài nộp"));
 
         if (submission.getAssignment() != null && submission.getAssignment().getWorkspace() != null) {
             accessPolicyService.requireWorkspaceLecturer(submission.getAssignment().getWorkspace().getId());
@@ -51,7 +51,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         if (request.getElementId() != null) {
             element = modelElementRepository.findById(request.getElementId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
-                            "Không tìm thấy phần tử kiến trúc với ID: " + request.getElementId()));
+                            "Không tìm thấy phần tử kiến trúc"));
             if (submission.getModelVersion() == null || element.getModelVersion() == null
                     || !element.getModelVersion().getId().equals(submission.getModelVersion().getId())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
@@ -63,7 +63,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         if (request.getRelationshipId() != null) {
             relationship = modelRelationshipRepository.findById(request.getRelationshipId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
-                            "Không tìm thấy mối quan hệ kiến trúc với ID: " + request.getRelationshipId()));
+                            "Không tìm thấy mối quan hệ kiến trúc"));
             if (submission.getModelVersion() == null || relationship.getModelVersion() == null
                     || !relationship.getModelVersion().getId().equals(submission.getModelVersion().getId())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
@@ -90,7 +90,8 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
     public List<FeedbackResponseDTO> getFeedbacksBySubmission(UUID submissionId) {
         log.debug("Lấy toàn bộ nhận xét của bài nộp: {}", submissionId);
         var submission = submissionSnapshotRepository.findWithDetailsById(submissionId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy bài nộp với ID: " + submissionId));
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "SUBMISSION_NOT_FOUND",
+                        "Không tìm thấy bài nộp"));
         SubmissionServiceImpl.requireSubmissionReadAccess(accessPolicyService, submission);
 
         List<FeedbackComment> comments = feedbackCommentRepository.findBySubmissionIdOrderByCreatedAtAsc(submissionId);
@@ -107,7 +108,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
 
         FeedbackComment comment = feedbackCommentRepository.findById(feedbackId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
-                        "Không tìm thấy nhận xét với ID: " + feedbackId));
+                        "Không tìm thấy nhận xét"));
 
         validateAuthorPermission(comment, currentUserId, "sửa");
 
@@ -115,7 +116,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         if (request.getElementId() != null) {
             ModelElement element = modelElementRepository.findById(request.getElementId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
-                            "Không tìm thấy phần tử kiến trúc với ID: " + request.getElementId()));
+                            "Không tìm thấy phần tử kiến trúc"));
             if (submissionModelVersion == null || element.getModelVersion() == null
                     || !element.getModelVersion().getId().equals(submissionModelVersion.getId())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
@@ -127,7 +128,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
         if (request.getRelationshipId() != null) {
             ModelRelationship relationship = modelRelationshipRepository.findById(request.getRelationshipId())
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
-                            "Không tìm thấy mối quan hệ kiến trúc với ID: " + request.getRelationshipId()));
+                            "Không tìm thấy mối quan hệ kiến trúc"));
             if (submissionModelVersion == null || relationship.getModelVersion() == null
                     || !relationship.getModelVersion().getId().equals(submissionModelVersion.getId())) {
                 throw new BusinessException(ErrorCode.BAD_REQUEST, "FEEDBACK_INVALID",
@@ -150,7 +151,7 @@ public class FeedbackCommentServiceImpl implements FeedbackCommentService {
 
         FeedbackComment comment = feedbackCommentRepository.findById(feedbackId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "FEEDBACK_NOT_FOUND",
-                        "Không tìm thấy nhận xét với ID: " + feedbackId));
+                        "Không tìm thấy nhận xét"));
 
         validateAuthorPermission(comment, currentUserId, "xóa");
 

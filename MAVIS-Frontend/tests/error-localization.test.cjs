@@ -257,3 +257,32 @@ test("C4.1 & C4.2: Studio Live strips BR-07 & raw diagnostics, handles sealing f
     assert.ok(ERROR_CODE_MESSAGES[code]?.vi, `Missing VI translation for ${code}`);
   }
 });
+
+test("C5.1 & C5.2: Lecturer authoring & grading strip dangerous defaults, raw Error() throws and window.confirm", () => {
+  const essayPanel = fs.readFileSync(path.join(root, "src/features/courses/course-essay-panel.tsx"), "utf8");
+  assert.doesNotMatch(essayPanel, /:\s*"85"\)/);
+  assert.match(essayPanel, /status:\s*"RETURNED"/);
+  assert.match(essayPanel, /t\(`Criterion \$\{idx \+ 1\}`/);
+
+  const courseBuilder = fs.readFileSync(path.join(root, "src/features/courses/course-builder.tsx"), "utf8");
+  assert.match(courseBuilder, /Array\.isArray\(rawRubric\) && rawRubric\.length > 0/);
+  assert.doesNotMatch(courseBuilder, /window\.confirm/);
+  assert.doesNotMatch(courseBuilder, /Published · Read-only/);
+
+  const gradingSrc = fs.readFileSync(path.join(root, "src/features/submissions/grading.tsx"), "utf8");
+  assert.match(gradingSrc, /useApiMutation\("gradeSubmission",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(gradingSrc, /translateFieldMessage/);
+  assert.doesNotMatch(gradingSrc, /window\.confirm/);
+  assert.doesNotMatch(gradingSrc, /guidedLab &&\s*query\.data\.status === "GRADED"/);
+
+  for (const file of [
+    "src/features/workspaces/theory-library.tsx",
+    "src/features/assignments/lab-transfer.tsx",
+    "src/features/assignments/source-picker.tsx",
+    "src/components/mainflow/import-flow.tsx",
+    "src/features/projects/import-workflow.ts",
+  ]) {
+    const src = fs.readFileSync(path.join(root, file), "utf8");
+    assert.doesNotMatch(src, /throw new Error\(/, `${file} must throw ApiError, not bare Error`);
+  }
+});

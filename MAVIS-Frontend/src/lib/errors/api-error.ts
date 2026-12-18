@@ -294,6 +294,7 @@ export const publicErrors = {
   IMPORT_GITHUB_BRANCH_REQUIRED: "Wait for branches to load and select a branch.",
   IMPORT_PROJECT_UNAVAILABLE: "Project details are unavailable. Refresh and try again.",
   IMPORT_SNAPSHOT_MISMATCH: "Imported snapshot does not match this project. Try again.",
+  IMPORT_SNAPSHOT_REQUIRED: "Select a source snapshot before starting analysis.",
 } as const;
 export type PublicErrorCode = keyof typeof publicErrors;
 // Match only reviewed business messages. Arbitrary upstream text can contain secrets.

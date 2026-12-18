@@ -263,9 +263,7 @@ export function AssignmentSourcePicker({
     mutationFn: async (overrideSnapshotId?: string) => {
       const targetSnapshot = overrideSnapshotId || snapshotId;
       if (!targetSnapshot) {
-        throw new Error(
-          t("No snapshot selected for analysis.", "Chưa chọn snapshot để phân tích."),
-        );
+        throw new ApiError("validation", 400, "IMPORT_SNAPSHOT_REQUIRED");
       }
       setSnapshotId(targetSnapshot);
       const next = await api.execute("startAnalysis", {

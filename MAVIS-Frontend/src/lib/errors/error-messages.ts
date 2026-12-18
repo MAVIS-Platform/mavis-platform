@@ -1137,6 +1137,10 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Bản chụp vừa nhập không khớp dự án. Hãy thử lại.",
     en: publicErrors.IMPORT_SNAPSHOT_MISMATCH,
   },
+  IMPORT_SNAPSHOT_REQUIRED: {
+    vi: "Vui lòng chọn bản chụp mã nguồn trước khi phân tích.",
+    en: publicErrors.IMPORT_SNAPSHOT_REQUIRED,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {

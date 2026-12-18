@@ -95,6 +95,10 @@ public class SubmissionReviewService {
     @Transactional
     public View save(UUID id,Save request) {
         var submission=submission(id);access.requireWorkspaceLecturer(submission.getAssignment().getWorkspace().getId());
+        if ("ARCHIVED".equalsIgnoreCase(submission.getAssignment().getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED",
+                    "Archived class submissions cannot be graded");
+        }
         var actor=access.requireCurrentActiveUser();
         if(actor.getId().equals(submission.getSubmittedBy().getId()))throw new BusinessException(ErrorCode.FORBIDDEN,"REVIEW_SELF_GRADING_FORBIDDEN","Cannot grade your own submission");
         if(!java.util.Set.of("DRAFT","RETURNED","GRADED").contains(request.status()) || request.expectedRevision()<0 || request.summary()==null || request.summary().length()>10000 ||
@@ -139,13 +143,15 @@ public class SubmissionReviewService {
         if (guidedLab && !publishing) resolvedScore = null;
 
         if("GRADED".equals(request.status())&&resolvedScore==null)throw new BusinessException(ErrorCode.BAD_REQUEST,"REVIEW_SCORE_OUT_OF_RANGE","A published grade requires a rubric score (0-10 per snapshot)");
-        if("GRADED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"APPROVAL_SUMMARY_REQUIRED","APPROVAL_SUMMARY_REQUIRED");
-        if("RETURNED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"REJECTION_REASON_REQUIRED","REJECTION_REASON_REQUIRED");
+        if("GRADED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"APPROVAL_SUMMARY_REQUIRED","APPROVAL_SUMMARY_REQUIRED")
+                .withFieldErrors(Map.of("summary", "Overall feedback is required"));
+        if("RETURNED".equals(request.status())&&request.summary().isBlank())throw new BusinessException(ErrorCode.BAD_REQUEST,"REJECTION_REASON_REQUIRED","REJECTION_REASON_REQUIRED")
+                .withFieldErrors(Map.of("summary", "Revision instructions are required"));
         entityManager.lock(submission,LockModeType.PESSIMISTIC_WRITE);
         var review=reviews.findBySubmissionId(id).orElseGet(SubmissionReview::new);
         if(review.getRevision()!=request.expectedRevision())throw new BusinessException(ErrorCode.CONFLICT,"REVIEW_VERSION_CONFLICT","Review changed. Reload before saving");
 
-        if (guidedLab && "GRADED".equals(review.getStatus()) && "PASSED".equals(review.getLabOutcome())) {
+        if ("GRADED".equals(review.getStatus()) && "PASSED".equals(review.getLabOutcome())) {
             throw new BusinessException(ErrorCode.CONFLICT, "REVIEW_PASSED_FINAL", "PASSED_LAB_REVIEW_FINAL");
         }
         if (guidedLab && (publishing || hasSnapshotGrades)) {

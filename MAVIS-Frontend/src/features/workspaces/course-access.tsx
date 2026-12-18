@@ -277,7 +277,7 @@ export function useGradeCourseEssay(workspaceId: string) {
       status = "GRADED",
     }: {
       submissionId: string;
-      score: number;
+      score?: number | null | undefined;
       feedback: string;
       status?: "GRADED" | "RETURNED" | undefined;
     }) =>
@@ -285,7 +285,7 @@ export function useGradeCourseEssay(workspaceId: string) {
         `workspaces/${workspaceId}/essay-submissions/${submissionId}/grade`,
         {
           method: "PUT",
-          body: JSON.stringify({ score, feedback, status }),
+          body: JSON.stringify({ score: score ?? null, feedback, status }),
         },
       ),
     onSuccess: () => {

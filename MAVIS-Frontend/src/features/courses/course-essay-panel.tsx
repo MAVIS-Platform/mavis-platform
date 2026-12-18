@@ -108,9 +108,9 @@ export function CourseEssayItemPanel({
             <tbody className="divide-y">
               {rubric.map((row, idx) => (
                 <tr key={idx}>
-                  <td className="px-3 py-2 font-medium">{row.title || row.criterion || `Tiêu chí ${idx + 1}`}</td>
+                  <td className="px-3 py-2 font-medium">{row.title || row.criterion || t(`Criterion ${idx + 1}`, `Tiêu chí ${idx + 1}`)}</td>
                   <td className="mavis-tabular px-3 py-2 font-semibold text-primary">
-                    {row.weightPoints ?? row.maxScore ?? row.points ?? 0} đ
+                    {row.weightPoints ?? row.maxScore ?? row.points ?? 0} {t("pts", "đ")}
                   </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {row.description ?? row.excellentDescription ?? ""}
@@ -277,11 +277,12 @@ export function LecturerEssayRow({
 }) {
   const { locale, t } = useLocale();
   const grade = useGradeCourseEssay(workspaceId);
-  const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "85");
+  const [score, setScore] = useState<string>(submission.score != null ? String(submission.score) : "");
   const [feedback, setFeedback] = useState<string>(submission.feedback ?? "");
-  const [validationError, setValidationError] = useState("");
+  const [validationError, setValidationError] = useState<{ en: string; vi: string } | null>(null);
   const parsedScore = score.trim() === "" ? Number.NaN : Number(score);
   const scoreInvalid = !Number.isFinite(parsedScore) || parsedScore < 0 || parsedScore > 100;
+  const finalized = submission.status === "GRADED";
 
   return (
     <div className="space-y-3 rounded-xl border bg-background p-3.5 text-xs">
@@ -293,68 +294,121 @@ export function LecturerEssayRow({
             {submission.itemTitle} · {new Date(submission.submittedAt).toLocaleString()}
           </p>
         </div>
-        <Badge variant={submission.status === "GRADED" ? "success" : "secondary"}>
-          {submission.status === "GRADED"
+        <Badge
+          variant={
+            finalized
+              ? "success"
+              : submission.status === "RETURNED"
+                ? "warning"
+                : "secondary"
+          }
+        >
+          {finalized
             ? `${submission.score ?? 0}/100`
-            : t("Submitted", "Chờ chấm")}
+            : submission.status === "RETURNED"
+              ? t("Revision requested", "Đã yêu cầu sửa")
+              : t("Submitted", "Chờ chấm")}
         </Badge>
       </div>
       <div className="max-h-56 overflow-y-auto rounded-lg border bg-muted/20 p-3 text-sm">
         <MarkdownPreview markdown={submission.answerMarkdown} />
       </div>
-      <div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)_auto]">
-        <input
-          type="number"
-          min={0}
-          max={100}
-          step={0.5}
-          aria-label={t("Essay score out of 100", "Điểm tự luận (/100)")}
-          aria-invalid={Boolean(validationError) && scoreInvalid}
-          className={`h-9 rounded-md border bg-background px-2.5 text-xs font-semibold ${
-            validationError && scoreInvalid ? "border-destructive" : ""
-          }`}
-          value={score}
-          onChange={(e) => {
-            setValidationError("");
-            setScore(e.target.value);
-          }}
-        />
-        <input
-          type="text"
-          aria-label={t("Lecturer feedback", "Nhận xét cho sinh viên")}
-          placeholder={t("Enter rubric feedback…", "Nhập nhận xét theo Rubric…")}
-          className="h-9 rounded-md border bg-background px-2.5 text-xs"
-          value={feedback}
-          onChange={(e) => setFeedback(e.target.value)}
-        />
-        <Button
-          type="button"
-          size="sm"
-          disabled={grade.isPending}
-          onClick={() => {
-            if (scoreInvalid) {
-              setValidationError(
-                t(
-                  "Enter a valid essay score between 0 and 100.",
-                  "Hãy nhập điểm tự luận hợp lệ trong thang 0 đến 100.",
-                ),
-              );
-              return;
-            }
-            setValidationError("");
-            grade.mutate({
-              submissionId: submission.id,
-              score: parsedScore,
-              feedback: feedback.trim(),
-            });
-          }}
-        >
-          {grade.isPending ? t("Saving…", "Đang lưu…") : t("Save Grade", "Lưu Điểm")}
-        </Button>
-      </div>
+      {finalized ? (
+        <div className="space-y-1 rounded-lg border border-emerald-500/25 bg-emerald-500/5 px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+          <p className="font-medium">
+            {t("Finalized grade — read-only.", "Đã chốt điểm — chỉ đọc.")}
+          </p>
+          {submission.feedback && (
+            <p className="whitespace-pre-wrap text-foreground/85">{submission.feedback}</p>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-2 sm:grid-cols-[120px_minmax(0,1fr)_auto_auto]">
+          <input
+            type="number"
+            min={0}
+            max={100}
+            step={0.5}
+            aria-label={t("Essay score out of 100", "Điểm tự luận (/100)")}
+            aria-invalid={Boolean(validationError) && scoreInvalid}
+            placeholder="0–100"
+            className={`h-9 rounded-md border bg-background px-2.5 text-xs font-semibold ${
+              validationError && scoreInvalid ? "border-destructive" : ""
+            }`}
+            value={score}
+            onChange={(e) => {
+              setValidationError(null);
+              if (grade.error || grade.isSuccess) grade.reset();
+              setScore(e.target.value);
+            }}
+          />
+          <input
+            type="text"
+            maxLength={10000}
+            aria-label={t("Lecturer feedback", "Nhận xét cho sinh viên")}
+            placeholder={t("Enter rubric feedback…", "Nhập nhận xét theo Rubric…")}
+            className="h-9 rounded-md border bg-background px-2.5 text-xs"
+            value={feedback}
+            onChange={(e) => {
+              setValidationError(null);
+              if (grade.error || grade.isSuccess) grade.reset();
+              setFeedback(e.target.value);
+            }}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={grade.isPending}
+            onClick={() => {
+              if (!feedback.trim()) {
+                grade.reset();
+                setValidationError({
+                  en: "Enter feedback when requesting a revision.",
+                  vi: "Nhập nhận xét hướng dẫn khi yêu cầu sửa lại.",
+                });
+                return;
+              }
+              setValidationError(null);
+              grade.mutate({
+                submissionId: submission.id,
+                score: score.trim() && !scoreInvalid ? parsedScore : null,
+                feedback: feedback.trim(),
+                status: "RETURNED",
+              });
+            }}
+          >
+            {t("Request Revision", "Yêu cầu làm lại")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={grade.isPending}
+            onClick={() => {
+              if (scoreInvalid) {
+                grade.reset();
+                setValidationError({
+                  en: "Enter an essay score between 0 and 100.",
+                  vi: "Nhập điểm tự luận từ 0 đến 100.",
+                });
+                return;
+              }
+              setValidationError(null);
+              grade.mutate({
+                submissionId: submission.id,
+                score: parsedScore,
+                feedback: feedback.trim(),
+                status: "GRADED",
+              });
+            }}
+          >
+            {grade.isPending ? t("Saving…", "Đang lưu…") : t("Save Grade", "Lưu Điểm")}
+          </Button>
+        </div>
+      )}
       {validationError && (
         <p role="alert" className="text-xs text-destructive">
-          {validationError}
+          {t(validationError.en, validationError.vi)}
         </p>
       )}
       {grade.error && <ErrorState error={grade.error} />}

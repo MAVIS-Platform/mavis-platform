@@ -138,13 +138,23 @@ public class CourseEssayService {
 
     public EssaySubmissionView gradeEssay(UUID workspaceId, UUID submissionId, GradeEssayRequest req) {
         access.requireWorkspaceLecturer(workspaceId);
+        workspaces.findById(workspaceId).ifPresent(ws -> {
+            if ("ARCHIVED".equalsIgnoreCase(ws.getStatus())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED",
+                        "Archived class essays cannot be graded");
+            }
+        });
         User lecturer = access.requireCurrentActiveUser();
-        if (req == null || req.score() == null) {
+        String nextStatus = (req != null && req.status() != null
+                && ("RETURNED".equalsIgnoreCase(req.status().trim()) || "GRADED".equalsIgnoreCase(req.status().trim())))
+                ? req.status().trim().toUpperCase(java.util.Locale.ROOT)
+                : "GRADED";
+        if (req == null || (!"RETURNED".equals(nextStatus) && req.score() == null)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_SCORE_INVALID", "Score is required")
                     .withFieldErrors(java.util.Map.of("score", "Essay score is required"));
         }
-        if (req.score().compareTo(java.math.BigDecimal.ZERO) < 0
-                || req.score().compareTo(new java.math.BigDecimal("100")) > 0) {
+        if (req.score() != null && (req.score().compareTo(java.math.BigDecimal.ZERO) < 0
+                || req.score().compareTo(new java.math.BigDecimal("100")) > 0)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_SCORE_INVALID", "Score must be between 0 and 100")
                     .withFieldErrors(java.util.Map.of("score", "Score must be between 0 and 100"));
         }
@@ -155,9 +165,14 @@ public class CourseEssayService {
             throw new BusinessException(ErrorCode.FORBIDDEN, "REVIEW_SELF_GRADING_FORBIDDEN",
                     "Lecturers cannot grade their own essay submission");
         }
-        String nextStatus = (req.status() != null && ("RETURNED".equalsIgnoreCase(req.status().trim()) || "GRADED".equalsIgnoreCase(req.status().trim())))
-                ? req.status().trim().toUpperCase(java.util.Locale.ROOT)
-                : "GRADED";
+        List<String> currentStatuses = jdbc.query(
+                "SELECT status FROM course_item_submissions WHERE id = ? AND workspace_id = ?",
+                (rs, rowNum) -> rs.getString(1), submissionId, workspaceId);
+        if (currentStatuses != null && !currentStatuses.isEmpty()
+                && "GRADED".equalsIgnoreCase(currentStatuses.get(0))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "ESSAY_ALREADY_GRADED",
+                    "Essay has already been graded and cannot be overwritten");
+        }
         if ("RETURNED".equals(nextStatus) && (req.feedback() == null || req.feedback().isBlank())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "ESSAY_FEEDBACK_REQUIRED",
                     "Feedback is required when returning an essay submission for revision")
