@@ -942,10 +942,10 @@ public class RuntimeQueueCoordinator {
         }
         if ("runsc".equalsIgnoreCase(configured) && !cachedGvisorAvailable && !isRemoteWorkerMode()) {
             readiness = "BLOCKED";
-            warnings.add("Explicit gVisor runtime (runsc) is configured but not installed on host. Run: sudo bash /opt/mavis/deploy/install-gvisor.sh");
+            warnings.add("Explicit gVisor runtime (runsc) is configured but not installed on host. Install gVisor on the Runner host to enable sandbox execution.");
         } else if ("auto".equalsIgnoreCase(configured) && !cachedGvisorAvailable && !isRemoteWorkerMode()) {
             if ("READY".equals(readiness)) readiness = "DEGRADED";
-            warnings.add("gVisor (runsc) not installed on host — running in hardened runc mode. Run sudo bash /opt/mavis/deploy/install-gvisor.sh to enable Stage 3 kernel isolation.");
+            warnings.add("gVisor (runsc) not installed on host — running in hardened runc mode. Install gVisor on the Runner host to enable kernel isolation.");
         }
         if (diskLow) {
             if ("READY".equals(readiness)) readiness = "DEGRADED";

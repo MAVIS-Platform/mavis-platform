@@ -1427,9 +1427,9 @@ export const contracts = {
   accounts: contract(nothing, z.array(d.accountSchema)),
   createAccount: contract(
     z.object({
-      fullName: z.string().trim().min(1).max(120),
+      fullName: z.string().trim().min(1).max(255),
       email: z.string().trim().email(),
-      password: z.string().min(6).max(128).optional(),
+      password: z.string().min(8).max(100).optional(),
       role: z.enum(["student", "lecturer", "admin"]),
     }),
     d.accountSchema,

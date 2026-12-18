@@ -1750,6 +1750,8 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
     { enabled: sequenceEnabled },
   );
   const stop = useApiMutation("runtimeStop", { suppressToast: true });
+  const adminForceStop = useApiMutation("forceStopRuntimeSession", { suppressToast: true });
+  const stopMutation = administrative ? adminForceStop : stop;
   const approve = useApiMutation("runtimeApprove", { suppressToast: true });
   const [action, setAction] = useState<"stop" | "approve" | null>(null);
   const models = useApiQuery("modelVersions", { projectId }, { enabled: !!projectId });
@@ -3682,10 +3684,10 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={stop.isPending}
+                      disabled={stopMutation.isPending}
                       onClick={() => setAction("stop")}
                     >
-                      Stop session
+                      {administrative ? "Force Stop" : "Stop session"}
                     </Button>
                   )}
                   {!active.has(execStatus) && !administrative && snapshots.data?.length ? (
@@ -3721,16 +3723,16 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
             ? "Approves the pinned workload, syncs any completed receipt in the runner outbox, or dispatches the managed runner."
             : "The request is scoped to this session. Cleanup is confirmed separately after the Runner finishes."
         }
-        pending={stop.isPending || approve.isPending}
+        pending={stopMutation.isPending || approve.isPending}
         error={
-          stop.isError ? (
-            <ErrorState error={stop.error} />
+          stopMutation.isError ? (
+            <ErrorState error={stopMutation.error} />
           ) : approve.isError ? (
             <ErrorState error={approve.error} />
           ) : undefined
         }
         onConfirm={() => {
-          const mutation = action === "approve" ? approve : stop;
+          const mutation = action === "approve" ? approve : stopMutation;
           mutation.mutate(
             { sessionId: selectedId },
             {

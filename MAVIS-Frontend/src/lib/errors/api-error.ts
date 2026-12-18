@@ -269,6 +269,7 @@ export const publicErrors = {
   ANNOUNCEMENT_NOT_FOUND: "This announcement could not be found. Refresh the list.",
   ANNOUNCEMENT_SCHEDULE_INVALID: "Publish time must be in the future.",
   ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH: "Expiration time must be after the publish time.",
+  ANNOUNCEMENT_EXPIRE_IN_PAST: "Expiration time must be in the future.",
   ANNOUNCEMENT_WORKSPACE_REQUIRED: "Select at least one class for a class announcement.",
   ANNOUNCEMENT_WORKSPACE_NOT_FOUND: "One or more selected classes no longer exist.",
   ANNOUNCEMENT_STATUS_INVALID: "Invalid announcement status filter.",

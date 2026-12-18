@@ -89,4 +89,32 @@ class AnnouncementControllerTest {
                     assertThat(be.getStableCode()).isEqualTo("ANNOUNCEMENT_NOT_FOUND");
                 });
     }
+
+    @Test
+    void rejectsPastExpirationOnCreateWithoutPublishAtAndOnPublish() {
+        var pastExpireOnCreate = new AnnouncementController.AnnouncementRequest(
+                "Title", "Body", "NORMAL", "DRAFT", "ALL", false, null, OffsetDateTime.now().minusMinutes(10), List.of());
+        assertThatThrownBy(() -> controller.create(pastExpireOnCreate))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                    assertThat(be.getStableCode()).isEqualTo("ANNOUNCEMENT_EXPIRE_IN_PAST");
+                    assertThat(be.getFieldErrors()).containsKey("expireAt");
+                });
+
+        UUID id = UUID.randomUUID();
+        when(jdbc.query(
+                eq("SELECT expire_at FROM announcements WHERE id = ?"),
+                org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.RowMapper<java.sql.Timestamp>>any(),
+                eq(id)))
+                .thenReturn(List.of(java.sql.Timestamp.from(OffsetDateTime.now().minusMinutes(5).toInstant())));
+        assertThatThrownBy(() -> controller.publish(id))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> {
+                    BusinessException be = (BusinessException) ex;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.BAD_REQUEST);
+                    assertThat(be.getStableCode()).isEqualTo("ANNOUNCEMENT_EXPIRE_IN_PAST");
+                });
+    }
 }

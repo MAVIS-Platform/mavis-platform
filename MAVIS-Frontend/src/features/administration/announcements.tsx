@@ -1,8 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import { Megaphone, Pencil, Pin, Send, Undo2, Trash2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Megaphone, Pencil, Pin, Send, Undo2, Trash2 } from "lucide-react";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { ApiError } from "@/lib/errors/api-error";
+import {
+  focusFirstInvalidField,
+  resolveLocalizedMessage,
+  translateFieldMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -88,22 +95,44 @@ export function AdminAnnouncements() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<Status | undefined>();
   const [editingId, setEditingId] = useState<string>();
+  const [editingStatus, setEditingStatus] = useState<Status | undefined>();
+  const [initialPublishAt, setInitialPublishAt] = useState("");
   const [form, setForm] = useState(emptyForm);
+  const formRef = useRef<HTMLFormElement>(null);
   const [fieldErrors, setFieldErrors] = useState<{
-    publishAt?: string | undefined;
-    expireAt?: string | undefined;
+    title?: LocalizedMessage | undefined;
+    content?: LocalizedMessage | undefined;
+    publishAt?: LocalizedMessage | undefined;
+    expireAt?: LocalizedMessage | undefined;
   }>({});
-  const [formError, setFormError] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Announcement | null>(null);
   const announcements = useApiQuery("adminAnnouncements", { search, status });
-  const create = useApiMutation("createAnnouncement");
-  const update = useApiMutation("updateAnnouncement");
-  const publish = useApiMutation("publishAnnouncement");
-  const unpublish = useApiMutation("unpublishAnnouncement");
-  const remove = useApiMutation("deleteAnnouncement");
+  const create = useApiMutation("createAnnouncement", { suppressToast: true });
+  const update = useApiMutation("updateAnnouncement", { suppressToast: true });
+  const publish = useApiMutation("publishAnnouncement", { suppressToast: true });
+  const unpublish = useApiMutation("unpublishAnnouncement", { suppressToast: true });
+  const remove = useApiMutation("deleteAnnouncement", { suppressToast: true });
   const saving = create.isPending || update.isPending;
+  const saveError = create.error || update.error;
+  const serverFieldErrors =
+    saveError instanceof ApiError && saveError.fieldErrors ? saveError.fieldErrors : {};
+  const resolvedFieldError = (field: "title" | "content" | "publishAt" | "expireAt") => {
+    const clientMsg = fieldErrors[field];
+    if (clientMsg) return resolveLocalizedMessage(clientMsg, locale);
+    const serverMsg = serverFieldErrors[field];
+    return serverMsg ? translateFieldMessage(serverMsg, locale) : "";
+  };
+  const titleError = resolvedFieldError("title");
+  const contentError = resolvedFieldError("content");
+  const publishAtError = resolvedFieldError("publishAt");
+  const expireAtError = resolvedFieldError("expireAt");
+  const hasFieldError = Boolean(titleError || contentError || publishAtError || expireAtError);
   const actionError =
-    create.error || update.error || publish.error || unpublish.error || remove.error;
+    create.error ||
+    update.error ||
+    publish.error ||
+    unpublish.error ||
+    (deleteTarget ? null : remove.error);
 
   function clearMutationErrors() {
     create.reset();
@@ -112,26 +141,29 @@ export function AdminAnnouncements() {
     unpublish.reset();
     remove.reset();
     setFieldErrors({});
-    setFormError("");
   }
 
   function reset() {
     setEditingId(undefined);
+    setEditingStatus(undefined);
+    setInitialPublishAt("");
     setForm(emptyForm);
     setFieldErrors({});
-    setFormError("");
   }
 
   function edit(item: Announcement) {
     clearMutationErrors();
+    const formattedPublishAt = localDateTime(item.publishAt);
     setEditingId(item.id);
+    setEditingStatus(item.status);
+    setInitialPublishAt(formattedPublishAt);
     setForm({
       title: item.title,
       content: item.content,
       priority: item.priority,
       audienceType: item.audienceType,
       pinned: item.pinned,
-      publishAt: localDateTime(item.publishAt),
+      publishAt: formattedPublishAt,
       expireAt: localDateTime(item.expireAt),
     });
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -140,50 +172,73 @@ export function AdminAnnouncements() {
   function submit(event: React.FormEvent) {
     event.preventDefault();
     clearMutationErrors();
-    const nextErrors: { publishAt?: string; expireAt?: string } = {};
-    if (!form.title.trim() || !form.content.trim()) {
-      setFormError(
-        t(
-          "Enter both announcement title and content before saving.",
-          "Vui lòng nhập đầy đủ tiêu đề và nội dung thông báo trước khi lưu.",
-        ),
-      );
-      return;
+    const nextErrors: {
+      title?: LocalizedMessage;
+      content?: LocalizedMessage;
+      publishAt?: LocalizedMessage;
+      expireAt?: LocalizedMessage;
+    } = {};
+    if (!form.title.trim()) {
+      nextErrors.title = {
+        en: "Enter the announcement title.",
+        vi: "Vui lòng nhập tiêu đề thông báo.",
+      };
+    }
+    if (!form.content.trim()) {
+      nextErrors.content = {
+        en: "Enter the announcement content.",
+        vi: "Vui lòng nhập nội dung thông báo.",
+      };
     }
     const publishIso = iso(form.publishAt);
+    const keepExistingPublishedTime =
+      Boolean(editingId) && editingStatus === "PUBLISHED" && form.publishAt === initialPublishAt;
     if (form.publishAt.trim() && !publishIso) {
-      nextErrors.publishAt = t(
-        "Publish date and time is invalid.",
-        "Ngày giờ công bố không đúng định dạng hợp lệ.",
-      );
-    } else if (publishIso && new Date(publishIso).getTime() < Date.now() - 120_000) {
-      nextErrors.publishAt = t(
-        "Scheduled publish time cannot be in the past. Choose a future time or clear it.",
-        "Thời điểm hẹn công bố không được nằm ở quá khứ. Hãy chọn thời điểm trong tương lai hoặc xóa trống để đăng ngay.",
-      );
+      nextErrors.publishAt = {
+        en: "Publish time is invalid.",
+        vi: "Thời điểm đăng không hợp lệ.",
+      };
+    } else if (
+      publishIso &&
+      !keepExistingPublishedTime &&
+      new Date(publishIso).getTime() < Date.now() - 120_000
+    ) {
+      nextErrors.publishAt = {
+        en: "Publish time must be in the future.",
+        vi: "Thời điểm đăng phải ở tương lai.",
+      };
     }
     const expireIso = iso(form.expireAt);
     if (form.expireAt.trim() && !expireIso) {
-      nextErrors.expireAt = t(
-        "Expiration date and time is invalid.",
-        "Ngày giờ hết hạn không đúng định dạng hợp lệ.",
-      );
+      nextErrors.expireAt = {
+        en: "Expiration time is invalid.",
+        vi: "Thời điểm hết hạn không hợp lệ.",
+      };
     } else if (expireIso && publishIso && new Date(expireIso).getTime() <= new Date(publishIso).getTime()) {
-      nextErrors.expireAt = t(
-        "Expiration time must be strictly after the publish time.",
-        "Thời điểm hết hạn phải diễn ra sau thời điểm công bố. Vui lòng chọn lại ngày giờ hợp lệ.",
-      );
+      nextErrors.expireAt = {
+        en: "Expiration time must be after publish time.",
+        vi: "Thời gian hết hạn phải sau thời điểm đăng.",
+      };
+    } else if (expireIso && new Date(expireIso).getTime() <= Date.now()) {
+      nextErrors.expireAt = {
+        en: "Expiration time must be in the future.",
+        vi: "Thời gian hết hạn phải ở tương lai.",
+      };
     }
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
-      setFormError(nextErrors.publishAt ?? nextErrors.expireAt ?? "");
+      requestAnimationFrame(() => focusFirstInvalidField(formRef.current));
       return;
     }
+    const nextStatus =
+      editingId && (editingStatus === "PUBLISHED" || editingStatus === "SCHEDULED")
+        ? editingStatus
+        : ("DRAFT" as const);
     const payload = {
       title: form.title.trim(),
       content: form.content.trim(),
       priority: form.priority,
-      status: "DRAFT" as const,
+      status: nextStatus,
       audienceType: form.audienceType,
       pinned: form.pinned,
       publishAt: publishIso,
@@ -218,17 +273,30 @@ export function AdminAnnouncements() {
             </p>
           </div>
         </div>
-        <form className="mt-5 grid gap-4" onSubmit={submit}>
+        <form ref={formRef} noValidate className="mt-5 grid gap-4" onSubmit={submit}>
           <label className="grid gap-1.5 text-sm font-medium">
             {t("Title", "Tiêu đề")}
             <Input
               required
               maxLength={160}
+              aria-invalid={titleError ? true : undefined}
               value={form.title}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, title: event.target.value }))
-              }
+              onChange={(event) => {
+                setForm((current) => ({ ...current, title: event.target.value }));
+                if (fieldErrors.title) {
+                  setFieldErrors((prev) => ({ ...prev, title: undefined }));
+                }
+                if (saveError) {
+                  create.reset();
+                  update.reset();
+                }
+              }}
             />
+            {titleError && (
+              <span role="alert" className="text-xs font-normal text-destructive">
+                {titleError}
+              </span>
+            )}
           </label>
           <label className="grid gap-1.5 text-sm font-medium">
             {t("Content", "Nội dung")}
@@ -236,11 +304,24 @@ export function AdminAnnouncements() {
               required
               rows={5}
               maxLength={12000}
+              aria-invalid={contentError ? true : undefined}
               value={form.content}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, content: event.target.value }))
-              }
+              onChange={(event) => {
+                setForm((current) => ({ ...current, content: event.target.value }));
+                if (fieldErrors.content) {
+                  setFieldErrors((prev) => ({ ...prev, content: undefined }));
+                }
+                if (saveError) {
+                  create.reset();
+                  update.reset();
+                }
+              }}
             />
+            {contentError && (
+              <span role="alert" className="text-xs font-normal text-destructive">
+                {contentError}
+              </span>
+            )}
           </label>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <label className="grid gap-1.5 text-sm font-medium">
@@ -285,11 +366,15 @@ export function AdminAnnouncements() {
                   if (fieldErrors.publishAt) {
                     setFieldErrors((prev) => ({ ...prev, publishAt: undefined }));
                   }
+                  if (saveError) {
+                    create.reset();
+                    update.reset();
+                  }
                 }}
               />
-              {fieldErrors.publishAt && (
+              {publishAtError && (
                 <span role="alert" className="text-xs font-normal text-destructive">
-                  {fieldErrors.publishAt}
+                  {publishAtError}
                 </span>
               )}
             </label>
@@ -302,11 +387,15 @@ export function AdminAnnouncements() {
                   if (fieldErrors.expireAt) {
                     setFieldErrors((prev) => ({ ...prev, expireAt: undefined }));
                   }
+                  if (saveError) {
+                    create.reset();
+                    update.reset();
+                  }
                 }}
               />
-              {fieldErrors.expireAt && (
+              {expireAtError && (
                 <span role="alert" className="text-xs font-normal text-destructive">
-                  {fieldErrors.expireAt}
+                  {expireAtError}
                 </span>
               )}
             </label>
@@ -322,11 +411,13 @@ export function AdminAnnouncements() {
             {t("Pin this announcement", "Ghim thông báo này")}
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={saving || !form.title.trim() || !form.content.trim()}>
+            <Button disabled={saving}>
               {saving
                 ? t("Saving…", "Đang lưu…")
                 : editingId
-                  ? t("Save draft", "Lưu bản nháp")
+                  ? editingStatus === "PUBLISHED" || editingStatus === "SCHEDULED"
+                    ? t("Save changes", "Lưu thay đổi")
+                    : t("Save draft", "Lưu bản nháp")
                   : t("Create draft", "Tạo bản nháp")}
             </Button>
             {editingId && (
@@ -336,12 +427,7 @@ export function AdminAnnouncements() {
             )}
           </div>
         </form>
-        {formError && (
-          <p role="alert" className="mt-4 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive">
-            {formError}
-          </p>
-        )}
-        {actionError && !formError && (
+        {actionError && !hasFieldError && (
           <div className="mt-4">
             <ErrorState error={actionError} onRetry={() => clearMutationErrors()} />
           </div>

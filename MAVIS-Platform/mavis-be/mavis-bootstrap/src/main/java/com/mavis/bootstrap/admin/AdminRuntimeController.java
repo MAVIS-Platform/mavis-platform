@@ -55,23 +55,26 @@ public class AdminRuntimeController {
     httpStatus = code;
     if (code >= 200 && code < 300) {
      reachable = true; status = "REACHABLE"; probeCode = "OK";
-     message = "GitHub API responded HTTP " + code;
-    } else if (code == 401 || code == 403) {
+     message = "GitHub API is reachable.";
+    } else if (code == 401) {
      reachable = false; status = "AUTH_INVALID_KEY"; probeCode = "AUTH_INVALID_KEY";
-     message = "GitHub API rejected credentials (HTTP " + code + ").";
+     message = "GitHub API rejected credentials.";
+    } else if (code == 403) {
+     reachable = false; status = "AUTH_FAILED"; probeCode = "AUTH_FORBIDDEN";
+     message = "GitHub token does not have permission for this request.";
     } else if (code == 402) {
      reachable = false; status = "QUOTA_EXCEEDED"; probeCode = "QUOTA_EXCEEDED";
-     message = "GitHub API quota exceeded (HTTP 402).";
+     message = "GitHub API quota exceeded.";
     } else if (code == 429) {
      reachable = false; status = "RATE_LIMITED"; probeCode = "RATE_LIMITED";
-     message = "GitHub API rate limit exceeded (HTTP 429).";
+     message = "GitHub API rate limit exceeded.";
     } else {
      reachable = false; status = "DEGRADED"; probeCode = "UPSTREAM_UNAVAILABLE";
-     message = "GitHub API responded HTTP " + code;
+     message = "GitHub API returned an unexpected upstream error.";
     }
    } catch (Exception ex) {
     reachable = false; status = "UNREACHABLE"; probeCode = "UPSTREAM_UNAVAILABLE";
-    message = "GitHub API probe failed: " + ex.getClass().getSimpleName();
+    message = "GitHub API is unreachable right now.";
    }
   } else if ("gemini-ai".equals(id)) {
    if (!keys.hasValidKey()) {
@@ -88,23 +91,26 @@ public class AdminRuntimeController {
       httpStatus = code;
       if (code >= 200 && code < 300) {
        reachable = true; status = "CONFIGURED"; probeCode = "OK";
-       message = "Gemini API credentials verified (HTTP " + code + ").";
-      } else if (code == 401 || code == 403) {
+       message = "Gemini API key verified.";
+      } else if (code == 401) {
        reachable = false; status = "AUTH_INVALID_KEY"; probeCode = "AUTH_INVALID_KEY";
-       message = "Gemini API rejected the configured key (HTTP " + code + ").";
+       message = "Gemini API rejected the configured key.";
+      } else if (code == 403) {
+       reachable = false; status = "AUTH_FAILED"; probeCode = "AUTH_FORBIDDEN";
+       message = "Gemini API key lacks permission for this service.";
       } else if (code == 402) {
        reachable = false; status = "QUOTA_EXCEEDED"; probeCode = "QUOTA_EXCEEDED";
-       message = "Gemini API quota exceeded (HTTP 402).";
+       message = "Gemini API quota exceeded.";
       } else if (code == 429) {
        reachable = false; status = "RATE_LIMITED"; probeCode = "RATE_LIMITED";
-       message = "Gemini API rate limit exceeded (HTTP 429).";
+       message = "Gemini API rate limit exceeded.";
       } else {
        reachable = false; status = "DEGRADED"; probeCode = "UPSTREAM_UNAVAILABLE";
-       message = "Gemini API responded HTTP " + code + ".";
+       message = "Gemini API returned an unexpected upstream error.";
       }
      } catch (Exception ex) {
       reachable = false; status = "UNREACHABLE"; probeCode = "UPSTREAM_UNAVAILABLE";
-      message = "Gemini API probe failed: " + ex.getClass().getSimpleName();
+      message = "Gemini API is unreachable right now.";
      }
     }
    }
@@ -126,7 +132,7 @@ public class AdminRuntimeController {
                 + " · queue " + health.queuedSessions() + "/" + health.maxQueuedSessions();
    } else {
     reachable = false; status = "UNAVAILABLE"; probeCode = "UPSTREAM_UNAVAILABLE";
-    message = "RuntimeQueueCoordinator unavailable on this node.";
+    message = "Runtime service is unavailable on this node.";
    }
   } else {
    reachable = false; status = "UNVERIFIED"; probeCode = "UPSTREAM_UNAVAILABLE";
@@ -268,7 +274,8 @@ public class AdminRuntimeController {
  public ApiResponse<?> runtimeHealth() {
   policy.requireSystemAdmin();
   if (queueCoordinator == null) {
-   throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "RuntimeQueueCoordinator unavailable");
+   throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "RUNTIME_RUNNER_UNAVAILABLE",
+           "Container runtime service is temporarily unavailable.");
   }
   return ApiResponse.success("Runtime infrastructure health snapshot", queueCoordinator.getRuntimeHealth());
  }
@@ -276,7 +283,8 @@ public class AdminRuntimeController {
  public ApiResponse<?> sweepOrphans() {
   policy.requireSystemAdmin();
   if (queueCoordinator == null) {
-   throw new BusinessException(ErrorCode.INTERNAL_SERVER_ERROR, "RuntimeQueueCoordinator unavailable");
+   throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE, "RUNTIME_RUNNER_UNAVAILABLE",
+           "Container runtime service is temporarily unavailable.");
   }
   var sweep = queueCoordinator.sweepOrphanDockerResourcesForAdmin(java.time.Instant.now());
   boolean diskPruned = queueCoordinator.checkAndProtectDiskSpace();

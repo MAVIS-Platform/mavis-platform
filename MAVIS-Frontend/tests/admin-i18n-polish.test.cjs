@@ -209,7 +209,7 @@ test("Council Scope Gap Pack: THEORY_ONLY Markdown reader, Admin Test Connection
 
   assert.match(courses, /Lesson & Reading Material/);
   assert.match(courses, /<MarkdownPreview markdown=\{labInstructions\} \/>/);
-  assert.match(admin, /useApiMutation\("testIntegration"\)/);
+  assert.match(admin, /useApiMutation\("testIntegration"/);
   assert.match(admin, /Test connection/);
   assert.match(admin, /adminRuntimeHealth/);
   assert.match(locale, /"Grading · SpeedGrader":\s*"Chấm bài · Chấm nhanh"/);
@@ -553,7 +553,7 @@ test("Admin Studio Setup uses compact 1-line runner bar, unified profile setting
   assert.match(screens, /divide-y divide-border\/70 overflow-hidden rounded-xl border/);
   assert.match(screens, /onlyRegistryAdvisory/);
   assert.match(screens, /role="switch"/);
-  assert.match(screens, /useApiMutation\("adminSweepOrphans"\)/);
+  assert.match(screens, /useApiMutation\("adminSweepOrphans"/);
   assert.doesNotMatch(screens, /<input type="checkbox" checked=\{enabled\}/);
 });
 

@@ -2156,6 +2156,27 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "Connection validation succeeded.": "Kiểm tra kết nối cơ sở dữ liệu thành công.",
   "Readiness endpoint responded successfully.": "Điểm kiểm tra sẵn sàng phản hồi thành công.",
   "Storage volume is accessible.": "Ổ lưu trữ có thể truy cập bình thường.",
+  "Connection validation failed.": "Kiểm tra kết nối cơ sở dữ liệu thất bại.",
+  "Database connection could not be validated.": "Không thể xác minh kết nối cơ sở dữ liệu.",
+  "Check database availability and connection settings.": "Kiểm tra trạng thái cơ sở dữ liệu và cấu hình kết nối.",
+  "Worker is disabled in server configuration.": "Worker phân tích đang được tắt trong cấu hình máy chủ.",
+  "Enable the Worker before starting analysis that requires it.": "Bật Worker phân tích trước khi chạy các tác vụ yêu cầu Worker.",
+  "Worker readiness could not be reached.": "Không thể kết nối tới điểm kiểm tra sẵn sàng của Worker.",
+  "Check Worker availability and its readiness diagnostics.": "Kiểm tra trạng thái Worker và thông tin chẩn đoán kết nối.",
+  "Check Worker connectivity and readiness diagnostics.": "Kiểm tra kết nối mạng tới Worker và thông tin chẩn đoán.",
+  "Less than 10% of the storage volume is available.": "Dung lượng ổ lưu trữ khả dụng còn dưới 10%.",
+  "Review retained uploads and artifacts before running more jobs.": "Dọn bớt tệp tải lên và tài nguyên cũ trước khi chạy thêm tác vụ.",
+  "Storage volume could not be measured.": "Không thể đo dung lượng ổ lưu trữ.",
+  "Check the configured upload directory and filesystem permissions.": "Kiểm tra thư mục lưu trữ đã cấu hình và quyền truy cập tệp.",
+  "GitHub API is reachable.": "Kết nối tới GitHub API ổn định.",
+  "Gemini API key verified.": "Khóa Gemini API đã được xác thực.",
+  "Local Docker daemon is unreachable on the backend host.": "Không thể kết nối Docker trên máy chủ xử lý.",
+  "Control-plane Docker unreachable: lab image builds unavailable.": "Không thể kết nối Docker trên máy chủ điều phối: chưa thể build image Lab.",
+  "No remote worker poll received yet in REMOTE_WORKER mode.": "Chưa nhận được tín hiệu kết nối nào từ máy chủ Worker từ xa.",
+  "Explicit gVisor runtime (runsc) is configured but not installed on host. Install gVisor on the Runner host to enable sandbox execution.":
+    "Runtime gVisor (runsc) đang được cấu hình nhưng chưa cài đặt trên máy chủ Runner.",
+  "gVisor (runsc) not installed on host — running in hardened runc mode. Install gVisor on the Runner host to enable kernel isolation.":
+    "Chưa cài gVisor (runsc) trên máy chủ — đang chạy ở chế độ runc tăng cường bảo mật.",
   "Application API": "API Ứng dụng",
   "Backend process and its configured dependencies; host-wide metrics and workload Runner are not probed.":
     "Tiến trình máy chủ và các dịch vụ phụ thuộc đã cấu hình; chỉ số toàn máy chủ và Runner thực thi không được thăm dò ở đây.",
@@ -2258,6 +2279,19 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
 };
 
 export const PATTERN_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/^Readiness check returned HTTP (\d+)\.$/i, "Điểm kiểm tra sẵn sàng không phản hồi thành công (mã $1)."],
+  [
+    /^Host free disk space is low \((\d+) MiB free; threshold (\d+) MiB\)\.$/i,
+    "Dung lượng đĩa trống máy chủ thấp (còn $1 MiB; ngưỡng cảnh báo $2 MiB).",
+  ],
+  [
+    /^Remote worker heartbeat is stale \((\d+)s since last poll; threshold (\d+)s\)\.$/i,
+    "Tín hiệu từ Worker từ xa bị trễ ($1 giây chưa phản hồi; ngưỡng $2 giây).",
+  ],
+  [
+    /^Oldest queued Studio session has waited (\d+)s \(threshold (\d+)s\)\.$/i,
+    "Phiên Studio chờ lâu nhất đã đợi $1 giây (ngưỡng $2 giây).",
+  ],
   [
     /^Full End-to-End Architecture Flow \((\d+) services?\)$/i,
     "Luồng Kiến trúc Toàn trình End-to-End ($1 service)",

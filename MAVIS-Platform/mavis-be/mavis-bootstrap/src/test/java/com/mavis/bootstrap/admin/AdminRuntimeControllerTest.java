@@ -168,6 +168,14 @@ class AdminRuntimeControllerTest {
         var gemOk = (Map<String, Object>) controller.testIntegration("gemini-ai").getData();
         assertEquals(Boolean.TRUE, gemOk.get("reachable"));
         assertEquals("OK", gemOk.get("probeCode"));
+
+        statuses.set(Map.of("github", 403, "gemini", 403));
+        @SuppressWarnings("unchecked")
+        var gh403 = (Map<String, Object>) controller.testIntegration("github").getData();
+        assertEquals(Boolean.FALSE, gh403.get("reachable"));
+        assertEquals("AUTH_FORBIDDEN", gh403.get("probeCode"));
+        assertEquals("AUTH_FAILED", gh403.get("status"));
+        assertFalse(String.valueOf(gh403.get("message")).contains("HTTP"));
     }
 
     @Test

@@ -582,7 +582,7 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     en: publicErrors.ASSIGNMENT_PINNED_SOURCE,
   },
   ACCOUNT_EMAIL_EXISTS: {
-    vi: "Email này đã được sử dụng.",
+    vi: "Email này đã tồn tại trên hệ thống.",
     en: publicErrors.ACCOUNT_EMAIL_EXISTS,
   },
   APPROVAL_SUMMARY_REQUIRED: {
@@ -1021,6 +1021,10 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Thời gian hết hạn phải sau thời gian đăng.",
     en: publicErrors.ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH,
   },
+  ANNOUNCEMENT_EXPIRE_IN_PAST: {
+    vi: "Thời gian hết hạn phải ở tương lai.",
+    en: publicErrors.ANNOUNCEMENT_EXPIRE_IN_PAST,
+  },
   ANNOUNCEMENT_WORKSPACE_REQUIRED: {
     vi: "Chọn ít nhất một lớp khi gửi thông báo theo lớp.",
     en: publicErrors.ANNOUNCEMENT_WORKSPACE_REQUIRED,
@@ -1287,6 +1291,16 @@ const FIELD_ERROR_PAIRS: Array<{ pattern: RegExp; vi: string; en: string }> = [
   { pattern: /^Revision instructions are required$/i, vi: "Nhập nhận xét hướng dẫn khi yêu cầu sửa lại.", en: "Enter feedback when requesting a revision." },
   { pattern: /^Overall feedback is required$/i, vi: "Nhập nhận xét tổng quan trước khi chấm điểm.", en: "Enter overall feedback before grading." },
   { pattern: /^Essay score is required$/i, vi: "Vui lòng nhập điểm bài tự luận.", en: "Enter an essay score." },
+  { pattern: /^(Expiration time must be in the future\.?|Thời gian hết hạn phải ở tương lai\.?)$/i, vi: "Thời gian hết hạn phải ở tương lai.", en: "Expiration time must be in the future." },
+  { pattern: /^(Expiration must follow publication\.?|Expiration time must be after the publish time\.?)$/i, vi: "Thời gian hết hạn phải sau thời điểm đăng.", en: "Expiration time must be after publish time." },
+  { pattern: /^(Scheduled publish time must be in the future\.?|Publish time cannot be in the past\.?)$/i, vi: "Thời điểm đăng phải ở tương lai.", en: "Publish time must be in the future." },
+  { pattern: /^(Select at least one class workspace\.?)$/i, vi: "Chọn ít nhất một lớp học.", en: "Select at least one class." },
+  { pattern: /^Selected workspace does not exist\.?$/i, vi: "Lớp học đã chọn không còn tồn tại.", en: "Selected class no longer exists." },
+  { pattern: /^(RAM|Memory) must be/i, vi: "RAM phải là số nguyên từ 64 đến 2048 MiB.", en: "RAM must be a whole number between 64 and 2048 MiB." },
+  { pattern: /^CPU must be/i, vi: "CPU phải từ 0.01 đến 4 nhân.", en: "CPU must be between 0.01 and 4 cores." },
+  { pattern: /^Timeout must be/i, vi: "Thời gian chờ phải từ 1 đến 300 giây.", en: "Timeout must be between 1 and 300 seconds." },
+  { pattern: /^Họ tên tối đa 255 ký tự$/i, vi: "Họ và tên tối đa 255 ký tự.", en: "Full name must be 255 characters or fewer." },
+  { pattern: /^Mật khẩu phải từ 8 đến 100 ký tự$/i, vi: "Mật khẩu cần từ 8 đến 100 ký tự.", en: "Password must be 8–100 characters." },
 ];
 
 export function translateFieldMessage(message: string, locale: ErrorLocale): string {

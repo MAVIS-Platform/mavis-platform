@@ -29,5 +29,8 @@ public interface WorkspaceRepository extends JpaRepository<Workspace, UUID> {
     @EntityGraph(attributePaths = {"createdBy"})
     @Query("SELECT DISTINCT w FROM Workspace w LEFT JOIN WorkspaceMember wm ON wm.workspace.id = w.id WHERE w.createdBy.id = :userId OR wm.user.id = :userId ORDER BY w.createdAt DESC")
     List<Workspace> findAllAccessibleByUserId(@Param("userId") UUID userId);
+
+    @EntityGraph(attributePaths = {"createdBy"})
+    List<Workspace> findAllByOrderByCreatedAtDesc();
 }
 

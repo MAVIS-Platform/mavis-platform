@@ -151,7 +151,7 @@ export function AdminCommandHeader({
     {
       id: "profiles",
       href: "/administration/profiles",
-      label: t("Quotas & Audit", "Hạn mức AI"),
+      label: t("Quotas & Audit", "Hạn mức & Nhật ký"),
       icon: ShieldCheck,
     },
   ];
@@ -339,7 +339,7 @@ export function SystemHealth() {
   const { locale } = useLocale();
   const health = useApiQuery("adminHealth", {}, { refreshMs: 30000 });
   const runtimeHealth = useApiQuery("adminRuntimeHealth", {}, { refreshMs: 15000 });
-  const sweepOrphans = useApiMutation("adminSweepOrphans");
+  const sweepOrphans = useApiMutation("adminSweepOrphans", { suppressToast: true });
   const counts = useApiQuery("platformSummary", {});
   const data = health.data,
     issues = data?.checks.filter((c) => c.status !== "UP") ?? [];
@@ -561,13 +561,22 @@ export function SystemHealth() {
             <div className="space-y-4">
               {sweepOrphans.data && (
                 <p
-                  role="status"
-                  className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+                  role={sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER" ? "alert" : "status"}
+                  className={
+                    sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER"
+                      ? "rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300"
+                      : "rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"
+                  }
                 >
-                  {t(
-                    `Sweep finished: ${sweepOrphans.data.orphansRemoved} orphan stack(s) removed${sweepOrphans.data.diskPruned ? " · stale cache pruned" : ""}.`,
-                    `Đã dọn dẹp: xóa ${sweepOrphans.data.orphansRemoved} stack mồ côi${sweepOrphans.data.diskPruned ? " · đã giải phóng bộ đệm ổ đĩa" : ""}.`,
-                  )}
+                  {sweepOrphans.data.status === "SKIPPED_REMOTE_WORKER"
+                    ? t(
+                        "Remote Worker mode is active: local orphan sweep was skipped because containers run on a separate Runner host.",
+                        "Hệ thống đang chạy chế độ Remote Worker: bỏ qua quét container cục bộ do Docker chạy trên máy chủ Runner riêng.",
+                      )
+                    : t(
+                        `Sweep finished: ${sweepOrphans.data.orphansRemoved} orphan stack(s) removed${sweepOrphans.data.diskPruned ? " · stale cache pruned" : ""}.`,
+                        `Đã dọn dẹp: xóa ${sweepOrphans.data.orphansRemoved} stack mồ côi${sweepOrphans.data.diskPruned ? " · đã giải phóng bộ đệm ổ đĩa" : ""}.`,
+                      )}
                 </p>
               )}
               {sweepOrphans.error && <ErrorState error={sweepOrphans.error} />}
@@ -727,7 +736,7 @@ export function AdminRuntimeSummary() {
   const pathname = usePathname() || "/administration/profiles";
   const searchParams = useSearchParams();
   const q = useApiQuery("runtimeReadSessions", { projectId: "*" }, { refreshMs: 30000 });
-  const forceStop = useApiMutation("forceStopRuntimeSession");
+  const forceStop = useApiMutation("forceStopRuntimeSession", { suppressToast: true });
   const [confirmStopTarget, setConfirmStopTarget] = useState<{
     id: string;
     scenarioName?: string | null;
@@ -790,7 +799,7 @@ export function AdminRuntimeSummary() {
           </Link>
         </Button>
       </AdminToolbar>
-      {forceStop.error && <ErrorState error={forceStop.error} />}
+      {forceStop.error && !confirmStopTarget && <ErrorState error={forceStop.error} />}
       <RequestState query={q}>
         <div className="space-y-5">
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

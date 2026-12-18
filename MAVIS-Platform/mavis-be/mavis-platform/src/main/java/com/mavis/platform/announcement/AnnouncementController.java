@@ -144,7 +144,19 @@ public class AnnouncementController {
     public ApiResponse<AnnouncementResponse> publish(@PathVariable UUID id) {
         User admin = access.requireCurrentActiveUser();
         access.requireSystemAdmin();
-        ensureExists(id);
+        List<Timestamp> rows = jdbc.query(
+                "SELECT expire_at FROM announcements WHERE id = ?",
+                (rs, rowNum) -> rs.getTimestamp("expire_at"),
+                id);
+        if (rows.isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "ANNOUNCEMENT_NOT_FOUND", "Announcement not found");
+        }
+        OffsetDateTime expireAt = offset(rows.getFirst());
+        if (expireAt != null && !expireAt.isAfter(OffsetDateTime.now())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_EXPIRE_IN_PAST",
+                    "Expiration time must be in the future.")
+                    .withFieldErrors(Map.of("expireAt", "Expiration time must be in the future."));
+        }
         jdbc.update("""
                 UPDATE announcements
                 SET status = CASE WHEN publish_at IS NOT NULL AND publish_at > now() THEN 'SCHEDULED' ELSE 'PUBLISHED' END,
@@ -238,6 +250,11 @@ public class AnnouncementController {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_EXPIRE_BEFORE_PUBLISH",
                     "Expiration must follow publication.")
                     .withFieldErrors(Map.of("expireAt", "Expiration must follow publication."));
+        }
+        if (expireAt != null && !expireAt.isAfter(OffsetDateTime.now())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ANNOUNCEMENT_EXPIRE_IN_PAST",
+                    "Expiration time must be in the future.")
+                    .withFieldErrors(Map.of("expireAt", "Expiration time must be in the future."));
         }
         List<UUID> workspaces = request.workspaceIds() == null ? List.of() : request.workspaceIds().stream().distinct().toList();
         if (audience.equals("WORKSPACE") && workspaces.isEmpty()) {

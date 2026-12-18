@@ -81,7 +81,7 @@ public class AiUsageController {
             item.put("scope", "MAVIS recorded requests only, since telemetry was enabled; incomplete when data is unavailable");
             item.put("limits", null); item.put("cost", null); item.put("balance", null); item.put("providerUsage", null); item.put("geminiQuota", null);
             item.put("status", rows.isEmpty() ? "UNAVAILABLE" : "AVAILABLE");
-            item.put("message", storageAvailable ? "Usage is provider-reported for recorded requests only; unobserved sources and missing usage are unknown." : "Usage storage unavailable; apply migration V20.");
+            item.put("message", storageAvailable ? "Usage is provider-reported for recorded requests only; unobserved sources and missing usage are unknown." : "Usage telemetry storage is temporarily unavailable.");
             if (provider.equals("openai")) item.putAll(openAiProjectData);
             else item.putAll(geminiProjectData);
             providers.add(item);
@@ -90,7 +90,7 @@ public class AiUsageController {
         Map<String,Object> out = new LinkedHashMap<>();
         out.put("status", storageAvailable ? "AVAILABLE" : "UNAVAILABLE");
         out.put("updatedAt", Instant.now().toString());
-        out.put("message", storageAvailable ? "Usage covers recorded MAVIS requests only." : "Usage storage unavailable; apply migration V20.");
+        out.put("message", storageAvailable ? "Usage covers recorded MAVIS requests only." : "Usage telemetry storage is temporarily unavailable.");
         out.put("providers", providers);
         try {
             out.put("events", recorder.recentEvents(200));
@@ -108,9 +108,15 @@ public class AiUsageController {
         Map<String,Object> data = new HashMap<>();
         enrichOpenAi(data);
         data.put("providerDataUpdatedAt", Instant.now().toString());
-        providerCache = Map.copyOf(data);
-        providerCacheUntil = System.currentTimeMillis() + 30_000;
-        return providerCache;
+        String statusCode = String.valueOf(data.getOrDefault("providerStatusCode", "UNAVAILABLE"));
+        if ("OK".equals(statusCode) || "NOT_CONFIGURED".equals(statusCode)) {
+            providerCache = Map.copyOf(data);
+            providerCacheUntil = System.currentTimeMillis() + 30_000;
+            return providerCache;
+        }
+        providerCache = null;
+        providerCacheUntil = 0L;
+        return Map.copyOf(data);
     }
 
     private void enrichOpenAi(Map<String,Object> item) {

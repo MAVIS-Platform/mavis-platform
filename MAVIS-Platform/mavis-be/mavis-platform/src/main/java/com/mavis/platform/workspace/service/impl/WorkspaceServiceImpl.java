@@ -137,7 +137,10 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     public List<WorkspaceResponseDTO> getMyWorkspaces() {
         User currentActor = accessPolicyService.requireCurrentActiveUser();
         UUID currentUserId = SecurityUtils.getCurrentUserId();
-        List<Workspace> workspaces = workspaceRepository.findAllAccessibleByUserId(currentUserId);
+        boolean isSystemAdmin = isSystemAdmin(currentActor);
+        List<Workspace> workspaces = isSystemAdmin
+                ? workspaceRepository.findAllByOrderByCreatedAtDesc()
+                : workspaceRepository.findAllAccessibleByUserId(currentUserId);
 
         if (workspaces.isEmpty()) {
             return Collections.emptyList();
@@ -178,7 +181,6 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             }
         }
 
-        boolean isSystemAdmin = isSystemAdmin(currentActor);
         List<UUID> privilegedWorkspaceIds = new ArrayList<>();
         for (Workspace w : workspaces) {
             String myRole = roleMap.get(w.getId());
@@ -195,6 +197,9 @@ public class WorkspaceServiceImpl implements WorkspaceService {
             String myRole = roleMap.get(w.getId());
             if (myRole == null && w.getCreatedBy() != null && currentUserId.equals(w.getCreatedBy().getId())) {
                 myRole = "LECTURER";
+            }
+            if (myRole == null && isSystemAdmin) {
+                myRole = "SYSTEM_ADMIN";
             }
             boolean canViewPasskey = isSystemAdmin || "LECTURER".equalsIgnoreCase(myRole);
             return WorkspaceResponseDTO.builder()

@@ -813,4 +813,39 @@ class WorkspaceServiceImplTest {
                 .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.BAD_REQUEST
                         && "COURSE_PAUSE_REASON_REQUIRED".equals(((BusinessException) ex).getStableCode()));
     }
+
+    @Test
+    @DisplayName("SYSTEM_ADMIN sees all workspaces across platform in getMyWorkspaces")
+    void systemAdminSeesAllWorkspacesAcrossPlatform() {
+        User adminUser = User.builder()
+                .id(currentUserId)
+                .email("admin@mavis.edu.vn")
+                .role(Role.builder().code("SYSTEM_ADMIN").build())
+                .fullName("System Admin")
+                .status("ACTIVE")
+                .build();
+        when(accessPolicyService.requireCurrentActiveUser()).thenReturn(adminUser);
+
+        User otherLecturer = User.builder().id(UUID.randomUUID()).fullName("Other Lecturer").build();
+        UUID wsId = UUID.randomUUID();
+        Workspace otherWs = Workspace.builder()
+                .id(wsId)
+                .code("SWD392")
+                .name("External Lecturer Class")
+                .createdBy(otherLecturer)
+                .status("ACTIVE")
+                .build();
+        when(workspaceRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(otherWs));
+        when(workspaceMemberRepository.countMembersByWorkspaceIds(anyCollection())).thenReturn(List.<Object[]>of(new Object[]{wsId, 20L}));
+        when(assignmentRepository.countAssignmentsByWorkspaceIds(anyCollection())).thenReturn(List.<Object[]>of(new Object[]{wsId, 4L}));
+        when(workspaceMemberRepository.findByUserIdAndWorkspaceIdIn(eq(currentUserId), anyCollection())).thenReturn(List.of());
+        when(workspaceMemberRepository.findByWorkspaceIdInOrderByJoinedAtAsc(anyCollection())).thenReturn(List.of());
+        when(courseAccessService.findActivePasskeysForWorkspaces(eq(List.of(wsId)))).thenReturn(Map.of(wsId, "SWD392-PASS"));
+
+        List<WorkspaceResponseDTO> list = workspaceService.getMyWorkspaces();
+        assertThat(list).hasSize(1);
+        assertThat(list.getFirst().getMyRoleInWorkspace()).isEqualTo("SYSTEM_ADMIN");
+        assertThat(list.getFirst().getActivePasskey()).isEqualTo("SWD392-PASS");
+        verify(workspaceRepository, never()).findAllAccessibleByUserId(any());
+    }
 }

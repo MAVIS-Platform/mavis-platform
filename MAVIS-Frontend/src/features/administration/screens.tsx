@@ -27,6 +27,13 @@ import {
 import { summarizeJobModel } from "@/lib/navigation/admin-job-review";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { ApiError } from "@/lib/errors/api-error";
+import {
+  focusFirstInvalidField,
+  resolveLocalizedMessage,
+  translateFieldMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
+import { contracts, type Response } from "@/lib/api/contracts";
 import { DataTable, DetailPanel, StatusBadge, SummaryCard } from "@/components/shared/data";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { RequestState, ErrorState } from "@/components/shared/request-state";
@@ -40,18 +47,26 @@ import {
 } from "@/features/source-analysis/components";
 import { formatLocalizedDate, formatLocalizedDateTime, formatLocalizedTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
-import type { Response } from "@/lib/api/contracts";
 export function Accounts() {
   const { locale, t } = useLocale();
   const session = useSession();
   const currentUser = session.data?.user;
   const query = useApiQuery("accounts", {});
-  const lock = useApiMutation("setAccountLock");
-  const updateRole = useApiMutation("setAccountRole");
-  const createAcc = useApiMutation("createAccount");
+  const lock = useApiMutation("setAccountLock", { suppressToast: true });
+  const updateRole = useApiMutation("setAccountRole", { suppressToast: true });
+  const createAcc = useApiMutation("createAccount", { suppressToast: true });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [createError, setCreateError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    fullName?: LocalizedMessage | undefined;
+    email?: LocalizedMessage | undefined;
+    password?: LocalizedMessage | undefined;
+  }>({});
+  const [confirmAction, setConfirmAction] = useState<
+    | { type: "lock"; id: string; name: string; locked: boolean }
+    | { type: "role"; id: string; name: string; role: "student" | "lecturer" | "admin" }
+    | null
+  >(null);
   const createFormRef = useRef<HTMLDivElement>(null);
   const createNameRef = useRef<HTMLInputElement>(null);
   const [fullName, setFullName] = useState("");
@@ -72,6 +87,7 @@ export function Accounts() {
     lock.reset();
     try {
       await lock.mutateAsync({ accountId, locked });
+      setConfirmAction(null);
     } catch {
       /* Shown below */
     } finally {
@@ -83,43 +99,86 @@ export function Accounts() {
     updateRole.reset();
     try {
       await updateRole.mutateAsync({ accountId, role });
+      setConfirmAction(null);
     } catch {
       /* Shown below */
     } finally {
       setBusyId(null);
     }
   };
+  const serverFieldErrors =
+    createAcc.error instanceof ApiError && createAcc.error.fieldErrors
+      ? createAcc.error.fieldErrors
+      : {};
+  const resolveAccountFieldError = (field: "fullName" | "email" | "password") => {
+    const clientMsg = fieldErrors[field];
+    if (clientMsg) return resolveLocalizedMessage(clientMsg, locale);
+    const serverMsg = serverFieldErrors[field];
+    return serverMsg ? translateFieldMessage(serverMsg, locale) : "";
+  };
+  const fullNameError = resolveAccountFieldError("fullName");
+  const emailError = resolveAccountFieldError("email");
+  const passwordError = resolveAccountFieldError("password");
+  const hasFieldError = Boolean(fullNameError || emailError || passwordError);
+
   const submitCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    setCreateError("");
-    if (!fullName.trim()) {
-      setCreateError(t("Enter the user's full name.", "Vui lòng nhập họ và tên người dùng."));
-      return;
+    createAcc.reset();
+    const nextErrors: {
+      fullName?: LocalizedMessage;
+      email?: LocalizedMessage;
+      password?: LocalizedMessage;
+    } = {};
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+    if (!trimmedName) {
+      nextErrors.fullName = { en: "Enter the user's full name.", vi: "Vui lòng nhập họ và tên." };
+    } else if (trimmedName.length > 255) {
+      nextErrors.fullName = {
+        en: "Full name must be 255 characters or fewer.",
+        vi: "Họ và tên tối đa 255 ký tự.",
+      };
     }
-    if (!email.trim()) {
-      setCreateError(t("Enter an email address.", "Vui lòng nhập địa chỉ email."));
-      return;
+    if (!trimmedEmail) {
+      nextErrors.email = { en: "Enter an email address.", vi: "Vui lòng nhập email." };
+    } else if (
+      trimmedEmail.length > 255 ||
+      !contracts.signIn.input.shape.email.safeParse(trimmedEmail).success
+    ) {
+      nextErrors.email = { en: "Enter a valid email address.", vi: "Email không đúng định dạng." };
     }
-    if (!password.trim() || password.trim().length < 8) {
-      setCreateError(
-        t(
-          "Password cannot be blank or spaces only (minimum 8 characters).",
-          "Mật khẩu không được để trống hoặc chỉ gồm khoảng trắng (tối thiểu 8 ký tự).",
-        ),
+    const trimmedPassword = password.trim();
+    if (!trimmedPassword) {
+      nextErrors.password = { en: "Enter an initial password.", vi: "Vui lòng nhập mật khẩu." };
+    } else if (trimmedPassword.length < 8 || trimmedPassword.length > 100) {
+      nextErrors.password = {
+        en: "Password must be 8–100 characters.",
+        vi: "Mật khẩu cần từ 8 đến 100 ký tự.",
+      };
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      requestAnimationFrame(() =>
+        focusFirstInvalidField([
+          "admin-create-fullname",
+          "admin-create-email",
+          "admin-create-password",
+        ]),
       );
       return;
     }
+    setFieldErrors({});
     try {
       await createAcc.mutateAsync({
-        fullName: fullName.trim(),
-        email: email.trim(),
+        fullName: trimmedName,
+        email: trimmedEmail,
         role: newRole,
-        password: password.trim(),
+        password: trimmedPassword,
       });
       setFullName("");
       setEmail("");
       setPassword("");
-      setCreateError("");
+      setFieldErrors({});
       setShowCreate(false);
     } catch {
       /* ErrorState displays message */
@@ -192,7 +251,7 @@ export function Accounts() {
           className={showCreate ? undefined : "bg-emerald-600 text-white hover:bg-emerald-700"}
           onClick={() => {
             createAcc.reset();
-            setCreateError("");
+            setFieldErrors({});
             setShowCreate((open) => !open);
           }}
         >
@@ -207,56 +266,97 @@ export function Accounts() {
       {showCreate && (
         <div ref={createFormRef}>
           <DetailPanel title={t("Provision Active User Account", "Cấp tài khoản người dùng mới")}>
-            <form onSubmit={(e) => void submitCreate(e)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Input
-                ref={createNameRef}
-                required
-                aria-label={t("Full name", "Họ và tên")}
-                placeholder={t("Full name", "Họ và tên")}
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-              />
-            <Input
-              required
-              type="email"
-              aria-label={t("Email address", "Địa chỉ email")}
-              placeholder={t("Email address", "Địa chỉ email")}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <Input
-              required
-              type="password"
-              aria-label={t("Initial password", "Mật khẩu ban đầu")}
-              placeholder={t("Password (min 8 chars)", "Mật khẩu (từ 8 ký tự)")}
-              value={password}
-              minLength={8}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <div className="flex items-center gap-2">
-              <select
-                aria-label={t("Account role", "Vai trò tài khoản")}
-                className="h-9 min-w-0 flex-1 whitespace-nowrap rounded-md border bg-card px-2.5 text-sm"
-                value={newRole}
-                onChange={(e) =>
-                  setNewRole(e.target.value as "student" | "lecturer" | "admin")
-                }
-              >
-                <option value="lecturer">{t("Lecturer", "Giảng viên")}</option>
-                <option value="student">{t("Student", "Sinh viên")}</option>
-                <option value="admin">{t("System Admin", "Quản trị viên")}</option>
-              </select>
-              <Button size="sm" className="shrink-0 whitespace-nowrap" disabled={createAcc.isPending}>
-                {createAcc.isPending ? t("Creating…", "Đang tạo…") : t("Create", "Tạo")}
-              </Button>
-            </div>
-          </form>
-          {createError && (
-            <p role="alert" className="mt-2 text-xs font-medium text-destructive">
-              {createError}
-            </p>
-          )}
-          {createAcc.error && <ErrorState error={createAcc.error} />}
+            <form noValidate onSubmit={(e) => void submitCreate(e)} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1">
+                <Input
+                  id="admin-create-fullname"
+                  ref={createNameRef}
+                  required
+                  maxLength={255}
+                  aria-invalid={fullNameError ? true : undefined}
+                  aria-label={t("Full name", "Họ và tên")}
+                  placeholder={t("Full name", "Họ và tên")}
+                  value={fullName}
+                  onChange={(e) => {
+                    setFullName(e.target.value);
+                    if (fieldErrors.fullName) setFieldErrors((prev) => ({ ...prev, fullName: undefined }));
+                    if (createAcc.error) createAcc.reset();
+                  }}
+                />
+                {fullNameError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {fullNameError}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <Input
+                  id="admin-create-email"
+                  required
+                  type="email"
+                  maxLength={255}
+                  aria-invalid={emailError ? true : undefined}
+                  aria-label={t("Email address", "Địa chỉ email")}
+                  placeholder={t("Email address", "Địa chỉ email")}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                    if (createAcc.error) createAcc.reset();
+                  }}
+                />
+                {emailError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {emailError}
+                  </p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <Input
+                  id="admin-create-password"
+                  required
+                  type="password"
+                  minLength={8}
+                  maxLength={100}
+                  aria-invalid={passwordError ? true : undefined}
+                  aria-label={t("Initial password", "Mật khẩu ban đầu")}
+                  placeholder={t("Password (min 8 chars)", "Mật khẩu (từ 8 ký tự)")}
+                  value={password}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                    if (createAcc.error) createAcc.reset();
+                  }}
+                />
+                {passwordError && (
+                  <p role="alert" className="text-xs text-destructive">
+                    {passwordError}
+                  </p>
+                )}
+              </div>
+              <div className="flex items-start gap-2">
+                <select
+                  aria-label={t("Account role", "Vai trò tài khoản")}
+                  className="h-9 min-w-0 flex-1 whitespace-nowrap rounded-md border bg-card px-2.5 text-sm"
+                  value={newRole}
+                  onChange={(e) =>
+                    setNewRole(e.target.value as "student" | "lecturer" | "admin")
+                  }
+                >
+                  <option value="lecturer">{t("Lecturer", "Giảng viên")}</option>
+                  <option value="student">{t("Student", "Sinh viên")}</option>
+                  <option value="admin">{t("System Admin", "Quản trị viên")}</option>
+                </select>
+                <Button size="sm" className="shrink-0 whitespace-nowrap" disabled={createAcc.isPending}>
+                  {createAcc.isPending ? t("Creating…", "Đang tạo…") : t("Create", "Tạo")}
+                </Button>
+              </div>
+            </form>
+            {createAcc.error && !hasFieldError && (
+              <div className="mt-2">
+                <ErrorState error={createAcc.error} />
+              </div>
+            )}
           </DetailPanel>
         </div>
       )}
@@ -375,7 +475,12 @@ export function Accounts() {
                           (value === "student" || value === "lecturer" || value === "admin") &&
                           value !== a.role
                         ) {
-                          void runRole(a.id, value);
+                          if (value === "admin") {
+                            updateRole.reset();
+                            setConfirmAction({ type: "role", id: a.id, name: a.name, role: value });
+                          } else {
+                            void runRole(a.id, value);
+                          }
                         }
                       }}
                     >
@@ -457,7 +562,14 @@ export function Accounts() {
                               ? t("You cannot lock your own account", "Không thể tự khóa tài khoản của chính bạn")
                               : undefined
                           }
-                          onClick={() => void runLock(a.id, !a.locked)}
+                          onClick={() => {
+                            if (!a.locked) {
+                              lock.reset();
+                              setConfirmAction({ type: "lock", id: a.id, name: a.name, locked: true });
+                            } else {
+                              void runLock(a.id, false);
+                            }
+                          }}
                         >
                           {busyId === a.id
                             ? t("Updating…", "Đang cập nhật…")
@@ -474,8 +586,8 @@ export function Accounts() {
               },
             ]}
           />
-          {lock.isError && <ErrorState error={lock.error} />}
-          {updateRole.isError && <ErrorState error={updateRole.error} />}
+          {lock.isError && !confirmAction && <ErrorState error={lock.error} />}
+          {updateRole.isError && !confirmAction && <ErrorState error={updateRole.error} />}
           <PageResults
             count={rows.length}
             page={activePage}
@@ -486,14 +598,52 @@ export function Accounts() {
           />
         </div>
       </RequestState>
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmAction(null);
+        }}
+        title={
+          confirmAction?.type === "role"
+            ? t("Promote account to System Admin?", "Cấp quyền Quản trị viên cho tài khoản này?")
+            : t("Lock user account?", "Khóa tài khoản người dùng này?")
+        }
+        description={
+          confirmAction?.type === "role"
+            ? t(
+                `${confirmAction.name} will gain full system administration access.`,
+                `${confirmAction.name} sẽ có toàn quyền quản trị hệ thống.`,
+              )
+            : t(
+                `${confirmAction?.name ?? ""} will immediately lose access until unlocked.`,
+                `${confirmAction?.name ?? ""} sẽ không thể đăng nhập cho đến khi được mở khóa lại.`,
+              )
+        }
+        pending={busyId !== null}
+        error={
+          confirmAction?.type === "role" && updateRole.isError ? (
+            <ErrorState error={updateRole.error} />
+          ) : confirmAction?.type === "lock" && lock.isError ? (
+            <ErrorState error={lock.error} />
+          ) : undefined
+        }
+        onConfirm={() => {
+          if (!confirmAction) return;
+          if (confirmAction.type === "role") {
+            void runRole(confirmAction.id, confirmAction.role);
+          } else {
+            void runLock(confirmAction.id, confirmAction.locked);
+          }
+        }}
+      />
     </div>
   );
 }
 export function Integrations() {
   const { t } = useLocale();
   const query = useApiQuery("integrations", {});
-  const mutation = useApiMutation("configureIntegration");
-  const probe = useApiMutation("testIntegration");
+  const mutation = useApiMutation("configureIntegration", { suppressToast: true });
+  const probe = useApiMutation("testIntegration", { suppressToast: true });
   const [selected, setSelected] = useState<Response<"integrations">[number] | null>(null);
   const [probingId, setProbingId] = useState<string | null>(null);
   const [probeResults, setProbeResults] = useState<
@@ -542,26 +692,30 @@ export function Integrations() {
                   <StatusBadge status={item.enabled ? t("Enabled", "Đang bật") : t("Disabled", "Đang tắt")} />
                   {tested && (() => {
                     const pCode = (tested.probeCode ?? tested.status ?? "").toUpperCase();
-                    const isAuthFail = pCode === "AUTH_INVALID_KEY";
+                    const isAuthFail = pCode === "AUTH_INVALID_KEY" || pCode === "AUTH_FORBIDDEN";
                     const isQuotaFail = pCode === "QUOTA_EXCEEDED";
                     const isRateLimit = pCode === "RATE_LIMITED";
                     const isDockerBlocked = pCode === "DOCKER_BLOCKED";
                     const isNotConfig = pCode === "NOT_CONFIGURED";
+                    const isDegraded =
+                      pCode === "DEGRADED" || tested.status?.toUpperCase() === "DEGRADED";
                     const label = tested.reachable
                       ? `${t("Connected", "Kết nối tốt")} · ${tested.latencyMs}ms`
-                      : isAuthFail
-                        ? `${t("Invalid API key (401)", "Sai khóa xác thực (401)")}`
-                        : isQuotaFail
-                          ? `${t("Quota exceeded (402)", "Hết hạn mức (402)")}`
-                          : isRateLimit
-                            ? `${t("Rate limited (429)", "Giới hạn tần suất (429)")}`
-                            : isDockerBlocked
-                              ? t("Docker blocked", "Docker đang dừng")
-                              : isNotConfig
-                                ? t("Not configured", "Chưa cấu hình khóa")
-                                : pCode === "DEGRADED"
-                                  ? `${t("Degraded", "Suy giảm")} · ${tested.latencyMs}ms`
-                                  : `${t("Unreachable", "Mất kết nối")} · ${tested.status}`;
+                      : pCode === "AUTH_FORBIDDEN"
+                        ? t("Permission denied", "Từ chối quyền truy cập")
+                        : isAuthFail
+                          ? t("Invalid API key", "Sai khóa xác thực")
+                          : isQuotaFail
+                            ? t("Quota exceeded", "Hết hạn mức")
+                            : isRateLimit
+                              ? t("Rate limited", "Giới hạn tần suất")
+                              : isDockerBlocked
+                                ? t("Docker blocked", "Docker đang dừng")
+                                : isNotConfig
+                                  ? t("Not configured", "Chưa cấu hình khóa")
+                                  : isDegraded
+                                    ? `${t("Degraded", "Suy giảm")} · ${tested.latencyMs}ms`
+                                    : t("Unreachable", "Mất kết nối");
                     const variant = tested.reachable
                       ? "success"
                       : isAuthFail || isQuotaFail || isDockerBlocked
@@ -588,36 +742,46 @@ export function Integrations() {
                 {tested && (
                   <p role={tested.reachable ? "status" : "alert"} className="rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs text-foreground">
                     {tested.reachable
-                      ? tested.message
+                      ? t(tested.message)
                       : tested.probeCode === "AUTH_INVALID_KEY"
                         ? t(
                             "The configured API key or token is invalid or revoked. Update credentials and re-test.",
-                            "Khóa API hiện tại không hợp lệ hoặc đã bị thu hồi nên dịch vụ từ chối xác thực. Hãy cập nhật khóa mới trong cấu hình môi trường rồi kiểm tra lại.",
+                            "Khóa API không hợp lệ hoặc đã bị thu hồi. Hãy cập nhật khóa mới rồi kiểm tra lại.",
                           )
-                        : tested.probeCode === "QUOTA_EXCEEDED"
+                        : tested.probeCode === "AUTH_FORBIDDEN"
                           ? t(
-                              "Provider account quota is exhausted (HTTP 402). Top up billing or check plan limits.",
-                              "Tài khoản tích hợp đã hết hạn mức sử dụng (HTTP 402). Hãy kiểm tra gói cước hoặc nạp thêm hạn mức.",
+                              "The configured key does not have permission for this service.",
+                              "Khóa cấu hình không đủ quyền truy cập dịch vụ này.",
                             )
-                          : tested.probeCode === "RATE_LIMITED"
+                          : tested.probeCode === "QUOTA_EXCEEDED"
                             ? t(
-                                "Provider temporarily rate-limited the probe (HTTP 429). Wait a moment and retry.",
-                                "Nhà cung cấp đang tạm giới hạn tần suất kiểm tra (HTTP 429). Vui lòng đợi ít giây rồi kiểm tra lại.",
+                                "Provider quota is exhausted. Check billing or plan limits.",
+                                "Tài khoản tích hợp đã hết hạn mức sử dụng. Hãy kiểm tra gói cước.",
                               )
-                            : tested.probeCode === "DOCKER_BLOCKED"
+                            : tested.probeCode === "RATE_LIMITED"
                               ? t(
-                                  "Docker runtime is stopped or unreachable on the Runner host. Start Docker or check Runner heartbeat.",
-                                  "Dịch vụ Docker trên máy chủ Runner đang ngừng hoặc không phản hồi. Hãy kiểm tra trạng thái Runner trước khi thử lại.",
+                                  "Provider temporarily rate-limited requests. Wait a moment and retry.",
+                                  "Nhà cung cấp đang giới hạn tần suất yêu cầu. Vui lòng đợi vài giây rồi thử lại.",
                                 )
-                              : tested.probeCode === "NOT_CONFIGURED"
+                              : tested.probeCode === "DOCKER_BLOCKED"
                                 ? t(
-                                    "Service credentials are not configured on this server yet.",
-                                    "Chưa cấu hình khóa kết nối cho dịch vụ này trên máy chủ.",
+                                    "Docker runtime is stopped or unreachable on the Runner host.",
+                                    "Dịch vụ Docker trên máy chủ Runner đang ngừng hoặc không phản hồi.",
                                   )
-                                : t(
-                                    "Service or Runner host is temporarily unreachable. Verify connectivity and retry.",
-                                    "Dịch vụ ngoài hoặc máy chủ Runner hiện không thể kết nối. Hãy kiểm tra mạng và bấm Kiểm tra lại.",
-                                  )}
+                                : tested.probeCode === "NOT_CONFIGURED"
+                                  ? t(
+                                      "Service credentials are not configured on this server yet.",
+                                      "Chưa cấu hình khóa kết nối cho dịch vụ này trên máy chủ.",
+                                    )
+                                  : tested.probeCode === "DEGRADED" || tested.status?.toUpperCase() === "DEGRADED"
+                                    ? t(
+                                        "Service responded with warnings or degraded readiness.",
+                                        "Dịch vụ đang hoạt động ở trạng thái suy giảm hoặc thiếu cấu hình tối ưu.",
+                                      )
+                                    : t(
+                                        "Service or Runner host is temporarily unreachable. Verify connectivity and retry.",
+                                        "Dịch vụ ngoài hoặc máy chủ Runner hiện mất kết nối. Hãy thử kiểm tra lại.",
+                                      )}
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
@@ -728,7 +892,7 @@ export function AdminStudioSetup() {
   const { locale, t } = useLocale();
   const q = useApiQuery("profiles", {});
   const runtimeHealth = useApiQuery("adminRuntimeHealth", {}, { refreshMs: 30000 });
-  const sweepOrphans = useApiMutation("adminSweepOrphans");
+  const sweepOrphans = useApiMutation("adminSweepOrphans", { suppressToast: true });
   const [tab, setTab] = useState<"profiles" | "sessions">("profiles");
   const [savedProfileId, setSavedProfileId] = useState<string | null>(null);
 
@@ -922,6 +1086,9 @@ export function AdminStudioSetup() {
         </div>
       )}
       {sweepOrphans.error && <ErrorState error={sweepOrphans.error} />}
+      {runtimeHealth.isError && (
+        <ErrorState error={runtimeHealth.error} onRetry={() => void runtimeHealth.refetch()} />
+      )}
 
       {/* Clean Minimal Tab Bar & Inline Timestamp */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1100,8 +1267,9 @@ function ProfileForm({
   onSaved?: () => void;
   onReload?: () => void;
 }) {
-  const { t } = useLocale();
-  const save = useApiMutation("configureProfile");
+  const { locale, t } = useLocale();
+  const save = useApiMutation("configureProfile", { suppressToast: true });
+  const formRef = useRef<HTMLFormElement>(null);
   const initialMemory = item.memoryMiB ?? 256;
   const initialCpus = item.cpus ?? 1;
   const initialTimeout = item.timeoutSeconds ?? 120;
@@ -1109,8 +1277,11 @@ function ProfileForm({
   const [memoryInput, setMemoryInput] = useState(String(initialMemory));
   const [cpusInput, setCpusInput] = useState(String(initialCpus));
   const [timeoutInput, setTimeoutInput] = useState(String(initialTimeout));
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
-  const [formError, setFormError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<{
+    memoryMiB?: LocalizedMessage | undefined;
+    cpus?: LocalizedMessage | undefined;
+    timeoutSeconds?: LocalizedMessage | undefined;
+  }>({});
 
   const meta = PROFILE_METADATA[item.id] ?? PROFILE_METADATA[item.name];
   const displayTitle = meta ? t(meta.titleEn, meta.titleVi) : prettifyProfileName(item.name);
@@ -1131,48 +1302,57 @@ function ProfileForm({
 
   const serverFieldErrors =
     save.error instanceof ApiError && save.error.fieldErrors ? save.error.fieldErrors : {};
-  const mergedFieldErrors = { ...serverFieldErrors, ...fieldErrors };
+  const resolveProfileFieldError = (field: "memoryMiB" | "cpus" | "timeoutSeconds") => {
+    const clientMsg = fieldErrors[field];
+    if (clientMsg) return resolveLocalizedMessage(clientMsg, locale);
+    const serverMsg = serverFieldErrors[field];
+    return serverMsg ? translateFieldMessage(serverMsg, locale) : "";
+  };
+  const memoryError = resolveProfileFieldError("memoryMiB");
+  const cpusError = resolveProfileFieldError("cpus");
+  const timeoutError = resolveProfileFieldError("timeoutSeconds");
+  const hasFieldErrors = Boolean(memoryError || cpusError || timeoutError);
   const isConflict =
     save.error instanceof ApiError &&
     (save.error.status === 409 || save.error.code === "RUNTIME_PROFILE_CONFLICT");
 
   return (
     <form
+      ref={formRef}
+      noValidate
       className={`px-5 py-4 transition-colors hover:bg-muted/20 ${!enabled ? "opacity-75" : ""}`}
       onSubmit={(e) => {
         e.preventDefault();
         save.reset();
-        const nextErrors: Record<string, string> = {};
+        const nextErrors: {
+          memoryMiB?: LocalizedMessage;
+          cpus?: LocalizedMessage;
+          timeoutSeconds?: LocalizedMessage;
+        } = {};
         if (!memoryInput.trim() || !Number.isInteger(parsedMemory) || parsedMemory < 64 || parsedMemory > 2048) {
-          nextErrors["memoryMiB"] = t(
-            "RAM must be a whole number between 64 and 2048 MiB.",
-            "RAM phải là số nguyên trong khoảng 64–2048 MiB.",
-          );
+          nextErrors.memoryMiB = {
+            en: "RAM must be 64–2048 MiB.",
+            vi: "RAM phải từ 64–2048 MiB.",
+          };
         }
         if (!cpusInput.trim() || !Number.isFinite(parsedCpus) || parsedCpus < 0.01 || parsedCpus > 4) {
-          nextErrors["cpus"] = t(
-            "CPU must be between 0.01 and 4 cores.",
-            "CPU phải nằm trong khoảng 0.01–4 nhân.",
-          );
+          nextErrors.cpus = {
+            en: "CPU must be 0.01–4 cores.",
+            vi: "CPU phải từ 0.01–4 nhân.",
+          };
         }
         if (!timeoutInput.trim() || !Number.isInteger(parsedTimeout) || parsedTimeout < 1 || parsedTimeout > 300) {
-          nextErrors["timeoutSeconds"] = t(
-            "Timeout must be between 1 and 300 seconds.",
-            "Thời gian chờ phải từ 1–300 giây.",
-          );
+          nextErrors.timeoutSeconds = {
+            en: "Timeout must be 1–300s.",
+            vi: "Thời gian chờ từ 1–300s.",
+          };
         }
         if (Object.keys(nextErrors).length > 0) {
           setFieldErrors(nextErrors);
-          setFormError(
-            t(
-              "Profile limits must stay within supported bounds (RAM 64–2048 MiB, CPU 0.01–4, Timeout 1–300s). Fix the highlighted field(s).",
-              "Giới hạn cấu hình phải nằm trong khung an toàn (RAM 64–2048 MiB, CPU 0.01–4, Timeout 1–300 giây). Hãy chỉnh lại ô đang báo đỏ.",
-            ),
-          );
+          requestAnimationFrame(() => focusFirstInvalidField(formRef.current));
           return;
         }
         setFieldErrors({});
-        setFormError("");
         save.mutate(
           {
             profileId: item.id,
@@ -1224,9 +1404,9 @@ function ProfileForm({
         </div>
 
         {/* Middle: Compact 3-Input Limits + Subtle Preset Selector */}
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-end lg:flex-col lg:items-end xl:flex-row xl:items-end">
-          <div className="flex items-end gap-2">
-            <label className="w-[88px] space-y-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-start lg:flex-col lg:items-end xl:flex-row xl:items-start">
+          <div className="flex items-start gap-2">
+            <label className="w-[104px] space-y-1">
               <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
                 <HardDrive className="size-3 shrink-0 opacity-75" aria-hidden="true" />
                 RAM (MiB)
@@ -1236,18 +1416,23 @@ function ProfileForm({
                 min={64}
                 max={2048}
                 required
-                aria-invalid={mergedFieldErrors["memoryMiB"] ? true : undefined}
+                aria-invalid={memoryError ? true : undefined}
                 className="h-8 font-mono text-xs tabular-nums"
                 value={memoryInput}
                 onChange={(e) => {
                   setMemoryInput(e.target.value);
-                  setFieldErrors((prev) => ({ ...prev, memoryMiB: "" }));
-                  setFormError("");
+                  setFieldErrors((prev) => ({ ...prev, memoryMiB: undefined }));
+                  if (save.error) save.reset();
                 }}
               />
+              {memoryError && (
+                <span role="alert" className="block text-[11px] leading-tight text-destructive">
+                  {memoryError}
+                </span>
+              )}
             </label>
 
-            <label className="w-[78px] space-y-1">
+            <label className="w-[96px] space-y-1">
               <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
                 <Cpu className="size-3 shrink-0 opacity-75" aria-hidden="true" />
                 CPU
@@ -1258,18 +1443,23 @@ function ProfileForm({
                 max={4}
                 step={0.01}
                 required
-                aria-invalid={mergedFieldErrors["cpus"] ? true : undefined}
+                aria-invalid={cpusError ? true : undefined}
                 className="h-8 font-mono text-xs tabular-nums"
                 value={cpusInput}
                 onChange={(e) => {
                   setCpusInput(e.target.value);
-                  setFieldErrors((prev) => ({ ...prev, cpus: "" }));
-                  setFormError("");
+                  setFieldErrors((prev) => ({ ...prev, cpus: undefined }));
+                  if (save.error) save.reset();
                 }}
               />
+              {cpusError && (
+                <span role="alert" className="block text-[11px] leading-tight text-destructive">
+                  {cpusError}
+                </span>
+              )}
             </label>
 
-            <label className="w-[110px] space-y-1">
+            <label className="w-[116px] space-y-1">
               <span className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-muted-foreground">
                 <Clock className="size-3 shrink-0 opacity-75" aria-hidden="true" />
                 {t("Timeout", "Thời gian chờ")} (s)
@@ -1279,20 +1469,25 @@ function ProfileForm({
                 min={1}
                 max={300}
                 required
-                aria-invalid={mergedFieldErrors["timeoutSeconds"] ? true : undefined}
+                aria-invalid={timeoutError ? true : undefined}
                 className="h-8 font-mono text-xs tabular-nums"
                 value={timeoutInput}
                 onChange={(e) => {
                   setTimeoutInput(e.target.value);
-                  setFieldErrors((prev) => ({ ...prev, timeoutSeconds: "" }));
-                  setFormError("");
+                  setFieldErrors((prev) => ({ ...prev, timeoutSeconds: undefined }));
+                  if (save.error) save.reset();
                 }}
               />
+              {timeoutError && (
+                <span role="alert" className="block text-[11px] leading-tight text-destructive">
+                  {timeoutError}
+                </span>
+              )}
             </label>
           </div>
 
           <div
-            className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5"
+            className="inline-flex items-center rounded-md border border-border/70 bg-muted/30 p-0.5 sm:mt-5 lg:mt-0 xl:mt-5"
             aria-label={t("Quick presets", "Cấu hình nhanh")}
           >
             {PROFILE_PRESETS.map((preset) => {
@@ -1310,7 +1505,7 @@ function ProfileForm({
                     setCpusInput(String(preset.cpus));
                     setTimeoutInput(String(preset.timeoutSeconds));
                     setFieldErrors({});
-                    setFormError("");
+                    if (save.error) save.reset();
                   }}
                   className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
                     active
@@ -1342,7 +1537,6 @@ function ProfileForm({
                 setCpusInput(String(initialCpus));
                 setTimeoutInput(String(initialTimeout));
                 setFieldErrors({});
-                setFormError("");
                 save.reset();
               }}
             >
@@ -1370,12 +1564,7 @@ function ProfileForm({
         </div>
       </div>
 
-      {formError && (
-        <p role="alert" className="mt-3 text-xs font-medium text-destructive">
-          {formError}
-        </p>
-      )}
-      {save.error && !formError && (
+      {save.error && (!hasFieldErrors || isConflict) && (
         <div className="mt-3">
           <ErrorState
             error={save.error}
@@ -1641,8 +1830,8 @@ export function PlatformUsage() {
             ) : (
               <Notice>
                 {t(
-                  "Usage logs are unavailable. Check the usage storage and apply migration V23.",
-                  "Nhật ký sử dụng hiện không khả dụng. Hãy kiểm tra bộ nhớ lưu trữ và áp dụng migration V23.",
+                  "Usage logs are currently unavailable. Check telemetry storage and retry.",
+                  "Nhật ký sử dụng hiện tạm thời không khả dụng. Hãy kiểm tra lưu trữ thống kê và thử lại.",
                 )}
               </Notice>
             )}
@@ -1662,13 +1851,44 @@ export function PlatformUsage() {
               )}
             </p>
             <div className="space-y-3">
-              {providers.map((r) => (
+              {providers.map((r) => {
+                const syncFailed =
+                  r.providerStatusCode === "AUTH_FAILED" ||
+                  r.providerStatusCode === "QUOTA_EXCEEDED" ||
+                  r.providerStatusCode === "RATE_LIMITED" ||
+                  r.providerStatusCode === "UNAVAILABLE";
+                const hasProviderData = Boolean(
+                  r.providerUsage || r.cost || r.limits || r.geminiQuota,
+                );
+                const statusLabel = hasProviderData
+                  ? t("Project data connected", "Đã kết nối dữ liệu dự án")
+                  : syncFailed
+                    ? t("Sync failed", "Đồng bộ thất bại")
+                    : t("Project data not connected", "Chưa kết nối dữ liệu dự án");
+                const failureDescription =
+                  r.providerStatusCode === "AUTH_FAILED"
+                    ? t(
+                        "Provider admin credentials were rejected. Update the admin key in Integrations.",
+                        "Khóa quản trị của nhà cung cấp bị từ chối. Hãy kiểm tra lại khóa trong mục Tích hợp.",
+                      )
+                    : r.providerStatusCode === "QUOTA_EXCEEDED"
+                      ? t(
+                          "Provider quota is exhausted. Check your billing or plan limits.",
+                          "Tài khoản nhà cung cấp đã hết hạn mức sử dụng. Hãy kiểm tra gói cước.",
+                        )
+                      : r.providerStatusCode === "RATE_LIMITED"
+                        ? t(
+                            "Provider temporarily rate-limited quota sync requests. Wait and retry.",
+                            "Nhà cung cấp đang giới hạn tần suất đồng bộ. Vui lòng đợi và thử lại.",
+                          )
+                        : t(
+                            "Could not reach the provider usage API. Recorded MAVIS token usage above remains available.",
+                            "Không thể kết nối API thống kê của nhà cung cấp. Số liệu token ghi nhận ở trên vẫn hoạt động bình thường.",
+                          );
+                return (
                 <details key={r.provider} className="rounded-lg border p-4">
                   <summary className="cursor-pointer text-sm font-medium">
-                    {r.provider === "openai" ? "OpenAI" : "Gemini"} ·{" "}
-                    {r.providerUsage || r.cost || r.limits || r.geminiQuota
-                      ? t("Project data connected", "Đã kết nối dữ liệu dự án")
-                      : t("Project data not connected", "Chưa kết nối dữ liệu dự án")}
+                    {r.provider === "openai" ? "OpenAI" : "Gemini"} · {statusLabel}
                   </summary>
                   <div className="mt-4 space-y-4 text-sm">
                     {r.providerDataUpdatedAt && (
@@ -1680,12 +1900,14 @@ export function PlatformUsage() {
                         )}
                       </p>
                     )}
-                    {!r.providerUsage && !r.cost && !r.limits && !r.geminiQuota && (
-                      <p className="text-muted-foreground">
-                        {t(
-                          "Account-level access has not been connected. Recorded token usage above remains available independently.",
-                          "Quyền truy cập cấp tài khoản chưa được kết nối. Dữ liệu token đã ghi ở trên vẫn khả dụng độc lập.",
-                        )}
+                    {!hasProviderData && (
+                      <p className={syncFailed ? "text-amber-700 dark:text-amber-300" : "text-muted-foreground"}>
+                        {syncFailed
+                          ? failureDescription
+                          : t(
+                              "Account-level access has not been connected. Recorded token usage above remains available independently.",
+                              "Quyền truy cập cấp tài khoản chưa được kết nối. Dữ liệu token đã ghi ở trên vẫn khả dụng độc lập.",
+                            )}
                       </p>
                     )}
                     {r.providerUsage && (
@@ -1767,7 +1989,8 @@ export function PlatformUsage() {
                     </p>
                   </div>
                 </details>
-              ))}
+                );
+              })}
             </div>
           </DetailPanel>
         </div>
@@ -2012,11 +2235,15 @@ const AUDIT_ACTION_LABELS: Record<string, { en: string; vi: string }> = {
   USER_LOGOUT: { en: "User sign-out", vi: "Đăng xuất" },
   USER_CREATE: { en: "Create account", vi: "Tạo tài khoản" },
   ADMIN_CREATE_USER: { en: "Admin create account", vi: "Quản trị viên tạo tài khoản" },
+  CREATE_USER: { en: "Admin create account", vi: "Quản trị viên tạo tài khoản" },
+  USER_REGISTER: { en: "User register", vi: "Đăng ký tài khoản" },
   AUTH_SUCCESS: { en: "Sign-in succeeded", vi: "Đăng nhập thành công" },
   AUTH_FAILURE: { en: "Sign-in failed", vi: "Đăng nhập thất bại" },
   USER_LOCK: { en: "Lock account", vi: "Khóa tài khoản" },
   USER_UNLOCK: { en: "Unlock account", vi: "Mở khóa tài khoản" },
+  CHANGE_USER_STATUS: { en: "Change user status", vi: "Đổi trạng thái tài khoản" },
   USER_ROLE_UPDATE: { en: "Update role", vi: "Cập nhật vai trò" },
+  CHANGE_USER_ROLE: { en: "Change user role", vi: "Đổi vai trò tài khoản" },
   PASSWORD_CHANGE: { en: "Change password", vi: "Đổi mật khẩu" },
   CONFIGURE_INTEGRATION: { en: "Configure integration", vi: "Cấu hình tích hợp" },
   TEST_INTEGRATION: { en: "Test integration", vi: "Kiểm tra tích hợp" },
@@ -2052,6 +2279,10 @@ const AUDIT_ACTION_LABELS: Record<string, { en: string; vi: string }> = {
   RUNTIME_START: { en: "Start runtime session", vi: "Khởi chạy phiên Runtime" },
   RUNTIME_STOP: { en: "Stop runtime session", vi: "Dừng phiên Runtime" },
   RUNTIME_FORCE_STOP: { en: "Force-stop runtime session", vi: "Dừng khẩn cấp phiên Runtime" },
+  ADMIN_FORCE_STOP_RUNTIME_SESSION: {
+    en: "Admin force-stop runtime session",
+    vi: "Quản trị viên dừng khẩn cấp phiên Runtime",
+  },
   ANNOUNCEMENT_CREATE: { en: "Create announcement", vi: "Tạo thông báo" },
   ANNOUNCEMENT_PUBLISH: { en: "Publish announcement", vi: "Công bố thông báo" },
 };
