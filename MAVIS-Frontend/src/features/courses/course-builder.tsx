@@ -76,6 +76,7 @@ import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { TheoryLibrary } from "@/features/workspaces/theory-library";
 import { QuizLibrary } from "@/features/courses/quiz-library";
+import { type QuizQuestion, type QuizQuestionType } from "@/features/assignments/quiz-types";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
@@ -238,9 +239,37 @@ type InlineQuizQuestion = {
   prompt: string;
   options: string[];
   correctOption: number;
+  correctOptions?: number[];
+  type?: QuizQuestionType;
   explanation: string;
   points: number;
 };
+
+function toQuizQuestion(question: InlineQuizQuestion): QuizQuestion {
+  const type = question.type ?? "SINGLE_CHOICE";
+  return {
+    prompt: question.prompt,
+    type,
+    options: question.options,
+    ...(type === "MULTI_CHOICE"
+      ? { correctOptions: question.correctOptions ?? [] }
+      : { correctOption: question.correctOption }),
+    explanation: question.explanation,
+    points: question.points,
+  };
+}
+
+function toInlineQuizQuestion(question: QuizQuestion): InlineQuizQuestion {
+  return {
+    prompt: question.prompt,
+    options: question.options,
+    correctOption: question.correctOption ?? 0,
+    ...(question.correctOptions ? { correctOptions: question.correctOptions } : {}),
+    type: question.type,
+    explanation: question.explanation ?? "",
+    points: question.points ?? 1,
+  };
+}
 
 type ItemDraft = {
   type: ItemType;
@@ -1037,14 +1066,14 @@ function AddContentDialog({
                     title: draft.title,
                     description: draft.description,
                     passPercent: draft.passPercent,
-                    questions: draft.quizQuestions,
+                    questions: draft.quizQuestions.map(toQuizQuestion),
                     onChange: ({ quizAssetId, title, description, passPercent, questions }) =>
                       onChange({
                         quizAssetId,
                         title,
                         description,
                         passPercent,
-                        quizQuestions: questions,
+                        quizQuestions: questions.map(toInlineQuizQuestion),
                       }),
                   }}
                 />
