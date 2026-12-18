@@ -26,6 +26,7 @@ export function StudioControls({ sessionId }: { sessionId: string }) {
     replicas,
     setReplicas,
     waiting,
+    cancelledWhileQueued,
     hasConfirmedAction,
     runningReplicas,
     canScaleTarget,
@@ -37,6 +38,7 @@ export function StudioControls({ sessionId }: { sessionId: string }) {
     explanation,
     setExplanation,
     capturing,
+    actionError,
     downloadError,
     chaosTarget,
     setChaosTarget,
@@ -57,6 +59,12 @@ export function StudioControls({ sessionId }: { sessionId: string }) {
     <section ref={workspace} className="space-y-3 rounded-lg border p-4" aria-label="MAVIS Studio">
       <h3 className="font-medium">MAVIS Studio</h3>
       {state.isError && <ErrorState error={state.error} onRetry={() => void state.refetch()} />}
+      {actionError && <ErrorState error={actionError} />}
+      {cancelledWhileQueued && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("Queued Studio session was cancelled before launch.", "Phiên thực hành trong hàng đợi đã được hủy trước khi chạy.")}
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-2">
         <SelectField
           label={t("Target service")}
@@ -148,7 +156,7 @@ export function StudioControls({ sessionId }: { sessionId: string }) {
         <Button
           type="button"
           variant="outline"
-          disabled={cancel.isPending || data.executionStatus !== "RUNNING"}
+          disabled={cancel.isPending || !["QUEUED", "ALLOCATED", "RUNNING"].includes(data.executionStatus)}
           onClick={() => void cancelStudio()}
         >
           {t("Cancel Studio session")}

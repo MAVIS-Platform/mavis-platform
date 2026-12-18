@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckCircle2, Lock, Play, Target } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -113,10 +113,20 @@ export function StudioExercisePanel({
     !submittingPrediction &&
     !predictionLocked &&
     !hasConfirmedAction &&
-    data.executionStatus === "RUNNING" &&
-    selectedPredicted.length > 0;
+    data.executionStatus === "RUNNING";
+  const [predictionError, setPredictionError] = useState(false);
+
+  useEffect(() => {
+    setSelectedPredicted([]);
+    setHopByService({});
+    setHopCount(2);
+    setActiveHop(1);
+    setRationale("");
+    setPredictionError(false);
+  }, [data.sessionId]);
 
   const toggleService = (svc: string) => {
+    setPredictionError(false);
     if (isRootCauseMode) {
       setSelectedPredicted((prev) =>
         prev.includes(svc) ? prev.filter((item) => item !== svc) : [...prev, svc],
@@ -157,6 +167,11 @@ export function StudioExercisePanel({
   };
 
   const handleLock = () => {
+    if (selectedPredicted.length === 0) {
+      setPredictionError(true);
+      return;
+    }
+    setPredictionError(false);
     if (isRootCauseMode) {
       void onLockPrediction(selectedPredicted, rationale);
       return;
@@ -169,7 +184,7 @@ export function StudioExercisePanel({
     const usedHops = [...new Set(ordered.map((svc) => hopByService[svc] ?? 1))].sort((a, b) => a - b);
     const tierParts = usedHops.map((hop) => {
       const svcs = ordered.filter((svc) => (hopByService[svc] ?? 1) === hop);
-      const label = hop === 1 ? t("Hop 1 (Direct)", "Tầng 1 (Trực tiếp)") : t(`Hop ${hop}`, `Tầng ${hop}`);
+      const label = hop === 1 ? "Hop 1 (Direct)" : `Hop ${hop}`;
       return `${label}: ${svcs.join(", ")}`;
     });
     const combinedRationale = [
@@ -500,7 +515,7 @@ export function StudioExercisePanel({
                 </div>
                 <Input
                   value={rationale}
-                  maxLength={2000}
+                  maxLength={1800}
                   onChange={(e) => setRationale(e.target.value)}
                   placeholder={t("Short hypothesis (optional)…", "Giả thuyết ngắn gọn (tùy chọn)…")}
                   className={`h-7 text-[11px] ${
@@ -509,6 +524,14 @@ export function StudioExercisePanel({
                       : "border-slate-800 bg-slate-900 text-slate-100"
                   }`}
                 />
+                {predictionError && (
+                  <p role="alert" className="text-[11px] font-medium text-rose-500">
+                    {t(
+                      "Select at least one affected service.",
+                      "Chọn ít nhất một khối dự kiến bị ảnh hưởng.",
+                    )}
+                  </p>
+                )}
                 <Button
                   type="button"
                   size="sm"

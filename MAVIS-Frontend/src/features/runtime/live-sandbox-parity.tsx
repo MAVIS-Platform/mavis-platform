@@ -113,7 +113,7 @@ const LIVE_SCALE_TOOLS = [
     id: "palette-scale-3",
     badge: "×3",
     sub: "Max",
-    title: "Scale to 3 replicas (BR-07 max)",
+    title: "Scale to 3 replicas",
     action: "SCALE" as const,
     replicas: 3,
   },
@@ -158,7 +158,7 @@ type LiveSandboxParityProps = {
   busy: boolean;
   onSelect: (service: string) => void;
   onCommand: (
-    action: StudioQuickAction["action"],
+    action: StudioQuickAction["action"] | "PAUSE" | "RESUME",
     service: string,
     replicas?: number,
   ) => Promise<void>;
@@ -286,11 +286,11 @@ export function LiveSandboxParity({
   onSelectSetupPanel,
   studioStyle = "daylight",
 }: LiveSandboxParityProps) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const isLight = studioStyle !== "control";
   const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ en: string; vi: string } | null>(null);
   const topology = data.topology;
   const selectedBlock = topology?.blocks.find((block) => block.service === selected);
   const canScale = topology ? selectedBlock?.canScale === true : Boolean(selected);
@@ -348,19 +348,29 @@ export function LiveSandboxParity({
       ? (requestCount * errorRate) / 100
       : undefined;
 
-  async function command(action: StudioQuickAction["action"], service: string, replicas?: number) {
+  async function command(
+    action: StudioQuickAction["action"] | "PAUSE" | "RESUME",
+    service: string,
+    replicas?: number,
+  ) {
     if (busy) return;
-    setMessage("");
+    setMessage(null);
     try {
       await onCommand(action, service, replicas);
     } catch {
-      setMessage("The command was not confirmed. Check the action history before retrying.");
+      setMessage({
+        en: "Container action did not complete.",
+        vi: "Thao tác trên container không thành công.",
+      });
     }
   }
 
   function scaleTo(value: number) {
     if (!Number.isInteger(value) || value < 1 || value > 3) {
-      setMessage("Live accepts 1–3 replicas. BR-07 rejects larger requests.");
+      setMessage({
+        en: "Replicas must be between 1 and 3.",
+        vi: "Số bản chạy (replica) phải từ 1 đến 3.",
+      });
       return;
     }
     if (value === running || !canScale) return;
@@ -398,7 +408,7 @@ export function LiveSandboxParity({
           role="status"
           className="rounded-md border border-amber-400/25 bg-amber-400/10 px-2 py-1.5 text-[11px] leading-relaxed text-amber-100"
         >
-          {message}
+          {locale === "vi" ? message.vi : message.en}
         </p>
       )}
 
@@ -881,12 +891,10 @@ export function LiveSandboxParity({
                           }}
                           onClick={() => {
                             if (!selected) {
-                              setMessage(
-                                t(
-                                  "Select a block on the canvas, or drag this tool onto one.",
-                                  "Chọn 1 khối trên sơ đồ, hoặc kéo thả công cụ này vào khối.",
-                                ),
-                              );
+                              setMessage({
+                                en: "Select a block on the canvas, or drag this tool onto one.",
+                                vi: "Chọn 1 khối trên sơ đồ, hoặc kéo thả công cụ này vào khối.",
+                              });
                               return;
                             }
                             if (blocked) return;
@@ -953,12 +961,10 @@ export function LiveSandboxParity({
                           }}
                           onClick={() => {
                             if (!selected) {
-                              setMessage(
-                                t(
-                                  "Select a block on the canvas, or drag this scale tool onto one.",
-                                  "Chọn 1 khối trên sơ đồ, hoặc kéo thả công cụ Scale vào khối.",
-                                ),
-                              );
+                              setMessage({
+                                en: "Select a block on the canvas, or drag this scale tool onto one.",
+                                vi: "Chọn 1 khối trên sơ đồ, hoặc kéo thả công cụ Scale vào khối.",
+                              });
                               return;
                             }
                             if (scaleBlocked) return;
@@ -1350,7 +1356,7 @@ export function LiveSandboxParity({
                     type="button"
                     aria-label={`Scale ${selected} to ${preset}`}
                     disabled
-                    title="BR-07 bounds a Live session to 3 replicas."
+                    title="Maximum 3 replicas per live session."
                     className="h-6 rounded border border-slate-800 bg-slate-950/40 font-mono text-[10.5px] font-semibold text-slate-600"
                   >
                     ×{preset}
@@ -1359,31 +1365,42 @@ export function LiveSandboxParity({
               </div>
             )}
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              disabled={busy || running === undefined || running === 0}
-              onClick={() => void command("STOP", selected)}
-              className="h-7 min-w-0 shrink-0 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-2 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-40"
-            >
-              Stop
-            </button>
-            <button
-              type="button"
-              disabled={
-                busy ||
-                running === undefined ||
-                running > 0 ||
-                [...data.actions]
-                  .reverse()
-                  .find((item) => item.service === selected && item.status === "CONFIRMED")
-                  ?.action === "PAUSE"
-              }
-              onClick={() => void command("START", selected)}
-              className="h-7 min-w-0 shrink-0 whitespace-nowrap rounded border border-emerald-500/40 bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
-            >
-              Start
-            </button>
+          {(() => {
+            const isPaused =
+              running === 0 &&
+              [...data.actions]
+                .reverse()
+                .find((item) => item.service === selected && item.status === "CONFIRMED")
+                ?.action === "PAUSE";
+            return (
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={busy || running === undefined || running === 0}
+                  onClick={() => void command("STOP", selected)}
+                  className="h-7 min-w-0 shrink-0 whitespace-nowrap rounded border border-amber-500/40 bg-amber-500/15 px-2 text-[11px] font-semibold text-amber-200 transition-colors hover:bg-amber-500/25 disabled:opacity-40"
+                >
+                  Stop
+                </button>
+                {isPaused ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void command("RESUME", selected)}
+                    className="h-7 min-w-0 shrink-0 whitespace-nowrap rounded border border-emerald-500/40 bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
+                  >
+                    {t("Resume", "Tiếp tục")}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || running === undefined || running > 0}
+                    onClick={() => void command("START", selected)}
+                    className="h-7 min-w-0 shrink-0 whitespace-nowrap rounded border border-emerald-500/40 bg-emerald-500/15 px-2 text-[11px] font-semibold text-emerald-200 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
+                  >
+                    Start
+                  </button>
+                )}
             <button
               type="button"
               disabled={!canScale || busy || running === undefined || running === 0 || running >= 3}
@@ -1402,7 +1419,9 @@ export function LiveSandboxParity({
                 <Trash2 aria-hidden="true" className="size-3 shrink-0" /> Delete
               </button>
             )}
-          </div>
+              </div>
+            );
+          })()}
           {draft !== null && (
             <p className="text-[10px] text-slate-500">Press Enter or leave the field to apply.</p>
           )}

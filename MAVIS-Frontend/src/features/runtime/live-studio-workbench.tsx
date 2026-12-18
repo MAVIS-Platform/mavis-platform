@@ -61,7 +61,11 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useApiQuery } from "@/hooks/use-api";
 import { formatLocalizedTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import {
+  getLocalizedErrorMessage,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import type { Response } from "@/lib/api/contracts";
 import {
   StudioObservability,
@@ -1203,7 +1207,7 @@ export function LiveStudioWorkbench({
   const [rulesDraft, setRulesDraft] = useState<DeclarativeRuleInput[]>(() =>
     authoring?.declarativeRules?.length ? [...authoring.declarativeRules] : [],
   );
-  const [p95ValidationError, setP95ValidationError] = useState("");
+  const [p95ValidationError, setP95ValidationError] = useState<LocalizedMessage | null>(null);
   const [customCpuDraft, setCustomCpuDraft] = useState("");
   const [customMaxActionsDraft, setCustomMaxActionsDraft] = useState("");
   const [customQuotaDraft, setCustomQuotaDraft] = useState("");
@@ -1247,7 +1251,7 @@ export function LiveStudioWorkbench({
   const queryClient = useQueryClient();
   const [smartAutoFocus, setSmartAutoFocus] = useState(true);
   const [smartIncludeStats, setSmartIncludeStats] = useState(true);
-  const [replayError, setReplayError] = useState("");
+  const [replayError, setReplayError] = useState<unknown>(null);
   const replayCaptureRef = useRef<{
     started: number;
     frames: EvidenceFrame[];
@@ -1354,7 +1358,7 @@ export function LiveStudioWorkbench({
     setMaxActionsDraft(authoring.maxActions ?? null);
     setMaxExtraReplicasDraft(authoring.maxExtraReplicas ?? null);
     setRulesDraft(authoring.declarativeRules?.length ? [...authoring.declarativeRules] : []);
-    setP95ValidationError("");
+    setP95ValidationError(null);
     setMaxErrDraft(authoring.maxErrorRatePercent);
     setMaxP95Draft(authoring.maxP95Ms ?? "");
     setMinImpactF1Draft(authoring.minImpactF1 ?? "0.7");
@@ -1541,11 +1545,18 @@ export function LiveStudioWorkbench({
   }
 
   async function dispatchCommand(
-    actionType: StudioQuickAction["action"],
+    actionType: StudioQuickAction["action"] | "PAUSE" | "RESUME",
     serviceName: string,
     replicas?: number,
   ) {
     if (isPreviewMode && authoring) {
+      if (actionType === "PAUSE" || actionType === "RESUME") {
+        quickAction({
+          action: actionType === "PAUSE" ? "STOP" : "START",
+          service: serviceName,
+        });
+        return;
+      }
       quickAction({
         action: actionType,
         service: serviceName,
@@ -1699,10 +1710,13 @@ export function LiveStudioWorkbench({
   }, [confirmedActions, data.telemetry?.observedAt, data.telemetry?.interactions.length, runtimeFlows, captureLiveReplayFrame]);
 
   function startLiveReplayRecording() {
-    setReplayError("");
+    setReplayError(null);
     const frame = captureLiveReplayFrame("Initial live state", 0);
     if (!frame) {
-      setReplayError("Render the live topology canvas before starting a replay recording.");
+      setReplayError({
+        en: "Render the live topology canvas before starting a replay recording.",
+        vi: "Hãy mở sơ đồ kiến trúc trực tiếp trước khi quay lại.",
+      });
       return;
     }
     const svg = graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]");
@@ -1747,7 +1761,7 @@ export function LiveStudioWorkbench({
     if (!rec || savingReplayRef.current) return;
     savingReplayRef.current = true;
     setSavingReplay(true);
-    setReplayError("");
+    setReplayError(null);
     try {
       const elapsed = performance.now() - rec.started;
       const finalFrame =
@@ -1781,22 +1795,13 @@ export function LiveStudioWorkbench({
             smartOverlay: activeSmartOverlay,
           });
           if (!attachedToSession) {
-            fallbackReason = t(
-              "Could not upload the recorded clip to the session — saved locally only. Retry or capture a Snapshot.",
-              "Không thể tải video lên phiên Studio — chỉ lưu tạm trên trình duyệt. Hãy thử lại hoặc chụp Snapshot.",
-            );
+            fallbackReason = "REPLAY_UPLOAD_LOCAL_ONLY";
           }
         } else if (videoData && videoData.length > 4_900_000) {
-          fallbackReason = t(
-            "Video exceeded the 20s / 3.7 MB upload limit — saved locally only (not attached to Lab submission). Record a shorter clip (<= 18s) to submit.",
-            "Video vượt giới hạn dung lượng nộp bài (~20 giây / 3.7 MB) nên chỉ lưu tạm trên trình duyệt (chưa đính kèm bài nộp). Hãy quay clip ngắn hơn (<= 18s) để gửi Giảng viên.",
-          );
+          fallbackReason = "REPLAY_TOO_LARGE_LOCAL_ONLY";
         }
       } else if (!isPreviewMode && (data.snapshots?.length ?? 0) >= 8) {
-        fallbackReason = t(
-          "Maximum 8 verified snapshots/videos reached for this session — video saved locally only.",
-          "Đã đạt tối đa 8 ảnh/video xác thực trong phiên này — video chỉ lưu tạm trên trình duyệt.",
-        );
+        fallbackReason = "REPLAY_SNAPSHOT_LIMIT_LOCAL_ONLY";
       }
 
       if (!attachedToSession) {
@@ -1821,7 +1826,23 @@ export function LiveStudioWorkbench({
         };
         await storeStudioEvidence(saved).catch(() => undefined);
         setLiveReplays((prev) => [saved, ...prev]);
-        if (fallbackReason) setReplayError(fallbackReason);
+        if (fallbackReason) {
+          const msgMap: Record<string, LocalizedMessage> = {
+            REPLAY_UPLOAD_LOCAL_ONLY: {
+              en: "Could not upload the recorded clip — saved locally only. Retry or capture a Snapshot.",
+              vi: "Không thể tải video lên phiên Studio — chỉ lưu tạm trên trình duyệt. Hãy thử lại hoặc chụp Snapshot.",
+            },
+            REPLAY_TOO_LARGE_LOCAL_ONLY: {
+              en: "Video exceeded the 20s / 3.7 MB upload limit — saved locally only.",
+              vi: "Video vượt giới hạn ~20 giây / 3.7 MB — chỉ lưu tạm trên trình duyệt.",
+            },
+            REPLAY_SNAPSHOT_LIMIT_LOCAL_ONLY: {
+              en: "Maximum 8 verified snapshots reached — video saved locally only.",
+              vi: "Đã đạt tối đa 8 ảnh/video xác thực — video chỉ lưu tạm trên trình duyệt.",
+            },
+          };
+          setReplayError(msgMap[fallbackReason] ?? { en: fallbackReason, vi: fallbackReason });
+        }
       }
       replayCaptureRef.current = null;
       setRecordingSteps(0);
@@ -1829,7 +1850,7 @@ export function LiveStudioWorkbench({
       setTab("snapshots");
       setBottomCollapsed(false);
     } catch (cause) {
-      setReplayError(cause instanceof Error ? cause.message : "Could not save runtime replay.");
+      setReplayError(cause);
     } finally {
       savingReplayRef.current = false;
       setSavingReplay(false);
@@ -2668,7 +2689,7 @@ export function LiveStudioWorkbench({
     !data.simulatedSandbox &&
     data.executionStatus === "RUNNING" &&
     lastObserveAnchorMs !== null
-      ? Math.min(5, Math.max(0, Math.ceil((lastObserveAnchorMs + 5000 - observeNowMs) / 1000)))
+      ? Math.min(4, Math.max(0, Math.ceil((lastObserveAnchorMs + 4000 - observeNowMs) / 1000)))
       : 0;
   useEffect(() => {
     if (remainingObserveSec <= 0) return;
@@ -3703,7 +3724,8 @@ export function LiveStudioWorkbench({
                   type="button"
                   size="sm"
                   variant="outline"
-                  className="h-6 px-2 text-xs"
+                  disabled={studio.browserOffline}
+                  className="h-6 px-2 text-xs disabled:opacity-45"
                   onClick={() => {
                     studio.reconnectStream();
                     void state.refetch();
@@ -5789,9 +5811,13 @@ export function LiveStudioWorkbench({
                 </div>
               </div>
 
-              {(downloadError || replayError) && (
+              {Boolean(downloadError || replayError) && (
                 <p role="alert" className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${isLight ? "border-rose-200 bg-rose-50 text-rose-700" : "border-rose-500/35 bg-rose-500/10 text-rose-200"}`}>
-                  {downloadError?.message ?? replayError}
+                  {downloadError
+                    ? getLocalizedErrorMessage(downloadError, locale)
+                    : typeof replayError === "object" && replayError !== null && "vi" in replayError && "en" in replayError
+                      ? resolveLocalizedMessage(replayError as LocalizedMessage, locale)
+                      : getLocalizedErrorMessage(replayError, locale)}
                 </p>
               )}
 
@@ -9136,7 +9162,7 @@ export function LiveStudioWorkbench({
                                     disabled={authoring.frozen}
                                     onClick={() => {
                                       setMaxErrDraft(val);
-                                      setP95ValidationError("");
+                                      setP95ValidationError(null);
                                     }}
                                     className={`h-7 min-w-0 truncate rounded-md px-2 text-[11px] font-semibold tabular-nums transition disabled:opacity-45 ${
                                       active
@@ -9195,7 +9221,7 @@ export function LiveStudioWorkbench({
                                       disabled={authoring.frozen}
                                       onClick={() => {
                                         setMaxP95Draft(val);
-                                        setP95ValidationError("");
+                                        setP95ValidationError(null);
                                       }}
                                       className={`h-7 min-w-0 truncate rounded-md px-2 text-[11px] font-semibold tabular-nums transition disabled:opacity-45 ${
                                         active
@@ -9217,7 +9243,7 @@ export function LiveStudioWorkbench({
 
                           {p95ValidationError && (
                             <p role="alert" className="text-[11px] font-medium text-rose-500">
-                              {p95ValidationError}
+                              {resolveLocalizedMessage(p95ValidationError, locale)}
                             </p>
                           )}
                         </div>
@@ -9608,7 +9634,18 @@ export function LiveStudioWorkbench({
                       data-testid="studio-save-exercise-btn"
                       disabled={authoring.saving || authoring.frozen}
                       onClick={() => {
-                        setP95ValidationError("");
+                        const trimmedP95 = maxP95Draft.trim();
+                        if (trimmedP95) {
+                          const parsedP95 = Number(trimmedP95);
+                          if (!Number.isFinite(parsedP95) || parsedP95 <= 0 || parsedP95 > 60000) {
+                            setP95ValidationError({
+                              en: "Max p95 latency must be between 1 and 60,000 ms.",
+                              vi: "Độ trễ p95 tối đa phải nằm trong khoảng 1 đến 60.000 ms.",
+                            });
+                            return;
+                          }
+                        }
+                        setP95ValidationError(null);
                         authoring.onSaveMission(buildSavePayload());
                       }}
                       className={`h-8 shrink-0 px-2.5 text-xs font-semibold ${styleCfg.controlRadiusClass}`}
@@ -9637,7 +9674,18 @@ export function LiveStudioWorkbench({
                             activeScaleTargets.length === 0)
                         }
                         onClick={() => {
-                          setP95ValidationError("");
+                          const trimmedP95 = maxP95Draft.trim();
+                          if (trimmedP95) {
+                            const parsedP95 = Number(trimmedP95);
+                            if (!Number.isFinite(parsedP95) || parsedP95 <= 0 || parsedP95 > 60000) {
+                              setP95ValidationError({
+                                en: "Max p95 latency must be between 1 and 60,000 ms.",
+                                vi: "Độ trễ p95 tối đa phải nằm trong khoảng 1 đến 60.000 ms.",
+                              });
+                              return;
+                            }
+                          }
+                          setP95ValidationError(null);
                           void authoring.onPlaytestAsStudent?.(buildSavePayload());
                         }}
                         className={`h-8 shrink-0 gap-1 bg-teal-600 px-2.5 text-xs font-semibold text-white hover:bg-teal-500 ${styleCfg.controlRadiusClass}`}
@@ -9814,6 +9862,19 @@ export function LiveStudioWorkbench({
                       {t("Submit Lab", "Nộp bài Lab")}
                       <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />
                     </Link>
+                  </Button>
+                ) : isSealingFailed ? (
+                  <Button
+                    type="button"
+                    className="flex-1 rounded-xl bg-[#0056D2] font-semibold text-white hover:bg-[#00419E]"
+                    onClick={() => {
+                      setVerifiedModalOpen(false);
+                      onStartSession?.();
+                    }}
+                  >
+                    {onStartSession
+                      ? t("Start new session", "Mở phiên mới")
+                      : t("Close", "Đóng")}
                   </Button>
                 ) : (
                   <Button

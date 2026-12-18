@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useApi, useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { contracts, type Response as ApiResponse } from "@/lib/api/contracts";
+import { ApiError, normalizeError } from "@/lib/errors/api-error";
 import { captureStudioImage } from "./studio-observability";
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
 
@@ -106,11 +107,11 @@ export function useStudioSession(sessionId: string) {
       ...(slowPoll ? { refreshMs: 8000 } : {}),
     },
   );
-  const action = useApiMutation("studioAction");
-  const prediction = useApiMutation("studioPrediction");
-  const finish = useApiMutation("studioFinish");
-  const cancel = useApiMutation("stopRuntime");
-  const capture = useApiMutation("studioCapture");
+  const action = useApiMutation("studioAction", { suppressToast: true });
+  const prediction = useApiMutation("studioPrediction", { suppressToast: true });
+  const finish = useApiMutation("studioFinish", { suppressToast: true });
+  const cancel = useApiMutation("stopRuntime", { suppressToast: true });
+  const capture = useApiMutation("studioCapture", { suppressToast: true });
 
   const [explanation, setExplanation] = useState("");
   const [capturing, setCapturing] = useState(false);
@@ -251,14 +252,49 @@ export function useStudioSession(sessionId: string) {
       return;
     }
     let reconnectTimer: number | null = null;
+    let connectingWatchdog: number | null = null;
+    let authChecking = false;
+    let disposed = false;
     const source = new EventSource(
       `/api/backend/analyzer/runtime/sessions/${sessionId}/studio/stream`,
     );
-    const onOpen = () => {
+    const clearTimers = () => {
       if (reconnectTimer !== null) {
         window.clearTimeout(reconnectTimer);
         reconnectTimer = null;
       }
+      if (connectingWatchdog !== null) {
+        window.clearTimeout(connectingWatchdog);
+        connectingWatchdog = null;
+      }
+    };
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer !== null) return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      if (sseRetryAttemptRef.current < MAX_SSE_RETRIES) {
+        const delayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
+        sseRetryAttemptRef.current += 1;
+        setSseRetryAttempt(sseRetryAttemptRef.current);
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          setSseRetryNonce((n) => n + 1);
+        }, delayMs);
+      } else {
+        setSseExhausted(true);
+      }
+    };
+    connectingWatchdog = window.setTimeout(() => {
+      connectingWatchdog = null;
+      if (disposed) return;
+      if (source.readyState === EventSource.CONNECTING) {
+        source.close();
+        setSseConnected(false);
+        scheduleReconnect();
+      }
+    }, 15_000);
+    const onOpen = () => {
+      clearTimers();
       sseRetryAttemptRef.current = 0;
       setSseRetryAttempt(0);
       setSseExhausted(false);
@@ -266,34 +302,37 @@ export function useStudioSession(sessionId: string) {
       setSseConnected(true);
     };
     const onEvicted = () => {
-      if (reconnectTimer !== null) {
-        window.clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
+      clearTimers();
       setSseConnected(false);
       setSseEvicted(true);
       setSseExhausted(true);
       source.close();
     };
     const onError = () => {
+      if (connectingWatchdog !== null) {
+        window.clearTimeout(connectingWatchdog);
+        connectingWatchdog = null;
+      }
       setSseConnected(false);
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-      if (
-        source.readyState === EventSource.CLOSED &&
-        reconnectTimer === null &&
-        (typeof document === "undefined" || document.visibilityState === "visible")
-      ) {
-        if (sseRetryAttemptRef.current < MAX_SSE_RETRIES) {
-          const delayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
-          sseRetryAttemptRef.current += 1;
-          setSseRetryAttempt(sseRetryAttemptRef.current);
-          reconnectTimer = window.setTimeout(() => {
-            reconnectTimer = null;
-            setSseRetryNonce((n) => n + 1);
-          }, delayMs);
-        } else {
-          setSseExhausted(true);
-        }
+      if (source.readyState === EventSource.CLOSED && !authChecking) {
+        authChecking = true;
+        void fetch("/api/backend/auth/me", { credentials: "same-origin" })
+          .then((res) => {
+            if (disposed) return;
+            if (res.status === 401) {
+              source.close();
+              setSseExhausted(true);
+              return;
+            }
+            scheduleReconnect();
+          })
+          .catch(() => {
+            if (!disposed) scheduleReconnect();
+          })
+          .finally(() => {
+            authChecking = false;
+          });
       }
     };
     const onVisibilityResume = () => {
@@ -400,7 +439,8 @@ export function useStudioSession(sessionId: string) {
       window.addEventListener("online", onNetworkOnline);
     }
     return () => {
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      disposed = true;
+      clearTimers();
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityResume);
       }
@@ -444,16 +484,42 @@ export function useStudioSession(sessionId: string) {
     extra?: { envKey?: string; envValue?: string; targetImage?: string },
   ) {
     if (!data || action.isPending || sendingRef.current) return;
-    sendingRef.current = true;
+    const normalizedService = targetService.trim();
+    if (!normalizedService) {
+      setActionError(new ApiError("validation", 400, "BAD_REQUEST"));
+      return;
+    }
     const requestedReplicas = overrideReplicas ?? replicas;
+    if (
+      kind === "SCALE" &&
+      (!Number.isInteger(requestedReplicas) || requestedReplicas < 1 || requestedReplicas > 3)
+    ) {
+      setActionError(new ApiError("validation", 400, "REPLICA_BOUNDS_EXCEEDED"));
+      return;
+    }
+    if (
+      kind === "THROTTLE_CPU" &&
+      (cpuPercent === undefined || !Number.isFinite(cpuPercent) || cpuPercent < 1 || cpuPercent > 100)
+    ) {
+      setActionError(new ApiError("validation", 400, "BAD_REQUEST"));
+      return;
+    }
+    if (
+      kind === "SET_LOAD" &&
+      (targetRps === undefined || !Number.isFinite(targetRps) || targetRps < 0 || targetRps > 500)
+    ) {
+      setActionError(new ApiError("validation", 400, "BAD_REQUEST"));
+      return;
+    }
+    sendingRef.current = true;
     if (overrideReplicas !== undefined) {
-      setReplicas(overrideReplicas);
+      setReplicas(requestedReplicas);
     }
     const previous = pending.current;
     const command =
       previous &&
       previous.action === kind &&
-      previous.service === targetService &&
+      previous.service === normalizedService &&
       previous.replicas === (kind === "SCALE" ? requestedReplicas : undefined) &&
       previous.cpuPercent === (kind === "THROTTLE_CPU" ? cpuPercent : undefined) &&
       previous.targetRps === (kind === "SET_LOAD" ? targetRps : undefined) &&
@@ -464,7 +530,7 @@ export function useStudioSession(sessionId: string) {
         : {
             actionId: crypto.randomUUID(),
             action: kind,
-            service: targetService,
+            service: normalizedService,
             ...(kind === "SCALE" ? { replicas: requestedReplicas } : {}),
             ...(kind === "THROTTLE_CPU" && cpuPercent !== undefined ? { cpuPercent } : {}),
             ...(kind === "SET_LOAD" && targetRps !== undefined ? { targetRps } : {}),
@@ -482,9 +548,7 @@ export function useStudioSession(sessionId: string) {
       pending.current = null;
       await state.refetch();
     } catch (error) {
-      setActionError(
-        error instanceof Error ? error : new Error("Studio action was not confirmed"),
-      );
+      setActionError(normalizeError(error));
       await state.refetch();
     } finally {
       sendingRef.current = false;
@@ -508,9 +572,7 @@ export function useStudioSession(sessionId: string) {
       });
       await state.refetch();
     } catch (error) {
-      setActionError(
-        error instanceof Error ? error : new Error("Could not lock Change Impact prediction"),
-      );
+      setActionError(normalizeError(error));
       await state.refetch();
     }
   }
@@ -564,7 +626,7 @@ export function useStudioSession(sessionId: string) {
       const refreshed = await state.refetch();
       const nextExec = refreshed.data?.executionStatus?.toUpperCase() ?? "";
       if (!refreshed.data?.finishRequested && !TERMINAL_STUDIO_STATUSES.has(nextExec)) {
-        setActionError(error instanceof Error ? error : new Error("Could not finish Studio session"));
+        setActionError(normalizeError(error));
       }
     } finally {
       await state.refetch();
@@ -582,7 +644,7 @@ export function useStudioSession(sessionId: string) {
     try {
       await cancel.mutateAsync({ sessionId, action: "cancel" });
     } catch (error) {
-      setActionError(error instanceof Error ? error : new Error("Could not cancel Studio session"));
+      setActionError(normalizeError(error));
     } finally {
       await state.refetch();
       void queryClient.invalidateQueries({ queryKey: ["api", "student-lab-studio-sessions"] });
@@ -648,7 +710,7 @@ export function useStudioSession(sessionId: string) {
         void queryClient.invalidateQueries({ queryKey: ["api", "student-lab-studio-sessions"] });
         await state.refetch();
       } catch (error) {
-        setDownloadError(error instanceof Error ? error : new Error("Could not capture evidence"));
+        setDownloadError(normalizeError(error));
       } finally {
         capturePromiseRef.current = null;
         setCapturing(false);
@@ -665,7 +727,7 @@ export function useStudioSession(sessionId: string) {
       const evidence = await api.execute("studioReceipt", { sessionId });
       downloadJson(evidence, `studio-receipt-${sessionId}.json`);
     } catch (error) {
-      setDownloadError(error instanceof Error ? error : new Error("Could not load receipt"));
+      setDownloadError(normalizeError(error));
     }
   }
 
@@ -675,7 +737,7 @@ export function useStudioSession(sessionId: string) {
       const evidence = await api.execute("studioSnapshot", { sessionId, snapshotId });
       downloadJson(evidence, `studio-evidence-${snapshotId}.json`);
     } catch (error) {
-      setDownloadError(error instanceof Error ? error : new Error("Could not load evidence"));
+      setDownloadError(normalizeError(error));
     }
   }
 

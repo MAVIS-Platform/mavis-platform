@@ -177,8 +177,8 @@ function StandaloneStudioContent() {
   const client = useApi();
   const cache = useQueryClient();
   const session = useSession();
-  const updateAssignment = useApiMutation("updateAssignment");
-  const stopRuntime = useApiMutation("stopRuntime");
+  const updateAssignment = useApiMutation("updateAssignment", { suppressToast: true });
+  const stopRuntime = useApiMutation("stopRuntime", { suppressToast: true });
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [exportTitle, setExportTitle] = useState("");
   const [exportDescription, setExportDescription] = useState("");
@@ -348,7 +348,74 @@ function StandaloneStudioContent() {
     }
   };
   const [visualSaved, setVisualSaved] = useState(false);
-  const [visualError, setVisualError] = useState("");
+  const [visualError, setVisualError] = useState<unknown>(null);
+  const [conflictActiveSessionId, setConflictActiveSessionId] = useState<string | null>(null);
+  const [cooldownRemainingSec, setCooldownRemainingSec] = useState(0);
+
+  useEffect(() => {
+    if (cooldownRemainingSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownRemainingSec((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownRemainingSec]);
+
+  const handleStartStudioError = (cause: unknown) => {
+    const normalizedCode = cause instanceof ApiError ? cause.code : undefined;
+    const details = cause instanceof ApiError ? cause.details : undefined;
+    const rawMessage = cause instanceof Error ? cause.message : String(cause);
+    const activeId =
+      typeof details?.["activeSessionId"] === "string" && details["activeSessionId"]
+        ? details["activeSessionId"]
+        : null;
+    if (normalizedCode === "USER_ACTIVE_SESSION_LIMIT" || /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage)) {
+      startStudio.reset();
+      setConflictActiveSessionId(activeId);
+      setVisualError(cause);
+      return;
+    }
+    if (normalizedCode === "RUN_COOLDOWN_ACTIVE" || /RUN_COOLDOWN_ACTIVE|cooldown/i.test(rawMessage)) {
+      startStudio.reset();
+      const rawRetry =
+        cause instanceof ApiError && typeof cause.retryAfter === "number"
+          ? cause.retryAfter
+          : Number(details?.["retryAfterSeconds"]);
+      if (Number.isFinite(rawRetry) && rawRetry > 0) {
+        setCooldownRemainingSec(Math.ceil(rawRetry));
+      }
+      setVisualError(cause);
+      return;
+    }
+    const explicitNonSwallowedCodes = new Set([
+      "STUDIO_QUEUE_FULL",
+      "SANDBOX_IMAGE_MISSING",
+      "PREFLIGHT_FAILED",
+      "RUNTIME_QUIZ_REQUIRED",
+      "INLINE_QUIZ_REQUIRED",
+      "STUDIO_TOPOLOGY_MISSING",
+      "RUNTIME_PROFILE_INVALID",
+      "WORKSPACE_INACTIVE",
+      "WORKSPACE_ARCHIVED",
+      "PREREQUISITE_LOCKED",
+    ]);
+    if (normalizedCode && explicitNonSwallowedCodes.has(normalizedCode)) {
+      startStudio.reset();
+      setVisualError(cause);
+      return;
+    }
+    const isOptimisticRace =
+      cause instanceof ApiError &&
+      cause.status === 409 &&
+      !normalizedCode &&
+      /version has changed|simultaneous|concurrent/i.test(rawMessage);
+    if (isOptimisticRace) {
+      startStudio.reset();
+      void labSessions.refetch();
+      return;
+    }
+    startStudio.reset();
+    setVisualError(cause);
+  };
 
   const previewTopology = useMemo(() => {
     if (!isAuthorMode) return undefined;
@@ -704,16 +771,14 @@ function StandaloneStudioContent() {
       selectSession(activeLabLiveOrBooting.id);
       return;
     }
-    setVisualError("");
+    setVisualError(null);
+    setConflictActiveSessionId(null);
     startStudio.mutate(undefined, {
       onSuccess: (created) => {
         if (created?.id) selectSession(created.id);
         void labSessions.refetch();
       },
-      onError: (cause) => {
-        const msg = cause instanceof Error ? cause.message : String(cause);
-        setVisualError(msg);
-      },
+      onError: handleStartStudioError,
     });
   }, [
     isFreshPlaytest,
@@ -1061,7 +1126,7 @@ function StandaloneStudioContent() {
   const saveVisualExercise = useMutation({
     onMutate: (input: VisualExerciseInput) => {
       const seq = ++visualMutationSeqRef.current;
-      setVisualError("");
+      setVisualError(null);
       setVisualSaved(false);
       const exKey = ["api", "studio-exercise", workspaceId, assignmentId] as const;
       const cfgKey = projectId
@@ -1240,7 +1305,7 @@ function StandaloneStudioContent() {
           cache.setQueryData(["api", "runtimeConfiguration", { projectId }], ctx.prevConfig);
         }
       }
-      setVisualError(cause instanceof Error ? cause.message : String(cause));
+      setVisualError(cause);
     },
   });
 
@@ -1362,8 +1427,8 @@ function StandaloneStudioContent() {
           frozen: setup.data?.status === "ACTIVE" && Boolean(published),
           saving: saveVisualExercise.isPending,
           saved: visualSaved,
-          error: visualError || undefined,
-          onClearError: () => setVisualError(""),
+          error: visualError ? getLocalizedErrorMessage(visualError, locale) : undefined,
+          onClearError: () => setVisualError(null),
           hasVerifiedSession: Boolean(verifiedSession),
           publishHref,
           onSetInitialCpuLimit: (service, cpuPercent) => {
@@ -2143,7 +2208,7 @@ function StandaloneStudioContent() {
           onPlaytestAsStudent: async (patch) => {
             if (playtesting) return;
             setPlaytesting(true);
-            setVisualError("");
+            setVisualError(null);
             try {
               if (patch && !(setup.data?.status === "ACTIVE" && Boolean(published))) {
                 const isCustomMode = exercise.data?.successCriteria?.exerciseType === "CUSTOM";
@@ -2224,7 +2289,7 @@ function StandaloneStudioContent() {
               });
               router.push(`${baseHref}&playtest=fresh`);
             } catch (cause) {
-              setVisualError(cause instanceof Error ? cause.message : String(cause));
+              setVisualError(cause);
             } finally {
               setPlaytesting(false);
             }
@@ -2507,6 +2572,7 @@ function StandaloneStudioContent() {
                 return;
               }
               setExportTitle(assignment.title ?? "");
+              updateAssignment.reset();
               setExportDescription(assignment.instructions ?? "");
               setExportModalOpen(true);
             }}
@@ -2600,6 +2666,7 @@ function StandaloneStudioContent() {
                         return;
                       }
                       setExportTitle(assignment.title ?? "");
+                      updateAssignment.reset();
                       setExportDescription(assignment.instructions ?? "");
                       setExportModalOpen(true);
                     } finally {
@@ -2729,32 +2796,40 @@ function StandaloneStudioContent() {
       )}
 
       {/* Error strips if any mutation fails (suppress duplicate strip when full-screen initialLoadError is already shown) */}
-      {(autoStudio.error || visualError || (startStudio.error && !activeSessionId && !initialLoadError)) && (
+      {(autoStudio.error || (!isAuthorMode && Boolean(visualError)) || (startStudio.error && !activeSessionId && !initialLoadError)) && (
         <div
           role="alert"
           className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
         >
           {autoStudio.error && <ErrorState error={autoStudio.error} />}
-          {visualError && (() => {
+          {!isAuthorMode && Boolean(visualError) && (() => {
             const otherActiveSession = (projectSessions.data ?? []).find(
               (item) =>
                 item.assignmentId !== assignmentId &&
                 activeSessionStatuses.has((item.executionStatus ?? "").toUpperCase()),
             );
+            const targetStopSessionId = conflictActiveSessionId ?? otherActiveSession?.id ?? null;
             return (
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
-                <span>{visualError}</span>
+                <span>
+                  {cooldownRemainingSec > 0
+                    ? locale === "vi"
+                      ? `Đợi ${cooldownRemainingSec} giây để chạy phiên mới.`
+                      : `Wait ${cooldownRemainingSec}s before launching again.`
+                    : getLocalizedErrorMessage(visualError, locale)}
+                </span>
                 <div className="flex items-center gap-2">
-                  {otherActiveSession && (
+                  {targetStopSessionId && (
                     <button
                       type="button"
                       disabled={stopRuntime.isPending}
                       onClick={() => {
                         void (async () => {
                           await stopRuntime
-                            .mutateAsync({ sessionId: otherActiveSession.id, action: "cancel" })
+                            .mutateAsync({ sessionId: targetStopSessionId, action: "cancel" })
                             .catch(() => undefined);
-                          setVisualError("");
+                          setVisualError(null);
+                          setConflictActiveSessionId(null);
                           void projectSessions.refetch();
                           void labSessions.refetch();
                         })();
@@ -2769,7 +2844,8 @@ function StandaloneStudioContent() {
                   <button
                     type="button"
                     onClick={() => {
-                      setVisualError("");
+                      setVisualError(null);
+                      setConflictActiveSessionId(null);
                       startStudio.reset();
                     }}
                     className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
@@ -2978,64 +3054,18 @@ function StandaloneStudioContent() {
             projectName={!isAuthorMode ? labTitle || undefined : undefined}
             onSelectSession={selectSession}
             onStartSession={isAuthorMode ? undefined : () => {
-              setVisualError("");
+              if (cooldownRemainingSec > 0 || startStudio.isPending) return;
+              setVisualError(null);
+              setConflictActiveSessionId(null);
               startStudio.mutate(undefined, {
                 onSuccess: (created) => {
                   if (created?.id) selectSession(created.id);
                   void labSessions.refetch();
                 },
-                onError: (cause) => {
-                  const normalizedCode =
-                    cause instanceof ApiError ? cause.code : undefined;
-                  const explicitStartCodes = new Set([
-                    "USER_ACTIVE_SESSION_LIMIT",
-                    "RUN_COOLDOWN_ACTIVE",
-                    "STUDIO_QUEUE_FULL",
-                    "SANDBOX_IMAGE_MISSING",
-                    "PREFLIGHT_FAILED",
-                    "RUNTIME_QUIZ_REQUIRED",
-                    "INLINE_QUIZ_REQUIRED",
-                  ]);
-                  if (normalizedCode && explicitStartCodes.has(normalizedCode)) {
-                    startStudio.reset();
-                    setVisualError(getLocalizedErrorMessage(cause, locale));
-                    return;
-                  }
-                  const rawMessage = cause instanceof Error ? cause.message : String(cause);
-                  const isOtherLabLimit =
-                    /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage);
-                  if (isOtherLabLimit) {
-                    startStudio.reset();
-                    setVisualError(
-                      t(
-                        "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.",
-                        "Bạn đang có một phiên Studio Live khác đang chạy ở bài Lab khác. Vui lòng dừng hoặc kết thúc phiên đó trước khi khởi chạy phiên mới.",
-                      ),
-                    );
-                    return;
-                  }
-                  const isCooldownOrQueue = /RUN_COOLDOWN_ACTIVE|STUDIO_QUEUE_FULL|retryAfterSeconds|queue is full/i.test(
-                    rawMessage,
-                  );
-                  if (isCooldownOrQueue) {
-                    startStudio.reset();
-                    setVisualError(getLocalizedErrorMessage(cause, locale));
-                    return;
-                  }
-                  const isConflict =
-                    (cause instanceof ApiError && cause.status === 409) ||
-                    (cause instanceof Error &&
-                      /version has changed|conflict|already active|409/i.test(cause.message));
-                  if (isConflict) {
-                    startStudio.reset();
-                    void labSessions.refetch();
-                    return;
-                  }
-                  setVisualError(getLocalizedErrorMessage(cause, locale));
-                },
+                onError: handleStartStudioError,
               });
             }}
-            starting={isAuthorMode ? false : startStudio.isPending}
+            starting={isAuthorMode ? false : startStudio.isPending || cooldownRemainingSec > 0}
             hideSwitchToSandbox
             previewTopology={displayTopology}
             previewModelId={previewModelId}
@@ -3052,7 +3082,10 @@ function StandaloneStudioContent() {
           aria-label={t("Save Lab", "Lưu bài Lab")}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           onClick={() => {
-            if (!updateAssignment.isPending) setExportModalOpen(false);
+            if (!updateAssignment.isPending) {
+              updateAssignment.reset();
+              setExportModalOpen(false);
+            }
           }}
         >
           <form
@@ -3114,7 +3147,10 @@ function StandaloneStudioContent() {
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                 aria-label={t("Close", "Đóng")}
                 disabled={updateAssignment.isPending}
-                onClick={() => setExportModalOpen(false)}
+                onClick={() => {
+                  updateAssignment.reset();
+                  setExportModalOpen(false);
+                }}
               >
                 <X className="size-4" aria-hidden="true" />
               </button>
@@ -3144,7 +3180,10 @@ function StandaloneStudioContent() {
                 size="sm"
                 variant="outline"
                 disabled={updateAssignment.isPending}
-                onClick={() => setExportModalOpen(false)}
+                onClick={() => {
+                  updateAssignment.reset();
+                  setExportModalOpen(false);
+                }}
               >
                 {t("Cancel", "Hủy")}
               </Button>

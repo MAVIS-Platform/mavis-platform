@@ -104,7 +104,7 @@ export function PreparedLiveTopology({ data, selected, onSelect, busy, onCommand
               }}
               onBlur={(event) => {
                 const value = Number(event.currentTarget.value);
-                if (Number.isInteger(value) && value >= 1 && value <= 8 && value !== running)
+                if (Number.isInteger(value) && value >= 1 && value <= 3 && value !== running)
                   void command("SCALE", block.service, value);
               }} />}
           </div>;

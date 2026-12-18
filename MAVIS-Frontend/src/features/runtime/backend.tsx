@@ -835,13 +835,13 @@ function RuntimeWorkflowTopologyCanvas({
                   </button>
                 ))}
                 <Input
-                  aria-label="Scale replicas (1 to 8)"
+                  aria-label="Scale replicas (1 to 3)"
                   type="number"
                   min={1}
-                  max={8}
+                  max={3}
                   value={nodeReplicas}
                   onChange={(e) =>
-                    setNodeReplicas(Math.max(1, Math.min(8, Number(e.target.value) || 1)))
+                    setNodeReplicas(Math.max(1, Math.min(3, Number(e.target.value) || 1)))
                   }
                   className="h-7 w-14 border-slate-700 bg-slate-950 text-center font-mono text-xs text-white"
                 />
@@ -2605,16 +2605,16 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
               />}
               {!interactiveStudio && studioAction === "SCALE" && (
                 <label className="text-xs">
-                  {t("Replicas (1–8)")}
+                  {t("Replicas (1–3)")}
                   <Input
                     className="mt-1 h-9 w-20"
                     type="number"
                     min={1}
-                    max={8}
+                    max={3}
                     step={1}
                     disabled={studioBusy}
                     value={studioReplicas}
-                    onChange={(event) => setStudioReplicas(Math.max(1, Math.min(8, Math.trunc(Number(event.target.value)) || 1)))}
+                    onChange={(event) => setStudioReplicas(Math.max(1, Math.min(3, Math.trunc(Number(event.target.value)) || 1)))}
                   />
                 </label>
               )}

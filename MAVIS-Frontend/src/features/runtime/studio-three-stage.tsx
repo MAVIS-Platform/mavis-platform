@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import type * as THREE from "three";
+import { useLocale } from "@/lib/i18n/locale-context";
 import { STUDIO_STYLES, type StudioNodeVisualPalette, type StudioStyleId } from "./studio-styles";
 import { computeFocusCameraFraming } from "./studio-smart-snapshot";
 
@@ -2618,6 +2619,7 @@ export function StudioThreeStage({
   onDropTool,
   onReadyChange,
 }: StudioThreeStageProps) {
+  const { t } = useLocale();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const labelCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -2630,6 +2632,7 @@ export function StudioThreeStage({
   const [isDragging, setIsDragging] = useState(false);
   const [dropHoverService, setDropHoverService] = useState<string | null>(null);
   const [engineReady, setEngineReady] = useState(false);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [webglRecoveryEpoch, setWebglRecoveryEpoch] = useState(0);
   const webglRecoveryCountRef = useRef(0);
 
@@ -2709,12 +2712,17 @@ export function StudioThreeStage({
           if (!cancelled && contextLost && webglRecoveryCountRef.current < 2) {
             webglRecoveryCountRef.current += 1;
             setWebglRecoveryEpoch((epoch) => epoch + 1);
+          } else if (!cancelled && contextLost) {
+            setWebglUnavailable(true);
           }
         }, 1200);
+      } else if (webglRecoveryCountRef.current >= 2) {
+        setWebglUnavailable(true);
       }
     };
     const handleContextRestored = () => {
       contextLost = false;
+      setWebglUnavailable(false);
       if (recoveryTimer) {
         clearTimeout(recoveryTimer);
         recoveryTimer = null;
@@ -2771,6 +2779,7 @@ export function StudioThreeStage({
             powerPreference: "high-performance",
           });
         } catch {
+          setWebglUnavailable(true);
           onReadyChange?.(false);
           return;
         }
@@ -2878,6 +2887,7 @@ export function StudioThreeStage({
         });
         resizeObserver.observe(container);
 
+        setWebglUnavailable(false);
         setEngineReady(true);
         onReadyChange?.(true);
 
@@ -3330,7 +3340,10 @@ export function StudioThreeStage({
         rafId = requestAnimationFrame(animate);
       })
       .catch(() => {
-        if (!cancelled) onReadyChange?.(false);
+        if (!cancelled) {
+          setWebglUnavailable(true);
+          onReadyChange?.(false);
+        }
       });
 
     return () => {
@@ -4107,12 +4120,37 @@ export function StudioThreeStage({
   }
 
   return (
-    <div
-      ref={containerRef}
-      className={`absolute inset-0 z-10 overflow-hidden transition-opacity duration-200 ${
-        engineReady ? "opacity-100" : "pointer-events-none opacity-0"
-      }`}
-    >
+    <>
+      {webglUnavailable && !engineReady && (
+        <div
+          role="status"
+          className="pointer-events-auto absolute right-3 top-3 z-30 flex items-center gap-2 rounded-lg border border-amber-400/60 bg-amber-950/90 px-3 py-1.5 text-xs font-medium text-amber-100 shadow-lg"
+        >
+          <span>
+            {t(
+              "3D view unavailable; switched to 2D.",
+              "Trình duyệt không bật tăng tốc 3D, đang hiển thị chế độ 2D.",
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              webglRecoveryCountRef.current = 0;
+              setWebglUnavailable(false);
+              setWebglRecoveryEpoch((epoch) => epoch + 1);
+            }}
+            className="rounded border border-amber-300/50 bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold hover:bg-amber-500/30"
+          >
+            {t("Retry 3D", "Thử lại 3D")}
+          </button>
+        </div>
+      )}
+      <div
+        ref={containerRef}
+        className={`absolute inset-0 z-10 overflow-hidden transition-opacity duration-200 ${
+          engineReady ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      >
       <div
         ref={tourBoxRef}
         data-tour={engineReady ? "studio-services-graph" : undefined}
@@ -4317,5 +4355,6 @@ export function StudioThreeStage({
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
     </div>
+    </>
   );
 }

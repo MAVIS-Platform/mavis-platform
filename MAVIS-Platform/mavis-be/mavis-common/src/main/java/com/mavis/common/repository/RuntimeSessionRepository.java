@@ -29,6 +29,12 @@ public interface RuntimeSessionRepository extends JpaRepository<RuntimeSession, 
             + "AND COALESCE(studio_control->>'simulatedSandbox', 'false') <> 'true'", nativeQuery = true)
     long countActiveNonSimulatedByUser(@Param("userId") UUID userId, @Param("statuses") java.util.Collection<String> statuses);
 
+    @Query(value = "SELECT CAST(id AS TEXT) FROM runtime_sessions WHERE triggered_by = :userId "
+            + "AND execution_status IN (:statuses) AND cancel_requested_at IS NULL "
+            + "AND COALESCE(studio_control->>'simulatedSandbox', 'false') <> 'true' "
+            + "ORDER BY created_at DESC LIMIT 1", nativeQuery = true)
+    String findLatestActiveNonSimulatedSessionIdByUser(@Param("userId") UUID userId, @Param("statuses") java.util.Collection<String> statuses);
+
     /** Phase E3: most recent non-simulated session creation epoch seconds for one user (cooldown enforcement). */
     @Query(value = "SELECT CAST(EXTRACT(EPOCH FROM MAX(created_at)) AS BIGINT) FROM runtime_sessions WHERE triggered_by = :userId "
             + "AND COALESCE(studio_control->>'simulatedSandbox', 'false') <> 'true'", nativeQuery = true)

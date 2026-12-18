@@ -1940,4 +1940,57 @@ class RuntimePlanningServiceTest {
         assertThat(tx).isNotNull();
         assertThat(tx.readOnly()).isTrue();
     }
+
+    @Test
+    @DisplayName("start() returns activeSessionId detail when USER_ACTIVE_SESSION_LIMIT triggers across Labs")
+    void startReturnsActiveSessionIdOnGlobalUserLimit() {
+        when(projects.findLockedById(projectId)).thenReturn(Optional.of(project));
+
+        ObjectNode profile = json.createObjectNode();
+        ObjectNode apps = profile.putObject("applications");
+        apps.putObject("orders-api").put("runtime", "java").put("containerPort", 8080);
+
+        RuntimeConfiguration cfg = new RuntimeConfiguration();
+        cfg.setProjectId(projectId);
+        cfg.setSourceSnapshotId(snapshotId);
+        cfg.setModelVersionId(modelId);
+        cfg.setProfileId("SPRING_BOOT_DOTNET_COMPOSE_V1");
+        cfg.setProfile(profile);
+        cfg.setRevision(1);
+        when(configurations.findById(projectId)).thenReturn(Optional.of(cfg));
+
+        UUID scenarioId = UUID.randomUUID();
+        RuntimeScenario scenario = new RuntimeScenario();
+        scenario.setId(scenarioId);
+        scenario.setProjectId(projectId);
+        scenario.setName("Confirmed Scenario");
+        scenario.setRevision(1);
+        var stepsArr = json.createArrayNode();
+        stepsArr.addObject().put("id", "step-1").put("service", "orders-api").put("method", "GET").put("path", "/health").put("expectedStatus", 200);
+        scenario.setSteps(stepsArr);
+        when(scenarios.findById(scenarioId)).thenReturn(Optional.of(scenario));
+
+        var sessionsMock = mock(com.mavis.common.repository.RuntimeSessionRepository.class);
+        ReflectionTestUtils.setField(planningService, "runtimeSessions", sessionsMock);
+        com.mavis.common.entity.User actor = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .email("student@mavis.edu.vn")
+                .build();
+        when(policy.requireCurrentActiveUser()).thenReturn(actor);
+        when(sessionsMock.countActiveNonSimulatedByUser(eq(actor.getId()), any())).thenReturn(1L);
+        String otherSessionId = UUID.randomUUID().toString();
+        when(sessionsMock.findLatestActiveNonSimulatedSessionIdByUser(eq(actor.getId()), any()))
+                .thenReturn(otherSessionId);
+
+        assertThatThrownBy(() -> planningService.start(
+                projectId,
+                new StartRequest(snapshotId, scenarioId, 1, 1, true, Map.of(), List.of(), true, null)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(err -> {
+                    BusinessException be = (BusinessException) err;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);
+                    assertThat(be.getStableCode()).isEqualTo("USER_ACTIVE_SESSION_LIMIT");
+                    assertThat(be.getDetails()).containsEntry("activeSessionId", otherSessionId);
+                });
+    }
 }

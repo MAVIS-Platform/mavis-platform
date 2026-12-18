@@ -2196,8 +2196,13 @@ public class RuntimePlanningService {
    if (actor != null && actor.getId() != null) {
     long globalUserActive = runtimeSessions.countActiveNonSimulatedByUser(actor.getId(), ACTIVE_SESSION_STATUSES);
     if (globalUserActive >= 1) {
-     throw new BusinessException(ErrorCode.CONFLICT, "USER_ACTIVE_SESSION_LIMIT",
+     String activeSessionId = runtimeSessions.findLatestActiveNonSimulatedSessionIdByUser(actor.getId(), ACTIVE_SESSION_STATUSES);
+     BusinessException ex = new BusinessException(ErrorCode.CONFLICT, "USER_ACTIVE_SESSION_LIMIT",
              "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.");
+     if (activeSessionId != null && !activeSessionId.isBlank()) {
+      ex = ex.withDetails(Map.of("activeSessionId", activeSessionId));
+     }
+     throw ex;
     }
     if (userStartCooldownSeconds > 0) {
      Long lastCreatedEpochSec = runtimeSessions.findLatestNonSimulatedCreatedEpochSecondsByUser(actor.getId());
