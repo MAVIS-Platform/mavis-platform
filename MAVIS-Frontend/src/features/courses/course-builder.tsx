@@ -2406,7 +2406,7 @@ export function CourseBuilder({
                                               "Choose content type",
                                               "Chọn loại nội dung",
                                             )}
-                                            className="absolute bottom-full left-2.5 right-2.5 z-20 mb-2 grid grid-cols-2 gap-2 rounded-xl border bg-card p-2 shadow-xl sm:grid-cols-4"
+                                            className="absolute bottom-full left-5 z-20 mb-3 flex w-fit flex-col items-start gap-2"
                                           >
                                             {(
                                               [
@@ -2425,10 +2425,12 @@ export function CourseBuilder({
                                                 type="button"
                                                 role="menuitem"
                                                 onClick={() => openAddItem(module.id, kind)}
-                                                className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-lg border bg-background px-2 py-3 text-center text-xs font-semibold transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary"
+                                                className="flex min-h-11 min-w-52 items-center gap-3 rounded-full border bg-card px-4 py-2.5 text-left text-sm font-semibold shadow-lg transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
                                               >
-                                                <Icon className="size-5" aria-hidden="true" />
-                                                <span className="leading-tight">{label}</span>
+                                                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                                                  <Icon className="size-4" aria-hidden="true" />
+                                                </span>
+                                                <span>{label}</span>
                                               </button>
                                             ))}
                                           </div>
