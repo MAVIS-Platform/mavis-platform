@@ -883,6 +883,28 @@ function LessonPreview({ body, t }: { body: string; t: (en: string, vi: string) 
   );
 }
 
+function ComposerTitleInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block space-y-1.5 text-sm font-medium">
+      <span>{label}</span>
+      <Input
+        required
+        maxLength={255}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </label>
+  );
+}
+
 function InlineQuizComposer({
   draft,
   onChange,
@@ -1134,7 +1156,12 @@ function AddContentDialog({
             )}
 
             {contentKind === "LESSON" && (
-              <div className="space-y-4">
+              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
+                <ComposerTitleInput
+                  label={t("Lesson title", "Tên bài học")}
+                  value={draft.title}
+                  onChange={(title) => onChange({ title })}
+                />
                 <ComposerModeSwitch
                   value={lessonMode}
                   onChange={setLessonMode}
@@ -1204,11 +1231,16 @@ function AddContentDialog({
                     <LessonPreview body={draft.body} t={t} />
                   </div>
                 )}
-              </div>
+              </section>
             )}
 
             {contentKind === "DIAGRAM" && (
-              <div className="space-y-4">
+              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
+                <ComposerTitleInput
+                  label={t("Interactive Diagram title", "Tên Sơ đồ tương tác")}
+                  value={draft.title}
+                  onChange={(title) => onChange({ title })}
+                />
                 <ComposerStep title={t("1. Source repository", "1. Repository nguồn")}>
                   <p className="text-xs leading-5 text-muted-foreground">
                     {t(
@@ -1310,11 +1342,16 @@ function AddContentDialog({
                     </div>
                   )}
                 </ComposerStep>
-              </div>
+              </section>
             )}
 
             {contentKind === "QUIZ" && (
-              <div className="space-y-4">
+              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
+                <ComposerTitleInput
+                  label={t("Quiz title", "Tên Quiz")}
+                  value={draft.title}
+                  onChange={(title) => onChange({ title })}
+                />
                 <ComposerModeSwitch
                   value={quizMode}
                   onChange={setQuizMode}
@@ -1369,11 +1406,16 @@ function AddContentDialog({
                     </p>
                   </div>
                 )}
-              </div>
+              </section>
             )}
 
             {contentKind === "PRACTICE" && (
-              <div className="space-y-4">
+              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
+                <ComposerTitleInput
+                  label={t("Studio Lab title", "Tên Studio Lab")}
+                  value={draft.title}
+                  onChange={(title) => onChange({ title })}
+                />
                 <ComposerStep title={t("1. Source repository", "1. Repository nguồn")}>
                   <p className="text-xs leading-5 text-muted-foreground">
                     {t(
@@ -1461,43 +1503,8 @@ function AddContentDialog({
                     </p>
                   )}
                 </ComposerStep>
-              </div>
+              </section>
             )}
-
-            <label className="block space-y-1 text-sm font-medium">
-              <span>{t("Display title", "Tên hiển thị")}</span>
-              <Input
-                required
-                maxLength={255}
-                value={draft.title}
-                onChange={(event) => onChange({ title: event.target.value })}
-              />
-            </label>
-            {contentKind === "PRACTICE" && (
-              <label className="block space-y-1 text-sm font-medium">
-                <span>{t("Due date (optional)", "Hạn nộp (tùy chọn)")}</span>
-                <DateTimePicker
-                  value={draft.dueAt}
-                  onValueChange={(dueAt) => onChange({ dueAt })}
-                />
-              </label>
-            )}
-            <label className="block space-y-1 text-sm font-medium">
-              <span>{t("Short description (optional)", "Mô tả ngắn (tùy chọn)")}</span>
-              <Input
-                value={draft.description}
-                onChange={(event) => onChange({ description: event.target.value })}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-sm font-medium">
-              <input
-                type="checkbox"
-                className="size-4 accent-primary"
-                checked={draft.required}
-                onChange={(event) => onChange({ required: event.target.checked })}
-              />
-              {t("Required learning item", "Nội dung học bắt buộc")}
-            </label>
 
             {submitError && (
               <div

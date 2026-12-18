@@ -154,19 +154,27 @@ test("Active Lecturer Overview uses nested view-only previews without student le
 
 test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime Practice with event errors", () => {
   const courseBuilder = read("src/features/courses/course-builder.tsx");
+  const composer = courseBuilder.slice(
+    courseBuilder.indexOf("function AddContentDialog"),
+    courseBuilder.indexOf("export function CourseBuilder"),
+  );
   assert.match(courseBuilder, /function AddContentDialog/);
   assert.match(courseBuilder, /Add content to this milestone/);
   assert.match(courseBuilder, /Interactive Diagram/);
   assert.match(courseBuilder, /t\("Studio Lab", "Studio Lab"\)/);
-  assert.match(courseBuilder, /AssignmentSourcePicker/);
-  assert.match(courseBuilder, /Source repository/);
-  assert.match(courseBuilder, /Write in Composer/);
+  assert.match(composer, /AssignmentSourcePicker/);
+  assert.match(composer, /Source repository/);
+  assert.match(composer, /Write in Composer/);
+  assert.match(composer, /ComposerTitleInput/);
   assert.match(courseBuilder, /referenceVersions/);
   assert.match(courseBuilder, /Select Quiz/);
   assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
   assert.doesNotMatch(courseBuilder, /Require a student explanation|Assignment requirements/);
   assert.match(courseBuilder, /managed in MAVIS Studio/);
-  assert.match(courseBuilder, /Due date \(optional\)/);
+  assert.doesNotMatch(
+    composer,
+    /Display title|Short description|Due date \(optional\)|Required learning item/,
+  );
   assert.doesNotMatch(courseBuilder, /Estimated duration \(min\)/);
   assert.match(courseBuilder, /Student Preview/);
   assert.match(courseBuilder, /role="alert"/);
