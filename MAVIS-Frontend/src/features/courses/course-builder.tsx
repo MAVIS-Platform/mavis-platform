@@ -290,6 +290,8 @@ type ItemDraft = {
   dueAt: string;
 };
 
+type ContentKind = "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE";
+
 const emptyDraft = (): ItemDraft => ({
   type: "THEORY",
   title: "",
@@ -308,6 +310,14 @@ const emptyDraft = (): ItemDraft => ({
   quizAssetId: "",
   dueAt: "",
 });
+
+function draftForContentKind(kind: ContentKind): ItemDraft {
+  const draft = emptyDraft();
+  if (kind === "LESSON") return { ...draft, type: "THEORY", lessonKind: "THEORY" };
+  if (kind === "DIAGRAM") return { ...draft, type: "STATIC_LAB", lessonKind: "ARCHITECTURE" };
+  if (kind === "QUIZ") return { ...draft, type: "QUIZ" };
+  return { ...draft, type: "RUNTIME_LAB" };
+}
 
 function parseRubric(value: string) {
   return value
@@ -928,67 +938,29 @@ function AddContentDialog({
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
             : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
 
-  const selectKind = (kind: "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE") => {
-    setRepositoryDialogOpen(false);
-    if (kind === "LESSON") {
-      onChange({ ...emptyDraft(), type: "THEORY", lessonKind: "THEORY" });
-    } else if (kind === "DIAGRAM") {
-      onChange({ ...emptyDraft(), type: "STATIC_LAB", lessonKind: "ARCHITECTURE" });
-    } else if (kind === "QUIZ") {
-      onChange({ ...emptyDraft(), type: "QUIZ" });
-    } else {
-      onChange({ ...emptyDraft(), type: "RUNTIME_LAB" });
-    }
-  };
+  const editorTitle =
+    mode === "edit"
+      ? t("Edit learning content", "Chỉnh sửa nội dung học")
+      : contentKind === "LESSON"
+        ? t("New Lesson", "Bài học mới")
+        : contentKind === "DIAGRAM"
+          ? t("New Interactive Diagram", "Sơ đồ tương tác mới")
+          : contentKind === "QUIZ"
+            ? t("New Quiz", "Quiz mới")
+            : t("New Studio Lab", "Studio Lab mới");
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="flex h-[min(94svh,64rem)] w-[min(96vw,88rem)] max-w-none flex-col overflow-hidden p-0">
+      <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0">
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
           <DialogHeader className="border-b px-6 py-5">
-            <DialogTitle>
-              {mode === "edit"
-                ? t("Update learning content", "Cập nhật nội dung học")
-                : t("Add content to this milestone", "Thêm nội dung vào mốc")}
-            </DialogTitle>
+            <DialogTitle>{editorTitle}</DialogTitle>
             <DialogDescription>
               {module
                 ? `${t("Module", "Chương")} ${module.position} · ${module.title}`
                 : t("Select content for this Module.", "Chọn nội dung cho Chương này.")}
             </DialogDescription>
           </DialogHeader>
-
-          <div className="shrink-0 border-b px-6 py-4">
-            <fieldset className="space-y-2">
-              <legend className="text-sm font-semibold">
-                {t("Content type", "Loại nội dung")}
-              </legend>
-              <div className="grid grid-cols-2 gap-2 xl:grid-cols-4">
-                {(
-                  [
-                    ["LESSON", BookOpen, t("Lesson", "Bài đọc Lý thuyết")],
-                    ["DIAGRAM", GitFork, t("Interactive Diagram", "Sơ đồ tương tác")],
-                    ["QUIZ", HelpCircle, t("Quiz", "Trắc nghiệm (Quiz)")],
-                    ["PRACTICE", Play, t("Studio Lab", "Studio Lab")],
-                  ] as const
-                ).map(([kind, Icon, label]) => (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => selectKind(kind)}
-                    className={`flex min-h-12 min-w-0 items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-semibold transition-colors ${
-                      contentKind === kind
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "hover:border-primary/50 hover:bg-muted/40"
-                    }`}
-                  >
-                    <Icon className="size-4 shrink-0" aria-hidden="true" />
-                    <span className="min-w-0 whitespace-normal leading-tight">{label}</span>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-          </div>
 
           <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-6 py-5">
             {loading && (
@@ -1274,6 +1246,7 @@ export function CourseBuilder({
   const [editModuleTitle, setEditModuleTitle] = useState("");
   const [editModuleDescription, setEditModuleDescription] = useState("");
 
+  const [contentMenuModuleId, setContentMenuModuleId] = useState<string | null>(null);
   const [addingItemModuleId, setAddingItemModuleId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
   const [addContentError, setAddContentError] = useState<unknown>(null);
@@ -1322,6 +1295,7 @@ export function CourseBuilder({
         event.preventDefault();
         setShowAddModule(false);
         setEditingModule(null);
+        setContentMenuModuleId(null);
         setAddingItemModuleId(null);
         setEditingItem(null);
         setDrawerOpen(false);
@@ -1516,6 +1490,7 @@ export function CourseBuilder({
   const clearRightEditors = () => {
     setShowAddModule(false);
     setEditingModule(null);
+    setContentMenuModuleId(null);
     setAddingItemModuleId(null);
     setEditingItem(null);
   };
@@ -1546,9 +1521,9 @@ export function CourseBuilder({
     setDrawerOpen(true);
   };
 
-  const openAddItem = (moduleId: string) => {
+  const openAddItem = (moduleId: string, kind: ContentKind) => {
     clearRightEditors();
-    setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
+    setDrafts((current) => ({ ...current, [moduleId]: draftForContentKind(kind) }));
     setAddContentError(null);
     course.addItem.reset();
     setAddingItemModuleId(moduleId);
@@ -2108,7 +2083,11 @@ export function CourseBuilder({
                           >
                             {(dragHandle) => (
                               <div
-                                className={`overflow-hidden rounded-xl border bg-card shadow-2xs transition-colors ${
+                                className={`${
+                                  contentMenuModuleId === module.id
+                                    ? "overflow-visible"
+                                    : "overflow-hidden"
+                                } rounded-xl border bg-card shadow-2xs transition-colors ${
                                   isModuleEditing
                                     ? "border-primary ring-1 ring-primary/25"
                                     : "border-slate-300/90 dark:border-border"
@@ -2418,10 +2397,51 @@ export function CourseBuilder({
                                     )}
 
                                     {isDraft && canCreateModules && (
-                                      <div className="border-t p-2.5">
+                                      <div className="relative border-t p-2.5">
+                                        {contentMenuModuleId === module.id && (
+                                          <div
+                                            id={`content-speed-dial-${module.id}`}
+                                            role="menu"
+                                            aria-label={t(
+                                              "Choose content type",
+                                              "Chọn loại nội dung",
+                                            )}
+                                            className="absolute bottom-full left-2.5 right-2.5 z-20 mb-2 grid grid-cols-2 gap-2 rounded-xl border bg-card p-2 shadow-xl sm:grid-cols-4"
+                                          >
+                                            {(
+                                              [
+                                                ["LESSON", BookOpen, t("Lesson", "Bài học")],
+                                                [
+                                                  "DIAGRAM",
+                                                  GitFork,
+                                                  t("Interactive Diagram", "Sơ đồ tương tác"),
+                                                ],
+                                                ["QUIZ", HelpCircle, t("Quiz", "Quiz")],
+                                                ["PRACTICE", Play, t("Studio Lab", "Studio Lab")],
+                                              ] as const
+                                            ).map(([kind, Icon, label]) => (
+                                              <button
+                                                key={kind}
+                                                type="button"
+                                                role="menuitem"
+                                                onClick={() => openAddItem(module.id, kind)}
+                                                className="flex min-h-20 flex-col items-center justify-center gap-2 rounded-lg border bg-background px-2 py-3 text-center text-xs font-semibold transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary"
+                                              >
+                                                <Icon className="size-5" aria-hidden="true" />
+                                                <span className="leading-tight">{label}</span>
+                                              </button>
+                                            ))}
+                                          </div>
+                                        )}
                                         <button
                                           type="button"
-                                          onClick={() => openAddItem(module.id)}
+                                          aria-expanded={contentMenuModuleId === module.id}
+                                          aria-controls={`content-speed-dial-${module.id}`}
+                                          onClick={() =>
+                                            setContentMenuModuleId((current) =>
+                                              current === module.id ? null : module.id,
+                                            )
+                                          }
                                           className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
                                         >
                                           <span className="grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current">

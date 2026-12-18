@@ -133,7 +133,9 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
     courseBuilder.indexOf("export function CourseBuilder"),
   );
   assert.match(courseBuilder, /function AddContentDialog/);
-  assert.match(courseBuilder, /Add content to this milestone/);
+  assert.match(courseBuilder, /content-speed-dial/);
+  assert.match(courseBuilder, /role="menu"/);
+  assert.match(courseBuilder, /draftForContentKind/);
   assert.match(courseBuilder, /Interactive Diagram/);
   assert.match(courseBuilder, /t\("Studio Lab", "Studio Lab"\)/);
   assert.match(composer, /AssignmentSourcePicker/);
@@ -145,6 +147,8 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(composer, /ComposerTitleInput/);
   assert.match(composer, /QuizLibrary/);
   assert.doesNotMatch(composer, /Select Quiz/);
+  assert.doesNotMatch(composer, /Content type/);
+  assert.match(composer, /h-\[100svh\]/);
   assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
   assert.doesNotMatch(courseBuilder, /Require a student explanation|Assignment requirements/);
   assert.match(courseBuilder, /managed in MAVIS Studio/);
