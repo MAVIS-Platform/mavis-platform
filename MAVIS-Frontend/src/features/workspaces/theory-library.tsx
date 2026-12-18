@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileUp, Globe, Library, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
@@ -92,15 +92,27 @@ const EMPTY_DRAFT: Draft = {
 function shortDate(value: string, locale: string) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", { dateStyle: "medium" }).format(date);
+  return new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
+    dateStyle: "medium",
+  }).format(date);
 }
 
-export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
+type TheoryLibraryProps = {
+  embedded?: boolean;
+  composer?: {
+    workspaceId: string;
+    title: string;
+    body: string;
+    onChange: (draft: { title: string; body: string; theoryAssetId: string }) => void;
+  };
+};
+
+export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps) {
   const { t, locale } = useLocale();
   const canManage = usePermission("workspace:manage");
   const params = useSearchParams();
   const selection = useSelection();
-  const workspaceId = params?.get("workspace") || selection.workspaceId;
+  const workspaceId = composer?.workspaceId || params?.get("workspace") || selection.workspaceId;
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const cache = useQueryClient();
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -116,6 +128,21 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const [importError, setImportError] = useState<unknown>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [assetToDelete, setAssetToDelete] = useState<TheoryAsset | null>(null);
+
+  const updateDraft = (next: Draft, theoryAssetId = "") => {
+    setDraft(next);
+    composer?.onChange({ title: next.title, body: next.body, theoryAssetId });
+  };
+
+  useEffect(() => {
+    if (!composer) return;
+    setEditorId("new");
+    setDraft((current) =>
+      current.title === composer.title && current.body === composer.body
+        ? current
+        : { ...current, title: composer.title, body: composer.body, language: locale },
+    );
+  }, [composer, composer?.body, composer?.title, locale]);
 
   const assets = useQuery({
     queryKey: ["api", "theory-assets", workspaceId],
@@ -150,9 +177,13 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         method: "POST",
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => {
+    onSuccess: (asset) => {
       void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+      if (composer) {
+        startEdit(asset);
+        setCatalogOpen(false);
+      }
       setError(null);
     },
     onError: (cause) => setError(cause),
@@ -201,7 +232,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     const parsed = extractMarkdownTheme(result.body);
     setEditorId("new");
     setEditTheme(parsed.theme);
-    setDraft({
+    updateDraft({
       ...EMPTY_DRAFT,
       title: result.title,
       body: parsed.body,
@@ -226,7 +257,10 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         form.append("file", importFile);
         form.append("aiFormat", String(aiFormat));
         form.append("language", locale);
-        return api<ImportResponse>(`workspaces/${workspaceId}/theory-assets/import-file`, { method: "POST", body: form });
+        return api<ImportResponse>(`workspaces/${workspaceId}/theory-assets/import-file`, {
+          method: "POST",
+          body: form,
+        });
       }
       if (!/^https:\/\//i.test(importUrl.trim()))
         throw new ApiError("validation", 400, "THEORY_URL_INVALID");
@@ -249,7 +283,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
 
   const startNew = () => {
     setEditorId("new");
-    setDraft({ ...EMPTY_DRAFT, language: locale });
+    updateDraft({ ...EMPTY_DRAFT, language: locale });
     setEditTheme("coursera");
     setError(null);
   };
@@ -257,7 +291,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     const parsed = extractMarkdownTheme(asset.body);
     setEditorId(asset.id);
     setEditTheme(parsed.theme);
-    setDraft({
+    const nextDraft = {
       title: asset.title,
       body: parsed.body,
       language: asset.language,
@@ -265,14 +299,18 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       source: asset.source,
       sourceUrl: asset.sourceUrl ?? "",
       licenseNote: asset.licenseNote ?? "",
-    });
+    };
+    updateDraft(nextDraft, composer ? asset.id : "");
     setError(null);
   };
-  const editing = editorId !== null;
+  const editing = Boolean(composer) || editorId !== null;
 
   if (!canManage) {
     return (
-      <div className="mx-auto max-w-lg space-y-3 rounded-xl border bg-card p-6 text-center" role="alert">
+      <div
+        className="mx-auto max-w-lg space-y-3 rounded-xl border bg-card p-6 text-center"
+        role="alert"
+      >
         <h2 className="text-base font-semibold">{t("Access unavailable", "Không thể truy cập")}</h2>
         <p className="text-sm text-muted-foreground">
           {t(
@@ -287,14 +325,8 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const content = (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-bold">
-          {t("Lessons", "Bài học")}
-        </h2>
-        <Button
-          type="button"
-          variant="default"
-          onClick={() => setCatalogOpen(true)}
-        >
+        <h2 className="text-2xl font-bold">{t("Lessons", "Bài học")}</h2>
+        <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
           <Library className="mr-1.5 size-4" aria-hidden="true" />
           {t("Lesson Library", "Thư viện bài học")}
         </Button>
@@ -305,10 +337,10 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
           <DialogHeader>
             <DialogTitle>{t("Lesson Library", "Thư viện bài học")}</DialogTitle>
             <DialogDescription>
-                {t(
-                  "Reuse lessons you created in other classes.",
-                  "Dùng lại các bài học bạn đã tạo ở lớp khác.",
-                )}
+              {t(
+                "Reuse lessons you created in other classes.",
+                "Dùng lại các bài học bạn đã tạo ở lớp khác.",
+              )}
             </DialogDescription>
           </DialogHeader>
 
@@ -321,58 +353,91 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
           />
 
           <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
-            {(reusableCatalog.data ?? [])
-                .filter((item) => {
-                  const term = catalogSearch.trim().toLowerCase();
-                  return (
-                    !term ||
-                    item.title.toLowerCase().includes(term) ||
-                    item.sourceWorkspaceName.toLowerCase().includes(term)
-                  );
-                })
-                .map((item) => {
-                  const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
-                  return (
+            {composer && (assets.data ?? []).length > 0 && (
+              <>
+                <p className="pt-1 text-xs font-semibold text-muted-foreground">
+                  {t("Lessons in this class", "Bài học của lớp này")}
+                </p>
+                {(assets.data ?? [])
+                  .filter((item) => {
+                    const term = catalogSearch.trim().toLowerCase();
+                    return !term || item.title.toLowerCase().includes(term);
+                  })
+                  .map((item) => (
                     <div
                       key={item.id}
                       className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3 text-sm"
                     >
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge variant="secondary" className="text-[10px]">
-                            {item.sourceWorkspaceName}
-                          </Badge>
-                          <span className="truncate font-semibold">{item.title}</span>
-                        </div>
-                        <p className="line-clamp-1 text-xs text-muted-foreground">
-                          {extractMarkdownTheme(item.body)
-                            .body.replace(/[#*_>`-]/g, " ")
-                            .trim()
-                            .slice(0, 140)}
-                        </p>
+                      <div className="min-w-0 flex-1">
+                        <span className="truncate font-semibold">{item.title}</span>
                       </div>
                       <Button
                         type="button"
                         size="sm"
-                        variant={alreadyAdded ? "secondary" : "default"}
-                        disabled={importToLibrary.isPending || alreadyAdded}
-                        onClick={() =>
-                          importToLibrary.mutate({
-                            title: item.title,
-                            body: item.body,
-                            language: item.language || "vi",
-                            style: item.style || "CUSTOM",
-                            source: "IMPORT",
-                          })
-                        }
+                        onClick={() => {
+                          startEdit(item);
+                          setCatalogOpen(false);
+                        }}
                       >
-                        {alreadyAdded
-                          ? t("Added", "Đã có")
-                          : t("Add", "Thêm")}
+                        {t("Use", "Dùng")}
                       </Button>
                     </div>
-                  );
-                })}
+                  ))}
+                <p className="pt-2 text-xs font-semibold text-muted-foreground">
+                  {t("Reuse from another class", "Dùng lại từ lớp khác")}
+                </p>
+              </>
+            )}
+            {(reusableCatalog.data ?? [])
+              .filter((item) => {
+                const term = catalogSearch.trim().toLowerCase();
+                return (
+                  !term ||
+                  item.title.toLowerCase().includes(term) ||
+                  item.sourceWorkspaceName.toLowerCase().includes(term)
+                );
+              })
+              .map((item) => {
+                const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
+                return (
+                  <div
+                    key={item.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3 text-sm"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="secondary" className="text-[10px]">
+                          {item.sourceWorkspaceName}
+                        </Badge>
+                        <span className="truncate font-semibold">{item.title}</span>
+                      </div>
+                      <p className="line-clamp-1 text-xs text-muted-foreground">
+                        {extractMarkdownTheme(item.body)
+                          .body.replace(/[#*_>`-]/g, " ")
+                          .trim()
+                          .slice(0, 140)}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={alreadyAdded ? "secondary" : "default"}
+                      disabled={importToLibrary.isPending || alreadyAdded}
+                      onClick={() =>
+                        importToLibrary.mutate({
+                          title: item.title,
+                          body: item.body,
+                          language: item.language || "vi",
+                          style: item.style || "CUSTOM",
+                          source: "IMPORT",
+                        })
+                      }
+                    >
+                      {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
+                    </Button>
+                  </div>
+                );
+              })}
           </div>
         </DialogContent>
       </Dialog>
@@ -389,15 +454,22 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       >
         <DialogContent className="sm:max-w-xl">
           <DialogHeader>
-            <DialogTitle>{t("Prepare lesson from a document or URL", "Tạo bài học từ tài liệu hoặc URL")}</DialogTitle>
+            <DialogTitle>
+              {t("Prepare lesson from a document or URL", "Tạo bài học từ tài liệu hoặc URL")}
+            </DialogTitle>
             <DialogDescription>
-              {t("Supports PDF, DOCX, PPTX, Markdown and text files up to 20 MB.", "Hỗ trợ PDF, DOCX, PPTX, Markdown và file text tối đa 20 MB.")}
+              {t(
+                "Supports PDF, DOCX, PPTX, Markdown and text files up to 20 MB.",
+                "Hỗ trợ PDF, DOCX, PPTX, Markdown và file text tối đa 20 MB.",
+              )}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 lg:grid-cols-2">
             <label className="flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed p-4 text-center hover:border-primary/50 hover:bg-primary/[0.02]">
               <FileUp className="mb-2 size-5 text-primary" aria-hidden="true" />
-              <span className="text-sm font-medium">{importFile?.name ?? t("Choose a document", "Chọn tài liệu")}</span>
+              <span className="text-sm font-medium">
+                {importFile?.name ?? t("Choose a document", "Chọn tài liệu")}
+              </span>
               <input
                 className="sr-only"
                 type="file"
@@ -410,7 +482,10 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
               />
             </label>
             <label className="space-y-2 text-xs font-medium">
-              <span className="inline-flex items-center gap-1"><Globe className="size-3.5" />{t("Web / Roadmap URL", "URL Web / Roadmap")}</span>
+              <span className="inline-flex items-center gap-1">
+                <Globe className="size-3.5" />
+                {t("Web / Roadmap URL", "URL Web / Roadmap")}
+              </span>
               <Input
                 type="url"
                 placeholder="https://..."
@@ -422,27 +497,45 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                   importDocument.reset();
                 }}
               />
-              <span className="block text-muted-foreground">{t("Choose either one document or one HTTPS URL.", "Chọn một tài liệu hoặc một URL HTTPS.")}</span>
+              <span className="block text-muted-foreground">
+                {t(
+                  "Choose either one document or one HTTPS URL.",
+                  "Chọn một tài liệu hoặc một URL HTTPS.",
+                )}
+              </span>
             </label>
           </div>
           <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={aiFormat} onChange={(event) => setAiFormat(event.target.checked)} />
-            <span>{t("Use AI to format the imported content", "Dùng AI để chuẩn hóa nội dung nhập")}</span>
+            <input
+              type="checkbox"
+              checked={aiFormat}
+              onChange={(event) => setAiFormat(event.target.checked)}
+            />
+            <span>
+              {t("Use AI to format the imported content", "Dùng AI để chuẩn hóa nội dung nhập")}
+            </span>
           </label>
           {(Boolean(importError) || Boolean(importDocument.error)) && (
-            <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            <p
+              role="alert"
+              className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
               {getLocalizedErrorMessage(importError ?? importDocument.error, locale)}
             </p>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setImportOpen(false)}>{t("Cancel", "Hủy")}</Button>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setImportOpen(false)}>
+              {t("Cancel", "Hủy")}
+            </Button>
             <Button
               type="button"
               size="sm"
               disabled={importDocument.isPending || (!importFile && !importUrl.trim())}
               onClick={() => importDocument.mutate()}
             >
-              {importDocument.isPending ? t("Importing…", "Đang nhập…") : t("Import & prepare lesson", "Nhập & tạo bài học")}
+              {importDocument.isPending
+                ? t("Importing…", "Đang nhập…")
+                : t("Import & prepare lesson", "Nhập & tạo bài học")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -487,7 +580,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 variant="default"
                 className="h-8 px-2.5 text-xs"
                 disabled={!draft.body.trim()}
-                onClick={() => setDraft({ ...draft, body: smartFormatTheoryMarkdown(draft.body) })}
+                onClick={() =>
+                  updateDraft({ ...draft, body: smartFormatTheoryMarkdown(draft.body) })
+                }
               >
                 <Sparkles className="mr-1 size-3.5" aria-hidden="true" />
                 {t("Smart Format", "Định dạng thông minh")}
@@ -504,7 +599,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 "VD: Service Discovery & API Gateway",
               )}
               value={draft.title}
-              onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+              onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
             />
           </label>
 
@@ -520,7 +615,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 )}
                 className="h-96 w-full resize-none rounded-xl border bg-background p-4 font-mono text-sm leading-6 shadow-2xs"
                 value={draft.body}
-                onChange={(event) => setDraft({ ...draft, body: event.target.value })}
+                onChange={(event) => updateDraft({ ...draft, body: event.target.value })}
               />
             </label>
             <div className="flex flex-col gap-1.5 text-xs font-medium">
@@ -539,7 +634,10 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
 
           <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
             {importWarnings.length > 0 && (
-              <p role="status" className="mr-auto rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-800 dark:text-amber-200">
+              <p
+                role="status"
+                className="mr-auto rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-800 dark:text-amber-200"
+              >
                 {importWarnings.join(" ")}
               </p>
             )}
@@ -548,22 +646,26 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 {getLocalizedErrorMessage(error, locale)}
               </span>
             )}
-            <Button type="button" size="sm" variant="outline" onClick={() => setEditorId(null)}>
-              {t("Cancel", "Huỷ")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              disabled={save.isPending || !draft.title.trim() || !draft.body.trim()}
-              onClick={() => save.mutate()}
-            >
-              {save.isPending ? t("Saving…", "Đang lưu…") : t("Save lesson", "Lưu bài học")}
-            </Button>
+            {!composer && (
+              <>
+                <Button type="button" size="sm" variant="outline" onClick={() => setEditorId(null)}>
+                  {t("Cancel", "Huỷ")}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={save.isPending || !draft.title.trim() || !draft.body.trim()}
+                  onClick={() => save.mutate()}
+                >
+                  {save.isPending ? t("Saving…", "Đang lưu…") : t("Save lesson", "Lưu bài học")}
+                </Button>
+              </>
+            )}
           </div>
         </section>
       )}
 
-      {!editing && (
+      {!composer && !editing && (
         <button
           type="button"
           onClick={startNew}
@@ -582,73 +684,75 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         </button>
       )}
 
-      <div className="overflow-hidden rounded-lg border bg-card">
-        <div className="hidden items-center gap-4 border-b bg-muted/30 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_8rem_8rem]">
-          <span>{t("Lesson List", "Danh sách bài học")}</span>
-          <span>{t("Updated", "Cập nhật")}</span>
-          <span className="text-right">{t("Actions", "Thao tác")}</span>
+      {!composer && (
+        <div className="overflow-hidden rounded-lg border bg-card">
+          <div className="hidden items-center gap-4 border-b bg-muted/30 px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground md:grid md:grid-cols-[minmax(0,1fr)_8rem_8rem]">
+            <span>{t("Lesson List", "Danh sách bài học")}</span>
+            <span>{t("Updated", "Cập nhật")}</span>
+            <span className="text-right">{t("Actions", "Thao tác")}</span>
+          </div>
+          {assets.isPending ? (
+            <p className="p-4 text-sm text-muted-foreground">
+              {t("Loading lessons…", "Đang tải bài học…")}
+            </p>
+          ) : assets.isError ? (
+            <p role="alert" className="p-4 text-sm text-destructive">
+              {getLocalizedErrorMessage(assets.error, locale)}
+            </p>
+          ) : (assets.data ?? []).length === 0 ? (
+            <p className="p-6 text-sm text-muted-foreground">
+              {t("No lessons yet.", "Chưa có bài học nào.")}
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {(assets.data ?? []).map((asset) => (
+                <li
+                  key={asset.id}
+                  className="grid gap-x-4 gap-y-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-semibold">{asset.title}</p>
+                    <p className="line-clamp-1 text-xs text-muted-foreground">
+                      {extractMarkdownTheme(asset.body)
+                        .body.replace(/[#*_>`-]/g, " ")
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .slice(0, 160)}
+                    </p>
+                  </div>
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    v{asset.version} · {shortDate(asset.updatedAt, locale)}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1 md:justify-end">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label={t("Edit lesson", "Sửa bài học")}
+                      onClick={() => startEdit(asset)}
+                    >
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-label={t("Delete lesson", "Xoá bài học")}
+                      disabled={remove.isPending}
+                      onClick={() => {
+                        remove.reset();
+                        setAssetToDelete(asset);
+                      }}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-        {assets.isPending ? (
-          <p className="p-4 text-sm text-muted-foreground">
-            {t("Loading lessons…", "Đang tải bài học…")}
-          </p>
-        ) : assets.isError ? (
-          <p role="alert" className="p-4 text-sm text-destructive">
-            {getLocalizedErrorMessage(assets.error, locale)}
-          </p>
-        ) : (assets.data ?? []).length === 0 ? (
-          <p className="p-6 text-sm text-muted-foreground">
-            {t("No lessons yet.", "Chưa có bài học nào.")}
-          </p>
-        ) : (
-          <ul className="divide-y">
-            {(assets.data ?? []).map((asset) => (
-              <li
-                key={asset.id}
-                className="grid gap-x-4 gap-y-2 px-4 py-3 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center"
-              >
-                <div className="min-w-0">
-                  <p className="truncate text-[15px] font-semibold">{asset.title}</p>
-                  <p className="line-clamp-1 text-xs text-muted-foreground">
-                    {extractMarkdownTheme(asset.body)
-                      .body.replace(/[#*_>`-]/g, " ")
-                      .replace(/\s+/g, " ")
-                      .trim()
-                      .slice(0, 160)}
-                  </p>
-                </div>
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  v{asset.version} · {shortDate(asset.updatedAt, locale)}
-                </span>
-                <div className="flex flex-wrap items-center gap-1 md:justify-end">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("Edit lesson", "Sửa bài học")}
-                    onClick={() => startEdit(asset)}
-                  >
-                    <Pencil className="size-3.5" aria-hidden="true" />
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("Delete lesson", "Xoá bài học")}
-                    disabled={remove.isPending}
-                    onClick={() => {
-                      remove.reset();
-                      setAssetToDelete(asset);
-                    }}
-                  >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
+      )}
       {remove.error && (
         <p role="alert" className="text-xs text-destructive">
           {getLocalizedErrorMessage(remove.error, locale)}
@@ -687,7 +791,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     </div>
   );
 
-  return embedded ? content : (
+  return embedded ? (
+    content
+  ) : (
     <CourseSetupFlowFrame workspaceId={workspaceId} currentStep="lesson" flowMode={flowMode}>
       {content}
     </CourseSetupFlowFrame>

@@ -70,6 +70,7 @@ import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
+import { TheoryLibrary } from "@/features/workspaces/theory-library";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
@@ -226,14 +227,6 @@ type AssignmentRow = {
       }
     | null
     | undefined;
-};
-
-type TheoryAssetRow = {
-  id: string;
-  title: string;
-  body: string;
-  source: string;
-  version: number;
 };
 
 type QuizAssetRow = {
@@ -857,23 +850,6 @@ function ComposerStep({ title, children }: { title: string; children: ReactNode 
   );
 }
 
-function LessonPreview({ body, t }: { body: string; t: (en: string, vi: string) => string }) {
-  return (
-    <div className="flex min-h-72 flex-col gap-1.5 text-sm font-medium">
-      <span>{t("Student Preview", "Xem trước như sinh viên")}</span>
-      <div className="min-h-64 flex-1 overflow-y-auto rounded-xl border bg-muted/15 p-4 text-sm font-normal">
-        {body.trim() ? (
-          <MarkdownPreview markdown={body} />
-        ) : (
-          <p className="text-muted-foreground">
-            {t("Markdown preview appears here.", "Bản xem trước Markdown hiện ở đây.")}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function ComposerTitleInput({
   label,
   value,
@@ -1005,7 +981,6 @@ function AddContentDialog({
   module,
   draft,
   onChange,
-  theoryAssets,
   quizAssets,
   assignments,
   loading,
@@ -1022,7 +997,6 @@ function AddContentDialog({
   module: Module | null;
   draft: ItemDraft;
   onChange: (patch: Partial<ItemDraft>) => void;
-  theoryAssets: TheoryAssetRow[];
   quizAssets: QuizAssetRow[];
   assignments: AssignmentRow[];
   loading: boolean;
@@ -1032,7 +1006,6 @@ function AddContentDialog({
   onSubmit: (event: React.FormEvent) => void;
   t: (en: string, vi: string) => string;
 }) {
-  const [lessonMode, setLessonMode] = useState<"library" | "compose">("library");
   const [quizMode, setQuizMode] = useState<"library" | "compose">("library");
   const [showRepositoryPicker, setShowRepositoryPicker] = useState(false);
   const contentKind =
@@ -1044,7 +1017,6 @@ function AddContentDialog({
           ? "QUIZ"
           : "PRACTICE";
   const studioLabs = assignments.filter((assignment) => assignment.requireRuntimeTrace);
-  const selectedTheory = theoryAssets.find((asset) => asset.id === draft.theoryAssetId);
   const selectedQuiz = quizAssets.find((asset) => asset.id === draft.quizAssetId);
   const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
     (assignment) => assignment.id === draft.assignmentId,
@@ -1063,7 +1035,6 @@ function AddContentDialog({
   const selectKind = (kind: "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE") => {
     setShowRepositoryPicker(kind === "PRACTICE");
     if (kind === "LESSON") {
-      setLessonMode("library");
       onChange({ ...emptyDraft(), type: "THEORY", lessonKind: "THEORY" });
     } else if (kind === "DIAGRAM") {
       onChange({ ...emptyDraft(), type: "STATIC_LAB", lessonKind: "ARCHITECTURE" });
@@ -1142,80 +1113,27 @@ function AddContentDialog({
 
             {contentKind === "LESSON" && (
               <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
-                <ComposerTitleInput
-                  label={t("Lesson title", "Tên bài học")}
-                  value={draft.title}
-                  onChange={(title) => onChange({ title })}
+                <TheoryLibrary
+                  embedded
+                  composer={{
+                    workspaceId,
+                    title: draft.title,
+                    body: draft.body,
+                    onChange: ({ title, body, theoryAssetId }) =>
+                      onChange({
+                        title,
+                        body,
+                        theoryAssetId,
+                        lessonKind: "THEORY",
+                        referenceVersionId: "",
+                        referenceModelId: "",
+                        description: body
+                          .replace(/[#*_`>\n]/g, " ")
+                          .trim()
+                          .slice(0, 160),
+                      }),
+                  }}
                 />
-                <ComposerModeSwitch
-                  value={lessonMode}
-                  onChange={setLessonMode}
-                  libraryLabel={t("Choose from Library", "Chọn từ Thư viện")}
-                  createLabel={t("Write in Composer", "Soạn ngay tại đây")}
-                />
-                {lessonMode === "library" ? (
-                  <>
-                    <label className="block space-y-1.5 text-sm font-medium">
-                      <span>{t("Select Lesson", "Chọn bài đọc từ thư viện")}</span>
-                      <select
-                        className="w-full rounded-md border bg-background px-3 py-2.5"
-                        value={draft.theoryAssetId}
-                        onChange={(event) => {
-                          const asset = theoryAssets.find(
-                            (entry) => entry.id === event.target.value,
-                          );
-                          onChange({
-                            theoryAssetId: event.target.value,
-                            lessonKind: "THEORY",
-                            referenceVersionId: "",
-                            referenceModelId: "",
-                            title: asset?.title ?? draft.title,
-                            body: asset?.body ?? draft.body,
-                            description: asset
-                              ? asset.body
-                                  .replace(/[#*_`>\n]/g, " ")
-                                  .trim()
-                                  .slice(0, 160)
-                              : draft.description,
-                          });
-                        }}
-                      >
-                        <option value="">
-                          {t("Choose a Lesson…", "Chọn một bài đọc Lý thuyết…")}
-                        </option>
-                        {theoryAssets.map((asset) => (
-                          <option key={asset.id} value={asset.id}>
-                            {asset.title} · v{asset.version}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {selectedTheory && <LessonPreview body={draft.body} t={t} />}
-                  </>
-                ) : (
-                  <div className="grid gap-4 lg:grid-cols-2">
-                    <label className="flex min-h-72 flex-col gap-1.5 text-sm font-medium">
-                      <span>{t("Lesson body (Markdown)", "Nội dung bài học (Markdown)")}</span>
-                      <Textarea
-                        className="min-h-64 flex-1 resize-none font-mono text-sm leading-6"
-                        maxLength={50000}
-                        value={draft.body}
-                        placeholder={t(
-                          "Write or paste Markdown…",
-                          "Nhập hoặc dán nội dung Markdown…",
-                        )}
-                        onChange={(event) =>
-                          onChange({
-                            theoryAssetId: "",
-                            body: event.target.value,
-                            lessonKind: "THEORY",
-                          })
-                        }
-                      />
-                    </label>
-                    <LessonPreview body={draft.body} t={t} />
-                  </div>
-                )}
               </section>
             )}
 
@@ -1477,13 +1395,6 @@ export function CourseBuilder({
     moduleId: string;
     item: Item;
   } | null>(null);
-  const theoryAssets = useQuery({
-    queryKey: ["api", "theory-assets", workspaceId],
-    queryFn: ({ signal }) =>
-      api<TheoryAssetRow[]>(`workspaces/${workspaceId}/theory-assets`, { signal }),
-    enabled: Boolean(workspaceId && (addingItemModuleId || editingItem)),
-    retry: false,
-  });
   const quizAssets = useQuery({
     queryKey: ["api", "quiz-assets", workspaceId],
     queryFn: ({ signal }) =>
@@ -2060,7 +1971,7 @@ export function CourseBuilder({
     ? (modules.find((mod) => mod.id === editingItem.moduleId) ?? null)
     : null;
   const contentLibraryError =
-    theoryAssets.isError || quizAssets.isError || assignments.isError
+    quizAssets.isError || assignments.isError
       ? t(
           "Some content libraries could not be loaded. Close the popup and try again.",
           "Không tải được một số thư viện nội dung. Hãy đóng popup và thử lại.",
@@ -2987,10 +2898,9 @@ export function CourseBuilder({
             setAddContentError(null);
           }
         }}
-        theoryAssets={theoryAssets.data ?? []}
         quizAssets={quizAssets.data ?? []}
         assignments={assignmentRows}
-        loading={theoryAssets.isPending || quizAssets.isPending || assignments.isPending}
+        loading={quizAssets.isPending || assignments.isPending}
         loadError={contentLibraryError}
         submitError={addContentError}
         saving={course.addItem.isPending}
@@ -3020,10 +2930,9 @@ export function CourseBuilder({
           );
           setEditContentError(null);
         }}
-        theoryAssets={theoryAssets.data ?? []}
         quizAssets={quizAssets.data ?? []}
         assignments={assignmentRows}
-        loading={theoryAssets.isPending || quizAssets.isPending || assignments.isPending}
+        loading={quizAssets.isPending || assignments.isPending}
         loadError={contentLibraryError}
         submitError={editContentError}
         saving={course.updateItem.isPending}

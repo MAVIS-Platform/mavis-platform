@@ -127,6 +127,7 @@ test("Active Lecturer Overview uses nested view-only previews without student le
 
 test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime Practice with event errors", () => {
   const courseBuilder = read("src/features/courses/course-builder.tsx");
+  const lessonEditor = read("src/features/workspaces/theory-library.tsx");
   const composer = courseBuilder.slice(
     courseBuilder.indexOf("function AddContentDialog"),
     courseBuilder.indexOf("export function CourseBuilder"),
@@ -139,7 +140,8 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(composer, /Source repository/);
   assert.match(composer, /InteractiveDiagramPreview/);
   assert.match(composer, /embedded/);
-  assert.match(composer, /Write in Composer/);
+  assert.match(composer, /TheoryLibrary/);
+  assert.doesNotMatch(composer, /Write in Composer/);
   assert.match(composer, /ComposerTitleInput/);
   assert.match(courseBuilder, /Select Quiz/);
   assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
@@ -151,7 +153,7 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   );
   assert.doesNotMatch(composer, /Select prepared Repository|Interactive model/);
   assert.doesNotMatch(courseBuilder, /Estimated duration \(min\)/);
-  assert.match(courseBuilder, /Student Preview/);
+  assert.match(lessonEditor, /Student Preview/);
   assert.match(courseBuilder, /role="alert"/);
   assert.match(courseBuilder, /toast\.success/);
   assert.match(courseBuilder, /toast\.error/);
