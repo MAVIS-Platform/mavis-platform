@@ -21,9 +21,16 @@ function repositoryName(project: { name: string; repository: string }) {
  * analyzed source. Selecting it opens that source's diagram and makes the snapshot
  * available to the existing Course authoring hand-off.
  */
-export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }: {
+export function InteractiveDiagramPreview({
+  workspaceId,
+  flowMode = "content",
+  embedded = false,
+  onModelSelected,
+}: {
   workspaceId: string;
   flowMode?: "setup" | "content";
+  embedded?: boolean;
+  onModelSelected?: (selection: { modelId: string; title: string }) => void;
 }) {
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
@@ -33,7 +40,11 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
   const [mode, setMode] = useState<PreviewMode>("diagram");
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
-  const model = useApiQuery("model", { modelId, projectId }, { enabled: Boolean(projectId && modelId) });
+  const model = useApiQuery(
+    "model",
+    { modelId, projectId },
+    { enabled: Boolean(projectId && modelId) },
+  );
   const preparedVersions = useApiQuery("referenceVersions", { workspaceId });
   const publish = useApiMutation("publishReference");
 
@@ -46,7 +57,9 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
   const selectedVersion = [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision)[0];
   const isPrepared = Boolean(
     selectedVersion &&
-      (preparedVersions.data ?? []).some((version) => version.snapshot.id === selectedVersion.snapshotId),
+    (preparedVersions.data ?? []).some(
+      (version) => version.snapshot.id === selectedVersion.snapshotId,
+    ),
   );
 
   const chooseProject = (nextProjectId: string) => {
@@ -62,13 +75,22 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
   }, [modelId, selectedVersion]);
 
   useEffect(() => {
+    if (!selectedVersion || !modelId || !onModelSelected) return;
+    onModelSelected({
+      modelId,
+      title: selectedProject ? repositoryName(selectedProject) : selectedVersion.snapshotId,
+    });
+  }, [modelId, onModelSelected, selectedProject, selectedVersion]);
+
+  useEffect(() => {
     if (
       !selectedProject ||
       !selectedVersion ||
       preparedVersions.isPending ||
       isPrepared ||
       publish.isPending
-    ) return;
+    )
+      return;
     const key = `${selectedProject.id}:${selectedVersion.snapshotId}`;
     if (publishedOnSelection.current.has(key)) return;
     publishedOnSelection.current.add(key);
@@ -88,6 +110,7 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
     );
   }, [
     isPrepared,
+    preparedVersions,
     preparedVersions.isPending,
     projects,
     publish,
@@ -96,7 +119,9 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
     workspaceId,
   ]);
 
-  const content = projects.isPending ? <LoadingState /> : projects.isError ? (
+  const content = projects.isPending ? (
+    <LoadingState />
+  ) : projects.isError ? (
     <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
   ) : (
     <section className="space-y-5" aria-labelledby="interactive-diagram-title">
@@ -120,16 +145,23 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
               onChange={(event) => chooseProject(event.target.value)}
               className="h-10 w-full rounded-md border bg-background px-3 text-sm"
             >
-              <option value="">{t("Select a ready repository…", "Chọn repository sẵn sàng…")}</option>
+              <option value="">
+                {t("Select a ready repository…", "Chọn repository sẵn sàng…")}
+              </option>
               {referenceProjects.map((project) => (
-                <option key={project.id} value={project.id}>{repositoryName(project)}</option>
+                <option key={project.id} value={project.id}>
+                  {repositoryName(project)}
+                </option>
               ))}
             </select>
           </label>
         </div>
 
         {referenceProjects.length === 0 && (
-          <p role="status" className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+          <p
+            role="status"
+            className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground"
+          >
             {t(
               "Add and analyze a reference repository before reviewing an interactive diagram.",
               "Hãy thêm và phân tích repository tham chiếu trước khi xem sơ đồ tương tác.",
@@ -137,17 +169,32 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
           </p>
         )}
         {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 && (
-          <p role="status" className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200">
-            {t("This repository has no analyzed revision yet.", "Repository này chưa có revision đã phân tích.")}
+          <p
+            role="status"
+            className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200"
+          >
+            {t(
+              "This repository has no analyzed revision yet.",
+              "Repository này chưa có revision đã phân tích.",
+            )}
           </p>
         )}
-        {versions.isError && <div className="mt-4"><ErrorState error={versions.error} onRetry={() => void versions.refetch()} /></div>}
+        {versions.isError && (
+          <div className="mt-4">
+            <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
+          </div>
+        )}
       </div>
 
-      {model.isPending && modelId ? <LoadingState label={t("Loading interactive diagram…", "Đang tải sơ đồ tương tác…")} /> : null}
+      {model.isPending && modelId ? (
+        <LoadingState label={t("Loading interactive diagram…", "Đang tải sơ đồ tương tác…")} />
+      ) : null}
       {model.isError && <ErrorState error={model.error} onRetry={() => void model.refetch()} />}
       {model.data && selectedVersion ? (
-        <section className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5" aria-label={t("Interactive diagram", "Sơ đồ tương tác")}>
+        <section
+          className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5"
+          aria-label={t("Interactive diagram", "Sơ đồ tương tác")}
+        >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2 text-sm">
               <GitBranch className="size-4 shrink-0 text-primary" aria-hidden="true" />
@@ -156,11 +203,21 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant={mode === "diagram" ? "default" : "outline"} onClick={() => setMode("diagram")}>
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "diagram" ? "default" : "outline"}
+                onClick={() => setMode("diagram")}
+              >
                 <PanelsTopLeft className="mr-1.5 size-3.5" aria-hidden="true" />
                 {t("C1–C3", "C1–C3")}
               </Button>
-              <Button type="button" size="sm" variant={mode === "graph" ? "default" : "outline"} onClick={() => setMode("graph")}>
+              <Button
+                type="button"
+                size="sm"
+                variant={mode === "graph" ? "default" : "outline"}
+                onClick={() => setMode("graph")}
+              >
                 <Network className="mr-1.5 size-3.5" aria-hidden="true" />
                 {t("Dependency Graph", "Đồ thị phụ thuộc")}
               </Button>
@@ -197,8 +254,14 @@ export function InteractiveDiagramPreview({ workspaceId, flowMode = "content" }:
     </section>
   );
 
+  if (embedded) return content;
+
   return (
-    <CourseSetupFlowFrame workspaceId={workspaceId} currentStep="interactive-diagram" flowMode={flowMode}>
+    <CourseSetupFlowFrame
+      workspaceId={workspaceId}
+      currentStep="interactive-diagram"
+      flowMode={flowMode}
+    >
       {content}
     </CourseSetupFlowFrame>
   );

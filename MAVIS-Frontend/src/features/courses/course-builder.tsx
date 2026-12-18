@@ -68,6 +68,7 @@ import { api } from "@/lib/mainflow-api";
 import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
+import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
@@ -240,23 +241,6 @@ type QuizAssetRow = {
   description: string | null;
   passPercent: number;
   questions: InlineQuizQuestion[];
-};
-
-type ReferenceVersionRow = {
-  id: string;
-  snapshot: {
-    id: string;
-    name: string;
-    branchName?: string | null;
-    commitSha?: string | null;
-  };
-  model: {
-    id: string;
-    label: string;
-    revision: number;
-    elements: Array<{ id: string; name: string; description: string }>;
-    edges: Array<{ id: string; from: string; to: string; protocol: string }>;
-  };
 };
 
 type InlineQuizQuestion = {
@@ -1016,7 +1000,6 @@ function AddContentDialog({
   onChange,
   theoryAssets,
   quizAssets,
-  referenceVersions,
   assignments,
   loading,
   loadError,
@@ -1034,7 +1017,6 @@ function AddContentDialog({
   onChange: (patch: Partial<ItemDraft>) => void;
   theoryAssets: TheoryAssetRow[];
   quizAssets: QuizAssetRow[];
-  referenceVersions: ReferenceVersionRow[];
   assignments: AssignmentRow[];
   loading: boolean;
   loadError: string | null;
@@ -1056,10 +1038,6 @@ function AddContentDialog({
           : "PRACTICE";
   const studioLabs = assignments.filter((assignment) => assignment.requireRuntimeTrace);
   const selectedTheory = theoryAssets.find((asset) => asset.id === draft.theoryAssetId);
-  const selectedReference = referenceVersions.find(
-    (version) =>
-      version.id === draft.referenceVersionId || version.model.id === draft.referenceModelId,
-  );
   const selectedQuiz = quizAssets.find((asset) => asset.id === draft.quizAssetId);
   const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
     (assignment) => assignment.id === draft.assignmentId,
@@ -1076,7 +1054,7 @@ function AddContentDialog({
             : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
 
   const selectKind = (kind: "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE") => {
-    setShowRepositoryPicker(kind === "DIAGRAM" || kind === "PRACTICE");
+    setShowRepositoryPicker(kind === "PRACTICE");
     if (kind === "LESSON") {
       setLessonMode("library");
       onChange({ ...emptyDraft(), type: "THEORY", lessonKind: "THEORY" });
@@ -1235,113 +1213,17 @@ function AddContentDialog({
             )}
 
             {contentKind === "DIAGRAM" && (
-              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
-                <ComposerTitleInput
-                  label={t("Interactive Diagram title", "Tên Sơ đồ tương tác")}
-                  value={draft.title}
-                  onChange={(title) => onChange({ title })}
+              <section className="rounded-2xl border bg-background p-4 shadow-sm">
+                <InteractiveDiagramPreview
+                  embedded
+                  workspaceId={workspaceId}
+                  onModelSelected={({ modelId, title }) =>
+                    onChange({
+                      referenceModelId: modelId,
+                      title: draft.title.trim() || title,
+                    })
+                  }
                 />
-                <ComposerStep title={t("1. Source repository", "1. Repository nguồn")}>
-                  <p className="text-xs leading-5 text-muted-foreground">
-                    {t(
-                      "Choose an analyzed repository or add one here. It stays available for this Class after you close the Composer.",
-                      "Chọn repository đã phân tích hoặc thêm mới ngay tại đây. Repository sẽ vẫn dùng được cho cả Class sau khi đóng Composer.",
-                    )}
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setShowRepositoryPicker((open) => !open)}
-                  >
-                    <GitFork className="mr-1.5 size-3.5" aria-hidden="true" />
-                    {showRepositoryPicker
-                      ? t("Use prepared repository", "Dùng repository đã chuẩn bị")
-                      : t("Add repository", "Thêm repository")}
-                  </Button>
-                  {showRepositoryPicker && (
-                    <div className="rounded-xl border bg-muted/15 p-3">
-                      <AssignmentSourcePicker
-                        workspaceId={workspaceId}
-                        title={t(
-                          "Repository for Interactive Diagram",
-                          "Repository cho Sơ đồ tương tác",
-                        )}
-                        usageContext="repository"
-                        onChange={(modelId, pending) => {
-                          if (!pending && modelId) onChange({ referenceModelId: modelId });
-                        }}
-                        onVersionChange={(version, pending) => {
-                          if (!pending) onChange({ referenceModelId: version.modelId });
-                        }}
-                        onAnalysisComplete={(version) =>
-                          onChange({
-                            referenceModelId: version.modelId,
-                            title: draft.title || "Interactive Diagram",
-                          })
-                        }
-                      />
-                    </div>
-                  )}
-                </ComposerStep>
-                <ComposerStep title={t("2. Interactive model", "2. Mô hình tương tác")}>
-                  <label className="block space-y-1.5 text-sm font-medium">
-                    <span>{t("Select prepared Repository", "Chọn Repository đã chuẩn bị")}</span>
-                    <select
-                      className="w-full rounded-md border bg-background px-3 py-2.5"
-                      value={draft.referenceVersionId || selectedReference?.id || ""}
-                      onChange={(event) => {
-                        const version = referenceVersions.find(
-                          (entry) => entry.id === event.target.value,
-                        );
-                        const model = version?.model;
-                        onChange({
-                          referenceVersionId: event.target.value,
-                          referenceModelId: model?.id ?? "",
-                          title: draft.title.trim() ? draft.title : (model?.label ?? ""),
-                          description: draft.description.trim()
-                            ? draft.description
-                            : model
-                              ? t(
-                                  `Interactive C1–C3 architecture & dependency graph · revision ${model.revision}`,
-                                  `Sơ đồ kiến trúc C1–C3 & đồ thị phụ thuộc · bản ${model.revision}`,
-                                )
-                              : "",
-                        });
-                      }}
-                    >
-                      <option value="">
-                        {t("Choose a prepared repository…", "Chọn repository đã chuẩn bị…")}
-                      </option>
-                      {referenceVersions.map((version) => (
-                        <option key={version.id} value={version.id}>
-                          {version.model.label} · {t("Revision", "Revision")}{" "}
-                          {version.model.revision}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  {!loading && referenceVersions.length === 0 && (
-                    <p
-                      role="alert"
-                      className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
-                    >
-                      {t(
-                        "No prepared C1–C3 model is available yet. Review a Reference Repository in Interactive Diagram Preview first.",
-                        "Chưa có mô hình C1–C3 đã chuẩn bị. Hãy xem Repository tham chiếu ở phần Xem trước sơ đồ tương tác trước.",
-                      )}
-                    </p>
-                  )}
-                  {selectedReference && (
-                    <div className="rounded-xl border bg-muted/20 p-3.5 text-xs text-muted-foreground">
-                      {t(
-                        `Interactive model ready: ${selectedReference.model.label} (${selectedReference.model.elements.length} elements, ${selectedReference.model.edges.length} links).`,
-                        `Sẵn sàng sơ đồ tương tác: ${selectedReference.model.label} (${selectedReference.model.elements.length} thành phần, ${selectedReference.model.edges.length} kết nối).`,
-                      )}
-                    </div>
-                  )}
-                </ComposerStep>
               </section>
             )}
 
@@ -1584,12 +1466,6 @@ export function CourseBuilder({
   } | null>(null);
   const [publishIssues, setPublishIssues] = useState<string[]>([]);
   const [publishErrorOpen, setPublishErrorOpen] = useState(false);
-  const referenceVersions = useApiQuery(
-    "referenceVersions",
-    { workspaceId },
-    { enabled: Boolean(workspaceId && (addingItemModuleId || editingItem)) },
-  );
-
   const theoryAssets = useQuery({
     queryKey: ["api", "theory-assets", workspaceId],
     queryFn: ({ signal }) =>
@@ -2176,7 +2052,7 @@ export function CourseBuilder({
     ? (modules.find((mod) => mod.id === editingItem.moduleId) ?? null)
     : null;
   const contentLibraryError =
-    theoryAssets.isError || quizAssets.isError || assignments.isError || referenceVersions.isError
+    theoryAssets.isError || quizAssets.isError || assignments.isError
       ? t(
           "Some content libraries could not be loaded. Close the popup and try again.",
           "Không tải được một số thư viện nội dung. Hãy đóng popup và thử lại.",
@@ -3108,14 +2984,8 @@ export function CourseBuilder({
         }}
         theoryAssets={theoryAssets.data ?? []}
         quizAssets={quizAssets.data ?? []}
-        referenceVersions={(referenceVersions.data ?? []) as ReferenceVersionRow[]}
         assignments={assignmentRows}
-        loading={
-          theoryAssets.isPending ||
-          quizAssets.isPending ||
-          assignments.isPending ||
-          referenceVersions.isPending
-        }
+        loading={theoryAssets.isPending || quizAssets.isPending || assignments.isPending}
         loadError={contentLibraryError}
         submitError={addContentError}
         saving={course.addItem.isPending}
@@ -3147,14 +3017,8 @@ export function CourseBuilder({
         }}
         theoryAssets={theoryAssets.data ?? []}
         quizAssets={quizAssets.data ?? []}
-        referenceVersions={(referenceVersions.data ?? []) as ReferenceVersionRow[]}
         assignments={assignmentRows}
-        loading={
-          theoryAssets.isPending ||
-          quizAssets.isPending ||
-          assignments.isPending ||
-          referenceVersions.isPending
-        }
+        loading={theoryAssets.isPending || quizAssets.isPending || assignments.isPending}
         loadError={contentLibraryError}
         submitError={editContentError}
         saving={course.updateItem.isPending}

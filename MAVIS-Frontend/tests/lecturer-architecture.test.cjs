@@ -164,9 +164,10 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
   assert.match(courseBuilder, /t\("Studio Lab", "Studio Lab"\)/);
   assert.match(composer, /AssignmentSourcePicker/);
   assert.match(composer, /Source repository/);
+  assert.match(composer, /InteractiveDiagramPreview/);
+  assert.match(composer, /embedded/);
   assert.match(composer, /Write in Composer/);
   assert.match(composer, /ComposerTitleInput/);
-  assert.match(courseBuilder, /referenceVersions/);
   assert.match(courseBuilder, /Select Quiz/);
   assert.match(courseBuilder, /assignment\.requireRuntimeTrace/);
   assert.doesNotMatch(courseBuilder, /Require a student explanation|Assignment requirements/);
@@ -175,6 +176,7 @@ test("Add content uses a modal for Lesson, Interactive Diagram, Quiz and Runtime
     composer,
     /Display title|Short description|Due date \(optional\)|Required learning item/,
   );
+  assert.doesNotMatch(composer, /Select prepared Repository|Interactive model/);
   assert.doesNotMatch(courseBuilder, /Estimated duration \(min\)/);
   assert.match(courseBuilder, /Student Preview/);
   assert.match(courseBuilder, /role="alert"/);
