@@ -7,6 +7,7 @@ import { BookOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { DetailPanel } from "@/components/shared/data";
+import { ErrorState } from "@/components/shared/request-state";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { api } from "@/lib/mainflow-api";
 
@@ -69,9 +70,7 @@ export function CurriculumLibrary() {
           </label>
           {library.isPending && <p role="status">{t("Loading curriculum…", "Đang tải giáo trình…")}</p>}
           {library.isError && (
-            <Button type="button" variant="outline" onClick={() => void library.refetch()}>
-              {t("Retry loading curriculum", "Tải lại giáo trình")}
-            </Button>
+            <ErrorState error={library.error} onRetry={() => void library.refetch()} />
           )}
           {library.isSuccess && chapters.length === 0 && (
             <p role="status">{t("No lessons match your search.", "Không tìm thấy bài học phù hợp.")}</p>

@@ -217,7 +217,7 @@ export function PasskeyEnrollmentModal({
             <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
-        <CourseEnrollment destination="roadmap" />
+        {open && <CourseEnrollment destination="roadmap" />}
       </div>
     </section>
   );

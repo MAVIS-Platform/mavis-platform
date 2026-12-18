@@ -175,3 +175,26 @@ test("C2.2: social-sign-in, profile, avatar dialog, access 403 and idle session 
   assert.match(useApiSrc, /mavis\.manualSignOut/);
   assert.match(useApiSrc, /mavis\.sessionExpired/);
 });
+
+test("C3.1: Passkey modal resets on close, splits client validation, quiz storageKey uses invariant ID, and timeout locks edits", () => {
+  const accessSrc = fs.readFileSync(path.join(root, "src/features/workspaces/course-access.tsx"), "utf8");
+  assert.match(accessSrc, /focusFirstInvalidField\(\["course-passkey-input"\]\)/);
+  assert.match(accessSrc, /error=\{clientErrorText \|\| undefined\}/);
+  assert.match(accessSrc, /rateLimitRemaining > 0/);
+  assert.match(accessSrc, /<ErrorState error=\{roadmap\.error\}/);
+
+  const dashSrc = fs.readFileSync(path.join(root, "src/features/courses/student-courses-dashboard.tsx"), "utf8");
+  assert.match(dashSrc, /\{open && <CourseEnrollment destination="roadmap" \/>\}/);
+
+  const runnerSrc = fs.readFileSync(path.join(root, "src/features/courses/chapter-quiz-runner.tsx"), "utf8");
+  assert.match(runnerSrc, /const invariantQuizKey = courseItemId \|\| assignmentId \|\| title/);
+  assert.match(runnerSrc, /if \(paused \|\| timedOut\) return/);
+  assert.match(runnerSrc, /failed=\{Boolean\(submitError\)\}/);
+  assert.match(runnerSrc, /Resubmit quiz/);
+
+  const quizSrc = fs.readFileSync(path.join(root, "src/features/courses/course-quiz.tsx"), "utf8");
+  assert.match(quizSrc, /noValidate/);
+
+  const frozenSrc = fs.readFileSync(path.join(root, "src/features/submissions/frozen-artifacts.tsx"), "utf8");
+  assert.match(frozenSrc, />= \$\{quizEv\.passPercent\}%/);
+});

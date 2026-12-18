@@ -177,6 +177,17 @@ export function hasPassedInlineQuiz(
         }
       }
     }
+    if (itemId) {
+      const rawById = window.localStorage.getItem(
+        attemptStorageKey(userId, workspaceId, null, itemId),
+      );
+      if (rawById) {
+        const parsed = JSON.parse(rawById) as { passed?: boolean; everPassed?: boolean };
+        if (parsed?.passed === true || parsed?.everPassed === true) {
+          return true;
+        }
+      }
+    }
   } catch {
     // Ignore private-mode / malformed localStorage entry
   }
@@ -225,18 +236,21 @@ export function ChapterQuizRunner({
   const passPercent = backendQuizEnabled
     ? (backendQuiz.data?.passPercent ?? PASS_PERCENT)
     : (inlinePassPercent ?? PASS_PERCENT);
+  const invariantQuizKey = courseItemId || assignmentId || title;
   const storageKey = useMemo(
-    () => attemptStorageKey(userId, workspaceId, assignmentId, title),
-    [assignmentId, title, userId, workspaceId],
+    () => attemptStorageKey(userId, workspaceId, assignmentId, invariantQuizKey),
+    [assignmentId, invariantQuizKey, userId, workspaceId],
   );
   const [attempt, setAttempt] = useState<StoredQuizAttempt | null>(null);
   const [isHydrated, setIsHydrated] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
+  const [timedOut, setTimedOut] = useState(false);
   const autoSubmittedAttemptRef = useRef<string>("");
 
   useEffect(() => {
     setIsHydrated(false);
     setShowFeedback(false);
+    setTimedOut(false);
     try {
       const rawAttempt = window.localStorage.getItem(storageKey);
       const parsedAttempt = rawAttempt ? (JSON.parse(rawAttempt) as StoredQuizAttempt) : null;
@@ -546,8 +560,11 @@ export function ChapterQuizRunner({
     const pickedCorrect = displayedQuestions.filter((question) =>
       isLocalQuestionCorrect(question, toSelectedIndexes(activeAttempt.answers[question.id])),
     ).length;
-    const computedScore = Math.round((pickedCorrect / Math.max(1, displayedQuestions.length)) * 100);
-    const passedNow = computedScore >= passPercent;
+    const totalCount = Math.max(1, displayedQuestions.length);
+    const passedNow = pickedCorrect * 100 >= passPercent * totalCount;
+    const computedScore = passedNow
+      ? Math.round((pickedCorrect / totalCount) * 100)
+      : Math.min(passPercent - 1, Math.floor((pickedCorrect / totalCount) * 100));
     const nextAttempt: StoredQuizAttempt = {
       attemptId: activeAttempt.attemptId || makeAttemptId(),
       status: "SUBMITTED",
@@ -575,15 +592,16 @@ export function ChapterQuizRunner({
         passPercent={passPercent}
         durationMinutes={durationMinutes}
         paused={paused}
-        onStart={() =>
+        onStart={() => {
+          setTimedOut(false);
           updateAttempt({
             attemptId: makeAttemptId(),
             status: "IN_PROGRESS",
             answers: {},
             startedAt: new Date().toISOString(),
             durationSeconds,
-          })
-        }
+          });
+        }}
       />
     );
   }
@@ -592,8 +610,14 @@ export function ChapterQuizRunner({
     isLocalQuestionCorrect(question, toSelectedIndexes(currentAttempt.answers[question.id])),
   ).length;
   const correctCount = currentAttempt.correctCount ?? selectedCorrectCount;
-  const scorePercent =
-    currentAttempt.scorePercent ?? Math.round((correctCount / displayedQuestions.length) * 100);
+  const totalQ = Math.max(1, displayedQuestions.length);
+  const rawPassed =
+    typeof currentAttempt.passed === "boolean"
+      ? currentAttempt.passed
+      : correctCount * 100 >= passPercent * totalQ;
+  const scorePercent = rawPassed
+    ? (currentAttempt.scorePercent ?? Math.round((correctCount / totalQ) * 100))
+    : Math.min(passPercent - 1, Math.floor((correctCount / totalQ) * 100));
   const canViewFeedback =
     (!backendQuizEnabled && !inlineBackendQuizEnabled) || Boolean(currentAttempt.questionResults?.length);
   if (currentAttempt.status === "SUBMITTED") {
@@ -603,19 +627,22 @@ export function ChapterQuizRunner({
         hideTitle={hideTitle}
         scorePercent={scorePercent}
         passPercent={passPercent}
-        passedOverride={currentAttempt.passed}
+        passedOverride={rawPassed}
         correctCount={correctCount}
         questionCount={displayedQuestions.length}
         submittedAt={currentAttempt.submittedAt}
         showFeedback={showFeedback}
         canViewFeedback={canViewFeedback}
+        paused={paused}
         questions={displayedQuestions}
         answers={currentAttempt.answers}
         questionResults={currentAttempt.questionResults}
         nextLessonTitle={undefined}
         onToggleFeedback={() => setShowFeedback((current) => !current)}
         onRetry={() => {
+          if (paused) return;
           setShowFeedback(false);
+          setTimedOut(false);
           autoSubmittedAttemptRef.current = "";
           updateAttempt({
             attemptId: makeAttemptId(),
@@ -639,8 +666,10 @@ export function ChapterQuizRunner({
       passPercent={passPercent}
       startedAt={resolvedStartedAt}
       durationSeconds={resolvedDurationSeconds}
+      timedOut={timedOut}
       onExpire={() => {
         if (paused) return;
+        setTimedOut(true);
         if (
           isSubmitting ||
           autoSubmittedAttemptRef.current === currentAttempt.attemptId
@@ -651,7 +680,7 @@ export function ChapterQuizRunner({
         submitAttempt();
       }}
       onAnswer={(questionId, optionIndex, multi) => {
-        if (paused) return;
+        if (paused || timedOut) return;
         submitBackendAttempt.reset();
         submitInlineBackendAttempt.reset();
         const currentSelected = toSelectedIndexes(currentAttempt.answers[questionId]);
@@ -662,7 +691,6 @@ export function ChapterQuizRunner({
           : optionIndex;
         updateAttempt({
           ...currentAttempt,
-          attemptId: makeAttemptId(),
           startedAt: resolvedStartedAt ?? new Date().toISOString(),
           durationSeconds: resolvedDurationSeconds,
           answers: { ...currentAttempt.answers, [questionId]: nextValue },
@@ -778,6 +806,7 @@ function QuizTaking({
   onSubmit,
   submitting = false,
   paused = false,
+  timedOut = false,
   submitError,
   onReloadQuiz,
 }: {
@@ -793,6 +822,7 @@ function QuizTaking({
   onSubmit: () => void;
   submitting?: boolean;
   paused?: boolean;
+  timedOut?: boolean;
   submitError?: Error | null;
   onReloadQuiz?: (() => void) | undefined;
 }) {
@@ -834,6 +864,7 @@ function QuizTaking({
             startedAt={startedAt}
             durationSeconds={durationSeconds}
             stopped={submitting || paused}
+            failed={Boolean(submitError)}
             onExpire={onExpire}
           />
         )}
@@ -875,7 +906,7 @@ function QuizTaking({
                           value={optionIndex}
                           checked={selectedIndexes.includes(optionIndex)}
                           onChange={() => onAnswer(question.id, optionIndex, multi)}
-                          disabled={submitting || paused}
+                          disabled={submitting || paused || timedOut}
                           className="mt-1 size-4 shrink-0 accent-primary"
                         />
                         <span>{sanitizeQuizPlainText(option)}</span>
@@ -904,14 +935,18 @@ function QuizTaking({
           type="button"
           disabled={submitting || paused}
           onClick={() => {
-            if (remainingCount > 0) {
+            if (!timedOut && remainingCount > 0) {
               setConfirmPartialOpen(true);
               return;
             }
             onSubmit();
           }}
         >
-          {submitting ? t("Submitting…", "Đang nộp…") : t("Submit Quiz", "Nộp Quiz")}
+          {submitting
+            ? t("Submitting…", "Đang nộp…")
+            : timedOut && submitError
+              ? t("Resubmit quiz", "Gửi lại bài làm")
+              : t("Submit Quiz", "Nộp Quiz")}
         </Button>
       </div>
       {paused && (
@@ -985,6 +1020,7 @@ function QuizResult({
   submittedAt,
   showFeedback,
   canViewFeedback,
+  paused = false,
   questions,
   answers,
   questionResults,
@@ -1002,6 +1038,7 @@ function QuizResult({
   submittedAt?: string | undefined;
   showFeedback: boolean;
   canViewFeedback: boolean;
+  paused?: boolean;
   questions: RunnerQuestionData[];
   answers: Record<string, number | number[]>;
   questionResults?: BackendQuestionResult[] | undefined;
@@ -1011,7 +1048,10 @@ function QuizResult({
   onNextLesson?: (() => void) | undefined;
 }) {
   const { locale, t } = useLocale();
-  const passed = typeof passedOverride === "boolean" ? passedOverride : scorePercent >= passPercent;
+  const passed =
+    typeof passedOverride === "boolean"
+      ? passedOverride
+      : correctCount * 100 >= passPercent * Math.max(questionCount, 1);
   const submittedLabel = submittedAt
     ? new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
         dateStyle: "medium",
@@ -1038,11 +1078,19 @@ function QuizResult({
           {t("Your result is ready.", "Kết quả của bạn đã sẵn sàng.")}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
-          <Button type="button" variant="outline" onClick={onRetry}>
+          <Button type="button" variant="outline" disabled={paused} onClick={onRetry}>
             <RotateCcw className="mr-2 size-4" aria-hidden="true" />
             {t("Retake Quiz", "Làm lại bài")}
           </Button>
         </div>
+        {paused && (
+          <p role="status" className="mt-3 text-xs text-amber-800 dark:text-amber-200">
+            {t(
+              "Class is paused. Retaking this quiz is disabled until it reopens.",
+              "Lớp học đang tạm ngưng nên tạm khóa làm lại bài.",
+            )}
+          </p>
+        )}
       </div>
       <div className="grid gap-5 p-6 sm:grid-cols-[minmax(0,1fr)_220px] sm:p-8">
         <div

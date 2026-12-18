@@ -695,4 +695,26 @@ class CourseAccessServiceTest {
         assertEquals(ErrorCode.FORBIDDEN, roleEx.getErrorCode());
         assertEquals("PASSKEY_STUDENT_ONLY", roleEx.getStableCode());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void redeemReturnsPasskeyCourseInactiveForUnopenedDraftClass() {
+        UUID studentId = UUID.randomUUID();
+        Role studentRole = Role.builder().code("STUDENT").build();
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(studentId).role(studentRole).build());
+        when(jdbc.queryForObject(contains("FROM auth_rate_limits"), eq(Boolean.class), any())).thenReturn(false);
+        when(jdbc.queryForList(contains("SELECT workspace_id FROM course_passkeys WHERE digest = ?"),
+                eq(UUID.class), any())).thenReturn(List.of(workspaceId));
+
+        Workspace draftWorkspace = Workspace.builder()
+                .id(workspaceId)
+                .status("ACTIVE")
+                .courseMode(false)
+                .build();
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(draftWorkspace));
+
+        var ex = assertThrows(BusinessException.class, () -> courses.redeem("JAVA2026", UUID.randomUUID()));
+        assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, ex.getErrorCode());
+        assertEquals("PASSKEY_COURSE_INACTIVE", ex.getStableCode());
+    }
 }

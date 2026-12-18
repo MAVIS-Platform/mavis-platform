@@ -686,7 +686,7 @@ public class CourseAccessService {
         }
         if (matchedViaWorkspaceCode) {
             if (!"ACTIVE".equals(workspace.getStatus())) {
-                throw pausedWorkspaceException(workspace);
+                throw inactiveOrPausedWorkspaceException(workspace);
             }
             if (!workspace.isCourseMode()) {
                 workspace.setCourseMode(true);
@@ -694,7 +694,7 @@ public class CourseAccessService {
             }
         } else {
             if (!workspace.isCourseMode() || !"ACTIVE".equals(workspace.getStatus())) {
-                throw pausedWorkspaceException(workspace);
+                throw inactiveOrPausedWorkspaceException(workspace);
             }
             boolean valid = Boolean.TRUE.equals(jdbc.queryForObject("""
                     SELECT EXISTS (SELECT 1 FROM course_passkeys WHERE workspace_id = ? AND digest = ?
@@ -857,6 +857,18 @@ public class CourseAccessService {
                 "ALREADY_ENROLLED",
                 "Already enrolled in this course")
                 .withDetails(Map.of("workspaceId", workspaceId.toString()));
+    }
+
+    private static BusinessException inactiveOrPausedWorkspaceException(Workspace workspace) {
+        boolean hasPauseMetadata = (workspace.getCoursePauseReason() != null && !workspace.getCoursePauseReason().isBlank())
+                || workspace.getCourseResumeAt() != null;
+        if (!workspace.isCourseMode() && !hasPauseMetadata) {
+            return new BusinessException(
+                    ErrorCode.UNPROCESSABLE_ENTITY,
+                    "PASSKEY_COURSE_INACTIVE",
+                    "This class is not open yet. Wait for your lecturer to activate it.");
+        }
+        return pausedWorkspaceException(workspace);
     }
 
     private static BusinessException pausedWorkspaceException(Workspace workspace) {

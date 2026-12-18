@@ -176,7 +176,7 @@ export function StudentCourseSyllabus({
   const currentWorkspace = workspaceRefresh.data?.find((candidate) => candidate.id === workspaceId) ?? workspace;
   const courseIsPaused = currentWorkspace.status === "INACTIVE";
   const courseIsArchived = currentWorkspace.status === "ARCHIVED";
-  const [lockedItemNotice, setLockedItemNotice] = useState<string | null>(null);
+  const [lockedItemId, setLockedItemId] = useState<string | null>(null);
   useEffect(() => {
     const refreshWorkspace = () => void workspaceRefresh.refetch();
     const onVisibilityChange = () => {
@@ -346,10 +346,10 @@ export function StudentCourseSyllabus({
       if (isItemLocked(entry.item)) {
         setSelectedItemId("");
         setSelectedModuleId(entry.module.id);
-        setLockedItemNotice(formatSyllabusItemTitle(entry.item, t));
+        setLockedItemId(entry.item.id);
         return;
       }
-      setLockedItemNotice(null);
+      setLockedItemId(null);
       setSelectedItemId(entry.item.id);
       setSelectedModuleId(entry.module.id);
       setPracticePanel("none");
@@ -581,7 +581,7 @@ export function StudentCourseSyllabus({
 
   const clearSelectedItem = (nextModuleId?: string | null) => {
     setSelectedItemId("");
-    setLockedItemNotice(null);
+    setLockedItemId(null);
     setPracticePanel("none");
     setTocOpen(false);
     router.replace(
@@ -626,7 +626,7 @@ export function StudentCourseSyllabus({
       );
       return;
     }
-    setLockedItemNotice(null);
+    setLockedItemId(null);
     setSelectedItemId(item.id);
     const owningModule = syllabusModules.find((module) =>
       module.items.some((candidate) => candidate.id === item.id),
@@ -815,30 +815,35 @@ export function StudentCourseSyllabus({
             </p>
           </section>
         )}
-        {lockedItemNotice && (
-          <section
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-100"
-          >
-            <div>
-              <p className="font-semibold">
-                {t(
-                  `Cannot open locked item "${lockedItemNotice}" directly.`,
-                  `Chưa thể mở trực tiếp mục "${lockedItemNotice}" vì đang bị khóa.`,
-                )}
-              </p>
-              <p className="mt-0.5 text-xs">
-                {t(
-                  "Complete the prerequisite Lab or Quiz (at least 70%) in the module list below to unlock it.",
-                  "Hãy hoàn thành bài Lab hoặc bài Quiz tiên quyết (đạt tối thiểu 70%) trong danh sách bên dưới để mở khóa.",
-                )}
-              </p>
-            </div>
-            <Button type="button" size="sm" variant="outline" onClick={() => setLockedItemNotice(null)}>
-              {t("Dismiss", "Đóng")}
-            </Button>
-          </section>
-        )}
+        {lockedItemId && (() => {
+          const lockedEntry = flattenedItems.find((candidate) => candidate.item.id === lockedItemId);
+          if (!lockedEntry) return null;
+          const lockedTitle = formatSyllabusItemTitle(lockedEntry.item, t);
+          return (
+            <section
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-950 dark:text-amber-100"
+            >
+              <div>
+                <p className="font-semibold">
+                  {t(
+                    `Complete preceding lessons to unlock "${lockedTitle}".`,
+                    `Hoàn thành bài trước để mở khóa "${lockedTitle}".`,
+                  )}
+                </p>
+                <p className="mt-0.5 text-xs">
+                  {t(
+                    "Finish the prerequisite Lab or Quiz in the module list below.",
+                    "Hoàn thành bài Lab hoặc Quiz tiên quyết trong danh sách bên dưới.",
+                  )}
+                </p>
+              </div>
+              <Button type="button" size="sm" variant="outline" onClick={() => setLockedItemId(null)}>
+                {t("Dismiss", "Đóng")}
+              </Button>
+            </section>
+          );
+        })()}
         {!isLearningWorkspace && (
           <div data-tour="student-roadmap-hero">
           <section className="mavis-hero-surface p-6 text-white">
@@ -1817,6 +1822,7 @@ function StandaloneInteractiveDiagramPanel({
   const [graphHighlightIds, setGraphHighlightIds] = useState<string[]>([]);
   const modelQuery = useApiQuery("model", { modelId }, { enabled: Boolean(modelId) });
   const activeModel = modelQuery.data;
+  const retryModelLoad = () => void modelQuery.refetch();
 
   const handleViewChange = (nextView: "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH") => {
     if (activeModel) {
@@ -1880,15 +1886,14 @@ function StandaloneInteractiveDiagramPanel({
         >
           {t("Loading interactive architecture model…", "Đang tải mô hình kiến trúc tương tác…")}
         </p>
-      ) : modelQuery.isError || !activeModel ? (
-        <div
-          role="alert"
-          className="rounded-xl border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive"
-        >
-          {t(
-            "Could not load this interactive diagram model.",
-            "Không tải được mô hình sơ đồ tương tác.",
-          )}
+      ) : modelQuery.isError ? (
+        <ErrorState error={modelQuery.error} onRetry={retryModelLoad} />
+      ) : !activeModel ? (
+        <div role="status" className="space-y-2 rounded-xl border p-4 text-sm text-muted-foreground">
+          <p>{t("No architecture model available.", "Chưa có mô hình kiến trúc cho bài này.")}</p>
+          <Button type="button" size="sm" variant="outline" onClick={retryModelLoad}>
+            {t("Retry", "Thử lại")}
+          </Button>
         </div>
       ) : view !== "GRAPH" ? (
         <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">

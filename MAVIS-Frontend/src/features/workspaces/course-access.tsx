@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Check, Copy, KeyRound } from "lucide-react";
@@ -16,7 +16,12 @@ import { useApi } from "@/hooks/use-api";
 import { ApiError as ProxyError, api } from "@/lib/mainflow-api";
 import { ApiError, backendErrorCode, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import {
+  focusFirstInvalidField,
+  getLocalizedErrorMessage,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import { formatCourseLabTitle } from "@/lib/format/course-display";
 import type { Response } from "@/lib/api/contracts";
 
@@ -966,12 +971,14 @@ export function CourseEnrollment({
 }) {
   const t = useCourseText();
   const { locale } = useLocale();
+  const activeLocale = locale === "vi" ? "vi" : "en";
   const client = useApi();
   const router = useRouter();
   const cache = useQueryClient();
   const [code, setCode] = useState("");
   const [requestId, setRequestId] = useState<string>();
-  const [showFormatError, setShowFormatError] = useState(false);
+  const [clientError, setClientError] = useState<LocalizedMessage | null>(null);
+  const [rateLimitRemaining, setRateLimitRemaining] = useState(0);
   const redeem = useMutation({
     mutationFn: (id: string) =>
       courseApi<{ workspaceId: string }>("course-enrollments/redeem", {
@@ -982,17 +989,40 @@ export function CourseEnrollment({
     onSuccess: async ({ workspaceId }) => {
       setCode("");
       setRequestId(undefined);
-      setShowFormatError(false);
+      setClientError(null);
+      setRateLimitRemaining(0);
       await cache.refetchQueries({ queryKey: ["api", "workspaces"] });
       router.push(`/${destination}?workspace=${encodeURIComponent(workspaceId)}`);
     },
   });
-  if (client.mode !== "backend") return null;
-  const trimmedCode = code.trim();
-  const isValidFormat = /^[A-Za-z0-9_-]{4,32}$/.test(trimmedCode);
   const apiError = redeem.error instanceof ApiError ? redeem.error : undefined;
   const errorCode = apiError?.code;
   const errorDetails = apiError?.details;
+  const retryAfterSeconds =
+    errorDetails && typeof errorDetails["retryAfterSeconds"] === "number"
+      ? errorDetails["retryAfterSeconds"]
+      : apiError?.retryAfter;
+
+  useEffect(() => {
+    if (errorCode === "PASSKEY_RATE_LIMITED" && retryAfterSeconds && retryAfterSeconds > 0) {
+      setRateLimitRemaining(Math.ceil(retryAfterSeconds));
+    } else if (!redeem.error) {
+      setRateLimitRemaining(0);
+    }
+  }, [errorCode, retryAfterSeconds, redeem.error]);
+
+  useEffect(() => {
+    if (rateLimitRemaining <= 0) return;
+    const timer = window.setTimeout(
+      () => setRateLimitRemaining((prev) => Math.max(0, prev - 1)),
+      1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [rateLimitRemaining]);
+
+  if (client.mode !== "backend") return null;
+  const trimmedCode = code.trim();
+  const isValidFormat = /^[A-Za-z0-9_-]{4,32}$/.test(trimmedCode);
   const enrolledWorkspaceId =
     errorDetails && typeof errorDetails["workspaceId"] === "string"
       ? errorDetails["workspaceId"]
@@ -1005,10 +1035,6 @@ export function CourseEnrollment({
     errorDetails && typeof errorDetails["resumeAt"] === "string"
       ? errorDetails["resumeAt"]
       : undefined;
-  const retryAfterSeconds =
-    errorDetails && typeof errorDetails["retryAfterSeconds"] === "number"
-      ? errorDetails["retryAfterSeconds"]
-      : apiError?.retryAfter;
   const formattedResumeAt = (() => {
     if (!resumeAt) return undefined;
     const parsed = new Date(resumeAt);
@@ -1026,33 +1052,34 @@ export function CourseEnrollment({
       return getLocalizedErrorMessage(redeem.error, locale);
     }
     if (errorCode === "PASSKEY_RATE_LIMITED") {
-      if (retryAfterSeconds && retryAfterSeconds > 0) {
-        const mins = Math.max(1, Math.ceil(retryAfterSeconds / 60));
-        return locale === "vi"
-          ? `Bạn đã nhập sai mã tham gia quá nhiều lần liên tiếp. Hệ thống tạm khóa nhập mã để bảo vệ tài khoản. Vui lòng đợi khoảng ${mins} phút rồi thử lại.`
-          : `Too many invalid Passkey attempts. Enrollment is temporarily locked for about ${mins} minute(s) before you can retry.`;
+      const remaining = rateLimitRemaining || (retryAfterSeconds ?? 0);
+      if (remaining > 0) {
+        return activeLocale === "vi"
+          ? `Thử sai quá nhiều lần. Vui lòng đợi ${remaining} giây.`
+          : `Too many failed attempts. Wait ${remaining}s before trying again.`;
       }
       return getLocalizedErrorMessage(redeem.error, locale);
     }
     if (errorCode === "PASSKEY_COURSE_PAUSED") {
       const reasonPart = pauseReason
-        ? locale === "vi"
+        ? activeLocale === "vi"
           ? ` Lý do: ${pauseReason}.`
           : ` Reason: ${pauseReason}.`
         : "";
       const resumePart = formattedResumeAt
-        ? locale === "vi"
-          ? ` Dự kiến mở lại lúc ${formattedResumeAt}.`
-          : ` Expected reopen at ${formattedResumeAt}.`
+        ? activeLocale === "vi"
+          ? ` Dự kiến mở lại: ${formattedResumeAt}.`
+          : ` Reopens: ${formattedResumeAt}.`
         : "";
-      return locale === "vi"
-        ? `Lớp học đang tạm ngưng hoạt động nên chưa thể ghi danh lúc này.${reasonPart}${resumePart} Vui lòng quay lại sau hoặc liên hệ Giảng viên.`
-        : `This class is currently paused and not accepting enrollments.${reasonPart}${resumePart} Please check back later or contact your lecturer.`;
+      return activeLocale === "vi"
+        ? `Lớp học đang tạm ngưng.${reasonPart}${resumePart}`
+        : `This class is paused.${reasonPart}${resumePart}`;
     }
     return getLocalizedErrorMessage(redeem.error, locale);
   })();
 
-  const hasFieldError = showFormatError || Boolean(redeem.error);
+  const clientErrorText = clientError ? resolveLocalizedMessage(clientError, activeLocale) : "";
+  const hasFieldError = Boolean(clientErrorText) || Boolean(redeem.error);
   const body = (
     <div className="space-y-3">
       <p className="text-xs text-muted-foreground">
@@ -1066,11 +1093,26 @@ export function CourseEnrollment({
         className="flex flex-wrap items-end gap-3"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!isValidFormat) {
-            setShowFormatError(true);
+          if (rateLimitRemaining > 0 || redeem.isPending) return;
+          if (!trimmedCode) {
+            redeem.reset();
+            setClientError({
+              en: "Enter your class passkey.",
+              vi: "Vui lòng nhập mã tham gia lớp.",
+            });
+            focusFirstInvalidField(["course-passkey-input"]);
             return;
           }
-          setShowFormatError(false);
+          if (!isValidFormat) {
+            redeem.reset();
+            setClientError({
+              en: "Passkey must be 4–32 letters, numbers, '-' or '_'.",
+              vi: "Mã tham gia gồm 4–32 ký tự chữ, số, '-' hoặc '_'.",
+            });
+            focusFirstInvalidField(["course-passkey-input"]);
+            return;
+          }
+          setClientError(null);
           const id = requestId ?? crypto.randomUUID();
           setRequestId(id);
           redeem.mutate(id);
@@ -1079,6 +1121,7 @@ export function CourseEnrollment({
         <div className="min-w-[260px] flex-1 max-w-md">
           <FormField
             label={t("Class Passkey", "Mã tham gia lớp (Passkey)")}
+            error={clientErrorText || undefined}
             hint={t(
               "4–32 characters (letters, digits, - or _).",
               "Từ 4–32 ký tự (chữ cái, số, - hoặc _).",
@@ -1087,6 +1130,7 @@ export function CourseEnrollment({
             {(props) => (
               <Input
                 {...props}
+                id="course-passkey-input"
                 required
                 aria-invalid={hasFieldError}
                 className={
@@ -1099,16 +1143,19 @@ export function CourseEnrollment({
                 maxLength={32}
                 autoComplete="off"
                 spellCheck={false}
-                disabled={redeem.isPending}
+                disabled={redeem.isPending || rateLimitRemaining > 0}
                 value={code}
                 onBlur={() => {
                   if (trimmedCode.length > 0 && !isValidFormat) {
-                    setShowFormatError(true);
+                    setClientError({
+                      en: "Passkey must be 4–32 letters, numbers, '-' or '_'.",
+                      vi: "Mã tham gia gồm 4–32 ký tự chữ, số, '-' hoặc '_'.",
+                    });
                   }
                 }}
                 onChange={(event) => {
                   setCode(event.target.value.replace(/\s+/g, "").slice(0, 32));
-                  setShowFormatError(false);
+                  setClientError(null);
                   setRequestId(undefined);
                   redeem.reset();
                 }}
@@ -1116,21 +1163,14 @@ export function CourseEnrollment({
             )}
           </FormField>
         </div>
-        <Button type="submit" disabled={redeem.isPending}>
-          {redeem.isPending ? t("Joining…", "Đang tham gia…") : t("Join class", "Vào lớp")}
+        <Button type="submit" disabled={redeem.isPending || rateLimitRemaining > 0}>
+          {redeem.isPending
+            ? t("Joining…", "Đang tham gia…")
+            : rateLimitRemaining > 0
+              ? t(`Wait ${rateLimitRemaining}s`, `Đợi ${rateLimitRemaining} giây`)
+              : t("Join class", "Vào lớp")}
         </Button>
       </form>
-      {showFormatError && (
-        <p
-          role="alert"
-          className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive"
-        >
-          {t(
-            "Passkey must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_). Review and enter the full code.",
-            "Mã tham gia lớp (Passkey) phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_). Vui lòng kiểm tra và nhập đủ mã.",
-          )}
-        </p>
-      )}
       {errorMessage && (
         <div
           role="alert"
@@ -1179,11 +1219,7 @@ export function CourseRoadmap({
   const t = useCourseText();
   const roadmap = useCourseRoadmap(workspaceId);
   if (roadmap.isError) {
-    return (
-      <Button variant="outline" onClick={() => void roadmap.refetch()}>
-        {t("Retry loading lab roadmap", "Tải lại lộ trình Lab")}
-      </Button>
-    );
+    return <ErrorState error={roadmap.error} onRetry={() => void roadmap.refetch()} />;
   }
   if (!roadmap.data?.guided) return null;
   const statusLabels = {
