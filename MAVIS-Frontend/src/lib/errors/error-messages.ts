@@ -1124,8 +1124,12 @@ export function resolveLocalizedMessage(
 ): string {
   if (!msg) return "";
   if (typeof msg === "string") {
-    if (locale === "vi") {
-      return PUBLIC_ERROR_VI_DICTIONARY[msg] ?? (fallbackTranslate ? fallbackTranslate(msg) : msg);
+    if (locale === "vi" && PUBLIC_ERROR_VI_DICTIONARY[msg]) {
+      return PUBLIC_ERROR_VI_DICTIONARY[msg];
+    }
+    const translated = translateFieldMessage(msg, locale);
+    if (translated && translated !== msg.trim()) {
+      return translated;
     }
     return fallbackTranslate ? fallbackTranslate(msg) : msg;
   }
@@ -1246,17 +1250,30 @@ export function localizeFieldErrors(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
-export function focusFirstInvalidField(root?: ParentNode | null): void {
+export function focusFirstInvalidField(target?: ParentNode | readonly string[] | null): void {
   if (typeof document === "undefined") return;
-  const scope: ParentNode = root ?? document;
-  const target = scope.querySelector<HTMLElement>(
-    '[aria-invalid="true"], [data-invalid="true"]',
-  );
-  if (!target) return;
-  if (typeof target.focus === "function") {
-    target.focus({ preventScroll: true });
+  let element: HTMLElement | null = null;
+  if (Array.isArray(target)) {
+    if (typeof document.getElementById === "function") {
+      for (const id of target) {
+        const candidate = document.getElementById(id);
+        if (candidate) {
+          element = candidate;
+          break;
+        }
+      }
+    }
+  } else {
+    const scope = (target ?? document) as ParentNode | null;
+    if (scope && typeof scope.querySelector === "function") {
+      element = scope.querySelector<HTMLElement>('[aria-invalid="true"], [data-invalid="true"]');
+    }
   }
-  if (typeof target.scrollIntoView === "function") {
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!element) return;
+  if (typeof element.focus === "function") {
+    element.focus({ preventScroll: true });
+  }
+  if (typeof element.scrollIntoView === "function") {
+    element.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 }

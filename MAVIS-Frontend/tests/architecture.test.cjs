@@ -1743,9 +1743,9 @@ test("auth form prevents incomplete OTPs and duplicate submissions while preserv
     .render()
     .find((n) => n.props?.onChange && n.props?.autoFocus)
     .props.onChange("01234");
-  assert.equal(resetEntry.render().filter((n) => n.props?.type === "password").length, 0);
-  assert.equal(resetEntry.states[2], "");
-  assert.equal(resetEntry.states[3], "");
+  assert.equal(resetEntry.render().filter((n) => n.props?.type === "password").length, 2);
+  assert.equal(resetEntry.states[2], "password");
+  assert.equal(resetEntry.states[3], "password");
   const reset = harness("reset-password", {
     2: "valid-password",
     3: "valid-password",
@@ -1784,7 +1784,7 @@ test("auth form prevents incomplete OTPs and duplicate submissions while preserv
     assert.equal(h.calls[0][0], flow === "verify" ? "resendOtp" : "forgotPassword");
     h.release();
     await new Promise(setImmediate);
-    assert.equal(h.states[7], 30);
+    assert.equal(h.states[7], 60);
     assert.equal(
       h.render().find((n) => n.props?.variant === "link" && typeof n.props.onClick === "function")
         .props.disabled,

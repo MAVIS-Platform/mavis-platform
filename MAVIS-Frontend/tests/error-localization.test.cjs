@@ -138,3 +138,19 @@ test("C03: 100% of publicErrors and ErrorKinds have distinct VI/EN human-friendl
   assert.match(fieldHtml, /aria-invalid="true"/);
   assert.match(fieldHtml, /Enter your email\./);
 });
+
+test("C2.1: login and auth-flow use reactive descriptors, noValidate, reset on invalid input, and 60s resend cooldown", () => {
+  const loginSrc = fs.readFileSync(path.join(root, "app/login/page.tsx"), "utf8");
+  assert.match(loginSrc, /useApiMutation\("mockLogin",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(loginSrc, /real\.reset\?\.\(\)/);
+  assert.match(loginSrc, /contracts\.signIn\.input\.shape\.email\.safeParse/);
+  assert.match(loginSrc, /maxLength=\{255\}/);
+  assert.match(loginSrc, /maxLength=\{100\}/);
+  assert.match(loginSrc, /resolveLocalizedMessage/);
+
+  const authFlowSrc = fs.readFileSync(path.join(root, "src/features/auth/auth-flow.tsx"), "utf8");
+  assert.match(authFlowSrc, /\bnoValidate\b/);
+  assert.doesNotMatch(authFlowSrc, /hasInitialEmail/);
+  assert.match(authFlowSrc, /setCooldown\(60\)/);
+  assert.match(authFlowSrc, /resolveLocalizedMessage/);
+});

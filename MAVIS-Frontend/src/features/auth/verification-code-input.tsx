@@ -3,6 +3,7 @@ import { useId } from "react";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { resolveLocalizedMessage, type LocalizedMessage } from "@/lib/errors/error-messages";
 
 export function VerificationCodeInput({
   value,
@@ -10,16 +11,20 @@ export function VerificationCodeInput({
   disabled,
   autoFocus = false,
   error,
+  inputId,
 }: {
   value: string;
   onChange: (value: string) => void;
   disabled: boolean;
   autoFocus?: boolean;
-  error?: string | undefined;
+  error?: LocalizedMessage | undefined;
+  inputId?: string;
 }) {
-  const id = useId();
-  const { t } = useLocale();
-  const hasError = Boolean(error);
+  const generatedId = useId();
+  const id = inputId ?? generatedId;
+  const { locale = "en", t } = useLocale();
+  const errorText = error ? resolveLocalizedMessage(error, locale === "vi" ? "vi" : "en", t) : "";
+  const hasError = Boolean(errorText);
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="text-sm font-medium">
@@ -56,7 +61,7 @@ export function VerificationCodeInput({
       </InputOTP>
       {hasError ? (
         <p id={`${id}-error`} role="alert" className="text-xs text-destructive">
-          {error}
+          {errorText}
         </p>
       ) : (
         <p id={`${id}-hint`} className="text-xs text-muted-foreground">

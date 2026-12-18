@@ -3,8 +3,14 @@ import Link from "next/link";
 import { loginDestination } from "@/lib/auth/login-destination";
 import { SocialSignIn } from "@/features/auth/social-sign-in";
 import { LoginBackground } from "@/features/auth/login-background";
-import { normalizeError, publicErrorCode, publicErrors } from "@/lib/errors/api-error";
-import { useRef, useState } from "react";
+import { normalizeError, publicErrorCode } from "@/lib/errors/api-error";
+import { contracts } from "@/lib/api/contracts";
+import {
+  focusFirstInvalidField,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -28,9 +34,10 @@ import { MavisLogo } from "@/components/mavis-logo";
 import { ErrorState } from "@/components/shared/request-state";
 import type { AppRole } from "@/types/domain";
 export default function LoginPage() {
-  const { t } = useLocale();
+  const { locale = "en", t } = useLocale();
+  const activeLocale = locale === "vi" ? "vi" : "en";
   const api = useApi();
-  const login = useApiMutation("mockLogin");
+  const login = useApiMutation("mockLogin", { suppressToast: true });
   const real = useApiMutation("signIn", { suppressToast: true });
   const client = useQueryClient();
   const router = useRouter();
@@ -38,8 +45,29 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [fieldErrors, setFieldErrors] = useState<{ email?: string | undefined; password?: string | undefined }>({});
+  const [fieldErrors, setFieldErrors] = useState<{
+    email?: LocalizedMessage | undefined;
+    password?: LocalizedMessage | undefined;
+  }>({});
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [rateLimitRemaining, setRateLimitRemaining] = useState(0);
   const submitting = useRef(false);
+
+  useEffect(() => {
+    if (rateLimitRemaining <= 0) return;
+    const timer = window.setTimeout(
+      () => setRateLimitRemaining((value) => Math.max(0, value - 1)),
+      1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [rateLimitRemaining]);
+
+  const emailErrorText = fieldErrors.email
+    ? resolveLocalizedMessage(fieldErrors.email, activeLocale, t)
+    : "";
+  const passwordErrorText = fieldErrors.password
+    ? resolveLocalizedMessage(fieldErrors.password, activeLocale, t)
+    : "";
   const finish = async (session: { user: { role: AppRole } | null }) => {
     await client.cancelQueries();
     client.clear();
@@ -60,30 +88,46 @@ export default function LoginPage() {
     }
   }
   async function signInWith(targetEmail: string, targetPassword: string) {
-    if (submitting.current) return;
+    if (submitting.current || rateLimitRemaining > 0) return;
     const trimmedEmail = targetEmail.trim();
-    const nextFieldErrors: { email?: string; password?: string } = {};
+    const nextFieldErrors: { email?: LocalizedMessage; password?: LocalizedMessage } = {};
     if (!trimmedEmail) {
-      nextFieldErrors.email = t(
-        "Email is required. Enter your registered email address.",
-        "Vui lòng nhập địa chỉ email đã đăng ký tài khoản.",
-      );
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      nextFieldErrors.email = t(
-        "Email format is invalid (e.g. name@fpt.edu.vn). Please check and re-enter.",
-        "Định dạng email chưa hợp lệ (ví dụ: sv@fpt.edu.vn). Vui lòng kiểm tra lại.",
-      );
+      nextFieldErrors.email = { en: "Enter your email.", vi: "Vui lòng nhập email." };
+    } else if (trimmedEmail.length > 255) {
+      nextFieldErrors.email = {
+        en: "Email must be 255 characters or fewer.",
+        vi: "Email không vượt quá 255 ký tự.",
+      };
+    } else if (!contracts.signIn.input.shape.email.safeParse(trimmedEmail).success) {
+      nextFieldErrors.email = {
+        en: "Enter a valid email address.",
+        vi: "Email không đúng định dạng.",
+      };
     }
     if (!targetPassword) {
-      nextFieldErrors.password = t(
-        "Password is required. Enter your account password.",
-        "Vui lòng nhập mật khẩu đăng nhập của bạn.",
-      );
+      nextFieldErrors.password = {
+        en: "Enter your password.",
+        vi: "Vui lòng nhập mật khẩu.",
+      };
+    } else if (targetPassword.length > 100) {
+      nextFieldErrors.password = {
+        en: "Password must be 100 characters or fewer.",
+        vi: "Mật khẩu không vượt quá 100 ký tự.",
+      };
     }
     if (nextFieldErrors.email || nextFieldErrors.password) {
+      real.reset?.();
+      setBannerDismissed(true);
       setFieldErrors(nextFieldErrors);
+      focusFirstInvalidField(
+        [
+          nextFieldErrors.email ? "login-email" : "",
+          nextFieldErrors.password ? "login-password" : "",
+        ].filter(Boolean),
+      );
       return;
     }
+    setBannerDismissed(false);
     setFieldErrors({});
     setEmail(trimmedEmail);
     setPassword(targetPassword);
@@ -93,7 +137,11 @@ export default function LoginPage() {
       setPassword("");
       await finish(session);
     } catch (error) {
-      const serverFields = normalizeError(error).fieldErrors;
+      const failure = normalizeError(error);
+      if (failure.kind === "rate-limit") {
+        setRateLimitRemaining(failure.retryAfter ?? 60);
+      }
+      const serverFields = failure.fieldErrors;
       if (serverFields) {
         setFieldErrors({
           ...(serverFields["email"] ? { email: serverFields["email"] } : {}),
@@ -201,24 +249,24 @@ export default function LoginPage() {
           </div>
           {(() => {
             const oauthCode = publicErrorCode(params.get("oauthError"));
-            if (!oauthCode) return null;
+            if (!oauthCode || bannerDismissed) return null;
             return (
               <div
                 role="alert"
                 className="mb-5 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-3 text-sm text-destructive"
               >
-                {t(publicErrors[oauthCode])}
+                {resolveLocalizedMessage({ code: oauthCode }, activeLocale, t)}
               </div>
             );
           })()}
-          {params.get("expired") === "1" && (
+          {params.get("expired") === "1" && !bannerDismissed && (
             <div
               role="alert"
               className="mb-5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-3 text-sm text-amber-950 dark:text-amber-200"
             >
               {t(
-                "Your session expired due to inactivity. Sign in again to return to your previous page.",
-                "Phiên đăng nhập của bạn đã hết hạn sau thời gian không hoạt động. Vì lý do bảo mật, hệ thống đã đăng xuất. Vui lòng đăng nhập lại để quay đúng trang đang làm việc.",
+                "Your session expired. Sign in again to continue.",
+                "Phiên đăng nhập đã hết hạn. Đăng nhập lại để tiếp tục.",
               )}
             </div>
           )}
@@ -246,24 +294,45 @@ export default function LoginPage() {
           {api.mode === "mock" ? (
             <div className="space-y-4">
               <p className="rounded-lg border bg-muted/50 p-3 text-sm text-muted-foreground">
-                Sample preview · chọn nhanh 1 trong 3 tài khoản mẫu (1-Click):
+                {t(
+                  "Sample preview · choose a demo account:",
+                  "Bản xem thử · chọn nhanh 1 trong 3 tài khoản mẫu:",
+                )}
               </p>
               <div className="grid gap-2">
                 {([
                   {
                     role: "lecturer" as const,
-                    label: "👨‍🏫 Giảng viên Java · gv.java@mavis.edu.vn",
-                    hint: "Sở hữu môn JAVA-MS-2026 (6 Chương · Quiz · Tự luận · Passkey JAVA2026)",
+                    label: t(
+                      "👨‍🏫 Java Lecturer · gv.java@mavis.edu.vn",
+                      "👨‍🏫 Giảng viên Java · gv.java@mavis.edu.vn",
+                    ),
+                    hint: t(
+                      "Owns JAVA-MS-2026 (6 Modules · Quiz · Essay · Passkey JAVA2026)",
+                      "Sở hữu môn JAVA-MS-2026 (6 Chương · Quiz · Tự luận · Passkey JAVA2026)",
+                    ),
                   },
                   {
                     role: "student" as const,
-                    label: "🎓 Sinh viên Java · sv.java@mavis.edu.vn",
-                    hint: "Đã ghi danh JAVA-MS-2026 · Học tuần tự 6 Chương",
+                    label: t(
+                      "🎓 Java Student · sv.java@mavis.edu.vn",
+                      "🎓 Sinh viên Java · sv.java@mavis.edu.vn",
+                    ),
+                    hint: t(
+                      "Enrolled in JAVA-MS-2026 · Sequential 6-module learning",
+                      "Đã ghi danh JAVA-MS-2026 · Học tuần tự 6 Chương",
+                    ),
                   },
                   {
                     role: "admin" as const,
-                    label: "🛡️ Quản trị viên · admin@mavis.edu.vn",
-                    hint: "Quản lý tài khoản, phân quyền & cấu hình hệ thống",
+                    label: t(
+                      "🛡️ System Admin · admin@mavis.edu.vn",
+                      "🛡️ Quản trị viên · admin@mavis.edu.vn",
+                    ),
+                    hint: t(
+                      "Manage users, roles & system configuration",
+                      "Quản lý tài khoản, phân quyền & cấu hình hệ thống",
+                    ),
                   },
                 ]).map((item) => (
                   <Button
@@ -303,23 +372,27 @@ export default function LoginPage() {
                     name="email"
                     type="email"
                     autoComplete="username"
+                    maxLength={255}
                     required
-                    aria-invalid={Boolean(fieldErrors.email)}
+                    aria-invalid={Boolean(emailErrorText)}
+                    aria-describedby={emailErrorText ? "login-email-error" : undefined}
                     placeholder="you@example.com"
                     className={`h-10 bg-slate-50/70 pl-10 text-foreground dark:bg-background/60 ${
-                      fieldErrors.email ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
+                      emailErrorText ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
                     }`}
                     value={email}
                     disabled={real.isPending}
                     onChange={(e) => {
                       setEmail(e.target.value);
                       if (fieldErrors.email) setFieldErrors((prev) => ({ ...prev, email: undefined }));
+                      real.reset?.();
+                      setBannerDismissed(true);
                     }}
                   />
                 </div>
-                {fieldErrors.email && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {fieldErrors.email}
+                {emailErrorText && (
+                  <p id="login-email-error" role="alert" className="text-xs text-destructive">
+                    {emailErrorText}
                   </p>
                 )}
               </div>
@@ -341,17 +414,21 @@ export default function LoginPage() {
                     name="password"
                     type={showPassword ? "text" : "password"}
                     autoComplete="current-password"
+                    maxLength={100}
                     required
-                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-invalid={Boolean(passwordErrorText)}
+                    aria-describedby={passwordErrorText ? "login-password-error" : undefined}
                     placeholder={t("Enter your password", "Nhập mật khẩu của bạn")}
                     className={`h-10 bg-slate-50/70 pr-11 text-foreground dark:bg-background/60 ${
-                      fieldErrors.password ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
+                      passwordErrorText ? "border-destructive ring-1 ring-destructive/30" : "border-slate-300 dark:border-border"
                     }`}
                     value={password}
                     disabled={real.isPending}
                     onChange={(e) => {
                       setPassword(e.target.value);
                       if (fieldErrors.password) setFieldErrors((prev) => ({ ...prev, password: undefined }));
+                      real.reset?.();
+                      setBannerDismissed(true);
                     }}
                   />
                   <button
@@ -369,13 +446,13 @@ export default function LoginPage() {
                     {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
-                {fieldErrors.password && (
-                  <p role="alert" className="text-xs text-destructive">
-                    {fieldErrors.password}
+                {passwordErrorText && (
+                  <p id="login-password-error" role="alert" className="text-xs text-destructive">
+                    {passwordErrorText}
                   </p>
                 )}
               </div>
-              {real.isError && (
+              {real.isError && !emailErrorText && !passwordErrorText && (
                 <div className="space-y-2">
                   <ErrorState error={real.error} />
                   {normalizeError(real.error).code === "LOGIN_VERIFICATION" && (
@@ -396,7 +473,7 @@ export default function LoginPage() {
               )}
               <Button
                 className="mt-1 h-10 w-full rounded-xl text-sm font-semibold transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] active:scale-[0.98]"
-                disabled={real.isPending}
+                disabled={real.isPending || rateLimitRemaining > 0}
                 type="submit"
               >
                 {real.isPending ? (
@@ -404,6 +481,8 @@ export default function LoginPage() {
                     <LoaderCircle className="animate-spin" />
                     {t("Signing in…", "Đang đăng nhập…")}
                   </>
+                ) : rateLimitRemaining > 0 ? (
+                  t(`Try again in ${rateLimitRemaining}s`, `Thử lại sau ${rateLimitRemaining} giây`)
                 ) : (
                   <>
                     {t("Sign in", "Đăng nhập")}
