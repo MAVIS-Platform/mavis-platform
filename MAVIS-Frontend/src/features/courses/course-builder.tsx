@@ -2109,7 +2109,6 @@ export function CourseBuilder({
                                         [module.id]: !prev[module.id],
                                       }))
                                     }
-                                    onPointerDown={(event) => event.stopPropagation()}
                                     onKeyDown={(event) => event.stopPropagation()}
                                     aria-expanded={!isCollapsed}
                                     title={
@@ -2117,7 +2116,7 @@ export function CourseBuilder({
                                         ? `${t("Prerequisite", "Tiên quyết")}: ${prereqTitle}`
                                         : undefined
                                     }
-                                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                                    className="flex min-w-0 flex-1 touch-none cursor-grab items-center gap-3 text-left active:cursor-grabbing"
                                   >
                                     <span className="grid size-7 shrink-0 place-items-center rounded-md bg-primary text-xs font-bold text-primary-foreground">
                                       {module.position}
@@ -2406,7 +2405,7 @@ export function CourseBuilder({
                                               "Choose content type",
                                               "Chọn loại nội dung",
                                             )}
-                                            className="absolute bottom-full left-5 z-20 mb-3 flex w-fit flex-col items-start gap-2"
+                                            className="absolute bottom-full left-5 z-20 mb-2 flex w-fit origin-bottom-left flex-col items-start gap-1.5 animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none"
                                           >
                                             {(
                                               [
@@ -2419,16 +2418,20 @@ export function CourseBuilder({
                                                 ["QUIZ", HelpCircle, t("Quiz", "Quiz")],
                                                 ["PRACTICE", Play, t("Studio Lab", "Studio Lab")],
                                               ] as const
-                                            ).map(([kind, Icon, label]) => (
+                                            ).map(([kind, Icon, label], index) => (
                                               <button
                                                 key={kind}
                                                 type="button"
                                                 role="menuitem"
                                                 onClick={() => openAddItem(module.id, kind)}
-                                                className="flex min-h-11 min-w-52 items-center gap-3 rounded-full border bg-card px-4 py-2.5 text-left text-sm font-semibold shadow-lg transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+                                                style={{
+                                                  animationDelay: `${index * 45}ms`,
+                                                  animationFillMode: "both",
+                                                }}
+                                                className="flex min-h-9 min-w-40 items-center gap-2 rounded-full border bg-card px-3 py-2 text-left text-xs font-semibold shadow-md animate-in fade-in-0 slide-in-from-bottom-2 duration-200 transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 motion-reduce:animate-none"
                                               >
-                                                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
-                                                  <Icon className="size-4" aria-hidden="true" />
+                                                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                                                  <Icon className="size-3.5" aria-hidden="true" />
                                                 </span>
                                                 <span>{label}</span>
                                               </button>
@@ -2446,7 +2449,13 @@ export function CourseBuilder({
                                           }
                                           className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
                                         >
-                                          <span className="grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current">
+                                          <span
+                                            className={`grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current transition-transform duration-200 ${
+                                              contentMenuModuleId === module.id
+                                                ? "rotate-45"
+                                                : "rotate-0"
+                                            }`}
+                                          >
                                             <Plus className="size-4" aria-hidden="true" />
                                           </span>
                                           {t(
