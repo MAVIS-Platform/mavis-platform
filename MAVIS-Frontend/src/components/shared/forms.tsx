@@ -33,6 +33,10 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MoreHorizontal } from "lucide-react";
+import {
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 
 export function FormField({
@@ -44,7 +48,7 @@ export function FormField({
 }: {
   label: string;
   sublabel?: string | undefined;
-  error?: string | undefined;
+  error?: LocalizedMessage | undefined;
   hint?: string;
   children: (props: {
     id: string;
@@ -52,8 +56,10 @@ export function FormField({
     "aria-describedby": string | undefined;
   }) => ReactNode;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const id = useId();
+  const resolvedError = error ? resolveLocalizedMessage(error, locale, t) : "";
+  const resolvedHelp = resolvedError || (hint ? t(hint) : "");
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="flex items-center gap-1.5 text-xs font-medium">
@@ -62,16 +68,16 @@ export function FormField({
       </label>
       {children({
         id,
-        "aria-invalid": Boolean(error),
-        "aria-describedby": error || hint ? `${id}-help` : undefined,
+        "aria-invalid": Boolean(resolvedError),
+        "aria-describedby": resolvedHelp ? `${id}-help` : undefined,
       })}
-      {(error || hint) && (
+      {resolvedHelp && (
         <p
           id={`${id}-help`}
-          className={error ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
-          role={error ? "alert" : undefined}
+          className={resolvedError ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
+          role={resolvedError ? "alert" : undefined}
         >
-          {t(error ?? hint ?? "")}
+          {resolvedHelp}
         </p>
       )}
     </div>
@@ -116,7 +122,7 @@ export function SelectField({
   onChange: (value: string) => void;
   options: readonly { value: string; label: string }[];
   disabled?: boolean;
-  error?: string | undefined;
+  error?: LocalizedMessage | undefined;
 }) {
   const { t } = useLocale();
   return (

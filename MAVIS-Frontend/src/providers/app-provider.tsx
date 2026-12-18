@@ -53,7 +53,17 @@ export function AppProvider({
   });
 
   // The public homepage must render before workspace selection hydrates.
-  if (pathname === "/") return children;
+  if (pathname === "/") {
+    return (
+      <ApiContext.Provider value={api}>
+        <QueryClientProvider client={client}>
+          <NetworkStatusBanner />
+          {children}
+          <Toaster />
+        </QueryClientProvider>
+      </ApiContext.Provider>
+    );
+  }
 
   return (
     <ApiContext.Provider value={api}>

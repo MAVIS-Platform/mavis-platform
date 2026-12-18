@@ -8,8 +8,8 @@ import "../src/styles.css";
 // per page races Webpack CSS HMR callbacks with removal of the old route link.
 import "../src/features/auth/login-background.css";
 
-// Runs before paint; keep the storage key and validation aligned with ThemeProvider.
-const appearanceBootstrap = `(function(){var a="light";try{var s=localStorage.getItem("mavis.appearance");if(s==="light"||s==="dark")a=s;}catch(e){}var d=a==="dark";document.documentElement.classList.toggle("dark",d);document.documentElement.dataset.appearance=a;document.documentElement.style.colorScheme=d?"dark":"light";})();`;
+// Runs before paint; keep the storage key and validation aligned with ThemeProvider and LocaleProvider.
+const appearanceBootstrap = `(function(){var a="light";try{var s=localStorage.getItem("mavis.appearance");if(s==="light"||s==="dark")a=s;}catch(e){}var d=a==="dark";document.documentElement.classList.toggle("dark",d);document.documentElement.dataset.appearance=a;document.documentElement.style.colorScheme=d?"dark":"light";try{var l=localStorage.getItem("mavis.locale");if(l==="vi"||l==="en")document.documentElement.lang=l;}catch(e){}})();`;
 
 export const metadata: Metadata = {
   title: "MAVIS — Architecture Learning & Analysis",

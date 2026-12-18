@@ -260,8 +260,17 @@ function safeParseLlmJson<T>(raw: string): Partial<T> | null {
 }
 
 export async function POST(request: NextRequest) {
+  const failCodeByStatus: Record<number, string> = {
+    400: "BAD_REQUEST",
+    401: "AUTH_UNAUTHORIZED",
+    403: "ACCESS_DENIED",
+    422: "VALIDATION_ERROR",
+    429: "AI_RATE_LIMITED",
+    502: "BAD_GATEWAY",
+    503: "SERVICE_UNAVAILABLE",
+  };
   const fail = (status: number) => NextResponse.json(
-    { error: "Request unavailable" },
+    { error: "Request unavailable", code: failCodeByStatus[status] ?? "SERVICE_UNAVAILABLE" },
     { status, headers: { "Cache-Control": "no-store" } },
   );
   const originHeader = request.headers.get("origin");
@@ -682,7 +691,10 @@ export async function POST(request: NextRequest) {
     if (body.c4Context && body.c4Context.contextHash) {
       const c4Ctx = body.c4Context;
       if (!["CONTAINER", "COMPONENT"].includes(c4Ctx.kind)) {
-        return NextResponse.json({ error: "Unsupported C4 diagram kind" }, { status: 422 });
+        return NextResponse.json(
+          { error: "Unsupported C4 diagram kind", code: "VALIDATION_ERROR" },
+          { status: 422 },
+        );
       }
       const c4CacheKey = createHash("sha256")
         .update(JSON.stringify([...cacheScope, c4Ctx.kind, c4Ctx.contextHash]))

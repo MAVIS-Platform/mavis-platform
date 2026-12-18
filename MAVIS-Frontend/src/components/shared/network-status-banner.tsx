@@ -57,8 +57,8 @@ export function NetworkStatusBanner() {
         <RefreshCw className="size-3.5" aria-hidden="true" />
         <span>
           {isVi
-            ? "Đã khôi phục kết nối mạng. Hệ thống đang đồng bộ lại dữ liệu mới nhất."
-            : "Connection restored. Refreshing latest data."}
+            ? "Đã kết nối lại. Đang đồng bộ dữ liệu."
+            : "Connection restored. Refreshing data."}
         </span>
       </div>
     );
@@ -68,14 +68,23 @@ export function NetworkStatusBanner() {
     <div
       role="status"
       aria-live="assertive"
-      className="sticky top-0 z-50 flex items-center justify-center gap-2 border-b border-amber-500/40 bg-amber-600 px-4 py-2 text-xs font-medium text-white shadow-sm"
+      className="sticky top-0 z-50 flex items-center justify-center gap-3 border-b border-amber-500/40 bg-amber-600 px-4 py-2 text-xs font-medium text-white shadow-sm"
     >
-      <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
-      <span>
-        {isVi
-          ? "Bạn đang mất kết nối mạng. Các thay đổi chưa thể gửi lên máy chủ. Vui lòng kiểm tra kết nối Internet để hệ thống tự đồng bộ lại."
-          : "You are offline. Changes cannot be sent to the server until Internet connectivity returns."}
-      </span>
+      <div className="flex items-center gap-2">
+        <WifiOff className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {isVi
+            ? "Mất kết nối mạng. Kiểm tra Internet và thử lại."
+            : "You are offline. Check your connection and retry."}
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={() => void queryClient.invalidateQueries()}
+        className="rounded border border-white/40 px-2 py-0.5 text-[11px] font-semibold hover:bg-white/15"
+      >
+        {isVi ? "Thử lại" : "Retry"}
+      </button>
     </div>
   );
 }

@@ -30,9 +30,19 @@ function isSameOriginMutation(request: NextRequest): boolean {
 
 async function handle(request: NextRequest, context: { params: Promise<{ operation: string }> }) {
   const { operation } = await context.params;
+  const failCodeByStatus: Record<number, string> = {
+    400: "BAD_REQUEST",
+    401: "AUTH_UNAUTHORIZED",
+    403: "ACCESS_DENIED",
+    405: "METHOD_NOT_ALLOWED",
+    413: "PAYLOAD_TOO_LARGE",
+    422: "VALIDATION_ERROR",
+    501: "SERVICE_UNAVAILABLE",
+    502: "BAD_GATEWAY",
+  };
   const fail = (status: number) =>
     NextResponse.json(
-      { error: "Request unavailable" },
+      { error: "Request unavailable", code: failCodeByStatus[status] ?? "SERVICE_UNAVAILABLE" },
       { status, headers: { "Cache-Control": "no-store" } },
     );
   if (
@@ -248,6 +258,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
             headers: {
               "Cache-Control": "no-store",
               ...(error.retryAfter ? { "Retry-After": String(error.retryAfter) } : {}),
+              ...(error.traceId ? { "X-Request-Id": error.traceId } : {}),
             },
           },
         );

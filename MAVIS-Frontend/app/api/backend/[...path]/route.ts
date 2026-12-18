@@ -104,17 +104,20 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
       }
       return response;
     } catch {
-      return NextResponse.json({ message: "Session service unavailable" }, { status: 503 });
+      return NextResponse.json(
+        { errorCode: "SERVICE_UNAVAILABLE", message: "Session service unavailable" },
+        { status: 503 },
+      );
     }
   }
   if (!allowedBackendPath(path))
-    return NextResponse.json({ message: "Unsupported API path" }, { status: 404 });
+    return NextResponse.json({ errorCode: "NOT_FOUND", message: "Unsupported API path" }, { status: 404 });
   const login = path === "auth/login" && request.method === "POST";
   const secure = request.nextUrl.protocol === "https:";
   let token = jar.get(cookieName)?.value;
   const refreshToken = jar.get(refreshCookieName)?.value;
   if (!login && !token && !refreshToken)
-    return NextResponse.json({ message: "Please sign in" }, { status: 401 });
+    return NextResponse.json({ errorCode: "AUTH_UNAUTHORIZED", message: "Please sign in" }, { status: 401 });
   try {
     let rotatedRefresh: string | undefined;
     if (!login && !token && refreshToken) {
@@ -129,10 +132,10 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
     }
     if (!login && token) headers.set("Authorization", `Bearer ${token}`);
     if (Number(request.headers.get("content-length") ?? "0") > 101 * 1024 * 1024)
-      return NextResponse.json({ message: "Archive exceeds 100 MB" }, { status: 413 });
+      return NextResponse.json({ errorCode: "PAYLOAD_TOO_LARGE", message: "Archive exceeds 100 MB" }, { status: 413 });
     let body = request.method === "GET" ? undefined : await request.arrayBuffer();
     if (body && body.byteLength > 101 * 1024 * 1024)
-      return NextResponse.json({ message: "Archive exceeds 100 MB" }, { status: 413 });
+      return NextResponse.json({ errorCode: "PAYLOAD_TOO_LARGE", message: "Archive exceeds 100 MB" }, { status: 413 });
     if (path === "analyzer/import/github" && request.method === "POST") {
       try {
         const input = JSON.parse(new TextDecoder().decode(body ?? new ArrayBuffer(0)));
@@ -154,9 +157,9 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
           ),
         ).buffer as ArrayBuffer;
         headers.set("Content-Type", "application/json");
-      } catch (error) {
+      } catch {
         return NextResponse.json(
-          { message: error instanceof Error ? error.message : "Invalid GitHub import request" },
+          { errorCode: "GITHUB_URL", message: "Invalid GitHub import request" },
           { status: 400 },
         );
       }
@@ -216,7 +219,11 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
     if (login && upstream.ok) {
       const result = await upstream.json();
       const { token: jwt, refreshToken: issuedRefresh, ...user } = result.data ?? {};
-      if (!jwt) return NextResponse.json({ message: "Invalid login response" }, { status: 502 });
+      if (!jwt)
+        return NextResponse.json(
+          { errorCode: "BAD_GATEWAY", message: "Invalid login response" },
+          { status: 502 },
+        );
       const response = NextResponse.json({ ...result, data: user });
       applySessionCookies(response, jwt, issuedRefresh, secure);
       return response;
@@ -230,6 +237,12 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
         ...(isAvatarAsset ? { "X-Content-Type-Options": "nosniff" } : {}),
         ...(upstream.headers.get("content-disposition")
           ? { "Content-Disposition": upstream.headers.get("content-disposition")! }
+          : {}),
+        ...(upstream.headers.get("retry-after")
+          ? { "Retry-After": upstream.headers.get("retry-after")! }
+          : {}),
+        ...(upstream.headers.get("x-request-id")
+          ? { "X-Request-Id": upstream.headers.get("x-request-id")! }
           : {}),
       },
     });

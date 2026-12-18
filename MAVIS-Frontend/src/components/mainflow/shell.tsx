@@ -11,14 +11,16 @@ import { useSession } from "@/hooks/use-api";
 import { RequireSession } from "@/features/auth/access";
 import { MainflowProvider } from "./provider";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import { useLocale } from "@/lib/i18n/locale-context";
 export const panel = "rounded-xl border border-border bg-card p-5";
 export function ErrorNotice({ error }: { error: unknown }) {
+  const { locale } = useLocale();
   return error ? (
     <p
       role="alert"
       className="my-3 rounded-lg border border-destructive p-3 text-sm text-destructive"
     >
-      {getLocalizedErrorMessage(error)}
+      {getLocalizedErrorMessage(error, locale)}
     </p>
   ) : null;
 }

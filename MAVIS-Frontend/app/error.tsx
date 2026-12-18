@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
-import { getStoredLocale, type ErrorLocale } from "@/lib/errors/error-messages";
+import { useLocale } from "@/lib/i18n/locale-context";
 
 export default function ErrorBoundary({
   error,
@@ -12,35 +11,39 @@ export default function ErrorBoundary({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
-  const [locale, setLocale] = useState<ErrorLocale>("en");
-
-  useEffect(() => {
-    setLocale(getStoredLocale());
-  }, []);
-
+  const { locale, setLocale } = useLocale();
   const isVi = locale === "vi";
 
   return (
     <main role="alert" className="mx-auto max-w-lg space-y-4 p-8">
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs font-semibold uppercase tracking-wider text-destructive">MAVIS</p>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => setLocale(isVi ? "en" : "vi")}
+        >
+          {isVi ? "EN" : "VI"}
+        </Button>
+      </div>
       <h1 className="text-xl font-semibold">
-        {isVi
-          ? "Trang này tạm thời không thể hiển thị"
-          : "This page could not be displayed"}
+        {isVi ? "Không thể hiển thị trang này" : "Something went wrong"}
       </h1>
       <p className="text-sm leading-6 text-muted-foreground">
         {isVi
-          ? "Đã xảy ra sự cố ngoài dự kiến khi tải nội dung màn hình này. Dữ liệu của bạn không bị ảnh hưởng. Hãy bấm Thử lại hoặc quay về trang chủ MAVIS."
-          : "An unexpected display error occurred while loading this view. Your data has not been lost. Try reloading this page or return to the MAVIS home page."}
+          ? "Đã xảy ra sự cố không mong muốn. Bấm Thử lại để tiếp tục."
+          : "Something went wrong. Select Try again to continue."}
       </p>
       {error.digest && (
         <p className="font-mono text-xs text-muted-foreground">
-          {isVi ? `Mã tham chiếu: ${error.digest}` : `Reference: ${error.digest}`}
+          {isVi ? `Mã hỗ trợ: ${error.digest}` : `Support code: ${error.digest}`}
         </p>
       )}
       <div className="flex flex-wrap gap-3">
         <Button onClick={reset}>{isVi ? "Thử lại" : "Try again"}</Button>
         <Button asChild variant="outline">
-          <Link href="/">{isVi ? "Về trang chủ MAVIS" : "Return to MAVIS"}</Link>
+          <Link href="/">{isVi ? "Về trang chủ" : "Return to home"}</Link>
         </Button>
       </div>
     </main>

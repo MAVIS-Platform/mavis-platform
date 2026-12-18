@@ -119,4 +119,22 @@ test("C03: 100% of publicErrors and ErrorKinds have distinct VI/EN human-friendl
 
   const localizedFields = localizeFieldErrors({ email: "Invalid email format" }, "vi");
   assert.equal(localizedFields?.email, "Email không đúng định dạng.");
+
+  const { FormField } = require("../src/components/shared/forms.tsx");
+  const fieldHtml = renderToStaticMarkup(
+    React.createElement(
+      LocaleProvider,
+      null,
+      React.createElement(
+        FormField,
+        {
+          label: "Email",
+          error: { vi: "Vui lòng nhập email.", en: "Enter your email." },
+        },
+        (props) => React.createElement("input", props),
+      ),
+    ),
+  );
+  assert.match(fieldHtml, /aria-invalid="true"/);
+  assert.match(fieldHtml, /Enter your email\./);
 });
