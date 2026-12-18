@@ -286,3 +286,80 @@ test("C5.1 & C5.2: Lecturer authoring & grading strip dangerous defaults, raw Er
     assert.doesNotMatch(src, /throw new Error\(/, `${file} must throw ApiError, not bare Error`);
   }
 });
+
+test("C6.1 & C6.2: Admin index, oversight, reactive forms, no-traceId-on-4xx across 4xx/network/timeout & no migration leaks", () => {
+  registerTsLoader();
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { ApiError } = require("../src/lib/errors/api-error.ts");
+  const { ERROR_CODE_MESSAGES } = require("../src/lib/errors/error-messages.ts");
+  const { LocaleProvider } = require("../src/lib/i18n/locale-context.tsx");
+  const { ErrorState } = require("../src/components/shared/request-state.tsx");
+
+  assert.doesNotMatch(ERROR_CODE_MESSAGES.ACCOUNT_EMAIL_EXISTS.vi, /đăng nhập/i);
+
+  const clientErrSamples = [
+    new ApiError("invalid", 400, "ANNOUNCEMENT_EXPIRE_IN_PAST", undefined, undefined, undefined, "req-40000001"),
+    new ApiError("unauthorized", 401, "LOGIN_CREDENTIALS", undefined, undefined, undefined, "req-40100001"),
+    new ApiError("quota", 402, "INSUFFICIENT_AI_CREDITS", undefined, undefined, undefined, "req-40200001"),
+    new ApiError("forbidden", 403, "ACCESS_DENIED", undefined, undefined, undefined, "req-40300001"),
+    new ApiError("not-found", 404, "ANNOUNCEMENT_NOT_FOUND", undefined, undefined, undefined, "req-40400001"),
+    new ApiError("conflict", 409, "ACCOUNT_EMAIL_EXISTS", undefined, undefined, undefined, "req-40900001"),
+    new ApiError("payload-too-large", 413, "PAYLOAD_TOO_LARGE", undefined, undefined, { maxMb: 20 }, "req-41300001"),
+    new ApiError("unsupported-media", 415, "UNSUPPORTED_MEDIA", undefined, undefined, undefined, "req-41500001"),
+    new ApiError("validation", 422, "COURSE_INACTIVE", undefined, undefined, undefined, "req-42200001"),
+    new ApiError("rate-limit", 429, "AUTH_RATE_LIMIT", 30, undefined, undefined, "req-42900001"),
+    new ApiError("network", undefined, undefined, undefined, undefined, undefined, "req-00000001"),
+    new ApiError("timeout", 408, undefined, undefined, undefined, undefined, "req-40800001"),
+  ];
+  for (const err of clientErrSamples) {
+    const html = renderToStaticMarkup(
+      React.createElement(LocaleProvider, null, React.createElement(ErrorState, { error: err })),
+    );
+    assert.doesNotMatch(html, /req-[0-9]+|Mã tham chiếu|Reference:/, `traceId leaked for ${err.kind}/${err.status}`);
+  }
+
+  const adminIndex = fs.readFileSync(path.join(root, "app/administration/page.tsx"), "utf8");
+  assert.match(adminIndex, /redirect\("\/administration\/health"\)/);
+
+  const annSrc = fs.readFileSync(path.join(root, "src/features/administration/announcements.tsx"), "utf8");
+  for (const op of [
+    "createAnnouncement",
+    "updateAnnouncement",
+    "publishAnnouncement",
+    "unpublishAnnouncement",
+    "deleteAnnouncement",
+  ]) {
+    assert.match(annSrc, new RegExp(`useApiMutation\\("${op}",\\s*\\{\\s*suppressToast:\\s*true\\s*\\}\\)`));
+  }
+  assert.match(annSrc, /\bnoValidate\b/);
+  assert.match(annSrc, /editingStatus === "PUBLISHED" \|\| editingStatus === "SCHEDULED"/);
+  assert.match(annSrc, /Expiration time must be in the future\./);
+
+  const opsSrc = fs.readFileSync(path.join(root, "src/features/administration/operations.tsx"), "utf8");
+  assert.match(opsSrc, /"Hạn mức & Nhật ký"/);
+  assert.match(opsSrc, /SKIPPED_REMOTE_WORKER/);
+  assert.match(opsSrc, /forceStop\.error && !confirmStopTarget/);
+
+  const screensSrc = fs.readFileSync(path.join(root, "src/features/administration/screens.tsx"), "utf8");
+  assert.doesNotMatch(screensSrc, /migration V23|\(401\)|\(HTTP 402\)|\(HTTP 429\)/);
+  assert.match(screensSrc, /CHANGE_USER_STATUS:/);
+  assert.match(screensSrc, /CHANGE_USER_ROLE:/);
+  assert.match(screensSrc, /ADMIN_FORCE_STOP_RUNTIME_SESSION:/);
+  assert.match(screensSrc, /runtimeHealth\.isError/);
+  assert.match(screensSrc, /AUTH_FORBIDDEN/);
+  assert.match(screensSrc, /Promote account to System Admin\?/);
+  assert.match(screensSrc, /Lock user account\?/);
+
+  const backendRuntimeSrc = fs.readFileSync(path.join(root, "src/features/runtime/backend.tsx"), "utf8");
+  assert.match(backendRuntimeSrc, /useApiMutation\("forceStopRuntimeSession",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+  assert.match(backendRuntimeSrc, /const stopMutation = administrative \? adminForceStop : stop/);
+
+  const cacheSrc = fs.readFileSync(path.join(root, "src/lib/api/cache-policy.ts"), "utf8");
+  assert.match(cacheSrc, /setAccountRole:\s*\[[^\]]*"platformSummary"/);
+  assert.match(cacheSrc, /setAccountLock:\s*\[[^\]]*"platformSummary"/);
+
+  const contractsSrc = fs.readFileSync(path.join(root, "src/lib/api/contracts.ts"), "utf8");
+  assert.match(contractsSrc, /createAccount:[\s\S]*fullName:\s*z\.string\(\)\.trim\(\)\.min\(1\)\.max\(255\)/);
+  assert.match(contractsSrc, /createAccount:[\s\S]*password:\s*z\.string\(\)\.min\(8\)\.max\(100\)\.optional\(\)/);
+});

@@ -5194,7 +5194,7 @@ test("My Workspaces is a compact LMS class list with tabs and a module outline",
   assert.doesNotMatch(authoringHtml, /aria-label="Curriculum Inspector"/);
   assert.doesNotMatch(authoringHtml, /id="course-outline-title"/);
   const setupHtml = renderComp(WorkspaceOverview, "ws-swd", "view=course-setup");
-  assert.match(setupHtml, /Loading course setup/);
+  assert.match(setupHtml, /Curriculum Builder/);
   assert.doesNotMatch(setupHtml, /id="course-outline-title"/);
   const unknownViewHtml = renderComp(WorkspaceOverview, "ws-swd", "view=unknown");
   assert.match(unknownViewHtml, /Foundations/);
