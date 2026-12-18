@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/mainflow-api";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import type { Assignment } from "./requirements";
 
 type BaselineRequest = { method: "GET" | "HEAD"; path: string; expectedStatus: number | null };
@@ -140,12 +141,12 @@ export function StudioExerciseEditor({
   referenceSource?: Assignment["referenceSource"] | undefined;
   onSaved?: (() => void) | undefined;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const cache = useQueryClient();
   const [form, setForm] = useState<Form>(EMPTY);
   const [extraReplicas, setExtraReplicas] = useState<ReplicaTarget[]>([]);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const exercise = useQuery({
     queryKey: ["api", "studio-exercise", workspaceId, assignmentId],
     queryFn: ({ signal }) =>
@@ -555,7 +556,7 @@ export function StudioExerciseEditor({
     },
     onMutate: () => setSavedNotice(false),
     onSuccess: () => {
-      setError("");
+      setError(null);
       setSavedNotice(true);
       void cache.invalidateQueries({
         queryKey: ["api", "studio-exercise", workspaceId, assignmentId],
@@ -564,7 +565,7 @@ export function StudioExerciseEditor({
     },
     onError: (cause) => {
       setSavedNotice(false);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(cause);
     },
   });
 
@@ -1131,9 +1132,9 @@ export function StudioExerciseEditor({
               {t("✓ Saved", "✓ Đã lưu đề Studio")}
             </span>
           )}
-          {error && (
+          {Boolean(error) && (
             <span role="alert" className="text-destructive">
-              {error}
+              {getLocalizedErrorMessage(error, locale)}
             </span>
           )}
         </div>

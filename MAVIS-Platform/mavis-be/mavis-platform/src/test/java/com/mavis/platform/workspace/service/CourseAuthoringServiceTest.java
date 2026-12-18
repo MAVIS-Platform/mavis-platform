@@ -541,4 +541,47 @@ class CourseAuthoringServiceTest {
         assertEquals("COURSE_MODULE_EMPTY", checklist.get(1).get("code"));
         verify(versions, never()).save(any());
     }
+
+    @Test
+    void saveDraftOnPublishedCourseReopensDraftAndArchivedBlocksEditsWithWorkspaceArchived() {
+        course.setStatus("PUBLISHED");
+        when(courses.save(any(CourseDefinition.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        var updated = service.saveDraft(workspaceId, new CourseAuthoringService.CourseRequest("Updated Title", "Desc"));
+        assertEquals("DRAFT", updated.status());
+        assertEquals(3, updated.draftRevision());
+
+        workspace.setStatus("ARCHIVED");
+        course.setStatus("ARCHIVED");
+        var draftEx = assertThrows(BusinessException.class,
+                () -> service.saveDraft(workspaceId, new CourseAuthoringService.CourseRequest("Updated Title", "Desc")));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, draftEx.getErrorCode());
+        assertEquals("WORKSPACE_ARCHIVED", draftEx.getStableCode());
+
+        var modEx = assertThrows(BusinessException.class,
+                () -> service.addModule(workspaceId, new CourseAuthoringService.ModuleRequest("M2", null, null)));
+        assertEquals("WORKSPACE_ARCHIVED", modEx.getStableCode());
+
+        when(courses.findByWorkspaceId(workspaceId)).thenReturn(Optional.empty());
+        var getEx = assertThrows(BusinessException.class, () -> service.get(workspaceId));
+        assertEquals("WORKSPACE_ARCHIVED", getEx.getStableCode());
+        verify(courses, times(1)).save(course);
+    }
+
+    @Test
+    void publishRejectsInlineQuizWithBlankOption() {
+        var q = JsonNodeFactory.instance.objectNode().put("prompt", "Q1").put("correctOption", 0);
+        q.set("options", JsonNodeFactory.instance.arrayNode().add("Valid").add("   "));
+        CourseItem quiz = CourseItem.builder().id(UUID.randomUUID()).module(module).itemType("QUIZ")
+                .title("Blank option quiz").position(1)
+                .content(JsonNodeFactory.instance.objectNode().set("questions", JsonNodeFactory.instance.arrayNode().add(q)))
+                .required(true).build();
+        when(items.findByModuleIdOrderByPositionAsc(moduleId)).thenReturn(List.of(quiz));
+
+        BusinessException failed = assertThrows(BusinessException.class, () -> service.publish(workspaceId));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checklist = (List<Map<String, Object>>) failed.getDetails().get("checklist");
+        assertNotNull(checklist);
+        assertEquals("COURSE_QUIZ_INVALID", checklist.get(0).get("code"));
+        verify(versions, never()).save(any());
+    }
 }

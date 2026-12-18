@@ -162,6 +162,9 @@ public class LabStudioExerciseService {
     public ExerciseView save(UUID workspaceId, UUID assignmentId, ExerciseRequest request) {
         access.requireWorkspaceLecturer(workspaceId);
         Assignment lab = lab(workspaceId, assignmentId);
+        if (lab.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(lab.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         if (isFrozenActiveCourseLab(lab)) {
             throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_EXERCISE_FROZEN",
                     "This Lab belongs to an active published course whose Studio exercise is frozen.");

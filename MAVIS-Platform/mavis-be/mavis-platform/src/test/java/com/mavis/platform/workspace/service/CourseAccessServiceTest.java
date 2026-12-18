@@ -717,4 +717,28 @@ class CourseAccessServiceTest {
         assertEquals(ErrorCode.UNPROCESSABLE_ENTITY, ex.getErrorCode());
         assertEquals("PASSKEY_COURSE_INACTIVE", ex.getStableCode());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void updatePasskeyRejectsMaxUsesBelowUsedCountAndIssueUsesCleanUtf8Label() {
+        UUID passkeyId = UUID.randomUUID();
+        when(workspaces.findLockedById(workspaceId)).thenReturn(Optional.of(workspace));
+        var existing = new CourseAccessService.PasskeyItem(
+                passkeyId, workspaceId, "JAVA-2026", "Class key",
+                OffsetDateTime.now().plusDays(10), null, true, 10, 4, OffsetDateTime.now().minusDays(1));
+        when(jdbc.query(contains("FROM course_passkeys"), any(RowMapper.class), eq(passkeyId), eq(workspaceId)))
+                .thenReturn(List.of(existing));
+
+        var ex = assertThrows(BusinessException.class, () -> courses.updatePasskey(
+                workspaceId, passkeyId, new CourseAccessService.UpdatePasskeyRequest(null, null, null, 3, null)));
+        assertEquals(ErrorCode.BAD_REQUEST, ex.getErrorCode());
+        assertEquals("PASSKEY_MAX_USES_TOO_LOW", ex.getStableCode());
+        assertTrue(ex.getFieldErrors().containsKey("maxUses"));
+
+        workspace.setCourseMode(true);
+        when(access.requireCurrentActiveUser()).thenReturn(User.builder().id(UUID.randomUUID()).build());
+        courses.issue(workspaceId, 24);
+        verify(jdbc).update(argThat((String sql) -> sql.contains("'Mã tự động'")),
+                eq(workspaceId), anyString(), any(), any(), anyString());
+    }
 }

@@ -1093,6 +1093,50 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Chưa có sơ đồ nào để xuất.",
     en: publicErrors.DIAGRAM_EXPORT_EMPTY,
   },
+  PASSKEY_MAX_USES_TOO_LOW: {
+    vi: "Số lượt tối đa không được nhỏ hơn số lượt đã dùng.",
+    en: publicErrors.PASSKEY_MAX_USES_TOO_LOW,
+  },
+  THEORY_FILE_INVALID: {
+    vi: "Tệp phải không rỗng và tối đa 20 MB.",
+    en: publicErrors.THEORY_FILE_INVALID,
+  },
+  THEORY_URL_INVALID: {
+    vi: "Liên kết phải bắt đầu bằng https://.",
+    en: publicErrors.THEORY_URL_INVALID,
+  },
+  LAB_BUNDLE_SIZE_INVALID: {
+    vi: "Tệp Lab phải không rỗng và tối đa 5 MB.",
+    en: publicErrors.LAB_BUNDLE_SIZE_INVALID,
+  },
+  LAB_BUNDLE_JSON_INVALID: {
+    vi: "Tệp này không phải tệp Lab JSON hợp lệ.",
+    en: publicErrors.LAB_BUNDLE_JSON_INVALID,
+  },
+  IMPORT_TITLE_REQUIRED: {
+    vi: "Hãy nhập tên Lab trước.",
+    en: publicErrors.IMPORT_TITLE_REQUIRED,
+  },
+  IMPORT_PROJECT_NAME_REQUIRED: {
+    vi: "Vui lòng nhập tên dự án để tiếp tục.",
+    en: publicErrors.IMPORT_PROJECT_NAME_REQUIRED,
+  },
+  IMPORT_ZIP_INVALID: {
+    vi: "Chỉ hỗ trợ tệp nén .zip không rỗng (tối đa 100 MB).",
+    en: publicErrors.IMPORT_ZIP_INVALID,
+  },
+  IMPORT_GITHUB_BRANCH_REQUIRED: {
+    vi: "Đợi tải danh sách nhánh rồi chọn nhánh cần phân tích.",
+    en: publicErrors.IMPORT_GITHUB_BRANCH_REQUIRED,
+  },
+  IMPORT_PROJECT_UNAVAILABLE: {
+    vi: "Không tải được thông tin dự án. Hãy tải lại trang.",
+    en: publicErrors.IMPORT_PROJECT_UNAVAILABLE,
+  },
+  IMPORT_SNAPSHOT_MISMATCH: {
+    vi: "Bản chụp vừa nhập không khớp dự án. Hãy thử lại.",
+    en: publicErrors.IMPORT_SNAPSHOT_MISMATCH,
+  },
 };
 
 export const PUBLIC_ERROR_VI_DICTIONARY: Record<string, string> = {
@@ -1235,6 +1279,10 @@ const FIELD_ERROR_PAIRS: Array<{ pattern: RegExp; vi: string; en: string }> = [
   { pattern: /^Không tìm thấy người dùng với email:/i, vi: "Không tìm thấy tài khoản với email này.", en: "No account found with this email." },
   { pattern: /^Each snapshot score must be between 0 and 10/i, vi: "Điểm mỗi ảnh chụp phải từ 0 đến 10 (tối đa 2 số thập phân).", en: "Enter a score from 0 to 10 (max 2 decimals)." },
   { pattern: /^Score must be between 0 and 100/i, vi: "Điểm phải nằm trong khoảng từ 0 đến 100.", en: "Score must be between 0 and 100." },
+  { pattern: /^Max uses cannot be lower than current usage$/i, vi: "Số lượt tối đa không được nhỏ hơn số lượt đã dùng.", en: "Max uses cannot be lower than current usage." },
+  { pattern: /^Revision instructions are required$/i, vi: "Nhập nhận xét hướng dẫn khi yêu cầu sửa lại.", en: "Enter feedback when requesting a revision." },
+  { pattern: /^Overall feedback is required$/i, vi: "Nhập nhận xét tổng quan trước khi chấm điểm.", en: "Enter overall feedback before grading." },
+  { pattern: /^Essay score is required$/i, vi: "Vui lòng nhập điểm bài tự luận.", en: "Enter an essay score." },
 ];
 
 export function translateFieldMessage(message: string, locale: ErrorLocale): string {

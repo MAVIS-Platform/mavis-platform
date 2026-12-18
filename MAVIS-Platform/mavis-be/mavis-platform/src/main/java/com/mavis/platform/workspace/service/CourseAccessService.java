@@ -525,6 +525,13 @@ public class CourseAccessService {
         if (req != null && req.maxUses() != null && req.maxUses() < 1) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Max uses must be at least 1");
         }
+        if (req != null && req.maxUses() != null && req.maxUses() < existing.usedCount()) {
+            throw new BusinessException(
+                    ErrorCode.BAD_REQUEST,
+                    "PASSKEY_MAX_USES_TOO_LOW",
+                    "Max uses cannot be lower than current usage")
+                    .withFieldErrors(Map.of("maxUses", "Max uses cannot be lower than current usage"));
+        }
         String nextLabel = (req != null && req.label() != null && !req.label().isBlank())
                 ? req.label().trim()
                 : existing.label();
@@ -596,7 +603,7 @@ public class CourseAccessService {
                 """, workspaceId);
         jdbc.update("""
                 INSERT INTO course_passkeys (workspace_id, digest, expires_at, id, code, label, is_active, created_at)
-                VALUES (?, ?, ?, ?, ?, 'MÃ£ tá»± Ä‘á»™ng', TRUE, now())
+                VALUES (?, ?, ?, ?, ?, 'Mã tự động', TRUE, now())
                 """, workspaceId, digest(code), expires, UUID.randomUUID(), code);
         audit("COURSE_PASSKEY_ISSUED", "WORKSPACE", workspaceId);
         return new Passkey(code, expires);

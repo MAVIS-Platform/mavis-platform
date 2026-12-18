@@ -108,6 +108,9 @@ public class TheoryLibraryService {
         Parts parts = validate(request);
         Workspace workspace = workspaces.findById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         User actor = access.requireCurrentActiveUser();
         TheoryAsset asset = assets.save(TheoryAsset.builder()
                 .workspace(workspace)
@@ -130,6 +133,9 @@ public class TheoryLibraryService {
         TheoryAsset asset = assets.findByIdAndWorkspaceId(assetId, workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_ASSET_NOT_FOUND",
                         "Theory asset not found in this workspace"));
+        if (asset.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(asset.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         Parts parts = validate(request);
         asset.setTitle(parts.title());
         asset.setBody(parts.body());
@@ -150,6 +156,9 @@ public class TheoryLibraryService {
         TheoryAsset asset = assets.findByIdAndWorkspaceId(assetId, workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_ASSET_NOT_FOUND",
                         "Theory asset not found in this workspace"));
+        if (asset.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(asset.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         links.deleteAll(links.findByAssetId(assetId));
         assets.delete(asset);
     }
@@ -168,9 +177,15 @@ public class TheoryLibraryService {
     public Attached attach(UUID workspaceId, UUID assignmentId, UUID assetId) {
         access.requireWorkspaceLecturer(workspaceId);
         Assignment lab = lab(workspaceId, assignmentId);
+        if (lab.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(lab.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         TheoryAsset asset = assets.findByIdAndWorkspaceId(assetId, workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_ASSET_NOT_FOUND",
                         "Theory asset not found in this workspace"));
+        if (asset.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(asset.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         var existing = links.findByAssignmentIdAndAssetId(assignmentId, assetId).orElse(null);
         if (existing != null) {
             return new Attached(asset.getId(), asset.getTitle(), asset.getStyle(), asset.getSource(),
@@ -200,7 +215,10 @@ public class TheoryLibraryService {
     @Transactional
     public void detach(UUID workspaceId, UUID assignmentId, UUID assetId) {
         access.requireWorkspaceLecturer(workspaceId);
-        lab(workspaceId, assignmentId);
+        Assignment lab = lab(workspaceId, assignmentId);
+        if (lab.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(lab.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         LabTheoryAsset link = links.findByAssignmentIdAndAssetId(assignmentId, assetId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_LINK_NOT_FOUND",
                         "This theory asset is not attached to the Lab"));

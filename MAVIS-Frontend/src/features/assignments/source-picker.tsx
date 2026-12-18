@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApi, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { githubImportRequest } from "@/lib/mainflow-api";
+import { ApiError } from "@/lib/errors/api-error";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -195,36 +196,22 @@ export function AssignmentSourcePicker({
   const prepare = useMutation({
     mutationFn: async () => {
       if (!title.trim()) {
-        throw new Error(
-          t("Enter the Lab title in Step 1 first.", "Hãy nhập tên Lab ở Bước 1 trước."),
-        );
+        throw new ApiError("validation", 400, "IMPORT_TITLE_REQUIRED");
       }
       if (
         mode === "zip" &&
         (!file || !/\.zip$/i.test(file.name) || !file.size || file.size > 100 * 1024 * 1024)
       ) {
-        throw new Error(
-          t(
-            "Choose a non-empty ZIP archive up to 100 MB.",
-            "Hãy chọn file ZIP hợp lệ không rỗng tối đa 100 MB.",
-          ),
-        );
+        throw new ApiError("validation", 400, "IMPORT_ZIP_INVALID");
       }
       if (
         mode === "github" &&
         (!selectedBranch || lookup !== repository.trim() || !branches.isSuccess)
       ) {
-        throw new Error(
-          t(
-            "Wait for the repository branches, then select a branch.",
-            "Đợi tải danh sách nhánh rồi chọn nhánh cần phân tích.",
-          ),
-        );
+        throw new ApiError("validation", 400, "IMPORT_GITHUB_BRANCH_REQUIRED");
       }
       if (mode === "github" && commit && !/^[a-f0-9]{40}$/i.test(commit.trim())) {
-        throw new Error(
-          t("Use the full 40-character commit SHA.", "Hãy nhập đủ 40 ký tự Commit SHA."),
-        );
+        throw new ApiError("validation", 400, "GITHUB_COMMIT");
       }
       setSnapshotId("");
       setModelId("");
@@ -353,6 +340,7 @@ export function AssignmentSourcePicker({
   const imported = snapshots.data?.find((s) => s.id === snapshotId);
   function changeMode(next: string) {
     setMode(next);
+    createdProject.current = "";
     setProjectId(next === "existing" ? (initial?.projectId ?? "") : "");
     setOtherProjectId("");
     setModelId(next === "existing" ? (initial?.modelId ?? "") : "");

@@ -1,5 +1,6 @@
 package com.mavis.platform.workspace.service;
 
+import com.mavis.common.entity.Assignment;
 import com.mavis.common.exception.BusinessException;
 import com.mavis.common.exception.ErrorCode;
 import com.mavis.common.repository.AssignmentRepository;
@@ -82,12 +83,15 @@ public class LabPrerequisiteService {
     }
 
     private UUID labInWorkspace(UUID workspaceId, UUID assignmentId) {
-        return assignments.findById(assignmentId)
-                .filter(lab -> workspaceId.equals(lab.getWorkspace().getId()))
-                .filter(lab -> lab.getLabOrder() != null)
-                .map(lab -> lab.getId())
+        Assignment lab = assignments.findById(assignmentId)
+                .filter(candidate -> candidate.getWorkspace() != null && workspaceId.equals(candidate.getWorkspace().getId()))
+                .filter(candidate -> candidate.getLabOrder() != null)
                 .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "LAB_PREREQUISITE_INVALID",
                         "Every prerequisite must be a published Lab in this workspace"));
+        if ("ARCHIVED".equalsIgnoreCase(lab.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
+        return lab.getId();
     }
 
     private Map<UUID, List<UUID>> graph(UUID workspaceId) {

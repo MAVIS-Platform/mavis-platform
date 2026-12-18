@@ -25,6 +25,7 @@ import {
 } from "@/components/shared/markdown-preview";
 import { usePermission, useSelection } from "@/hooks/use-api";
 import { api } from "@/lib/mainflow-api";
+import { ApiError } from "@/lib/errors/api-error";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { ConfirmDialog } from "@/components/shared/forms";
@@ -107,12 +108,12 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
   const [editorId, setEditorId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editTheme, setEditTheme] = useState<MarkdownTheme>("coursera");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importUrl, setImportUrl] = useState("");
   const [aiFormat, setAiFormat] = useState(true);
-  const [importError, setImportError] = useState("");
+  const [importError, setImportError] = useState<unknown>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [assetToDelete, setAssetToDelete] = useState<TheoryAsset | null>(null);
 
@@ -152,9 +153,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
       void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
-      setError("");
+      setError(null);
     },
-    onError: (cause) => setError(getLocalizedErrorMessage(cause, locale)),
+    onError: (cause) => setError(cause),
   });
 
   const invalidate = () => {
@@ -185,9 +186,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       setEditorId(null);
       setDraft(EMPTY_DRAFT);
       setEditTheme("coursera");
-      setError("");
+      setError(null);
     },
-    onError: (cause) => setError(getLocalizedErrorMessage(cause, locale)),
+    onError: (cause) => setError(cause),
   });
 
   const remove = useMutation({
@@ -211,16 +212,16 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     setImportOpen(false);
     setImportFile(null);
     setImportUrl("");
-    setImportError("");
-    setError("");
+    setImportError(null);
+    setError(null);
     setImportWarnings(result.warnings ?? []);
   };
   const importDocument = useMutation({
     mutationFn: async () => {
-      setImportError("");
+      setImportError(null);
       if (importFile) {
         if (importFile.size <= 0 || importFile.size > 20 * 1024 * 1024)
-          throw new Error(t("File must be non-empty and up to 20 MB.", "File phải có dung lượng từ 1 B đến tối đa 20 MB."));
+          throw new ApiError("validation", 400, "THEORY_FILE_INVALID");
         const form = new FormData();
         form.append("file", importFile);
         form.append("aiFormat", String(aiFormat));
@@ -228,14 +229,14 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         return api<ImportResponse>(`workspaces/${workspaceId}/theory-assets/import-file`, { method: "POST", body: form });
       }
       if (!/^https:\/\//i.test(importUrl.trim()))
-        throw new Error(t("Enter a valid https:// URL.", "Hãy nhập URL https:// hợp lệ."));
+        throw new ApiError("validation", 400, "THEORY_URL_INVALID");
       return api<ImportResponse>(`workspaces/${workspaceId}/theory-assets/import-url`, {
         method: "POST",
         body: JSON.stringify({ url: importUrl.trim(), aiFormat, language: locale }),
       });
     },
     onSuccess: useImportedDraft,
-    onError: (cause) => setImportError(getLocalizedErrorMessage(cause, locale)),
+    onError: (cause) => setImportError(cause),
   });
 
   if (!workspaceId) {
@@ -250,7 +251,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
     setEditorId("new");
     setDraft({ ...EMPTY_DRAFT, language: locale });
     setEditTheme("coursera");
-    setError("");
+    setError(null);
   };
   const startEdit = (asset: TheoryAsset) => {
     const parsed = extractMarkdownTheme(asset.body);
@@ -265,7 +266,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
       sourceUrl: asset.sourceUrl ?? "",
       licenseNote: asset.licenseNote ?? "",
     });
-    setError("");
+    setError(null);
   };
   const editing = editorId !== null;
 
@@ -381,7 +382,7 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
         onOpenChange={(open) => {
           setImportOpen(open);
           if (!open) {
-            setImportError("");
+            setImportError(null);
             importDocument.reset();
           }
         }}
@@ -401,7 +402,11 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 className="sr-only"
                 type="file"
                 accept=".pdf,.docx,.pptx,.md,.markdown,.txt"
-                onChange={(event) => setImportFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => {
+                  setImportFile(event.target.files?.[0] ?? null);
+                  setImportError(null);
+                  importDocument.reset();
+                }}
               />
             </label>
             <label className="space-y-2 text-xs font-medium">
@@ -411,7 +416,11 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 placeholder="https://..."
                 value={importUrl}
                 disabled={Boolean(importFile)}
-                onChange={(event) => setImportUrl(event.target.value)}
+                onChange={(event) => {
+                  setImportUrl(event.target.value);
+                  setImportError(null);
+                  importDocument.reset();
+                }}
               />
               <span className="block text-muted-foreground">{t("Choose either one document or one HTTPS URL.", "Chọn một tài liệu hoặc một URL HTTPS.")}</span>
             </label>
@@ -420,9 +429,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
             <input type="checkbox" checked={aiFormat} onChange={(event) => setAiFormat(event.target.checked)} />
             <span>{t("Use AI to format the imported content", "Dùng AI để chuẩn hóa nội dung nhập")}</span>
           </label>
-          {(importError || importDocument.error) && (
+          {(Boolean(importError) || Boolean(importDocument.error)) && (
             <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
-              {importError || getLocalizedErrorMessage(importDocument.error, locale)}
+              {getLocalizedErrorMessage(importError ?? importDocument.error, locale)}
             </p>
           )}
           <DialogFooter>
@@ -534,9 +543,9 @@ export function TheoryLibrary({ embedded = false }: { embedded?: boolean }) {
                 {importWarnings.join(" ")}
               </p>
             )}
-            {error && (
+            {Boolean(error) && (
               <span role="alert" className="mr-auto text-xs text-destructive">
-                {error}
+                {getLocalizedErrorMessage(error, locale)}
               </span>
             )}
             <Button type="button" size="sm" variant="outline" onClick={() => setEditorId(null)}>

@@ -1,7 +1,6 @@
 "use client";
 
 import { useState } from "react";
-import { format } from "date-fns";
 import { CalendarClock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -39,9 +38,20 @@ export function DateTimePicker({
   "aria-describedby"?: string | undefined;
   "aria-invalid"?: boolean | undefined;
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const [open, setOpen] = useState(false);
   const selected = parseLocalDateTime(value);
+  const formattedSelected = selected
+    ? new Intl.DateTimeFormat(locale === "vi" ? "vi-VN" : "en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(selected)
+    : null;
   const updateTime = (update: (date: Date) => void) => {
     const next = selected ? new Date(selected) : new Date();
     update(next);
@@ -61,7 +71,7 @@ export function DateTimePicker({
           className="w-full justify-start gap-2 text-left font-normal"
         >
           <CalendarClock className="size-4 text-muted-foreground" aria-hidden="true" />
-          {selected ? format(selected, "EEE, MMM d, yyyy · HH:mm") : placeholder ?? t("Select date and time", "Chọn ngày và giờ")}
+          {formattedSelected ?? placeholder ?? t("Select date and time", "Chọn ngày và giờ")}
         </Button>
       </PopoverTrigger>
       <PopoverContent

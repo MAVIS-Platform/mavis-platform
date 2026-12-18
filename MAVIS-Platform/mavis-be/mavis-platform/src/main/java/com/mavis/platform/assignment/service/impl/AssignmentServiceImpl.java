@@ -53,6 +53,9 @@ public class AssignmentServiceImpl implements AssignmentService {
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         Workspace workspace = workspaceRepository.findWithCreatorById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học"));
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
 
         validateDiagramTypes(request.getRequiredDiagramTypes());
 
@@ -174,6 +177,9 @@ public class AssignmentServiceImpl implements AssignmentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy đề bài tập"));
 
         accessPolicyService.requireWorkspaceLecturer(assignment.getWorkspace().getId());
+        if ("ARCHIVED".equalsIgnoreCase(assignment.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
 
         assignment.setTitle(request.getTitle().trim());
         assignment.setDescription(request.getDescription());
@@ -235,6 +241,9 @@ public class AssignmentServiceImpl implements AssignmentService {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy đề bài tập"));
 
         accessPolicyService.requireWorkspaceLecturer(assignment.getWorkspace().getId());
+        if ("ARCHIVED".equalsIgnoreCase(assignment.getWorkspace().getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
 
         if (assignment.getLabOrder() != null) {
             throw new BusinessException(ErrorCode.CONFLICT, "ASSIGNMENT_PUBLISHED_PROTECTED",

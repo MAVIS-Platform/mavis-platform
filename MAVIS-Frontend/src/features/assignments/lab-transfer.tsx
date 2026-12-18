@@ -6,6 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Download, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/mainflow-api";
+import { ApiError } from "@/lib/errors/api-error";
 import { useApi } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
@@ -39,11 +40,11 @@ export function ExportLabButton({
   const { t, locale } = useLocale();
   const client = useApi();
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
 
   const download = async () => {
     setPending(true);
-    setError("");
+    setError(null);
     try {
       const bundle = await api<unknown>(`workspaces/${workspaceId}/course-labs/${assignmentId}/export`);
       const url = URL.createObjectURL(
@@ -55,7 +56,7 @@ export function ExportLabButton({
       anchor.click();
       URL.revokeObjectURL(url);
     } catch (cause) {
-      setError(getLocalizedErrorMessage(cause, locale));
+      setError(cause);
     } finally {
       setPending(false);
     }
@@ -80,9 +81,9 @@ export function ExportLabButton({
           ? t("Preparing file…", "Đang chuẩn bị tệp…")
           : t("Download Lab file", "Tải tệp Lab")}
       </Button>
-      {error && (
+      {Boolean(error) && (
         <span role="alert" className="text-xs text-destructive">
-          {error}
+          {getLocalizedErrorMessage(error, locale)}
         </span>
       )}
     </div>
@@ -96,26 +97,21 @@ export function ImportLabButton({ workspaceId }: { workspaceId: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<unknown>(null);
 
   const importFile = async (file: File) => {
     setPending(true);
-    setError("");
+    setError(null);
     setResult(null);
     try {
       if (file.size <= 0 || file.size > 5 * 1024 * 1024) {
-        throw new Error(
-          t(
-            "Lab bundle JSON must be non-empty and up to 5 MB.",
-            "Tệp Lab bundle JSON phải có dung lượng từ 1 B đến tối đa 5 MB.",
-          ),
-        );
+        throw new ApiError("validation", 400, "LAB_BUNDLE_SIZE_INVALID");
       }
       let bundle: unknown;
       try {
         bundle = JSON.parse(await file.text());
       } catch {
-        throw new Error(t("This file is not a valid JSON Lab bundle.", "Tệp này không phải Lab bundle JSON hợp lệ."));
+        throw new ApiError("validation", 400, "LAB_BUNDLE_JSON_INVALID");
       }
       const imported = await api<ImportResult>(`workspaces/${workspaceId}/course-labs/import`, {
         method: "POST",
@@ -129,7 +125,7 @@ export function ImportLabButton({ workspaceId }: { workspaceId: string }) {
         cache.invalidateQueries({ queryKey: ["api", "course-published", workspaceId] }),
       ]);
     } catch (cause) {
-      setError(getLocalizedErrorMessage(cause, locale));
+      setError(cause);
     } finally {
       setPending(false);
       if (input.current) input.current.value = "";
@@ -159,9 +155,9 @@ export function ImportLabButton({ workspaceId }: { workspaceId: string }) {
         <Upload className="mr-1 size-4" aria-hidden="true" />
         {pending ? t("Importing…", "Đang nhập…") : t("Import Lab file", "Nhập tệp Lab")}
       </Button>
-      {error && (
+      {Boolean(error) && (
         <span role="alert" className="max-w-xs text-xs text-destructive">
-          {error}
+          {getLocalizedErrorMessage(error, locale)}
         </span>
       )}
       {result && (

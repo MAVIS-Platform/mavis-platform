@@ -49,6 +49,7 @@ import {
 } from "lucide-react";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
 import { DateTimePicker } from "@/components/shared/date-time-picker";
+import { ConfirmDialog } from "@/components/shared/forms";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -470,19 +471,25 @@ function collectPublishIssues(
           t(`${itemLabel} is missing Theory content.`, `${itemLabel} chưa có nội dung Theory.`),
         );
       }
-      if (
-        item.type === "ESSAY" &&
-        (typeof item.content?.["prompt"] !== "string" ||
-          !item.content["prompt"].trim() ||
-          typeof item.content?.["rubric"] !== "string" ||
-          !item.content["rubric"].trim())
-      ) {
-        issues.push(
-          t(
-            `${itemLabel} is missing the Essay prompt or grading rubric.`,
-            `${itemLabel} chưa có đề bài hoặc tiêu chí chấm tự luận.`,
-          ),
-        );
+      if (item.type === "ESSAY") {
+        const promptText =
+          typeof item.content?.["prompt"] === "string" ? item.content["prompt"].trim() : "";
+        const rawRubric = item.content?.["rubric"];
+        const hasRubric =
+          (Array.isArray(rawRubric) && rawRubric.length > 0) ||
+          (typeof rawRubric === "string" && rawRubric.trim().length > 0) ||
+          (typeof rawRubric === "object" &&
+            rawRubric !== null &&
+            !Array.isArray(rawRubric) &&
+            Object.keys(rawRubric).length > 0);
+        if (!promptText || !hasRubric) {
+          issues.push(
+            t(
+              `${itemLabel} is missing the Essay prompt or grading rubric.`,
+              `${itemLabel} chưa có đề bài hoặc tiêu chí chấm tự luận.`,
+            ),
+          );
+        }
       }
       if (item.type === "QUIZ" && !item.assignmentId) {
         const questions = item.content?.["questions"];
@@ -1437,7 +1444,7 @@ export function CourseBuilder({
   const intent = params?.get("intent") ?? null;
   const isArrangeStep = params?.get("flowStep") === "arrange";
   const course = useCourseAuthoring(workspaceId);
-  const activateCourse = useApiMutation("updateWorkspace");
+  const activateCourse = useApiMutation("updateWorkspace", { suppressToast: true });
   const assignments = useApiQuery(
     "assignments",
     { workspaceId },
@@ -1466,6 +1473,11 @@ export function CourseBuilder({
   } | null>(null);
   const [publishIssues, setPublishIssues] = useState<string[]>([]);
   const [publishErrorOpen, setPublishErrorOpen] = useState(false);
+  const [pendingDeleteModule, setPendingDeleteModule] = useState<Module | null>(null);
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<{
+    moduleId: string;
+    item: Item;
+  } | null>(null);
   const theoryAssets = useQuery({
     queryKey: ["api", "theory-assets", workspaceId],
     queryFn: ({ signal }) =>
@@ -2348,16 +2360,8 @@ export function CourseBuilder({
                                         type="button"
                                         disabled={busy}
                                         onClick={() => {
-                                          if (
-                                            window.confirm(
-                                              t(
-                                                `Delete module "${module.title}" and all its items?`,
-                                                `Xóa chương "${module.title}" và toàn bộ nội dung bên trong?`,
-                                              ),
-                                            )
-                                          ) {
-                                            course.deleteModule.mutate({ moduleId: module.id });
-                                          }
+                                          course.deleteModule.reset();
+                                          setPendingDeleteModule(module);
                                         }}
                                         title={t("Delete module", "Xóa chương")}
                                         className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
@@ -2466,19 +2470,11 @@ export function CourseBuilder({
                                                           type="button"
                                                           disabled={busy}
                                                           onClick={() => {
-                                                            if (
-                                                              window.confirm(
-                                                                t(
-                                                                  "Remove this item from the class list? It will remain available in its Library.",
-                                                                  "Gỡ nội dung này khỏi danh sách lớp? Nội dung vẫn còn trong Thư viện.",
-                                                                ),
-                                                              )
-                                                            ) {
-                                                              course.deleteItem.mutate({
-                                                                moduleId: module.id,
-                                                                itemId: item.id,
-                                                              });
-                                                            }
+                                                            course.deleteItem.reset();
+                                                            setPendingDeleteItem({
+                                                              moduleId: module.id,
+                                                              item,
+                                                            });
                                                           }}
                                                           title={t("Delete", "Xóa")}
                                                           className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-30"
@@ -3048,11 +3044,76 @@ export function CourseBuilder({
           </div>
           {data.status === "PUBLISHED" && (
             <span className="shrink-0 font-semibold text-emerald-700 dark:text-emerald-300">
-              {t("Published · Read-only", "Đã xuất bản · Chỉ đọc")}
+              {t("Published", "Đã xuất bản")}
             </span>
           )}
         </div>
       )}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteModule)}
+        onOpenChange={(open) => {
+          if (!open && !course.deleteModule.isPending) {
+            setPendingDeleteModule(null);
+            course.deleteModule.reset();
+          }
+        }}
+        title={t("Delete module?", "Xóa chương học?")}
+        description={t(
+          "This removes the module and all items inside it from this class draft.",
+          "Thao tác này sẽ xóa chương học và toàn bộ nội dung bên trong khỏi bản nháp lớp.",
+        )}
+        pending={course.deleteModule.isPending}
+        error={
+          course.deleteModule.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {getLocalizedErrorMessage(course.deleteModule.error, locale)}
+            </p>
+          ) : undefined
+        }
+        onConfirm={() => {
+          if (!pendingDeleteModule) return;
+          course.deleteModule.mutate(
+            { moduleId: pendingDeleteModule.id },
+            { onSuccess: () => setPendingDeleteModule(null) },
+          );
+        }}
+      >
+        <p className="text-sm font-medium">{pendingDeleteModule?.title ?? ""}</p>
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={Boolean(pendingDeleteItem)}
+        onOpenChange={(open) => {
+          if (!open && !course.deleteItem.isPending) {
+            setPendingDeleteItem(null);
+            course.deleteItem.reset();
+          }
+        }}
+        title={t("Remove item?", "Gỡ nội dung khỏi lớp?")}
+        description={t(
+          "This item will be removed from the class list, while remaining available in its Library.",
+          "Nội dung sẽ được gỡ khỏi danh sách lớp nhưng vẫn còn lưu trong Thư viện.",
+        )}
+        pending={course.deleteItem.isPending}
+        error={
+          course.deleteItem.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {getLocalizedErrorMessage(course.deleteItem.error, locale)}
+            </p>
+          ) : undefined
+        }
+        onConfirm={() => {
+          if (!pendingDeleteItem) return;
+          course.deleteItem.mutate(
+            {
+              moduleId: pendingDeleteItem.moduleId,
+              itemId: pendingDeleteItem.item.id,
+            },
+            { onSuccess: () => setPendingDeleteItem(null) },
+          );
+        }}
+      >
+        <p className="text-sm font-medium">{pendingDeleteItem?.item.title ?? ""}</p>
+      </ConfirmDialog>
     </section>
   );
 }

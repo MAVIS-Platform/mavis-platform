@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { ApiAdapter, Response } from "@/lib/api/contracts";
+import { ApiError } from "@/lib/errors/api-error";
 import { githubImportRequest } from "@/lib/mainflow-api";
 
 type Source =
@@ -37,7 +38,7 @@ export async function importAndAnalyze(
   if (!projectId) {
     if (source.kind === "zip") {
       if (!input.name?.trim())
-        throw new Error("A project name is required.");
+        throw new ApiError("validation", 400, "IMPORT_PROJECT_NAME_REQUIRED");
       events.stage?.("Creating project…");
       state.project = await api.execute("createProject", {
         name: input.name.trim(),
@@ -46,7 +47,7 @@ export async function importAndAnalyze(
       events.created?.(state.project);
     } else {
       if (!github || !input.name?.trim())
-        throw new Error("A project name and GitHub repository are required.");
+        throw new ApiError("validation", 400, "IMPORT_PROJECT_NAME_REQUIRED");
       events.stage?.("Creating project…");
       state.project = await api.execute("createProject", {
         name: input.name.trim(),
@@ -78,7 +79,7 @@ export async function importAndAnalyze(
             commitSha: github!.commitSha ?? "",
           });
     if (snapshot.projectId !== projectId)
-      throw new Error("Imported snapshot does not belong to this project.");
+      throw new ApiError("conflict", 409, "IMPORT_SNAPSHOT_MISMATCH");
     state.snapshot = {
       projectId,
       sourceKey,
@@ -94,7 +95,7 @@ export async function importAndAnalyze(
     idempotencyKey: state.snapshot.analysisKey,
   });
   if (job.projectId !== projectId || job.snapshotId !== state.snapshot.snapshotId)
-    throw new Error("Analysis job does not match the imported snapshot.");
+    throw new ApiError("conflict", 409, "IMPORT_SNAPSHOT_MISMATCH");
   return { projectId, snapshotId: state.snapshot.snapshotId, jobId: job.id };
 }
 

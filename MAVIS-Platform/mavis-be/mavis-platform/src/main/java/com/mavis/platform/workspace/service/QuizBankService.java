@@ -41,8 +41,9 @@ public class QuizBankService {
 
     public View save(UUID workspaceId, QuestionBody body) {
         access.requireWorkspaceLecturer(workspaceId);
-        validateModule(workspaceId, body.moduleId());
         String question = encode(normalize(body));
+        requireNotArchived(workspaceId);
+        validateModule(workspaceId, body.moduleId());
         return jdbc.queryForObject("""
                 INSERT INTO quiz_question_bank(workspace_id, module_id, question)
                 VALUES (?, ?, CAST(? AS jsonb))
@@ -55,8 +56,9 @@ public class QuizBankService {
 
     public View update(UUID workspaceId, UUID questionId, QuestionBody body) {
         access.requireWorkspaceLecturer(workspaceId);
-        validateModule(workspaceId, body.moduleId());
         String question = encode(normalize(body));
+        requireNotArchived(workspaceId);
+        validateModule(workspaceId, body.moduleId());
         return jdbc.query("""
                 UPDATE quiz_question_bank SET module_id = ?, question = CAST(? AS jsonb), updated_at = now()
                 WHERE id = ? AND workspace_id = ?
@@ -70,6 +72,7 @@ public class QuizBankService {
 
     public void delete(UUID workspaceId, UUID questionId) {
         access.requireWorkspaceLecturer(workspaceId);
+        requireNotArchived(workspaceId);
         int deleted = jdbc.update("DELETE FROM quiz_question_bank WHERE id = ? AND workspace_id = ?",
                 questionId, workspaceId);
         if (deleted == 0) throw new BusinessException(ErrorCode.NOT_FOUND, "Quiz bank question not found");
@@ -80,6 +83,13 @@ public class QuizBankService {
         return CourseQuizService.normalizeQuestion(new CourseQuizService.Question(
                 body.id(), body.prompt(), body.type(), body.options(), body.correctOption(),
                 body.correctOptions(), body.explanation(), body.points()), 0);
+    }
+
+    private void requireNotArchived(UUID workspaceId) {
+        List<String> statuses = jdbc.queryForList("SELECT status FROM workspaces WHERE id = ?", String.class, workspaceId);
+        if (statuses != null && statuses.stream().anyMatch(s -> "ARCHIVED".equalsIgnoreCase(s))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
     }
 
     private void validateModule(UUID workspaceId, UUID moduleId) {

@@ -35,15 +35,19 @@ function createInternalWorkspaceCode() {
 
 export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
   const session = useSession(),
-    create = useApiMutation("createWorkspace");
+    create = useApiMutation("createWorkspace", { suppressToast: true });
   const { t } = useLocale();
   const [classCode, setClassCode] = useState(""),
     [name, setName] = useState(""),
-    [description, setDescription] = useState("");
+    [description, setDescription] = useState(""),
+    [submitted, setSubmitted] = useState(false);
   if (!["lecturer", "admin"].includes(session.data?.user?.role ?? "")) return null;
   const trimmedClassCode = classCode.trim();
+  const trimmedName = name.trim();
+  const classCodeEmptyError = submitted && !trimmedClassCode;
   const classCodeInvalid =
     trimmedClassCode.length > 0 && !/^[A-Za-z0-9_-]{4,32}$/.test(trimmedClassCode);
+  const nameEmptyError = submitted && !trimmedName;
   return (
     <Dialog
       open
@@ -61,19 +65,25 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
           </DialogDescription>
         </DialogHeader>
         <form
+          noValidate
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!trimmedClassCode || classCodeInvalid) return;
+            setSubmitted(true);
+            if (!trimmedClassCode || classCodeInvalid || !trimmedName) {
+              create.reset();
+              return;
+            }
             create.mutate(
               {
                 code: createInternalWorkspaceCode(),
                 passkey: trimmedClassCode,
-                name: name.trim(),
+                name: trimmedName,
                 ...(description.trim() ? { description: description.trim() } : {}),
               },
               {
                 onSuccess: () => {
+                  setSubmitted(false);
                   setClassCode("");
                   setName("");
                   setDescription("");
@@ -89,6 +99,16 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
               "4–32 characters (letters, digits, - or _). Students enter this Passkey when joining the class.",
               "Từ 4–32 ký tự (chữ cái, số, - hoặc _). Sinh viên dùng mã này (Passkey) để tham gia lớp học.",
             )}
+            error={
+              classCodeEmptyError
+                ? t("Enter a class passkey.", "Vui lòng nhập mã lớp học.")
+                : classCodeInvalid
+                  ? t(
+                      "Class code must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
+                      "Mã lớp phải gồm 4–32 ký tự chữ cái, số, '-' hoặc '_'.",
+                    )
+                  : undefined
+            }
           >
             {(props) => (
               <div className="flex flex-wrap gap-2">
@@ -102,24 +122,20 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                   autoComplete="off"
                   spellCheck={false}
                   required
-                  aria-invalid={classCodeInvalid || undefined}
+                  aria-invalid={classCodeEmptyError || classCodeInvalid || undefined}
                   value={classCode}
                   onChange={(e) => {
                     setClassCode(e.target.value.replace(/\s+/g, "").slice(0, 32));
+                    if (create.error) create.reset();
                   }}
                 />
               </div>
             )}
           </FormField>
-          {classCodeInvalid && (
-            <p role="alert" className="text-xs font-medium text-destructive">
-              {t(
-                "Class code must be 4–32 characters using only letters, numbers, hyphens (-), or underscores (_).",
-                "Mã lớp phải gồm 4–32 ký tự và chỉ chứa chữ cái, chữ số, dấu gạch ngang (-) hoặc gạch dưới (_).",
-              )}
-            </p>
-          )}
-          <FormField label={t("Class name", "Tên lớp học")}>
+          <FormField
+            label={t("Class name", "Tên lớp học")}
+            error={nameEmptyError ? t("Enter the class name.", "Vui lòng nhập tên lớp học.") : undefined}
+          >
             {(props) => (
               <Input
                 {...props}
@@ -127,7 +143,10 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                 required
                 maxLength={255}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (create.error) create.reset();
+                }}
               />
             )}
           </FormField>
@@ -138,7 +157,10 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
                 rows={3}
                 maxLength={2000}
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => {
+                  setDescription(e.target.value);
+                  if (create.error) create.reset();
+                }}
               />
             )}
           </FormField>
@@ -151,7 +173,7 @@ export function CreateWorkspace({ onClose }: { onClose?: () => void } = {}) {
             )}
             <Button
               type="submit"
-              disabled={create.isPending || !name.trim() || !trimmedClassCode || classCodeInvalid}
+              disabled={create.isPending || classCodeInvalid}
             >
               {create.isPending
                 ? t("Creating class…", "Đang tạo lớp…")
@@ -191,11 +213,11 @@ export function WorkspaceControls({
   const [lifecycleAction, setLifecycleAction] = useState<
     "activate" | "archive" | "restore" | "deactivate" | null
   >(null);
-  const [activationIssue, setActivationIssue] = useState<string | null>(null);
+  const [activationIssue, setActivationIssue] = useState<{ en: string; vi: string } | null>(null);
   const [pauseReason, setPauseReason] = useState("");
   const [pauseResumeAt, setPauseResumeAt] = useState("");
   const [pauseNote, setPauseNote] = useState("");
-  const [pauseIssue, setPauseIssue] = useState<string | null>(null);
+  const [pauseIssue, setPauseIssue] = useState<{ en: string; vi: string } | null>(null);
   const classStatus = workspace.status ?? "ACTIVE";
   const archived = classStatus === "ARCHIVED";
   const activeClass = classStatus === "ACTIVE";
@@ -256,7 +278,10 @@ export function WorkspaceControls({
                     required
                     maxLength={255}
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
+                    onChange={(e) => {
+                      setName(e.target.value);
+                      if (update.error) update.reset();
+                    }}
                   />
                 )}
               </FormField>
@@ -265,7 +290,10 @@ export function WorkspaceControls({
                   <Textarea
                     {...props}
                     value={description}
-                    onChange={(e) => setDescription(e.target.value)}
+                    onChange={(e) => {
+                      setDescription(e.target.value);
+                      if (update.error) update.reset();
+                    }}
                     maxLength={5000}
                   />
                 )}
@@ -278,6 +306,7 @@ export function WorkspaceControls({
                   onClick={() => {
                     setName(workspace.name);
                     setDescription(workspace.description ?? "");
+                    update.reset();
                     setIsEditingDetails(false);
                   }}
                 >
@@ -375,7 +404,10 @@ export function WorkspaceControls({
                 const invalid = parsed.filter((x) => !emailRegex.test(x));
                 const valid = parsed.filter((x) => emailRegex.test(x));
                 setBatchInvalidEmails(invalid);
-                if (valid.length === 0) return;
+                if (valid.length === 0) {
+                  batch.reset();
+                  return;
+                }
                 batch.mutate({
                   workspaceId: workspace.id,
                   emails: valid,
@@ -526,7 +558,7 @@ export function WorkspaceControls({
       )}
       {activationIssue && (
         <p role="alert" className="text-sm text-destructive">
-          {activationIssue}
+          {t(activationIssue.en, activationIssue.vi)}
         </p>
       )}
       <Dialog
@@ -635,7 +667,7 @@ export function WorkspaceControls({
               </FormField>
               {pauseIssue && (
                 <p role="alert" className="text-sm text-destructive">
-                  {pauseIssue}
+                  {t(pauseIssue.en, pauseIssue.vi)}
                 </p>
               )}
             </div>
@@ -684,34 +716,34 @@ export function WorkspaceControls({
                     course.modules.some((module) => module.items.length === 0);
                   if (incomplete) {
                     setLifecycleAction(null);
-                    setActivationIssue(
-                      t(
-                        "Complete the Course content and place at least one item in every Module before activation.",
-                        "Hãy hoàn tất nội dung và xếp ít nhất một nội dung vào mỗi Module trước khi kích hoạt.",
-                      ),
-                    );
+                    setActivationIssue({
+                      en: "Complete the Course content and place at least one item in every Module before activation.",
+                      vi: "Hãy hoàn tất nội dung và xếp ít nhất một mục vào mỗi học phần trước khi kích hoạt.",
+                    });
                     return;
                   }
                 }
                 if (lifecycleAction === "deactivate") {
                   const expectedResume = pauseResumeAt ? new Date(pauseResumeAt) : null;
                   if (!pauseReason.trim()) {
-                    setPauseIssue(
-                      t("Inactivation Reason is required.", "Cần nhập lý do tạm ngưng."),
-                    );
+                    setPauseIssue({
+                      en: "Inactivation Reason is required.",
+                      vi: "Cần nhập lý do tạm ngưng.",
+                    });
                     return;
                   }
                   if (!expectedResume || Number.isNaN(expectedResume.getTime())) {
-                    setPauseIssue(t("Expected Time is required.", "Cần chọn thời điểm dự kiến."));
+                    setPauseIssue({
+                      en: "Expected Time is required.",
+                      vi: "Cần chọn thời điểm dự kiến.",
+                    });
                     return;
                   }
                   if (expectedResume <= new Date()) {
-                    setPauseIssue(
-                      t(
-                        "Expected Time must be later than the current time.",
-                        "Thời điểm dự kiến phải sau thời điểm hiện tại.",
-                      ),
-                    );
+                    setPauseIssue({
+                      en: "Expected Time must be later than the current time.",
+                      vi: "Thời điểm dự kiến phải sau thời điểm hiện tại.",
+                    });
                     return;
                   }
                 }

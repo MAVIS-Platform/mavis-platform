@@ -439,10 +439,19 @@ public class CourseAuthoringService {
                         }
                     }
                     boolean validSingle = correctOption >= 0 && correctOption < optSize;
+                    boolean allOptionsNonBlank = optSize >= 2;
+                    if (allOptionsNonBlank && options != null) {
+                        for (JsonNode optionNode : options) {
+                            if (optionNode == null || !optionNode.isTextual() || optionNode.asText().isBlank()) {
+                                allOptionsNonBlank = false;
+                                break;
+                            }
+                        }
+                    }
                     if (prompt == null || !prompt.isTextual() || prompt.asText().isBlank()
-                            || optSize < 2 || (!validSingle && !validMulti)) {
+                            || !allOptionsNonBlank || (!validSingle && !validMulti)) {
                         checklist.add(checklistEntry(module, item, "COURSE_QUIZ_INVALID",
-                                "Inline Quiz questions require a prompt, two options, and a valid answer"));
+                                "Inline Quiz questions require a prompt, two non-empty options, and a valid answer"));
                         break;
                     }
                 }
@@ -519,16 +528,18 @@ public class CourseAuthoringService {
 
         Workspace workspace = workspaces.findLockedById(workspaceId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
+        if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
+        }
         CourseDefinition course = courses.findByWorkspaceId(workspaceId).orElseGet(() -> {
             workspace.setCourseMode(true);
             return CourseDefinition.builder().workspace(workspace).title(title).description(request.description()).draftRevision(0).build();
         });
-        if (course.getStatus().equals("PUBLISHED")) {
-            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
-                    "Start a new draft from the published version before editing");
+        if ("ARCHIVED".equalsIgnoreCase(course.getStatus())) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
         }
-        if (course.getStatus().equals("ARCHIVED")) {
-            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived Course cannot be edited");
+        if ("PUBLISHED".equalsIgnoreCase(course.getStatus())) {
+            course.setStatus("DRAFT");
         }
         course.setTitle(title);
         course.setDescription(request.description());
@@ -811,6 +822,10 @@ public class CourseAuthoringService {
         return courses.findByWorkspaceId(workspaceId).orElseGet(() -> {
             Workspace workspace = workspaces.findLockedById(workspaceId)
                     .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Workspace not found"));
+            if ("ARCHIVED".equalsIgnoreCase(workspace.getStatus())) {
+                throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED",
+                        "Archived class cannot be edited");
+            }
             workspace.setCourseMode(true);
             return courses.save(CourseDefinition.builder()
                     .workspace(workspace)
@@ -821,9 +836,10 @@ public class CourseAuthoringService {
     }
 
     private void requireDraft(CourseDefinition course) {
-        if ("ARCHIVED".equals(course.getStatus())) {
-            throw new BusinessException(ErrorCode.CONFLICT, "COURSE_ACTIVE_READ_ONLY",
-                    "Archived Course cannot be edited");
+        if ("ARCHIVED".equalsIgnoreCase(course.getStatus())
+                || (course.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(course.getWorkspace().getStatus()))) {
+            throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED",
+                    "Archived class cannot be edited");
         }
         if ("PUBLISHED".equals(course.getStatus())) {
             course.setStatus("DRAFT");

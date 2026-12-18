@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ErrorState } from "@/components/shared/request-state";
 import { githubImportRequest } from "@/lib/mainflow-api";
+import { ApiError } from "@/lib/errors/api-error";
 import { importAndAnalyze, refreshImportProjectLists, type ImportWorkflowState } from "@/features/projects/import-workflow";
 import type { Response } from "@/lib/api/contracts";
 import { GuidedTarget } from "@/components/shared/guided-target";
@@ -100,36 +101,24 @@ export function ImportFlow({
   const run = useMutation({
     mutationFn: async () => {
       if (projectId && !project.data)
-        throw new Error("Project details are unavailable. Refresh and try again.");
+        throw new ApiError("validation", 400, "IMPORT_PROJECT_UNAVAILABLE");
       if (
         !projectId &&
         !workflow.current.project &&
         sourceType === "github" &&
         (!name.trim() || !repositoryUrl || !branchesCurrent || !selectedBranch)
       )
-        throw new Error(
-          t(
-            "Enter a project name and a valid public GitHub repository.",
-            "Vui lòng nhập tên dự án và kho lưu trữ GitHub công khai hợp lệ.",
-          ),
-        );
+        throw new ApiError("validation", 400, "IMPORT_GITHUB_BRANCH_REQUIRED");
       if (
         !projectId &&
         !workflow.current.project &&
         sourceType === "zip" &&
         (!name.trim() || !file)
       )
-        throw new Error(
-          t(
-            "Enter a project name and select a ZIP archive.",
-            "Vui lòng nhập tên dự án và chọn tệp nén ZIP.",
-          ),
-        );
+        throw new ApiError("validation", 400, "IMPORT_PROJECT_NAME_REQUIRED");
       const badCommit = Boolean(commit.trim()) && !/^[a-fA-F0-9]{40}$/.test(commit.trim());
       if (badCommit) {
-        throw new Error(
-          t("Commit SHA must be 40 hexadecimal characters.", "Mã Commit SHA phải gồm đúng 40 ký tự hệ thập lục phân."),
-        );
+        throw new ApiError("validation", 400, "GITHUB_COMMIT");
       }
       const candidate: Parameters<typeof importAndAnalyze>[1]["source"] =
         sourceType === "github"
@@ -201,6 +190,7 @@ export function ImportFlow({
     return <ErrorState error={project.error} onRetry={() => void project.refetch()} />;
   return (
     <form
+      noValidate
       className="space-y-5"
       aria-busy={busy}
       onSubmit={(e) => {
@@ -243,7 +233,10 @@ export function ImportFlow({
             <Input
               aria-label={t("Project name", "Tên dự án")}
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (run.error) run.reset();
+              }}
               placeholder={t("Name your project", "Đặt tên cho dự án")}
               maxLength={255}
               required
@@ -301,6 +294,7 @@ export function ImportFlow({
                   onChange={(e) => {
                     setRepository(e.target.value);
                     setBranch("");
+                    if (run.error) run.reset();
                   }}
                   placeholder="https://github.com/owner/repository"
                   required

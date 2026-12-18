@@ -71,7 +71,7 @@ function localizeQuizGenerationError(
       "Chưa cấu hình nhà cung cấp AI. Hãy cấu hình AI trong Quản trị hoặc dùng tính năng Nhập từ NotebookLM.",
     );
   }
-  return message;
+  return "";
 }
 
 export function QuizBuilder({
@@ -112,11 +112,11 @@ export function QuizBuilder({
   });
 
   const [lesson, setLesson] = useState(defaultTitle ?? "");
-  const passPercent = DEFAULT_PASS_PERCENT;
+  const [passPercent, setPassPercent] = useState(asset?.passPercent ?? DEFAULT_PASS_PERCENT);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [selected, setSelected] = useState(0);
   const [tab, setTab] = useState<Tab>("questions");
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState<{ en: string; vi: string } | null>(null);
   const [showValidation, setShowValidation] = useState(false);
   const [aiCount, setAiCount] = useState(5);
   const [includeTheory, setIncludeTheory] = useState(true);
@@ -133,14 +133,17 @@ export function QuizBuilder({
     if (hydrated.current) return;
     if (assetMode && asset) {
       setLesson(asset.title);
+      setPassPercent(asset.passPercent ?? DEFAULT_PASS_PERCENT);
       setQuestions(asset.questions?.length ? asset.questions : [emptyQuestion()]);
       hydrated.current = true;
     } else if (draft.data) {
       setLesson(draft.data.lesson || defaultTitle || "");
+      setPassPercent(draft.data.passPercent ?? DEFAULT_PASS_PERCENT);
       setQuestions(draft.data.questions ?? []);
       hydrated.current = true;
     } else if (draft.isError && draft.error instanceof ApiError && draft.error.status === 404) {
       setLesson((current) => current || defaultTitle || "");
+      setPassPercent(DEFAULT_PASS_PERCENT);
       setQuestions([emptyQuestion()]);
       hydrated.current = true;
     }
@@ -155,7 +158,7 @@ export function QuizBuilder({
     },
     onSuccess: () => {
       setShowValidation(false);
-      setMessage(t("Quiz draft saved.", "Đã lưu bản nháp Quiz."));
+      setMessage({ en: "Quiz draft saved.", vi: "Đã lưu bản nháp Quiz." });
       if (assetMode) onCancel?.();
       else void cache.invalidateQueries({ queryKey: ["api", "quiz-draft", workspaceId, assignmentId] });
     },
@@ -163,7 +166,10 @@ export function QuizBuilder({
   const publish = useMutation({
     mutationFn: () => api<{ version: number }>(publishPath, { method: "POST" }),
     onSuccess: (result) => {
-      setMessage(t(`Quiz version ${result.version} published.`, `Đã công bố Quiz phiên bản ${result.version}.`));
+      setMessage({
+        en: `Quiz version ${result.version} published.`,
+        vi: `Đã công bố Quiz phiên bản ${result.version}.`,
+      });
       void cache.invalidateQueries({ queryKey: ["api", "quiz-draft", workspaceId, assignmentId] });
       void cache.invalidateQueries({ queryKey: ["api", "quiz-versions", workspaceId, assignmentId] });
       void cache.invalidateQueries({ queryKey: ["api", "course-quiz", workspaceId, assignmentId] });
@@ -201,12 +207,10 @@ export function QuizBuilder({
       setShowValidation(false);
       setGenerationOpen(false);
       const diagramCount = result.sourceDiagramElements ?? 0;
-      setMessage(
-        t(
-          `Generated ${incoming.length} source-grounded question(s) (${result.sourceTheoryItems} theory item(s), ${diagramCount} C1–C3 architecture element(s)). Review before saving or publishing.`,
-          `Đã tạo ${incoming.length} câu hỏi bám sát học liệu (${result.sourceTheoryItems} mục lý thuyết, ${diagramCount} thành phần sơ đồ C1–C3). Hãy rà soát trước khi lưu hoặc công bố.`,
-        ),
-      );
+      setMessage({
+        en: `Generated ${incoming.length} source-grounded question(s) (${result.sourceTheoryItems} theory item(s), ${diagramCount} C1–C3 architecture element(s)). Review before saving or publishing.`,
+        vi: `Đã tạo ${incoming.length} câu hỏi bám sát học liệu (${result.sourceTheoryItems} mục lý thuyết, ${diagramCount} thành phần sơ đồ C1–C3). Hãy rà soát trước khi lưu hoặc công bố.`,
+      });
     },
   });
 
@@ -218,7 +222,7 @@ export function QuizBuilder({
   const saveDraftNow = () => {
     setShowValidation(true);
     if (errors.length) {
-      setMessage("");
+      setMessage(null);
       return;
     }
     if (!lesson.trim()) setLesson(effectiveLesson);
@@ -227,7 +231,7 @@ export function QuizBuilder({
   const publishNow = async () => {
     setShowValidation(true);
     if (errors.length) {
-      setMessage("");
+      setMessage(null);
       return;
     }
     if (!lesson.trim()) setLesson(effectiveLesson);
@@ -240,21 +244,21 @@ export function QuizBuilder({
   };
 
   const update = (index: number, patch: Partial<QuizQuestion>) => {
-    setMessage("");
+    setMessage(null);
     setQuestions((current) => current.map((question, position) => (position === index ? { ...question, ...patch } : question)));
   };
   const add = (type: QuizQuestionType) => {
-    setMessage("");
+    setMessage(null);
     setQuestions((current) => [...current, emptyQuestion(type)]);
     setSelected(questions.length);
   };
   const remove = (index: number) => {
-    setMessage("");
+    setMessage(null);
     setQuestions((current) => current.filter((_, position) => position !== index));
     setSelected((current) => Math.max(0, Math.min(current, questions.length - 2)));
   };
   const duplicate = (index: number) => {
-    setMessage("");
+    setMessage(null);
     const copy = { ...questions[index]!, options: [...questions[index]!.options] };
     setQuestions((current) => [...current.slice(0, index + 1), copy, ...current.slice(index + 1)]);
     setSelected(index + 1);
@@ -262,7 +266,7 @@ export function QuizBuilder({
   const move = (index: number, direction: -1 | 1) => {
     const target = index + direction;
     if (target < 0 || target >= questions.length) return;
-    setMessage("");
+    setMessage(null);
     setQuestions((current) => {
       const copy = [...current];
       [copy[index], copy[target]] = [copy[target]!, copy[index]!];
@@ -358,7 +362,13 @@ export function QuizBuilder({
         </div>
       </div>
 
-      <Dialog open={generationOpen} onOpenChange={setGenerationOpen}>
+      <Dialog
+        open={generationOpen}
+        onOpenChange={(open) => {
+          setGenerationOpen(open);
+          if (!open) generateFromTheory.reset();
+        }}
+      >
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>{t("Generate Quiz from materials", "Tạo Quiz từ học liệu")}</DialogTitle>
@@ -375,7 +385,10 @@ export function QuizBuilder({
                 <input
                   type="checkbox"
                   checked={includeTheory}
-                  onChange={(event) => setIncludeTheory(event.target.checked)}
+                  onChange={(event) => {
+                    setIncludeTheory(event.target.checked);
+                    if (generateFromTheory.error) generateFromTheory.reset();
+                  }}
                 />
                 <span>{t("Theory chapters", "Lý thuyết các Chương")}</span>
               </label>
@@ -383,7 +396,10 @@ export function QuizBuilder({
                 <input
                   type="checkbox"
                   checked={includeStaticDiagrams}
-                  onChange={(event) => setIncludeStaticDiagrams(event.target.checked)}
+                  onChange={(event) => {
+                    setIncludeStaticDiagrams(event.target.checked);
+                    if (generateFromTheory.error) generateFromTheory.reset();
+                  }}
                 />
                 <span>{t("Static C1–C3 & Sample Repo", "Sơ đồ tĩnh C1–C3 & Repo mẫu")}</span>
               </label>
@@ -402,7 +418,8 @@ export function QuizBuilder({
             </label>
             {generateFromTheory.error && (
               <p role="alert" className="text-xs text-destructive">
-                {localizeQuizGenerationError(generateFromTheory.error.message, t)}
+                {localizeQuizGenerationError(generateFromTheory.error.message, t) ||
+                  getLocalizedErrorMessage(generateFromTheory.error, locale)}
               </p>
             )}
           </div>
@@ -422,9 +439,10 @@ export function QuizBuilder({
         </DialogContent>
       </Dialog>
 
-      {generateFromTheory.error && (
+      {!generationOpen && generateFromTheory.error && (
         <p role="alert" className="text-xs text-destructive">
-          {localizeQuizGenerationError(generateFromTheory.error.message, t)}
+          {localizeQuizGenerationError(generateFromTheory.error.message, t) ||
+            getLocalizedErrorMessage(generateFromTheory.error, locale)}
         </p>
       )}
       {!assetMode && draft.isError && !(draft.error instanceof ApiError && draft.error.status === 404) && (
@@ -440,7 +458,7 @@ export function QuizBuilder({
             value={lesson}
             onChange={(event) => {
               setLesson(event.target.value);
-              setMessage("");
+              setMessage(null);
             }}
           />
         </label>
@@ -765,10 +783,7 @@ export function QuizBuilder({
           {errors.map((error) => <li key={error}>{error}</li>)}
         </ul>
       )}
-      {message && <p role="status" className="break-words text-sm text-success">{message}</p>}
-      {generateFromTheory.error && (
-        <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(generateFromTheory.error, locale)}</p>
-      )}
+      {message && <p role="status" className="break-words text-sm text-success">{t(message.en, message.vi)}</p>}
       {saveDraft.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(saveDraft.error, locale)}</p>}
       {!assetMode && publish.error && <p role="alert" className="text-sm text-destructive">{getLocalizedErrorMessage(publish.error, locale)}</p>}
 

@@ -283,6 +283,17 @@ export const publicErrors = {
   RUNTIME_PROFILE_CONFLICT: "This profile changed in another session. Reload before saving.",
   INTEGRATION_NOT_FOUND: "This integration setting could not be found. Refresh and retry.",
   INTEGRATION_CONFLICT: "This integration setting changed elsewhere. Reload and try again.",
+  PASSKEY_MAX_USES_TOO_LOW: "Max uses cannot be lower than current usage.",
+  THEORY_FILE_INVALID: "File must be non-empty and up to 20 MB.",
+  THEORY_URL_INVALID: "Link must start with https://.",
+  LAB_BUNDLE_SIZE_INVALID: "Lab file must be non-empty and up to 5 MB.",
+  LAB_BUNDLE_JSON_INVALID: "This file is not a valid JSON Lab bundle.",
+  IMPORT_TITLE_REQUIRED: "Enter the Lab title first.",
+  IMPORT_PROJECT_NAME_REQUIRED: "Enter a project name to continue.",
+  IMPORT_ZIP_INVALID: "Upload a valid .zip archive (max 100 MB).",
+  IMPORT_GITHUB_BRANCH_REQUIRED: "Wait for branches to load and select a branch.",
+  IMPORT_PROJECT_UNAVAILABLE: "Project details are unavailable. Refresh and try again.",
+  IMPORT_SNAPSHOT_MISMATCH: "Imported snapshot does not match this project. Try again.",
 } as const;
 export type PublicErrorCode = keyof typeof publicErrors;
 // Match only reviewed business messages. Arbitrary upstream text can contain secrets.
