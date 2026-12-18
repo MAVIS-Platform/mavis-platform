@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { safeLoginRedirect } from "@/lib/auth/safe-login-redirect";
 import { githubStateCookieName, publicOrigin } from "@/lib/auth/oauth-origin";
+import { isSecureRequest } from "@/lib/auth/session-refresh";
 
 export const dynamic = "force-dynamic";
 
@@ -32,7 +33,7 @@ export function GET(request: NextRequest) {
   response.cookies.set(githubStateCookieName, JSON.stringify({ state, next }), {
     httpOnly: true,
     sameSite: "lax",
-    secure: origin.startsWith("https://"),
+    secure: origin.startsWith("https://") || isSecureRequest(request),
     path: "/",
     maxAge: 600,
   });

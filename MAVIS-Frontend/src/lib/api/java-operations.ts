@@ -159,6 +159,7 @@ export async function executeJava(
   input: Record<string, unknown>,
   token: string,
   signal: AbortSignal,
+  refreshToken?: string,
 ) {
   const get = (path: string) => javaRequest(path, token, { signal });
   const post = (path: string, body?: unknown, headers?: HeadersInit) =>
@@ -1321,6 +1322,7 @@ export async function executeJava(
           await javaRequest("auth/me", token, {
             method: "PATCH",
             body: JSON.stringify(input),
+            ...(refreshToken ? { headers: { "X-Refresh-Token": refreshToken } } : {}),
             signal,
           }),
         ),

@@ -14,9 +14,14 @@ import {
 } from "@/components/ui/dialog";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { ConfirmDialog } from "@/components/shared/forms";
-import { ApiError, fromStatus, publicErrorCode } from "@/lib/errors/api-error";
-import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import { ApiError, fromStatus, normalizeError, publicErrorCode } from "@/lib/errors/api-error";
+import {
+  getLocalizedErrorMessage,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { safeLoginRedirect } from "@/lib/auth/safe-login-redirect";
 import { usePathname, useRouter } from "next/navigation";
 
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
@@ -46,7 +51,8 @@ export function AvatarStudioDialog({
   disabled?: boolean;
   onAvatarUpdated: (nextAvatarUrl: string | null) => void;
 }) {
-  const { locale, t } = useLocale();
+  const { locale = "en", t } = useLocale();
+  const activeLocale = locale === "vi" ? "vi" : "en";
   const router = useRouter();
   const pathname = usePathname();
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
@@ -62,7 +68,14 @@ export function AvatarStudioDialog({
   const [dragOver, setDragOver] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<LocalizedMessage | ApiError | null>(null);
+
+  const errorText =
+    error instanceof ApiError
+      ? getLocalizedErrorMessage(error, activeLocale)
+      : error
+        ? resolveLocalizedMessage(error, activeLocale, t)
+        : "";
 
   const resetSelection = useCallback(() => {
     setLoaded((prev) => {
@@ -71,7 +84,7 @@ export function AvatarStudioDialog({
     });
     setZoom(1);
     setOffset({ x: 0, y: 0 });
-    setError("");
+    setError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   }, []);
 
@@ -120,25 +133,20 @@ export function AvatarStudioDialog({
 
   const loadFile = (file: File | null | undefined) => {
     if (!file) return;
-    setError("");
+    setError(null);
     if (!ACCEPTED_TYPES.includes(file.type)) {
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setError(
-        t(
-          "Please choose a PNG, JPEG, or WebP image.",
-          "Vui lòng chọn ảnh định dạng PNG, JPEG hoặc WebP.",
-        ),
-      );
+      setError({ code: "AVATAR_UNSUPPORTED_FORMAT" });
+      return;
+    }
+    if (file.size === 0) {
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setError({ code: "AVATAR_EMPTY_OR_CORRUPT" });
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setError(
-        t(
-          "Image is larger than 2 MB. Please choose a smaller photo.",
-          "Ảnh vượt quá 2 MB. Vui lòng chọn ảnh dung lượng nhỏ hơn.",
-        ),
-      );
+      setError({ code: "AVATAR_TOO_LARGE" });
       return;
     }
     const objectUrl = URL.createObjectURL(file);
@@ -159,7 +167,7 @@ export function AvatarStudioDialog({
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setError(t("Could not decode the selected image.", "Không thể đọc tệp ảnh đã chọn."));
+      setError({ code: "AVATAR_EMPTY_OR_CORRUPT" });
     };
     img.src = objectUrl;
   };
@@ -228,7 +236,7 @@ export function AvatarStudioDialog({
     if (jpeg && jpeg.size <= MAX_FILE_BYTES) {
       return { blob: jpeg, filename: "avatar.jpg" };
     }
-    throw new Error(t("Could not encode cropped image.", "Không thể nén ảnh đại diện."));
+    throw new ApiError("invalid", 400, "AVATAR_EMPTY_OR_CORRUPT");
   };
 
   const requestAvatarMutation = async (method: "POST" | "DELETE", body?: FormData) => {
@@ -257,8 +265,20 @@ export function AvatarStudioDialog({
       data?: { avatarUrl?: string | null };
     } | null;
     if (res.status === 401) {
-      const next = pathname ? `?expired=1&next=${encodeURIComponent(pathname)}` : "?expired=1";
-      router.replace(`/login${next}`);
+      const searchAndHash =
+        typeof window !== "undefined" ? `${window.location.search}${window.location.hash}` : "";
+      const fullNext = safeLoginRedirect(`${pathname ?? ""}${searchAndHash}`);
+      try {
+        window.sessionStorage?.setItem("mavis.sessionExpired", "1");
+      } catch {
+        // ignore storage errors
+      }
+      void queryClient.cancelQueries({ predicate: (q) => q.queryKey[1] !== "session" });
+      queryClient.removeQueries({ predicate: (q) => q.queryKey[1] !== "session" });
+      queryClient.setQueryData(["api", "session", {}], { user: null });
+      const qs = new URLSearchParams({ expired: "1" });
+      if (fullNext) qs.set("next", fullNext);
+      router.replace(`/login?${qs.toString()}`);
       throw new ApiError("unauthorized", 401, "AUTH_UNAUTHORIZED");
     }
     if (!res.ok) {
@@ -272,7 +292,7 @@ export function AvatarStudioDialog({
   const saveUploadedPhoto = async () => {
     if (!loaded || uploading || removing || disabled) return;
     setUploading(true);
-    setError("");
+    setError(null);
     try {
       const { blob, filename } = await renderCroppedBlob(loaded);
       const formData = new FormData();
@@ -284,7 +304,7 @@ export function AvatarStudioDialog({
       onOpenChange(false);
     } catch (err) {
       if (fileInputRef.current) fileInputRef.current.value = "";
-      setError(getLocalizedErrorMessage(err, locale === "vi" ? "vi" : "en"));
+      setError(normalizeError(err));
     } finally {
       setUploading(false);
     }
@@ -293,7 +313,7 @@ export function AvatarStudioDialog({
   const removeCurrentPhoto = async () => {
     if (uploading || removing || disabled) return;
     setRemoving(true);
-    setError("");
+    setError(null);
     try {
       await requestAvatarMutation("DELETE");
       await queryClient.invalidateQueries({ queryKey: ["api", "session"] });
@@ -303,7 +323,7 @@ export function AvatarStudioDialog({
       onOpenChange(false);
     } catch (err) {
       setConfirmRemoveOpen(false);
-      setError(getLocalizedErrorMessage(err, locale === "vi" ? "vi" : "en"));
+      setError(normalizeError(err));
     } finally {
       setRemoving(false);
     }
@@ -445,9 +465,9 @@ export function AvatarStudioDialog({
           </div>
         )}
 
-        {error && (
+        {errorText && (
           <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-            {error}
+            {errorText}
           </p>
         )}
 

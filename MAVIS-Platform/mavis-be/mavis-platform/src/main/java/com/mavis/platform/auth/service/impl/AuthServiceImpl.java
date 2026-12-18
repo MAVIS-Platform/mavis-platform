@@ -183,7 +183,7 @@ public class AuthServiceImpl implements AuthService {
             throw new AuthException(AuthErrorCode.LOGIN_VERIFICATION);
         }
 
-        if ("LOCKED".equals(user.getStatus()) || "INACTIVE".equals(user.getStatus())) {
+        if (!"ACTIVE".equals(user.getStatus())) {
             throw new AuthException(AuthErrorCode.LOGIN_LOCKED);
         }
 
@@ -191,6 +191,14 @@ public class AuthServiceImpl implements AuthService {
 
         if(abuseGuard!=null)abuseGuard.success("LOGIN",request.getEmail(),user.getId());
         return session(user, token);
+    }
+
+    protected GoogleIdToken verifyGoogleIdToken(String rawIdToken)
+            throws java.security.GeneralSecurityException, java.io.IOException {
+        GoogleIdTokenVerifier verifier = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), new GsonFactory())
+                .setAudience(Collections.singletonList(googleClientId.trim()))
+                .build();
+        return verifier.verify(rawIdToken);
     }
 
     @Override
@@ -201,11 +209,7 @@ public class AuthServiceImpl implements AuthService {
         }
 
         try {
-            GoogleIdTokenVerifier verifier = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), new GsonFactory())
-                    .setAudience(Collections.singletonList(googleClientId.trim()))
-                    .build();
-
-            GoogleIdToken idToken = verifier.verify(request.getIdToken());
+            GoogleIdToken idToken = verifyGoogleIdToken(request.getIdToken());
             if (idToken == null) {
                 throw new AuthException(AuthErrorCode.AUTH_OAUTH_FAILED);
             }
@@ -222,6 +226,9 @@ public class AuthServiceImpl implements AuthService {
 
         } catch (BusinessException e) {
             throw e;
+        } catch (java.io.IOException e) {
+            log.warn("Google OAuth verification service unavailable ({})", e.getClass().getSimpleName());
+            throw new AuthException(AuthErrorCode.AUTH_OAUTH_PROVIDER_UNAVAILABLE);
         } catch (Exception e) {
             log.error("Google login failed ({})", e.getClass().getSimpleName());
             throw new AuthException(AuthErrorCode.AUTH_OAUTH_FAILED);
@@ -255,13 +262,12 @@ public class AuthServiceImpl implements AuthService {
 
         if (optionalUser.isPresent()) {
             user = optionalUser.get();
-            if ("LOCKED".equals(user.getStatus()) || "INACTIVE".equals(user.getStatus())) {
-                throw new AuthException(AuthErrorCode.LOGIN_LOCKED);
-            }
             boolean dirty = false;
             if ("PENDING_VERIFICATION".equals(user.getStatus())) {
                 user.setStatus("ACTIVE");
                 dirty = true;
+            } else if (!"ACTIVE".equals(user.getStatus())) {
+                throw new AuthException(AuthErrorCode.LOGIN_LOCKED);
             }
             if ((user.getAvatarUrl() == null || user.getAvatarUrl().isBlank())
                     && avatarUrl != null && !avatarUrl.isBlank()) {

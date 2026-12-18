@@ -8,7 +8,7 @@ import { useApi, useSession } from "@/hooks/use-api";
 import { hasPermission, type Permission } from "@/lib/auth/permissions";
 import { LoadingState, ErrorState } from "@/components/shared/request-state";
 import { Button } from "@/components/ui/button";
-import { useLocale } from "@/lib/i18n/locale-context";
+import { LocaleSwitchButton, useLocale } from "@/lib/i18n/locale-context";
 
 function LoginRedirect() {
   const router = useRouter();
@@ -77,7 +77,10 @@ export function RequireSession({
   )
     return (
       <div className="mx-auto max-w-lg space-y-4 p-8" role="alert">
-        <h1 className="text-xl font-semibold">{t("Access unavailable", "Không thể truy cập")}</h1>
+        <div className="flex justify-end">
+          <LocaleSwitchButton />
+        </div>
+        <h1 className="text-xl font-semibold">{t("Access unavailable", "Không có quyền truy cập")}</h1>
         <p className="text-sm text-muted-foreground">
           {t(
             "Your account does not have permission to view this page.",

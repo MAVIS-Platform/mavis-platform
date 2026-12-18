@@ -28,6 +28,7 @@ public class RefreshSessionService {
     }
     @Transactional public void revoke(String raw){if(raw!=null&&!raw.isBlank())jdbc.update("UPDATE refresh_sessions SET revoked_at=coalesce(revoked_at,now()) WHERE token_digest=?",digest(raw));}
     @Transactional public void revokeAllForUser(java.util.UUID userId){if(userId!=null)jdbc.update("UPDATE refresh_sessions SET revoked_at=coalesce(revoked_at,now()) WHERE user_id=? AND revoked_at IS NULL",userId);}
+    @Transactional public void revokeAllExcept(java.util.UUID userId,String keepRawToken){if(userId==null)return;if(keepRawToken==null||keepRawToken.isBlank()){revokeAllForUser(userId);return;}jdbc.update("UPDATE refresh_sessions SET revoked_at=coalesce(revoked_at,now()) WHERE user_id=? AND token_digest<>? AND revoked_at IS NULL",userId,digest(keepRawToken));}
     public AuthResponse response(com.mavis.common.entity.User u,String refresh){return AuthResponse.builder().token(jwt.generateToken(u.getEmail(),u.getId(),u.getRole().getCode())).refreshToken(refresh).userId(u.getId()).email(u.getEmail()).fullName(u.getFullName()).role(u.getRole().getCode()).build();}
     private static String digest(String v){return HashUtils.sha256Hex(v.getBytes(StandardCharsets.UTF_8));}
 }

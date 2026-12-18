@@ -8,6 +8,7 @@ import { javaRequest } from "@/lib/api/java-client";
 import { ApiError } from "@/lib/errors/api-error";
 import {
   applySessionCookies,
+  isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
   SESSION_COOKIE_NAME,
@@ -57,7 +58,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     return fail(403);
   const token = request.cookies.get(cookieName)?.value;
   const refreshToken = request.cookies.get(refreshCookieName)?.value;
-  const secure = request.nextUrl.protocol === "https:";
+  const secure = isSecureRequest(request);
   if (
     !token &&
     !refreshToken &&
@@ -207,6 +208,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
         parsed.data as Record<string, unknown>,
         activeToken,
         request.signal,
+        rotatedRefresh ?? refreshToken,
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && refreshToken && !rotatedRefresh) {
@@ -228,6 +230,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
           parsed.data as Record<string, unknown>,
           activeToken,
           request.signal,
+          rotatedRefresh ?? refreshToken,
         );
       } else {
         throw err;

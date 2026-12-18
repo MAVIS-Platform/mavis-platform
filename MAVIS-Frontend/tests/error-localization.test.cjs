@@ -154,3 +154,24 @@ test("C2.1: login and auth-flow use reactive descriptors, noValidate, reset on i
   assert.match(authFlowSrc, /setCooldown\(60\)/);
   assert.match(authFlowSrc, /resolveLocalizedMessage/);
 });
+
+test("C2.2: social-sign-in, profile, avatar dialog, access 403 and idle session recovery remain reactive", () => {
+  const socialSrc = fs.readFileSync(path.join(root, "src/features/auth/social-sign-in.tsx"), "utf8");
+  assert.match(socialSrc, /useApiMutation\("googleSignIn",\s*\{\s*suppressToast:\s*true\s*\}\)/);
+
+  const profileSrc = fs.readFileSync(path.join(root, "src/features/profile/profile.tsx"), "utf8");
+  assert.match(profileSrc, /resolveLocalizedMessage/);
+  assert.match(profileSrc, /AVATAR_EMPTY_OR_CORRUPT|useState<LocalizedMessage \| null>/);
+
+  const avatarSrc = fs.readFileSync(path.join(root, "src/features/profile/avatar-studio-dialog.tsx"), "utf8");
+  assert.match(avatarSrc, /file\.size === 0/);
+  assert.match(avatarSrc, /mavis\.sessionExpired/);
+  assert.match(avatarSrc, /window\.location\.search\}\$\{window\.location\.hash\}/);
+
+  const accessSrc = fs.readFileSync(path.join(root, "src/features/auth/access.tsx"), "utf8");
+  assert.match(accessSrc, /<LocaleSwitchButton\s*\/>/);
+
+  const useApiSrc = fs.readFileSync(path.join(root, "src/hooks/use-api.ts"), "utf8");
+  assert.match(useApiSrc, /mavis\.manualSignOut/);
+  assert.match(useApiSrc, /mavis\.sessionExpired/);
+});

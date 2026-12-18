@@ -6,6 +6,17 @@ export const REFRESH_COOKIE_NAME = "mavis_refresh";
 export const SESSION_COOKIE_MAX_AGE = 3600;
 export const REFRESH_COOKIE_MAX_AGE = 604800;
 
+export function isSecureRequest(request: {
+  nextUrl: { protocol: string };
+  headers: { get(name: string): string | null };
+}): boolean {
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  if (forwardedProto) {
+    return forwardedProto === "https";
+  }
+  return request.nextUrl.protocol === "https:";
+}
+
 export interface RefreshedTokens {
   token: string;
   refreshToken: string;

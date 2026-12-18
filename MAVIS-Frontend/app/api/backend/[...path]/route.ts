@@ -7,6 +7,7 @@ import { allowedBackendPath } from "@/lib/api/backend-path";
 import { ApiError } from "@/lib/errors/api-error";
 import {
   applySessionCookies,
+  isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
   SESSION_COOKIE_NAME,
@@ -65,7 +66,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
   }
   if (path === "session" && request.method === "GET") {
     try {
-      const secure = request.nextUrl.protocol === "https:";
+      const secure = isSecureRequest(request);
       let activeToken = jar.get(cookieName)?.value;
       const refreshToken = jar.get(refreshCookieName)?.value;
       let rotatedRefresh: string | undefined;
@@ -113,7 +114,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
   if (!allowedBackendPath(path))
     return NextResponse.json({ errorCode: "NOT_FOUND", message: "Unsupported API path" }, { status: 404 });
   const login = path === "auth/login" && request.method === "POST";
-  const secure = request.nextUrl.protocol === "https:";
+  const secure = isSecureRequest(request);
   let token = jar.get(cookieName)?.value;
   const refreshToken = jar.get(refreshCookieName)?.value;
   if (!login && !token && !refreshToken)

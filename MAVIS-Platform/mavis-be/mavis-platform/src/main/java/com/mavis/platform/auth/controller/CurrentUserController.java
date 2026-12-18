@@ -6,6 +6,7 @@ import com.mavis.common.exception.BusinessException;
 import com.mavis.common.exception.ErrorCode;
 import com.mavis.common.repository.UserRepository;
 import com.mavis.common.security.AccessPolicyService;
+import com.mavis.platform.security.jwt.RefreshSessionService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
@@ -41,6 +42,7 @@ public class CurrentUserController {
     private final AccessPolicyService accessPolicy;
     private final UserRepository users;
     private final PasswordEncoder passwords;
+    private final RefreshSessionService refreshSessions;
     private final Path avatarRoot;
 
     @Autowired
@@ -48,18 +50,28 @@ public class CurrentUserController {
             AccessPolicyService accessPolicy,
             UserRepository users,
             PasswordEncoder passwords,
+            RefreshSessionService refreshSessions,
             @Value("${mavis.storage.upload-dir:${java.io.tmpdir}/mavis-uploads}") String uploadDir) {
         this.accessPolicy = accessPolicy;
         this.users = users;
         this.passwords = passwords;
+        this.refreshSessions = refreshSessions;
         this.avatarRoot = Path.of(uploadDir).toAbsolutePath().normalize().resolve("avatars");
     }
 
     public CurrentUserController(
             AccessPolicyService accessPolicy,
             UserRepository users,
+            PasswordEncoder passwords,
+            String uploadDir) {
+        this(accessPolicy, users, passwords, null, uploadDir);
+    }
+
+    public CurrentUserController(
+            AccessPolicyService accessPolicy,
+            UserRepository users,
             PasswordEncoder passwords) {
-        this(accessPolicy, users, passwords, System.getProperty("java.io.tmpdir") + "/mavis-uploads");
+        this(accessPolicy, users, passwords, null, System.getProperty("java.io.tmpdir") + "/mavis-uploads");
     }
 
     public record CurrentUser(UUID id, String email, String fullName, String role, String avatarUrl, String preferredLocale) {}
@@ -86,10 +98,17 @@ public class CurrentUserController {
         return ApiResponse.success(view(user));
     }
 
+    public ApiResponse<CurrentUser> update(UpdateProfileRequest request) {
+        return update(request, null);
+    }
+
     @RequestMapping(value = "/api/v1/auth/me", method = {RequestMethod.PATCH, RequestMethod.PUT})
     @Transactional
-    public ApiResponse<CurrentUser> update(@Valid @RequestBody UpdateProfileRequest request) {
+    public ApiResponse<CurrentUser> update(
+            @Valid @RequestBody UpdateProfileRequest request,
+            @RequestHeader(value = "X-Refresh-Token", required = false) String currentRefreshToken) {
         var user = accessPolicy.requireCurrentActiveUser();
+        boolean passwordChanged = false;
         // Verify before mutating the managed entity, so a rejected password changes nothing.
         if (request.newPassword() != null) {
             if (request.currentPassword() == null || !passwords.matches(request.currentPassword(), user.getPasswordHash())) {
@@ -107,6 +126,7 @@ public class CurrentUserController {
                         .withFieldErrors(java.util.Map.of("newPassword", "New password must differ from current password"));
             }
             user.setPasswordHash(passwords.encode(request.newPassword()));
+            passwordChanged = true;
         }
         user.setFullName(request.fullName().trim());
         if (Boolean.TRUE.equals(request.clearAvatar())) {
@@ -126,6 +146,9 @@ public class CurrentUserController {
             user.setPreferredLocale(request.preferredLocale());
         }
         users.save(user);
+        if (passwordChanged && refreshSessions != null) {
+            refreshSessions.revokeAllExcept(user.getId(), currentRefreshToken);
+        }
         return ApiResponse.success(view(user));
     }
 
@@ -149,11 +172,17 @@ public class CurrentUserController {
         } catch (IOException ex) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "AVATAR_EMPTY_OR_CORRUPT", "Could not read uploaded image.");
         }
-        if (bytes.length == 0 || bytes.length > MAX_AVATAR_BYTES) {
+        if (bytes.length == 0) {
+            throw new BusinessException(
+                    ErrorCode.BAD_REQUEST,
+                    "AVATAR_EMPTY_OR_CORRUPT",
+                    "Please select an image file to upload.");
+        }
+        if (bytes.length > MAX_AVATAR_BYTES) {
             throw new BusinessException(
                     ErrorCode.PAYLOAD_TOO_LARGE,
                     "AVATAR_TOO_LARGE",
-                    "Avatar image must be between 1 byte and 2 MB.")
+                    "Avatar image must be 2 MB or smaller.")
                     .withDetails(java.util.Map.of("maxMb", 2));
         }
         String ext = detectImageExtension(bytes);

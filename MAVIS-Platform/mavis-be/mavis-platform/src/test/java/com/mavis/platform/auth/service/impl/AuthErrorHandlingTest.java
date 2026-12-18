@@ -98,4 +98,18 @@ class AuthErrorHandlingTest {
         dupReg.setPassword("StrongPass123");
         assertThrows(BusinessException.class, () -> service.register(dupReg));
     }
+
+    @Test void googleJwksIoFailureMapsToProviderUnavailable() {
+        var oauthService = new AuthServiceImpl(users, mock(RoleRepository.class), otps, passwords, jwt, mail) {
+            @Override
+            protected com.google.api.client.googleapis.auth.oauth2.GoogleIdToken verifyGoogleIdToken(String rawIdToken)
+                    throws java.io.IOException {
+                throw new java.io.IOException("JWKS connection reset");
+            }
+        };
+        org.springframework.test.util.ReflectionTestUtils.setField(oauthService, "googleClientId", "client-id.apps.googleusercontent.com");
+        var req = new GoogleLoginRequest();
+        req.setIdToken("header.payload.signature");
+        error(AuthErrorCode.AUTH_OAUTH_PROVIDER_UNAVAILABLE, () -> oauthService.googleLogin(req));
+    }
 }

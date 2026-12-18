@@ -6,6 +6,12 @@ import { ErrorState } from "@/components/shared/request-state";
 import { useLocale } from "@/lib/i18n/locale-context";
 import type { AppRole } from "@/types/domain";
 
+type GooglePromptNotification = {
+  isNotDisplayed?: () => boolean;
+  isSkippedMoment?: () => boolean;
+  isDismissedMoment?: () => boolean;
+};
+
 type GoogleApi = {
   accounts: {
     id: {
@@ -14,7 +20,7 @@ type GoogleApi = {
         callback: (response: { credential: string }) => void;
       }) => void;
       renderButton: (element: HTMLElement, options: Record<string, unknown>) => void;
-      prompt?: () => void;
+      prompt?: (listener?: (notification: GooglePromptNotification) => void) => void;
       cancel: () => void;
     };
   };
@@ -73,7 +79,7 @@ export function SocialSignIn({
   const callback = useRef(onSignedIn);
   callback.current = onSignedIn;
 
-  const googleLogin = useApiMutation("googleSignIn");
+  const googleLogin = useApiMutation("googleSignIn", { suppressToast: true });
   const action = useRef(googleLogin);
   action.current = googleLogin;
 
@@ -85,6 +91,7 @@ export function SocialSignIn({
   const [configFailed, setConfigFailed] = useState(false);
   const [googleEngaged, setGoogleEngaged] = useState(false);
   const [googleMountRequested, setGoogleMountRequested] = useState(true);
+  const [googleDismissed, setGoogleDismissed] = useState(false);
   const [githubPending, setGithubPending] = useState(false);
 
   useEffect(() => {
@@ -223,6 +230,8 @@ export function SocialSignIn({
 
   function startGithub() {
     if (!githubEnabled || busy) return;
+    setGoogleDismissed(false);
+    googleLogin.reset?.();
     setGithubPending(true);
     window.location.assign(githubHref);
   }
@@ -253,13 +262,23 @@ export function SocialSignIn({
                 }
               }}
               onClick={() => {
+                setGoogleDismissed(false);
+                googleLogin.reset?.();
                 engageGoogle();
                 const api = (window as unknown as { google?: Partial<GoogleApi> }).google?.accounts?.id;
                 if (!googleReady && typeof api?.prompt === "function") {
                   try {
-                    api.prompt();
+                    api.prompt((notification) => {
+                      if (
+                        notification.isNotDisplayed?.() ||
+                        notification.isSkippedMoment?.() ||
+                        notification.isDismissedMoment?.()
+                      ) {
+                        setGoogleDismissed(true);
+                      }
+                    });
                   } catch {
-                    // Ignore prompt errors if GSI is still initializing.
+                    setGoogleDismissed(true);
                   }
                 }
               }}
@@ -318,6 +337,14 @@ export function SocialSignIn({
         </p>
       )}
       {googleLogin.isError && <ErrorState error={googleLogin.error} />}
+      {googleDismissed && !googleLogin.isError && !googleFailed && (
+        <p role="alert" className="text-center text-xs text-destructive">
+          {t(
+            "Google sign-in popup was closed or blocked. Try again or use GitHub.",
+            "Cửa sổ đăng nhập Google đã bị đóng hoặc chặn. Hãy thử lại hoặc dùng GitHub.",
+          )}
+        </p>
+      )}
       {googleFailed && (googleEnabled || configFailed) && (
         <p role="alert" className="text-center text-xs text-destructive">
           {configFailed

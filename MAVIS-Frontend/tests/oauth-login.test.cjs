@@ -225,3 +225,53 @@ test("C06: loginDestination preserves all 7 extra workspace routes and GitHub ca
   assert.equal(loc.searchParams.get("oauthError"), "AUTH_OAUTH_PROVIDER_UNAVAILABLE");
   assert.equal(loc.searchParams.get("next"), "/studio-live?workspace=w1");
 });
+
+test("C2.2: GitHub OAuth preserves next on cancel, enforces role on /administration redirect, and honors x-forwarded-proto", async (t) => {
+  const { isSecureRequest } = require("../src/lib/auth/session-refresh.ts");
+  assert.equal(
+    isSecureRequest({
+      nextUrl: { protocol: "http:" },
+      headers: new Headers({ "x-forwarded-proto": "https" }),
+    }),
+    true,
+  );
+  assert.equal(
+    isSecureRequest({
+      nextUrl: { protocol: "http:" },
+      headers: new Headers({ "x-forwarded-proto": "http" }),
+    }),
+    false,
+  );
+
+  withEnv(t, { MAVIS_API_MODE: "backend", MAVIS_JAVA_URL: "https://java.invalid" });
+  const cancelState = JSON.stringify({ state: "csrf-cancel", next: "/courses?workspace=w1" });
+  const cancelledReq = new NextRequest(
+    "http://localhost:3000/api/auth/github/callback?error=access_denied",
+    { headers: { cookie: `mavis_oauth_state=${encodeURIComponent(cancelState)}` } },
+  );
+  const cancelledRes = await githubCallbackRoute.GET(cancelledReq);
+  const cancelLoc = new URL(cancelledRes.headers.get("location"));
+  assert.equal(cancelLoc.searchParams.get("oauthError"), "AUTH_OAUTH_CANCELLED");
+  assert.equal(cancelLoc.searchParams.get("next"), "/courses?workspace=w1");
+
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      code: 200,
+      data: {
+        token: "jwt-student",
+        refreshToken: "refresh-student-1234567890",
+        userId: "11111111-1111-4111-8111-111111111111",
+        fullName: "Student User",
+        role: "STUDENT",
+        email: "student@example.com",
+      },
+    }),
+  );
+  const adminNextState = JSON.stringify({ state: "csrf-admin", next: "/administration/users" });
+  const studentReq = new NextRequest(
+    "http://localhost:3000/api/auth/github/callback?code=gh-code&state=csrf-admin",
+    { headers: { cookie: `mavis_oauth_state=${encodeURIComponent(adminNextState)}` } },
+  );
+  const studentRes = await githubCallbackRoute.GET(studentReq);
+  assert.equal(studentRes.headers.get("location"), "http://localhost:3000/home");
+});

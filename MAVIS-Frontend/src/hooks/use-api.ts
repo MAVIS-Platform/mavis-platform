@@ -81,7 +81,30 @@ export function useApiQuery<K extends Operation>(
   const client = useQueryClient();
   const query = useQuery<Response<K>, Error>({
     queryKey: ["api", operation, input],
-    queryFn: ({ signal }) => api.execute(operation, input, signal),
+    queryFn: async ({ signal }) => {
+      const result = await api.execute(operation, input, signal);
+      if (operation === "session" && typeof window !== "undefined") {
+        const previous = client.getQueryData<{ user?: unknown }>(["api", "session", {}]);
+        const nextUser =
+          result && typeof result === "object" && "user" in result
+            ? (result as { user?: unknown }).user
+            : undefined;
+        try {
+          if (nextUser) {
+            window.sessionStorage?.removeItem("mavis.manualSignOut");
+          } else if (previous?.user && !nextUser) {
+            if (window.sessionStorage?.getItem("mavis.manualSignOut") === "1") {
+              window.sessionStorage.removeItem("mavis.manualSignOut");
+            } else {
+              window.sessionStorage?.setItem("mavis.sessionExpired", "1");
+            }
+          }
+        } catch {
+          // ignore storage errors
+        }
+      }
+      return result;
+    },
     enabled: options.enabled ?? true,
     ...(typeof options.staleTime === "number" ? { staleTime: options.staleTime } : {}),
     placeholderData: (previousData) => previousData,
@@ -127,6 +150,13 @@ export function useApiMutation<K extends Operation>(
   return useMutation<Response<K>, Error, Request<K>, MutationContext>({
     mutationKey: ["api", operation],
     onMutate: async (input) => {
+      if (operation === "signOut" && typeof window !== "undefined") {
+        try {
+          window.sessionStorage?.setItem("mavis.manualSignOut", "1");
+        } catch {
+          // ignore storage errors
+        }
+      }
       if (["readNotification", "readAllNotifications"].includes(operation)) {
         await client.cancelQueries({ queryKey: ["api", "notifications"] });
         const notificationSnapshots = client.getQueriesData<Response<"notifications">>({

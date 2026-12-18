@@ -34,7 +34,11 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import { hasPermission } from "@/lib/auth/permissions";
 import { roleLabels } from "@/lib/navigation";
 import { normalizeError } from "@/lib/errors/api-error";
-import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
+import {
+  focusFirstInvalidField,
+  resolveLocalizedMessage,
+  type LocalizedMessage,
+} from "@/lib/errors/error-messages";
 import type { Response } from "@/lib/api/contracts";
 type User = NonNullable<Response<"session">["user"]>;
 
@@ -169,38 +173,50 @@ function ProfileStatistics({ role }: { role: User["role"] }) {
 }
 
 export function ProfileDetails({ user }: { user: User }) {
-  const { t, locale, setLocale } = useLocale();
+  const { t, locale = "en", setLocale } = useLocale();
   const activeLocale: "en" | "vi" = locale === "vi" ? "vi" : "en";
   const api = useApi();
   const update = useApiMutation("updateProfile", { suppressToast: true });
+  const initialLocale: "en" | "vi" = user.preferredLocale ?? activeLocale;
   const [fullName, setFullName] = useState(user.name);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl ?? "");
-  const [preferredLocale, setPreferredLocale] = useState<"en" | "vi">(
-    activeLocale || user.preferredLocale || "en",
-  );
-  const [nameError, setNameError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [preferredLocale, setPreferredLocale] = useState<"en" | "vi">(initialLocale);
+  const [nameError, setNameError] = useState<LocalizedMessage | null>(null);
+  const [notice, setNotice] = useState<LocalizedMessage | null>(null);
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordDialogOpen, setPasswordDialogOpen] = useState(false);
   const [avatarDialogOpen, setAvatarDialogOpen] = useState(false);
-  const [copyNotice, setCopyNotice] = useState("");
+  const [copyNotice, setCopyNotice] = useState<LocalizedMessage | null>(null);
   const [copied, setCopied] = useState(false);
   const savingName = useRef(false);
+
+  const nameErrorText = nameError ? resolveLocalizedMessage(nameError, activeLocale, t) : "";
+  const noticeText = notice ? resolveLocalizedMessage(notice, activeLocale, t) : "";
+  const copyNoticeText = copyNotice ? resolveLocalizedMessage(copyNotice, activeLocale, t) : "";
 
   async function saveName(event: FormEvent) {
     event.preventDefault();
     if (savingName.current || passwordSaving || update.isPending) return;
     if (!fullName.trim()) {
-      setNameError("Full Name is required.");
+      update.reset?.();
+      setNotice(null);
+      setNameError({ en: "Enter your full name.", vi: "Vui lòng nhập họ và tên." });
+      focusFirstInvalidField(["profile-full-name"]);
       return;
     }
     if (fullName.trim().length > 255) {
-      setNameError("Full Name must be 255 characters or fewer.");
+      update.reset?.();
+      setNotice(null);
+      setNameError({
+        en: "Full name must be 255 characters or fewer.",
+        vi: "Họ và tên không vượt quá 255 ký tự.",
+      });
+      focusFirstInvalidField(["profile-full-name"]);
       return;
     }
     savingName.current = true;
-    setNameError("");
-    setNotice("");
+    setNameError(null);
+    setNotice(null);
     const trimmedAvatar = avatarUrl.trim();
     const clearingAvatar = Boolean(user.avatarUrl) && !trimmedAvatar;
     try {
@@ -215,7 +231,7 @@ export function ProfileDetails({ user }: { user: User }) {
         setAvatarUrl(result.user.avatarUrl ?? "");
       }
       setLocale?.(preferredLocale);
-      setNotice("Profile updated successfully.");
+      setNotice({ en: "Profile updated.", vi: "Đã cập nhật hồ sơ." });
     } catch {
       /* Shared mutation error displayed below. */
     } finally {
@@ -227,10 +243,13 @@ export function ProfileDetails({ user }: { user: User }) {
     try {
       await navigator.clipboard.writeText(user.id);
       setCopied(true);
-      setCopyNotice("Account ID copied.");
+      setCopyNotice({ en: "Account ID copied.", vi: "Đã sao chép mã tài khoản." });
     } catch {
       setCopied(false);
-      setCopyNotice("Unable to copy. Select the Account ID to copy it.");
+      setCopyNotice({
+        en: "Unable to copy automatically. Select the Account ID to copy.",
+        vi: "Không thể sao chép tự động. Hãy chọn mã tài khoản để sao chép.",
+      });
     }
   }
 
@@ -238,7 +257,7 @@ export function ProfileDetails({ user }: { user: User }) {
   const isFormDirty =
     fullName.trim() !== user.name ||
     avatarUrl !== (user.avatarUrl ?? "") ||
-    preferredLocale !== (user.preferredLocale ?? activeLocale);
+    preferredLocale !== initialLocale;
 
   return (
     <>
@@ -364,9 +383,9 @@ export function ProfileDetails({ user }: { user: User }) {
                 </Button>
               </div>
             </div>
-            {copyNotice && (
+            {copyNoticeText && (
               <p role="status" className="text-xs text-muted-foreground">
-                {t(copyNotice)}
+                {copyNoticeText}
               </p>
             )}
 
@@ -377,13 +396,13 @@ export function ProfileDetails({ user }: { user: User }) {
         </section>
 
         <div className="min-w-0 space-y-5 lg:col-start-1 lg:row-start-1">
-          {notice && (
+          {noticeText && (
             <p
               role="status"
               className="flex items-center gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-sm font-medium text-emerald-800 dark:text-emerald-200"
             >
               <Check className="size-4 shrink-0" aria-hidden="true" />
-              {t(notice)}
+              {noticeText}
             </p>
           )}
 
@@ -420,26 +439,30 @@ export function ProfileDetails({ user }: { user: User }) {
                   </label>
                   <Input
                     id="profile-full-name"
-                    className="mt-2 h-11 w-full min-w-0"
+                    className={`mt-2 h-11 w-full min-w-0 ${
+                      nameErrorText ? "border-destructive ring-1 ring-destructive/30" : ""
+                    }`}
                     value={fullName}
                     maxLength={255}
                     required
                     autoComplete="name"
                     disabled={update.isPending || passwordSaving}
-                    aria-invalid={Boolean(nameError)}
-                    aria-describedby={nameError ? "profile-name-error" : undefined}
+                    aria-invalid={Boolean(nameErrorText)}
+                    aria-describedby={nameErrorText ? "profile-name-error" : undefined}
                     onChange={(e) => {
                       setFullName(e.target.value);
-                      setNameError("");
+                      setNameError(null);
+                      setNotice(null);
+                      update.reset?.();
                     }}
                   />
-                  {nameError && (
+                  {nameErrorText && (
                     <p
                       id="profile-name-error"
                       role="alert"
                       className="mt-2 text-sm text-destructive"
                     >
-                      {t(nameError)}
+                      {nameErrorText}
                     </p>
                   )}
                 </div>
@@ -456,7 +479,11 @@ export function ProfileDetails({ user }: { user: User }) {
                     id="profile-locale"
                     className="mt-2 h-11 w-full rounded-md border bg-background px-3 text-sm"
                     value={preferredLocale}
-                    onChange={(e) => setPreferredLocale(e.target.value as "en" | "vi")}
+                    onChange={(e) => {
+                      setPreferredLocale(e.target.value as "en" | "vi");
+                      setNotice(null);
+                      update.reset?.();
+                    }}
                   >
                     <option value="en">English</option>
                     <option value="vi">Tiếng Việt</option>
@@ -509,7 +536,7 @@ export function ProfileDetails({ user }: { user: User }) {
                   )}
                   {t(update.isPending ? "Saving…" : "Save Changes")}
                 </Button>
-                {fullName !== user.name && (
+                {(fullName !== user.name || preferredLocale !== initialLocale) && (
                   <Button
                     type="button"
                     variant="outline"
@@ -517,9 +544,10 @@ export function ProfileDetails({ user }: { user: User }) {
                     disabled={update.isPending || passwordSaving}
                     onClick={() => {
                       setFullName(user.name);
-                      setNameError("");
-                      setNotice("");
-                      update.reset();
+                      setPreferredLocale(initialLocale);
+                      setNameError(null);
+                      setNotice(null);
+                      update.reset?.();
                     }}
                   >
                     {t("Reset")}
@@ -542,8 +570,8 @@ export function ProfileDetails({ user }: { user: User }) {
             setAvatarUrl(nextUrl ?? "");
             setNotice(
               nextUrl
-                ? t("Profile photo updated successfully.", "Cập nhật ảnh đại diện thành công.")
-                : t("Profile photo removed.", "Đã xóa ảnh đại diện."),
+                ? { en: "Profile photo updated.", vi: "Đã cập nhật ảnh đại diện." }
+                : { en: "Profile photo removed.", vi: "Đã xóa ảnh đại diện." },
             );
           }}
         />
@@ -566,11 +594,11 @@ export function ProfileDetails({ user }: { user: User }) {
               disabled={api.mode !== "backend" || update.isPending || !user.name.trim()}
               onBusyChange={setPasswordSaving}
               onCancel={() => {
-                setNotice("");
+                setNotice(null);
                 setPasswordDialogOpen(false);
               }}
               onSuccess={() => {
-                setNotice("Password changed successfully.");
+                setNotice({ en: "Password changed.", vi: "Đã đổi mật khẩu." });
                 setPasswordDialogOpen(false);
               }}
             />
@@ -633,7 +661,7 @@ function PasswordField({
       </div>
       {error && (
         <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-destructive">
-          {t(error)}
+          {error}
         </p>
       )}
     </div>
@@ -653,43 +681,69 @@ export function ChangePasswordForm({
   onSuccess: () => void;
   disabled?: boolean;
 }) {
-  const { t } = useLocale();
+  const { t, locale = "en" } = useLocale();
+  const activeLocale: "en" | "vi" = locale === "vi" ? "vi" : "en";
   const update = useApiMutation("updateProfile", { suppressToast: true });
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [errors, setErrors] = useState({ current: "", next: "", confirm: "" });
-  const [notice, setNotice] = useState("");
+  const [errors, setErrors] = useState<{
+    current: LocalizedMessage | null;
+    next: LocalizedMessage | null;
+    confirm: LocalizedMessage | null;
+  }>({ current: null, next: null, confirm: null });
+  const [notice, setNotice] = useState<LocalizedMessage | null>(null);
   const inFlight = useRef(false);
-  const valid =
-    Boolean(current) &&
-    current.length <= 100 &&
-    next.length >= 6 &&
-    next.length <= 100 &&
-    confirm === next;
+  const errorText = (entry: LocalizedMessage | null | undefined) =>
+    entry ? resolveLocalizedMessage(entry, activeLocale, t) : "";
+  const confirmMismatch: LocalizedMessage | null =
+    confirm && confirm !== next
+      ? { en: "Passwords do not match.", vi: "Mật khẩu xác nhận chưa khớp." }
+      : null;
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (inFlight.current || disabled || update.isPending) return;
-    setNotice("");
-    const validation = {
+    setNotice(null);
+    const validation: {
+      current: LocalizedMessage | null;
+      next: LocalizedMessage | null;
+      confirm: LocalizedMessage | null;
+    } = {
       current: !current.length
-        ? "Current Password is required."
+        ? { en: "Current password is required.", vi: "Vui lòng nhập mật khẩu hiện tại." }
         : current.length > 100
-          ? "Current Password must be 100 characters or fewer."
-          : "",
+          ? {
+              en: "Current password must be 100 characters or fewer.",
+              vi: "Mật khẩu hiện tại không vượt quá 100 ký tự.",
+            }
+          : null,
       next: !next.length
-        ? "New Password is required."
+        ? { en: "New password is required.", vi: "Vui lòng nhập mật khẩu mới." }
         : next.length < 6 || next.length > 100
-          ? "New Password must be 6–100 characters."
-          : "",
+          ? {
+              en: "New password must be 6–100 characters.",
+              vi: "Mật khẩu mới cần từ 6 đến 100 ký tự.",
+            }
+          : null,
       confirm: !confirm.length
-        ? "Confirm New Password is required."
+        ? { en: "Confirm password is required.", vi: "Vui lòng xác nhận mật khẩu mới." }
         : confirm !== next
-          ? "New password and confirmation do not match."
-          : "",
+          ? { en: "Passwords do not match.", vi: "Mật khẩu xác nhận chưa khớp." }
+          : null,
     };
     setErrors(validation);
-    if (validation.current || validation.next || validation.confirm) return;
+    if (validation.current || validation.next || validation.confirm) {
+      update.reset?.();
+      focusFirstInvalidField(
+        [
+          validation.current ? "current-password" : "",
+          validation.next ? "new-password" : "",
+          validation.confirm ? "confirm-new-password" : "",
+        ].filter(Boolean),
+      );
+      return;
+    }
     inFlight.current = true;
     onBusyChange(true);
     try {
@@ -697,20 +751,25 @@ export function ChangePasswordForm({
       setCurrent("");
       setNext("");
       setConfirm("");
-      setNotice("Password changed successfully.");
+      setNotice({ en: "Password changed.", vi: "Đã đổi mật khẩu." });
       onSuccess();
     } catch (error) {
       const normalized = normalizeError(error);
       if (normalized.code === "PROFILE_CURRENT_PASSWORD") {
-        setErrors({ current: getLocalizedErrorMessage(error), next: "", confirm: "" });
+        setErrors({ current: { code: "PROFILE_CURRENT_PASSWORD" }, next: null, confirm: null });
       } else if (normalized.code === "PROFILE_PASSWORD_SAME_AS_CURRENT") {
-        setErrors({ current: "", next: getLocalizedErrorMessage(error), confirm: "" });
+        setErrors({
+          current: null,
+          next: { code: "PROFILE_PASSWORD_SAME_AS_CURRENT" },
+          confirm: null,
+        });
       }
     } finally {
       inFlight.current = false;
       onBusyChange(false);
     }
   }
+  const noticeDisplay = errorText(notice);
   return (
     <form noValidate onSubmit={submit} aria-busy={update.isPending} className="min-w-0 space-y-4">
       <fieldset disabled={update.isPending || disabled} className="min-w-0 space-y-4">
@@ -719,41 +778,38 @@ export function ChangePasswordForm({
           id="current-password"
           label="Current Password"
           value={current}
-          error={errors.current}
+          error={errorText(errors.current)}
           onChange={(value) => {
             setCurrent(value);
-            setNotice("");
-            setErrors((e) => ({ ...e, current: "" }));
-            update.reset();
+            setNotice(null);
+            setErrors((e) => ({ ...e, current: null }));
+            update.reset?.();
           }}
         />
         <PasswordField
           id="new-password"
           label="New Password"
           value={next}
-          error={errors.next}
+          error={errorText(errors.next)}
           minLength={6}
           onChange={(value) => {
             setNext(value);
-            setNotice("");
-            setErrors((e) => ({ ...e, next: "", confirm: "" }));
-            update.reset();
+            setNotice(null);
+            setErrors((e) => ({ ...e, next: null, confirm: null }));
+            update.reset?.();
           }}
         />
         <PasswordField
           id="confirm-new-password"
           label="Confirm New Password"
           value={confirm}
-          error={
-            errors.confirm ||
-            (confirm && confirm !== next ? "New password and confirmation do not match." : "")
-          }
+          error={errorText(errors.confirm ?? confirmMismatch)}
           minLength={6}
           onChange={(value) => {
             setConfirm(value);
-            setNotice("");
-            setErrors((e) => ({ ...e, confirm: "" }));
-            update.reset();
+            setNotice(null);
+            setErrors((e) => ({ ...e, confirm: null }));
+            update.reset?.();
           }}
         />
         <p id="password-requirements" className="text-xs leading-5 text-muted-foreground">
@@ -765,12 +821,12 @@ export function ChangePasswordForm({
         normalizeError(update.error).code !== "PROFILE_PASSWORD_SAME_AS_CURRENT" && (
           <ErrorState error={update.error} />
         )}
-      {notice && (
+      {noticeDisplay && (
         <p
           role="status"
           className="rounded-lg border border-primary/30 bg-primary/5 px-4 py-3 text-sm leading-6"
         >
-          {t(notice)}
+          {noticeDisplay}
         </p>
       )}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -784,9 +840,9 @@ export function ChangePasswordForm({
             setCurrent("");
             setNext("");
             setConfirm("");
-            setNotice("");
-            setErrors({ current: "", next: "", confirm: "" });
-            update.reset();
+            setNotice(null);
+            setErrors({ current: null, next: null, confirm: null });
+            update.reset?.();
             onCancel();
           }}
         >

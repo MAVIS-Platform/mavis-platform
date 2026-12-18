@@ -6,7 +6,7 @@ import { defaultLoginDestination } from "@/lib/auth/login-destination";
 import { safeLoginRedirect } from "@/lib/auth/safe-login-redirect";
 import { ApiError } from "@/lib/errors/api-error";
 import { githubStateCookieName, publicOrigin } from "@/lib/auth/oauth-origin";
-import { applySessionCookies } from "@/lib/auth/session-refresh";
+import { applySessionCookies, isSecureRequest } from "@/lib/auth/session-refresh";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +14,15 @@ function statesMatch(expected: string, actual: string) {
   const a = Buffer.from(expected, "utf8");
   const b = Buffer.from(actual, "utf8");
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function readStoredStateCookie(raw: string | undefined): { state?: unknown; next?: unknown } | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as { state?: unknown; next?: unknown };
+  } catch {
+    return null;
+  }
 }
 
 function redirectToLoginError(origin: string, code: string, nextPath?: string | null) {
@@ -34,49 +43,44 @@ export async function GET(request: NextRequest) {
     return redirectToLoginError(origin, "AUTH_OAUTH_UNCONFIGURED");
   }
 
+  const rawStateCookie = request.cookies.get(githubStateCookieName)?.value;
+  const stored = readStoredStateCookie(rawStateCookie);
+  const safeNext = typeof stored?.next === "string" ? safeLoginRedirect(stored.next) : null;
+
   const providerError = request.nextUrl.searchParams.get("error");
   if (providerError) {
     return redirectToLoginError(
       origin,
       providerError === "access_denied" ? "AUTH_OAUTH_CANCELLED" : "AUTH_OAUTH_FAILED",
+      safeNext,
     );
   }
 
   const code = request.nextUrl.searchParams.get("code")?.trim() ?? "";
   const state = request.nextUrl.searchParams.get("state")?.trim() ?? "";
-  const rawStateCookie = request.cookies.get(githubStateCookieName)?.value;
 
-  if (!code || !state || !rawStateCookie) {
-    return redirectToLoginError(origin, "AUTH_OAUTH_FAILED");
+  if (!code || !state || !stored || typeof stored.state !== "string" || !statesMatch(stored.state, state)) {
+    return redirectToLoginError(origin, "AUTH_OAUTH_FAILED", safeNext);
   }
 
-  let stored: { state?: unknown; next?: unknown };
   try {
-    stored = JSON.parse(rawStateCookie) as { state?: unknown; next?: unknown };
-  } catch {
-    return redirectToLoginError(origin, "AUTH_OAUTH_FAILED");
-  }
+    const redirectUri = `${origin}/api/auth/github/callback`;
+    const auth = await signIn({ code, redirectUri }, request.signal, "github");
+    const role = auth.session.user.role;
+    const roleAllowedNext =
+      safeNext && (!safeNext.startsWith("/administration") || role === "admin") ? safeNext : null;
+    const destination = roleAllowedNext ?? defaultLoginDestination(role);
 
-  if (typeof stored.state !== "string" || !statesMatch(stored.state, state)) {
-    return redirectToLoginError(origin, "AUTH_OAUTH_FAILED");
+    const response = NextResponse.redirect(`${origin}${destination}`, {
+      status: 302,
+      headers: { "Cache-Control": "no-store" },
+    });
+    const secure = origin.startsWith("https://") || isSecureRequest(request);
+    response.cookies.delete(githubStateCookieName);
+    applySessionCookies(response, auth.token, auth.refreshToken, secure);
+    return response;
+  } catch (error) {
+    const errorCode = error instanceof ApiError && error.code ? error.code : "AUTH_OAUTH_FAILED";
+    return redirectToLoginError(origin, errorCode, safeNext);
   }
-
-    const safeNext = typeof stored.next === "string" ? safeLoginRedirect(stored.next) : null;
-    try {
-      const redirectUri = `${origin}/api/auth/github/callback`;
-      const auth = await signIn({ code, redirectUri }, request.signal, "github");
-      const destination = safeNext ?? defaultLoginDestination(auth.session.user.role);
-
-      const response = NextResponse.redirect(`${origin}${destination}`, {
-        status: 302,
-        headers: { "Cache-Control": "no-store" },
-      });
-      const secure = origin.startsWith("https://");
-      response.cookies.delete(githubStateCookieName);
-      applySessionCookies(response, auth.token, auth.refreshToken, secure);
-      return response;
-    } catch (error) {
-      const errorCode = error instanceof ApiError && error.code ? error.code : "AUTH_OAUTH_FAILED";
-      return redirectToLoginError(origin, errorCode, safeNext);
-    }
-  }
+}
