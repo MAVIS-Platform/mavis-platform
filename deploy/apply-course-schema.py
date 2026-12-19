@@ -234,19 +234,30 @@ SELECT CASE WHEN bool_and(present) THEN 'ready'
             ELSE 'missing' END FROM expected;
 """),
     "V59__Performance_Indexes_And_Trigger_Fix.sql": (59, """
-WITH expected(present) AS (VALUES
-    (NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'mavis_notifications_runtime_sessions' AND NOT tgisinternal)),
-    (to_regclass('idx_runtime_sessions_active_status') IS NOT NULL),
-    (to_regclass('idx_user_notifications_entity_action') IS NOT NULL),
-    (to_regclass('idx_workspaces_catalog') IS NOT NULL),
-    (to_regclass('idx_audit_logs_created_at') IS NOT NULL),
-    (to_regclass('idx_model_versions_runtime_session') IS NOT NULL),
-    (to_regclass('idx_submission_snapshots_asg_user_latest') IS NOT NULL),
-    (to_regclass('idx_jobs_source_snapshot') IS NOT NULL)
-)
-SELECT CASE WHEN bool_and(present) THEN 'ready'
-            WHEN bool_or(present) THEN 'partial'
-            ELSE 'missing' END FROM expected;
+SELECT CASE
+    WHEN to_regclass('runtime_sessions') IS NULL OR to_regclass('workspaces') IS NULL THEN 'partial'
+    WHEN NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'mavis_notifications_runtime_sessions' AND NOT tgisinternal)
+     AND to_regclass('idx_runtime_sessions_active_status') IS NOT NULL
+     AND to_regclass('idx_runtime_sessions_triggered_by_created') IS NOT NULL
+     AND to_regclass('idx_runtime_sessions_active_by_user') IS NOT NULL
+     AND to_regclass('idx_runtime_sessions_completed_at') IS NOT NULL
+     AND to_regclass('idx_user_notifications_entity_action') IS NOT NULL
+     AND to_regclass('idx_workspaces_catalog') IS NOT NULL
+     AND to_regclass('idx_workspaces_created_by') IS NOT NULL
+     AND to_regclass('idx_audit_logs_created_at') IS NOT NULL
+     AND to_regclass('idx_model_versions_runtime_session') IS NOT NULL
+     AND to_regclass('idx_submission_snapshots_asg_user_latest') IS NOT NULL
+     AND to_regclass('idx_users_created_at') IS NOT NULL
+     AND to_regclass('idx_users_status_role') IS NOT NULL
+     AND to_regclass('idx_jobs_source_snapshot') IS NOT NULL
+     AND to_regclass('idx_jobs_status_started') IS NOT NULL
+     AND to_regclass('idx_course_quiz_attempts_gradebook') IS NOT NULL
+     AND to_regclass('idx_course_lab_results_student_passed') IS NOT NULL
+     AND to_regclass('idx_projects_owner_created') IS NOT NULL
+     AND to_regclass('idx_projects_workspace_status') IS NOT NULL
+     AND to_regclass('idx_announcements_updated_at') IS NOT NULL
+    THEN 'ready'
+    ELSE 'missing' END;
 """),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
