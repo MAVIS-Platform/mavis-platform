@@ -55,6 +55,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
+  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -952,10 +953,17 @@ function AddContentDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
-      <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0">
+      <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden">
+        <DialogClose
+          aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
+          className="absolute top-4 right-6 z-20 inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+        >
+          <X className="size-4" aria-hidden="true" />
+          <span>{t("Exit", "Thoát")}</span>
+        </DialogClose>
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
           <div
-            className={`min-h-0 min-w-0 flex-1 px-6 py-5 ${
+            className={`min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 ${
               contentKind === "LESSON"
                 ? "flex flex-col overflow-hidden"
                 : "space-y-5 overflow-x-hidden overflow-y-auto"
