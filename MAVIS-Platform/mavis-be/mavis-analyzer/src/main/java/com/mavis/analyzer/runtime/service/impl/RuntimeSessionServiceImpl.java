@@ -1605,10 +1605,35 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
         User actor = currentActiveActorOrNull();
         boolean studentOnly = isStudentActor(actor);
         List<RuntimeSession> sessions = runtimeSessionRepository.findByProjectIdOrderByCreatedAtDesc(projectId);
-        return sessions.stream()
+        List<RuntimeSession> visible = sessions.stream()
                 .filter(s -> !studentOnly || (actor.getId() != null && s.getTriggeredBy() != null
                         && actor.getId().equals(s.getTriggeredBy().getId())))
-                .map(s -> studentOnly ? RuntimeSessionResponseDTO.redactForStudent(toSessionResponse(s)) : toSessionResponse(s))
+                .toList();
+        Map<UUID, UUID> enrichedModelIds = new HashMap<>();
+        if (visible.size() > 1 && modelVersionRepository != null) {
+            List<UUID> sessionIds = visible.stream()
+                    .map(RuntimeSession::getId)
+                    .filter(Objects::nonNull)
+                    .toList();
+            if (!sessionIds.isEmpty()) {
+                List<com.mavis.common.entity.ModelVersion> models =
+                        modelVersionRepository.findByRuntimeSessionIdInOrderByRevisionDesc(sessionIds);
+                if (models != null) {
+                    for (com.mavis.common.entity.ModelVersion mv : models) {
+                        if (mv.getRuntimeSession() != null && mv.getRuntimeSession().getId() != null) {
+                            enrichedModelIds.putIfAbsent(mv.getRuntimeSession().getId(), mv.getId());
+                        }
+                    }
+                }
+            }
+        }
+        return visible.stream()
+                .map(s -> {
+                    RuntimeSessionResponseDTO dto = visible.size() > 1
+                            ? toSessionResponse(s, enrichedModelIds.get(s.getId()))
+                            : toSessionResponse(s);
+                    return studentOnly ? RuntimeSessionResponseDTO.redactForStudent(dto) : dto;
+                })
                 .collect(Collectors.toList());
     }
 
@@ -1650,6 +1675,13 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
             enrichedId = modelVersionRepository.findFirstByRuntimeSessionIdOrderByRevisionDesc(session.getId())
                     .map(com.mavis.common.entity.ModelVersion::getId)
                     .orElse(null);
+        }
+        return toSessionResponse(session, enrichedId);
+    }
+
+    private RuntimeSessionResponseDTO toSessionResponse(RuntimeSession session, UUID enrichedId) {
+        if (session == null) {
+            return null;
         }
         RuntimeSessionResponseDTO dto = RuntimeSessionResponseDTO.fromEntity(session, null, enrichedId);
         if (dto != null && runtimeQueueCoordinator != null && "QUEUED".equalsIgnoreCase(session.getExecutionStatus())) {

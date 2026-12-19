@@ -126,7 +126,8 @@ SELECT CASE WHEN bool_and(present) THEN 'ready'
     "V49__Scope_And_Deduplicate_Notifications.sql": (49, """
 SELECT CASE
     WHEN to_regprocedure('mavis_business_notifications()') IS NULL THEN 'partial'
-    WHEN pg_get_functiondef('mavis_business_notifications()'::regprocedure) LIKE '%v49_notification_scope_dedupe%' THEN 'ready'
+    WHEN pg_get_functiondef('mavis_business_notifications()'::regprocedure) LIKE '%v49_notification_scope_dedupe%'
+      OR pg_get_functiondef('mavis_business_notifications()'::regprocedure) LIKE '%Deliberately no inbox notification%' THEN 'ready'
     ELSE 'missing' END;
 """),
     "V50__Lecturer_Submission_Notification_Workflow.sql": (50, """
@@ -203,6 +204,21 @@ SELECT CASE
     WHEN pg_get_functiondef(to_regprocedure('mavis_course_lifecycle_notification()')) LIKE '%v_event_key%' THEN 'ready'
     ELSE 'missing' END;
 """),
+    "V56__Disable_Runtime_Session_Notifications.sql": (56, """
+SELECT CASE
+    WHEN to_regprocedure('mavis_business_notifications()') IS NULL THEN 'partial'
+    WHEN pg_get_functiondef('mavis_business_notifications()'::regprocedure) LIKE '%Deliberately no inbox notification%' THEN 'ready'
+    ELSE 'missing' END;
+"""),
+    "V57__Quiz_Pass_Threshold_Gte_70.sql": (57, """
+CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions (
+    migration_version INTEGER PRIMARY KEY,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+SELECT CASE
+    WHEN EXISTS (SELECT FROM mavis_deployment_schema_versions WHERE migration_version = 57) THEN 'ready'
+    ELSE 'missing' END;
+"""),
     "V58__Course_Lab_List.sql": (58, """
 WITH expected(present) AS (VALUES
     (to_regclass('course_lab_list_entries') IS NOT NULL),
@@ -212,6 +228,21 @@ WITH expected(present) AS (VALUES
     (EXISTS (SELECT FROM pg_constraint
              WHERE conrelid = to_regclass('course_lab_list_entries')
              AND conname = 'uq_course_lab_list_workspace_assignment' AND contype = 'u'))
+)
+SELECT CASE WHEN bool_and(present) THEN 'ready'
+            WHEN bool_or(present) THEN 'partial'
+            ELSE 'missing' END FROM expected;
+"""),
+    "V59__Performance_Indexes_And_Trigger_Fix.sql": (59, """
+WITH expected(present) AS (VALUES
+    (NOT EXISTS (SELECT FROM pg_trigger WHERE tgname = 'mavis_notifications_runtime_sessions' AND NOT tgisinternal)),
+    (to_regclass('idx_runtime_sessions_active_status') IS NOT NULL),
+    (to_regclass('idx_user_notifications_entity_action') IS NOT NULL),
+    (to_regclass('idx_workspaces_catalog') IS NOT NULL),
+    (to_regclass('idx_audit_logs_created_at') IS NOT NULL),
+    (to_regclass('idx_model_versions_runtime_session') IS NOT NULL),
+    (to_regclass('idx_submission_snapshots_asg_user_latest') IS NOT NULL),
+    (to_regclass('idx_jobs_source_snapshot') IS NOT NULL)
 )
 SELECT CASE WHEN bool_and(present) THEN 'ready'
             WHEN bool_or(present) THEN 'partial'
@@ -483,14 +514,14 @@ class PostgresClient:
 
     def apply(self, migration):
         deployment_marker = ""
-        if self.migration_version == 53:
-            deployment_marker = """
+        if self.migration_version in (53, 57):
+            deployment_marker = f"""
 CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions (
     migration_version INTEGER PRIMARY KEY,
     applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO mavis_deployment_schema_versions (migration_version)
-VALUES (53)
+VALUES ({self.migration_version})
 ON CONFLICT (migration_version) DO NOTHING;
 """
         script = (

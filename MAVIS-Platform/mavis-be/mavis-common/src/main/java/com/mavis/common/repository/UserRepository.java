@@ -5,6 +5,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
 
 import java.util.Collection;
@@ -35,5 +36,8 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     @EntityGraph(attributePaths = {"role"})
     List<User> findAllByOrderByCreatedAtDesc();
+
+    @Query("SELECT UPPER(COALESCE(u.status, '')), UPPER(COALESCE(r.code, '')), COUNT(u) FROM User u LEFT JOIN u.role r GROUP BY UPPER(COALESCE(u.status, '')), UPPER(COALESCE(r.code, ''))")
+    List<Object[]> countUsersGroupedByStatusAndRole();
 }
 

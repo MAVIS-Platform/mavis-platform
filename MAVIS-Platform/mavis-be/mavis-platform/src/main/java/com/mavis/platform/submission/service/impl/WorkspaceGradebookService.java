@@ -404,13 +404,12 @@ public class WorkspaceGradebookService {
         try {
             String placeholders = String.join(",", assignmentIds.stream().map(id -> "?").toList());
             jdbcTemplate.query(
-                    "SELECT assignment_id, pass_percent, questions::text FROM course_quizzes WHERE assignment_id IN ("
+                    "SELECT assignment_id, pass_percent, jsonb_array_length(questions) FROM course_quizzes WHERE assignment_id IN ("
                             + placeholders + ") ORDER BY version ASC",
                     (rs) -> {
                         UUID aId = rs.getObject(1, UUID.class);
                         int passPercent = rs.getInt(2);
-                        String qText = rs.getString(3);
-                        int count = estimateJsonArraySize(qText);
+                        int count = rs.getInt(3);
                         map.put(aId, new QuizSummary(passPercent, count));
                     },
                     assignmentIds.toArray());

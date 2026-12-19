@@ -29,6 +29,8 @@ public interface AssignmentRepository extends JpaRepository<Assignment, UUID> {
 
     long countByWorkspaceId(UUID workspaceId);
 
+    long countByLabOrderIsNotNull();
+
     @Query("SELECT a.workspace.id, COUNT(a.id) FROM Assignment a WHERE a.workspace.id IN :workspaceIds GROUP BY a.workspace.id")
     List<Object[]> countAssignmentsByWorkspaceIds(@Param("workspaceIds") Collection<UUID> workspaceIds);
 

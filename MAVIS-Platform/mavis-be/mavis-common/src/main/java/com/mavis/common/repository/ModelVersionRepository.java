@@ -8,6 +8,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -31,6 +32,7 @@ public interface ModelVersionRepository extends JpaRepository<ModelVersion, UUID
 
     List<ModelVersion> findByRuntimeSessionId(UUID runtimeSessionId);
     Optional<ModelVersion> findFirstByRuntimeSessionIdOrderByRevisionDesc(UUID runtimeSessionId);
+    List<ModelVersion> findByRuntimeSessionIdInOrderByRevisionDesc(Collection<UUID> runtimeSessionIds);
 
     boolean existsBySourceSnapshotId(UUID sourceSnapshotId);
 }

@@ -864,9 +864,25 @@ public class CourseAuthoringService {
     }
 
     private CourseView view(CourseDefinition course) {
-        List<ModuleView> moduleViews = modules.findByCourseIdOrderByPositionAsc(course.getId()).stream().map(module ->
+        List<CourseModule> moduleList = modules.findByCourseIdOrderByPositionAsc(course.getId());
+        Map<UUID, List<CourseItem>> itemsByModule = new java.util.LinkedHashMap<>();
+        if (moduleList.size() == 1) {
+            UUID onlyId = moduleList.getFirst().getId();
+            itemsByModule.put(onlyId, items.findByModuleIdOrderByPositionAsc(onlyId));
+        } else if (moduleList.size() > 1) {
+            List<UUID> moduleIds = moduleList.stream().map(CourseModule::getId).toList();
+            List<CourseItem> allItems = items.findByModuleIdInOrderByPositionAsc(moduleIds);
+            if (allItems != null) {
+                for (CourseItem item : allItems) {
+                    if (item.getModule() != null && item.getModule().getId() != null) {
+                        itemsByModule.computeIfAbsent(item.getModule().getId(), k -> new ArrayList<>()).add(item);
+                    }
+                }
+            }
+        }
+        List<ModuleView> moduleViews = moduleList.stream().map(module ->
                 new ModuleView(module.getId(), module.getTitle(), module.getDescription(), module.getPosition(), module.getPrerequisiteModuleId(),
-                        items.findByModuleIdOrderByPositionAsc(module.getId()).stream().map(item ->
+                        itemsByModule.getOrDefault(module.getId(), List.of()).stream().map(item ->
                                 new ItemView(item.getId(), item.getItemType(), item.getTitle(), item.getDescription(),
                                         item.getPosition(), item.getAssignmentId(), item.getContent(), item.isRequired())).toList())
         ).toList();

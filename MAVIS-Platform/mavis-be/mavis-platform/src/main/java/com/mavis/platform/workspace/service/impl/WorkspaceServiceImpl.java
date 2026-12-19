@@ -135,6 +135,12 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     @Override
     @Transactional(readOnly = true)
     public List<WorkspaceResponseDTO> getMyWorkspaces() {
+        return getMyWorkspaces(true);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<WorkspaceResponseDTO> getMyWorkspaces(boolean includeMembers) {
         User currentActor = accessPolicyService.requireCurrentActiveUser();
         UUID currentUserId = SecurityUtils.getCurrentUserId();
         boolean isSystemAdmin = isSystemAdmin(currentActor);
@@ -173,11 +179,13 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         }
 
         Map<UUID, List<WorkspaceMemberResponseDTO>> membersByWorkspace = new HashMap<>();
-        for (WorkspaceMember wm : workspaceMemberRepository.findByWorkspaceIdInOrderByJoinedAtAsc(workspaceIds)) {
-            if (wm.getWorkspace() != null && wm.getWorkspace().getId() != null) {
-                membersByWorkspace
-                        .computeIfAbsent(wm.getWorkspace().getId(), k -> new ArrayList<>())
-                        .add(toMemberDto(wm.getWorkspace().getId(), wm));
+        if (includeMembers) {
+            for (WorkspaceMember wm : workspaceMemberRepository.findByWorkspaceIdInOrderByJoinedAtAsc(workspaceIds)) {
+                if (wm.getWorkspace() != null && wm.getWorkspace().getId() != null) {
+                    membersByWorkspace
+                            .computeIfAbsent(wm.getWorkspace().getId(), k -> new ArrayList<>())
+                            .add(toMemberDto(wm.getWorkspace().getId(), wm));
+                }
             }
         }
 

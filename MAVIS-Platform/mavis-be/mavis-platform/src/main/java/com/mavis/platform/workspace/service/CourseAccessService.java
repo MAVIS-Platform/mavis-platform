@@ -613,17 +613,18 @@ public class CourseAccessService {
     public KeyStatus keyStatus(UUID workspaceId) {
         access.requireWorkspaceLecturer(workspaceId);
         int enrolled = jdbc.queryForObject("SELECT count(*) FROM workspace_members WHERE workspace_id=? AND member_role='STUDENT'", Integer.class, workspaceId);
+        Integer maxStudents = workspaces.findById(workspaceId).map(Workspace::getMaxStudents).orElse(null);
         return jdbc.query("""
                 SELECT k.code, k.expires_at, k.is_active AND k.revoked_at IS NULL AND k.expires_at > now()
                        AND w.status = 'ACTIVE' AS active
                 FROM course_passkeys k JOIN workspaces w ON w.id = k.workspace_id
                 WHERE k.workspace_id = ?
                 ORDER BY k.created_at DESC, k.expires_at DESC
+                LIMIT 1
                 """, (rs, row) -> new KeyStatus(rs.getObject("expires_at", OffsetDateTime.class),
-                rs.getBoolean("active"), workspaces.findById(workspaceId).map(Workspace::getMaxStudents).orElse(null), enrolled,
+                rs.getBoolean("active"), maxStudents, enrolled,
                 rs.getString("code")), workspaceId)
-                .stream().findFirst().orElse(new KeyStatus(null, false,
-                        workspaces.findById(workspaceId).map(Workspace::getMaxStudents).orElse(null), enrolled, null));
+                .stream().findFirst().orElse(new KeyStatus(null, false, maxStudents, enrolled, null));
     }
 
     public void revoke(UUID workspaceId) {

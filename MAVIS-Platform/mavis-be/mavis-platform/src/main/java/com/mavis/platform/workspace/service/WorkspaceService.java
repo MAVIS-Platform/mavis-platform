@@ -8,6 +8,9 @@ import java.util.UUID;
 public interface WorkspaceService {
     WorkspaceResponseDTO createWorkspace(WorkspaceCreateRequest request);
     List<WorkspaceResponseDTO> getMyWorkspaces();
+    default List<WorkspaceResponseDTO> getMyWorkspaces(boolean includeMembers) {
+        return getMyWorkspaces();
+    }
     WorkspaceResponseDTO getWorkspaceById(UUID workspaceId);
     WorkspaceResponseDTO updateWorkspace(UUID workspaceId, WorkspaceUpdateRequest request);
     WorkspaceResponseDTO archiveWorkspace(UUID workspaceId);

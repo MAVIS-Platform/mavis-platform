@@ -252,15 +252,18 @@ class AdminPortalServiceImplTest {
 
     @Test
     void dashboardStatsCountsBothLockedAndInactiveUsersAndQueuedSessions() {
-        User uLocked = User.builder().id(UUID.randomUUID()).status("LOCKED").role(studentRole).build();
-        User uInactive = User.builder().id(UUID.randomUUID()).status("INACTIVE").role(studentRole).build();
-        when(userRepository.findAllByOrderByCreatedAtDesc()).thenReturn(List.of(user, uLocked, uInactive));
+        when(userRepository.countUsersGroupedByStatusAndRole()).thenReturn(List.of(
+                new Object[]{"ACTIVE", "STUDENT", 1L},
+                new Object[]{"LOCKED", "STUDENT", 1L},
+                new Object[]{"INACTIVE", "STUDENT", 1L}
+        ));
         when(runtimeSessionRepository.countByExecutionStatusIn(any())).thenReturn(3L);
 
         AdminDashboardStatsDTO stats = adminPortalService.getDashboardStats();
         assertThat(stats.getLockedUsers()).isEqualTo(2L);
         assertThat(stats.getActiveStudents()).isEqualTo(1L);
         assertThat(stats.getRunningRuntimeSessions()).isEqualTo(3L);
+        verify(userRepository, never()).findAllByOrderByCreatedAtDesc();
     }
 
     @Test

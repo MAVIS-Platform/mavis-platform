@@ -204,29 +204,29 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         long totalRuntimeSessions = runtimeSessionRepository.count();
         long totalSubmissions = submissionSnapshotRepository.count();
 
-        List<User> allUsers = userRepository.findAllByOrderByCreatedAtDesc();
         long activeLecturers = 0;
         long activeStudents = 0;
         long pendingUsers = 0;
         long lockedUsers = 0;
-        if (allUsers != null) {
-            for (User u : allUsers) {
-                String st = u.getStatus() == null ? "" : u.getStatus().toUpperCase(Locale.ROOT);
-                String rc = u.getRole() != null && u.getRole().getCode() != null
-                        ? u.getRole().getCode().toUpperCase(Locale.ROOT)
-                        : "";
+        List<Object[]> userCounts = userRepository.countUsersGroupedByStatusAndRole();
+        if (userCounts != null) {
+            for (Object[] row : userCounts) {
+                if (row == null || row.length < 3 || row[2] == null) continue;
+                String st = row[0] == null ? "" : row[0].toString().toUpperCase(Locale.ROOT);
+                String rc = row[1] == null ? "" : row[1].toString().toUpperCase(Locale.ROOT);
+                long cnt = ((Number) row[2]).longValue();
                 if ("ACTIVE".equals(st)) {
-                    if ("LECTURER".equals(rc)) activeLecturers++;
-                    else if ("STUDENT".equals(rc)) activeStudents++;
+                    if ("LECTURER".equals(rc)) activeLecturers += cnt;
+                    else if ("STUDENT".equals(rc)) activeStudents += cnt;
                 } else if ("PENDING_VERIFICATION".equals(st)) {
-                    pendingUsers++;
+                    pendingUsers += cnt;
                 } else if ("LOCKED".equals(st) || "INACTIVE".equals(st)) {
-                    lockedUsers++;
+                    lockedUsers += cnt;
                 }
             }
         }
         long guidedLabs = assignmentRepository != null
-                ? assignmentRepository.findAll().stream().filter(a -> a.getLabOrder() != null).count()
+                ? assignmentRepository.countByLabOrderIsNotNull()
                 : 0L;
 
         return AdminDashboardStatsDTO.builder()

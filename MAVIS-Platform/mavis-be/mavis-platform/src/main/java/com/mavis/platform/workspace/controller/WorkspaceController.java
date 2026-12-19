@@ -28,8 +28,9 @@ public class WorkspaceController {
 
     @GetMapping
     @Operation(summary = "Lấy danh sách lớp học của tôi", description = "Trả về danh sách các workspace mà người dùng là người tạo hoặc thành viên")
-    public ApiResponse<List<WorkspaceResponseDTO>> getMyWorkspaces() {
-        return ApiResponse.success(workspaceService.getMyWorkspaces());
+    public ApiResponse<List<WorkspaceResponseDTO>> getMyWorkspaces(
+            @RequestParam(defaultValue = "true") boolean includeMembers) {
+        return ApiResponse.success(workspaceService.getMyWorkspaces(includeMembers));
     }
 
     @GetMapping("/{id}")

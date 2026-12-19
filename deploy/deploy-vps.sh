@@ -343,11 +343,29 @@ if [ -e "$course_lifecycle_trigger_fix" ]; then
   compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
     python3 "$schema_tool" "$course_lifecycle_trigger_fix" /opt/mavis/db-backups/course-lifecycle-trigger-before-v55.dump
 fi
+disable_runtime_notifications_migration="$incoming/V56__Disable_Runtime_Session_Notifications.sql"
+if [ -e "$disable_runtime_notifications_migration" ]; then
+  test -f "$course_lifecycle_trigger_fix" && test -f "$schema_tool" || { echo "Incomplete Disable Runtime Notifications schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$disable_runtime_notifications_migration" /opt/mavis/db-backups/runtime-notif-before-v56.dump
+fi
+quiz_pass_gte70_migration="$incoming/V57__Quiz_Pass_Threshold_Gte_70.sql"
+if [ -e "$quiz_pass_gte70_migration" ]; then
+  test -f "$disable_runtime_notifications_migration" && test -f "$schema_tool" || { echo "Incomplete Quiz Pass >= 70 schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$quiz_pass_gte70_migration" /opt/mavis/db-backups/quiz-pass-gte70-before-v57.dump
+fi
 course_lab_list_migration="$incoming/V58__Course_Lab_List.sql"
 if [ -e "$course_lab_list_migration" ]; then
-  test -f "$course_lifecycle_trigger_fix" && test -f "$schema_tool" || { echo "Incomplete Course Lab List schema package"; exit 1; }
+  test -f "$quiz_pass_gte70_migration" && test -f "$schema_tool" || { echo "Incomplete Course Lab List schema package"; exit 1; }
   compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
     python3 "$schema_tool" "$course_lab_list_migration" /opt/mavis/db-backups/course-lab-list-before-v58.dump
+fi
+perf_indexes_migration="$incoming/V59__Performance_Indexes_And_Trigger_Fix.sql"
+if [ -e "$perf_indexes_migration" ]; then
+  test -f "$course_lab_list_migration" && test -f "$schema_tool" || { echo "Incomplete Performance Indexes schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$perf_indexes_migration" /opt/mavis/db-backups/perf-indexes-before-v59.dump
 fi
 # Ensure persistent data volume upload and worker directories are writable by app user 1654:1654
 docker run --rm --mount source=mavis_data,target=/data alpine:3.20 sh -c "mkdir -p /data/uploads /data/worker-artifacts && chown -R 1654:1654 /data/uploads /data/worker-artifacts" >/dev/null 2>&1 || true

@@ -96,7 +96,10 @@ class MigrationTest(unittest.TestCase):
             ("V53__Quiz_Pass_Threshold_Above_70.sql", 53, "mavis_deployment_schema_versions"),
             ("V54__Course_Pause_Lifecycle.sql", 54, "course_pause_reason"),
             ("V55__Fix_Course_Lifecycle_Notification_Trigger.sql", 55, "v_event_key"),
+            ("V56__Disable_Runtime_Session_Notifications.sql", 56, "Deliberately no inbox notification"),
+            ("V57__Quiz_Pass_Threshold_Gte_70.sql", 57, "mavis_deployment_schema_versions"),
             ("V58__Course_Lab_List.sql", 58, "course_lab_list_entries"),
+            ("V59__Performance_Indexes_And_Trigger_Fix.sql", 59, "idx_runtime_sessions_active_status"),
         ):
             registered, probe = module.MIGRATIONS[filename]
             self.assertEqual(registered, version)
@@ -108,11 +111,13 @@ class MigrationTest(unittest.TestCase):
                 self.assertEqual(client.probe(), "missing")
                 self.assertIn("-q", run.call_args.args)
                 self.assertIn(marker, run.call_args.args[-1])
-                if version == 53:
+                if version == 49:
+                    self.assertIn("Deliberately no inbox notification", run.call_args.args[-1])
+                if version in (53, 57):
                     self.assertIn("CREATE TABLE IF NOT EXISTS mavis_deployment_schema_versions", run.call_args.args[-1])
                 client.apply(migration)
                 self.assertIn(f"pg_advisory_xact_lock(1296127049, {version})".encode(), run.call_args.kwargs["input_data"])
-                if version == 53:
+                if version in (53, 57):
                     self.assertIn(b"INSERT INTO mavis_deployment_schema_versions", run.call_args.kwargs["input_data"])
 
     def test_tls_url_preserves_connection_identity(self):
