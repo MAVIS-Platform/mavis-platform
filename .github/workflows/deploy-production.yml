@@ -168,7 +168,9 @@ jobs:
     needs: images
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # A production rollout may legitimately include image pulls, database backups/migrations,
+    # a bounded Studio-session drain, and post-deploy health checks/rollback.
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: read
