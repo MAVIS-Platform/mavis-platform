@@ -1331,8 +1331,18 @@ export function CourseBuilder({
       if (target?.closest("[data-speed-dial-root]")) return;
       setContentMenuModuleId(null);
     };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setContentMenuModuleId(null);
+      }
+    };
     window.addEventListener("pointerdown", onPointerDown);
-    return () => window.removeEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [contentMenuModuleId]);
 
   const editingItemId = editingItem?.itemId ?? null;

@@ -402,6 +402,7 @@ test("C6.1 & C6.2: Admin index, oversight, reactive forms, no-traceId-on-4xx acr
   assert.match(courseBuilder, /anyDrawerStateOpen = Boolean\([\s\S]*contentMenuModuleId/);
   assert.match(courseBuilder, /data-speed-dial-root/);
   assert.match(courseBuilder, /window\.addEventListener\("pointerdown", onPointerDown\)/);
+  assert.match(courseBuilder, /window\.addEventListener\("keydown", onKeyDown, true\)/);
   assert.match(courseBuilder, /Đã thêm \$\{viLabel\} vào mốc\./);
   assert.doesNotMatch(courseBuilder, /Đã thêm \$\{label\} vào mốc\./);
 
