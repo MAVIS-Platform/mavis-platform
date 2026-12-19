@@ -82,4 +82,32 @@ public class InMemoryJobQueueTests
         Assert.Contains("proj-123", job.PayloadJson);
         Assert.Contains("[1,2,3]", job.PayloadJson);
     }
+
+    [Fact]
+    public async Task PrunesCompletedRecordsByTtlAndMaxCap()
+    {
+        var now = new DateTimeOffset(2026, 12, 19, 12, 0, 0, TimeSpan.Zero);
+        var queue = new Infrastructure.Jobs.InMemoryJobQueue(TimeSpan.FromMinutes(30), maxRecords: 2, () => now);
+
+        var id1 = await queue.EnqueueAsync("Job", new { Index = 1 });
+        await queue.DequeueAsync();
+        await queue.SetResultAsync(id1, "{\"ok\":1}");
+        await queue.CompleteAsync(id1, success: true);
+
+        var id2 = await queue.EnqueueAsync("Job", new { Index = 2 });
+        await queue.DequeueAsync();
+        await queue.CompleteAsync(id2, success: true);
+
+        now = now.AddMinutes(5);
+        var id3 = await queue.EnqueueAsync("Job", new { Index = 3 });
+        await queue.DequeueAsync();
+        await queue.CompleteAsync(id3, success: true);
+        Assert.Null(await queue.GetStatusAsync(id1));
+        Assert.NotNull(await queue.GetStatusAsync(id3));
+
+        now = now.AddMinutes(31);
+        await queue.EnqueueAsync("Job", new { Index = 4 });
+        Assert.Null(await queue.GetStatusAsync(id2));
+        Assert.Null(await queue.GetStatusAsync(id3));
+    }
 }

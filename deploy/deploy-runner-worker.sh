@@ -33,10 +33,22 @@ keys = {l.split('=', 1)[0]: l.split('=', 1)[1] for l in lines if '=' in l and no
 if Path('/var/run/docker.sock').exists():
     lines = [l for l in lines if not l.startswith('DOCKER_GID=')]
     lines.append('DOCKER_GID=' + str(Path('/var/run/docker.sock').stat().st_gid))
-# Auto-migrate legacy fixed worker slot caps (1/2/3 or unset) to 0 (Elastic Uncapped).
-if keys.get('MAVIS_WORKER_CONCURRENCY', '') in ('', '1', '2', '3'):
+# Compute safe host-RAM worker concurrency ONLY when unset or 0; preserve explicit positive operator overrides.
+mem_kb = 0
+meminfo = Path('/proc/meminfo')
+if meminfo.exists():
+    for mline in meminfo.read_text().splitlines():
+        if mline.startswith('MemTotal:'):
+            parts = mline.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                mem_kb = int(parts[1])
+            break
+host_ram_mib = mem_kb // 1024 if mem_kb > 0 else 8192
+safe_concurrency = max(2, min(12, (host_ram_mib - 4500) // 1536))
+existing_conc = keys.get('MAVIS_WORKER_CONCURRENCY', '').strip()
+if existing_conc in ('', '0'):
     lines = [l for l in lines if not l.startswith('MAVIS_WORKER_CONCURRENCY=')]
-    lines.append('MAVIS_WORKER_CONCURRENCY=0')
+    lines.append(f'MAVIS_WORKER_CONCURRENCY={safe_concurrency}')
 p.write_text('\n'.join(lines) + '\n')
 p.chmod(0o600)
 PY

@@ -57,7 +57,8 @@ public static class ComposeOverrideBuilder
             var config = new Dictionary<string, object>
             {
                 ["cap_drop"] = new[] { "ALL" }, ["security_opt"] = new[] { "no-new-privileges:true" },
-                ["pids_limit"] = 256, ["mem_limit"] = profile.MemoryMiB + "m", ["cpus"] = profile.Cpus,
+                ["pids_limit"] = 256, ["mem_limit"] = profile.MemoryMiB + "m", ["memswap_limit"] = profile.MemoryMiB + "m", ["cpus"] = profile.Cpus,
+                ["logging"] = new { driver = "json-file", options = new Dictionary<string, string> { ["max-size"] = "10m", ["max-file"] = "2" } },
                 // Under gVisor/Kata user-space kernel isolation, workloads may safely write to ephemeral container rootfs.
                 ["read_only"] = !(useKernelSandbox && writableRootfsUnderKernelSandbox),
                 ["tmpfs"] = new[] { "/tmp:rw,noexec,nosuid,size=64m" }, ["restart"] = "no",
@@ -142,7 +143,8 @@ public static class ComposeOverrideBuilder
         {
             image = profile.CollectorImage, command = new[] { "--config=/etc/mavis-collector.yaml" },
             cap_drop = new[] { "ALL" }, security_opt = new[] { "no-new-privileges:true" }, read_only = true,
-            mem_limit = collectorMem + "m", cpus = collectorCpus, pids_limit = 64, networks = new[] { "default" },
+            mem_limit = collectorMem + "m", memswap_limit = collectorMem + "m", cpus = collectorCpus, pids_limit = 64, networks = new[] { "default" },
+            logging = new { driver = "json-file", options = new Dictionary<string, string> { ["max-size"] = "10m", ["max-file"] = "2" } },
             user = "0:0",
             volumes = new object[] {
                 new { type = "bind", source = collectorConfigPath, target = "/etc/mavis-collector.yaml", read_only = true },

@@ -93,6 +93,17 @@ public static class WorkerPoolLoop
             using var timer = new PeriodicTimer(hygienePeriod);
             try
             {
+                // Run hygiene immediately on startup instead of waiting a full interval for orphan cleanup.
+                try
+                {
+                    var initialActive = new HashSet<string>(activeProjects.Values, StringComparer.Ordinal);
+                    await RunMaintenanceCycleAsync(java, docker, stateRoot, initialActive, workerId, maintenanceCts.Token);
+                }
+                catch (OperationCanceledException) when (maintenanceCts.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[worker:{workerId}] startup maintenance error={ex.GetType().Name}:{ex.Message}");
+                }
                 while (await timer.WaitForNextTickAsync(maintenanceCts.Token))
                 {
                     try
@@ -119,6 +130,13 @@ public static class WorkerPoolLoop
                 try
                 {
                     var hostTelemetry = ElasticResourceAllocator.ProbeHost(stateRoot);
+                    if (!ElasticResourceAllocator.HasSufficientHeadroom(hostTelemetry))
+                    {
+                        slots?.Release();
+                        Console.Error.WriteLine($"[worker:{workerId}] low RAM headroom ({hostTelemetry.RamAvailableMiB} MiB available); deferring job claim");
+                        await Task.Delay(baseDelay, ct);
+                        continue;
+                    }
                     claim = await java.ClaimWorkerJobAsync(
                         workerId, effectiveRuntime, ct, hostTelemetry, activeProjects.Count, concurrency);
                     errorBackoffMs = 2000;
@@ -214,7 +232,7 @@ public static class WorkerPoolLoop
             var remaining = activeTasks.Values.ToArray();
             if (remaining.Length > 0)
             {
-                try { await Task.WhenAll(remaining).WaitAsync(TimeSpan.FromSeconds(30)); }
+                try { await Task.WhenAll(remaining).WaitAsync(TimeSpan.FromSeconds(90)); }
                 catch { /* Bounded graceful drain on worker shutdown. */ }
             }
         }
@@ -442,7 +460,15 @@ public static class WorkerPoolLoop
                 if (IsProjectLeaseHeld(stateRoot, project)) continue;
                 var down = await docker.RunAsync(["compose", "-p", project, "down", "-v", "--remove-orphans"], stateRoot, 30, ct);
                 if (down.ExitCode == 0)
+                {
                     orphansReaped++;
+                }
+                else
+                {
+                    // Fallback cleanup by compose project label if compose down fails (e.g. deleted compose dir).
+                    var fallbackOk = await ForceRemoveOrphanProjectByLabelAsync(docker, stateRoot, project, ct);
+                    if (fallbackOk) orphansReaped++;
+                }
             }
         }
 
@@ -488,6 +514,37 @@ public static class WorkerPoolLoop
             $"[worker:{workerId}] hygiene hostStateFreeMiB={hostStateFreeMiB} orphansReaped={orphansReaped} " +
             $"sandboxImagesRemoved={sandboxImagesRemoved} stateRemoved={stateRemoved} deliveredPending={delivered}");
         return new MaintenanceReport(delivered, orphansReaped, sandboxImagesRemoved, stateRemoved, hostStateFreeMiB);
+    }
+
+    private static async Task<bool> ForceRemoveOrphanProjectByLabelAsync(
+        IDockerCommands docker, string stateRoot, string project, CancellationToken ct)
+    {
+        var removedAny = false;
+        var ids = await docker.RunAsync(["ps", "-aq", "--filter", "label=com.docker.compose.project=" + project], stateRoot, 15, ct);
+        if (ids.ExitCode == 0 && !string.IsNullOrWhiteSpace(ids.StandardOutput))
+        {
+            var args = new List<string> { "rm", "-f" };
+            args.AddRange(ids.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()));
+            if (args.Count > 2)
+            {
+                var rm = await docker.RunAsync(args, stateRoot, 20, ct);
+                if (rm.ExitCode == 0) removedAny = true;
+            }
+        }
+        var netRm = await docker.RunAsync(["network", "rm", project + "_default"], stateRoot, 15, ct);
+        if (netRm.ExitCode == 0) removedAny = true;
+        var vols = await docker.RunAsync(["volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project], stateRoot, 15, ct);
+        if (vols.ExitCode == 0 && !string.IsNullOrWhiteSpace(vols.StandardOutput))
+        {
+            var volArgs = new List<string> { "volume", "rm", "-f" };
+            volArgs.AddRange(vols.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()));
+            if (volArgs.Count > 3)
+            {
+                var volRm = await docker.RunAsync(volArgs, stateRoot, 15, ct);
+                if (volRm.ExitCode == 0) removedAny = true;
+            }
+        }
+        return removedAny;
     }
 
     internal static bool IsProjectLeaseHeld(string stateRoot, string project)

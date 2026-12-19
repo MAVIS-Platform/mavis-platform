@@ -7,11 +7,14 @@ services:
       context: ..
       dockerfile: MAVIS-Platform/mavis-be/Dockerfile
     restart: unless-stopped
+    mem_limit: ${MAVIS_BE_MEM_LIMIT:-2g}
+    cpus: ${MAVIS_BE_CPUS:-2.0}
+    pids_limit: 512
     env_file: ${MAVIS_ENV_FILE:-../.env.backend.local}
     environment:
       SPRING_PROFILES_ACTIVE: cloud
       SERVER_PORT: "8080"
-      JAVA_TOOL_OPTIONS: ${MAVIS_JAVA_TOOL_OPTIONS:--XX:+UseG1GC -XX:MaxRAMPercentage=60.0 -XX:+ExitOnOutOfMemoryError -XX:MaxGCPauseMillis=200}
+      JAVA_TOOL_OPTIONS: ${MAVIS_JAVA_TOOL_OPTIONS:--XX:+UseG1GC -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError -XX:MaxGCPauseMillis=200}
       MAVIS_DB_URL: ${MAVIS_DB_URL:?Set MAVIS_DB_URL in deploy/.env}
       MAVIS_DB_USERNAME: ${MAVIS_DB_USERNAME:?Set MAVIS_DB_USERNAME in deploy/.env}
       MAVIS_DB_PASSWORD: ${MAVIS_DB_PASSWORD:?Set MAVIS_DB_PASSWORD in deploy/.env}
@@ -83,6 +86,9 @@ services:
       context: ..
       dockerfile: MAVIS.Worker/Dockerfile.production
     restart: unless-stopped
+    mem_limit: ${MAVIS_WORKER_MEM_LIMIT:-1g}
+    cpus: ${MAVIS_WORKER_CPUS:-1.5}
+    pids_limit: 256
     environment:
       ASPNETCORE_URLS: http://+:8080
       ASPNETCORE_ENVIRONMENT: Production
@@ -106,8 +112,12 @@ services:
       args:
         NEXT_PUBLIC_DRAWIO_URL: ${NEXT_PUBLIC_DRAWIO_URL:-https://maviss.site/drawio}
     restart: unless-stopped
+    mem_limit: ${MAVIS_FE_MEM_LIMIT:-768m}
+    cpus: ${MAVIS_FE_CPUS:-1.0}
+    pids_limit: 256
     environment:
       MAVIS_API_MODE: backend
+      NODE_OPTIONS: ${MAVIS_NODE_OPTIONS:---max-old-space-size=512}
       MAVIS_JAVA_URL: http://backend:8080
       MAVIS_AI_USAGE_INGEST_KEY: ${MAVIS_AI_USAGE_INGEST_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}

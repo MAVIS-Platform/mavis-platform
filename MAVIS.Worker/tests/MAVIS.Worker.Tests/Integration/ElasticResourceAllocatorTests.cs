@@ -33,16 +33,18 @@ public sealed class ElasticResourceAllocatorTests
         var small10 = ElasticResourceAllocator.ComputeSlice(smallHost, profile, appContainerCount: 3, infraContainerCount: 2, activeSessions: 10);
         var small30 = ElasticResourceAllocator.ComputeSlice(smallHost, profile, appContainerCount: 3, infraContainerCount: 2, activeSessions: 30);
 
-        // 3 users on 4c/8GB stay smooth; 10 users slice smaller; 30 users slice even smaller down to floors.
-        Assert.Equal(512, small3.MemoryMiB);
+        // 3 users on 4c/8GB (6000 MiB available - 1024 MiB headroom) stay bounded without overcommit; 10/30 hit safe 256m floor.
+        Assert.InRange(small3.MemoryMiB, 300, 512);
         Assert.True(small3.Cpus > small10.Cpus, $"Expected 3-user CPU ({small3.Cpus}) > 10-user CPU ({small10.Cpus})");
         Assert.True(small10.Cpus > small30.Cpus, $"Expected 10-user CPU ({small10.Cpus}) > 30-user CPU ({small30.Cpus})");
         Assert.True(small3.MemoryMiB > small10.MemoryMiB);
-        Assert.True(small10.MemoryMiB > small30.MemoryMiB);
+        Assert.Equal(256, small10.MemoryMiB);
+        Assert.Equal(256, small30.MemoryMiB);
         Assert.True(small3.CpuShares > small10.CpuShares && small10.CpuShares > small30.CpuShares);
-        Assert.InRange(small30.MemoryMiB, 64, 128);
         Assert.InRange(small30.Cpus, 0.05, 0.15);
         Assert.True(small30.MemoryReservationMiB <= small30.MemoryMiB);
+        Assert.True(ElasticResourceAllocator.HasSufficientHeadroom(smallHost));
+        Assert.False(ElasticResourceAllocator.HasSufficientHeadroom(smallHost with { RamAvailableMiB = 800 }));
 
         // Upgrading hardware to 16c/32GB automatically gives 10 users full smooth resources without any code/config change.
         var big10 = ElasticResourceAllocator.ComputeSlice(bigHost, profile, appContainerCount: 3, infraContainerCount: 2, activeSessions: 10);

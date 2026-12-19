@@ -10,15 +10,33 @@ namespace MAVIS.Worker.Infrastructure.Jobs;
 /// </summary>
 public sealed class InMemoryJobQueue : IJobQueue
 {
+    public const int DefaultMaxRecords = 500;
+    public static readonly TimeSpan DefaultCompletedTtl = TimeSpan.FromMinutes(30);
+
     private readonly ConcurrentQueue<QueuedJob> _queue = new();
     private readonly ConcurrentDictionary<string, JobRecord> _records = new();
+    private readonly TimeSpan _completedTtl;
+    private readonly int _maxRecords;
+    private readonly Func<DateTimeOffset> _clock;
+
+    public InMemoryJobQueue() : this(DefaultCompletedTtl, DefaultMaxRecords, () => DateTimeOffset.UtcNow) { }
+
+    public InMemoryJobQueue(TimeSpan completedTtl, int maxRecords, Func<DateTimeOffset>? clock = null)
+    {
+        _completedTtl = completedTtl;
+        _maxRecords = Math.Max(1, maxRecords);
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
+    }
+
+    public int RecordCount => _records.Count;
 
     public Task<string> EnqueueAsync<TPayload>(string jobType, TPayload payload, CancellationToken ct = default)
         where TPayload : notnull
     {
+        PruneRecords();
         var jobId = Guid.NewGuid().ToString("N");
         var payloadJson = JsonSerializer.Serialize(payload);
-        var now = DateTimeOffset.UtcNow;
+        var now = _clock();
 
         var job = new QueuedJob(jobId, jobType, payloadJson, now);
         _queue.Enqueue(job);
@@ -41,7 +59,7 @@ public sealed class InMemoryJobQueue : IJobQueue
             if (_records.TryGetValue(job.JobId, out var record))
             {
                 record.Status = JobStatus.Processing;
-                record.StartedAt = DateTimeOffset.UtcNow;
+                record.StartedAt = _clock();
             }
             return Task.FromResult<QueuedJob?>(job);
         }
@@ -54,11 +72,35 @@ public sealed class InMemoryJobQueue : IJobQueue
         if (_records.TryGetValue(jobId, out var record))
         {
             record.Status = success ? JobStatus.Completed : JobStatus.Failed;
-            record.CompletedAt = DateTimeOffset.UtcNow;
+            record.CompletedAt = _clock();
             record.Error = error;
         }
+        PruneRecords();
 
         return Task.CompletedTask;
+    }
+
+    private void PruneRecords()
+    {
+        var cutoff = _clock() - _completedTtl;
+        foreach (var kv in _records)
+        {
+            var r = kv.Value;
+            if ((r.Status is JobStatus.Completed or JobStatus.Failed) && r.CompletedAt is { } done && done < cutoff)
+            {
+                _records.TryRemove(kv.Key, out _);
+            }
+        }
+        if (_records.Count <= _maxRecords) return;
+        var toEvict = _records.Values
+            .Where(r => r.Status is JobStatus.Completed or JobStatus.Failed)
+            .OrderBy(r => r.CompletedAt ?? r.EnqueuedAt)
+            .Take(_records.Count - _maxRecords)
+            .ToArray();
+        foreach (var r in toEvict)
+        {
+            _records.TryRemove(r.JobId, out _);
+        }
     }
 
     public Task SetResultAsync(string jobId, string resultJson, CancellationToken ct = default)

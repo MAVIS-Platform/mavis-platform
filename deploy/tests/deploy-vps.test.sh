@@ -34,7 +34,7 @@ printf '#!/bin/sh\nexit 0\n' > /tmp/stubs/curl
 cp /tmp/stubs/curl /tmp/stubs/sleep
 chmod +x /tmp/stubs/*
 export PATH=/tmp/stubs:$PATH
-printf 'INITIAL_ENV=preserved\nMAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=1\n' > /opt/mavis/.env.production
+printf 'INITIAL_ENV=preserved\nMAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=0\n' > /opt/mavis/.env.production
 echo 'name: mavis' > /opt/mavis/deploy/compose.production.yml
 tag1=$(printf 'a%.0s' {1..40})
 tag2=$(printf 'b%.0s' {1..40})
@@ -50,8 +50,8 @@ grep -q -- '--filter label!=com.docker.compose.project' /tmp/prune-calls
 grep -q "IMAGE_TAG=$tag1" /opt/mavis/.release.env
 grep -q 'INITIAL_ENV=preserved' /opt/mavis/.env.production
 grep -q '^MAVIS_RUNTIME_ENVIRONMENT_KEY=.\+' /opt/mavis/.env.production
-grep -q '^MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=0$' /opt/mavis/.env.production
-grep -q '^MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=0$' /opt/mavis/.env.production
+grep -Eq '^MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=([2-9]|1[0-2])$' /opt/mavis/.env.production
+grep -q '^MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=30$' /opt/mavis/.env.production
 test "$(stat -c %a /opt/mavis/.env.production)" = 600
 echo "$tag2" > /tmp/fail-tag
 if printf 'test-token\n' | bash /source/deploy-vps.sh "$tag2" ghcr.io/mavis-platform/mavis-platform test-user; then
@@ -70,14 +70,14 @@ if grep "^.* $tag3 " /tmp/compose-calls | grep -q ' up '; then
   echo 'Stack replaced despite schema preparation failure'; exit 1
 fi
 test -z "$(find /opt/mavis -maxdepth 1 -name '.registry.*' -print)"
-# Verify deploy-runner-worker.sh auto-migrates legacy MAVIS_WORKER_CONCURRENCY=3 -> 0 and rolls back on health failure
+# Verify deploy-runner-worker.sh preserves explicit MAVIS_WORKER_CONCURRENCY=3 and rolls back on health failure
 mkdir -p /opt/mavis-runner
 printf 'MAVIS_JAVA_URL=https://maviss.site\nMAVIS_RUNNER_SERVICE_KEY=secret\nMAVIS_WORKER_CONCURRENCY=3\n' > /opt/mavis-runner/.env
 echo 'name: mavis-runner-worker' > /opt/mavis-runner/compose.runner-worker.yml
 touch /tmp/active-studio-once
 printf 'test-token\n' | bash /source/deploy-runner-worker.sh "$tag1" ghcr.io/mavis-platform/mavis-platform test-user | tee /tmp/deploy-runner-tag1.log
 grep -q 'Waiting for active Studio sessions to finish...' /tmp/deploy-runner-tag1.log
-grep -q '^MAVIS_WORKER_CONCURRENCY=0$' /opt/mavis-runner/.env
+grep -q '^MAVIS_WORKER_CONCURRENCY=3$' /opt/mavis-runner/.env
 grep -q '^MAVIS_RUNNER_SERVICE_KEY=secret$' /opt/mavis-runner/.env
 grep -q "IMAGE_TAG=$tag1" /opt/mavis-runner/.release.env
 test "$(stat -c %a /opt/mavis-runner/.env)" = 600

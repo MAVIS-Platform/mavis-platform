@@ -24,9 +24,14 @@ public static class ElasticResourceAllocator
 {
     private const double MinContainerCpus = 0.05;
     private const double MaxContainerCpus = 4.0;
-    private const int MinContainerMemoryMiB = 64;
-    private const int MinReservationMiB = 32;
+    private const int MinContainerMemoryMiB = 256;
+    private const int MinReservationMiB = 128;
     private const int MaxContainerMemoryMiB = 2048;
+    private const int HelperOverheadMiB = 384;
+    public const long MinAvailableHeadroomMiB = 1024L;
+
+    public static bool HasSufficientHeadroom(HostHardwareSnapshot host, long minAvailableMiB = MinAvailableHeadroomMiB) =>
+        host.RamAvailableMiB < 0 || host.RamAvailableMiB >= minAvailableMiB;
 
     public static HostHardwareSnapshot ProbeHost(string? stateRoot)
     {
@@ -47,10 +52,13 @@ public static class ElasticResourceAllocator
         var hostCores = Math.Max(1, host.CpuCores);
         var hostRamMiB = host.RamTotalMiB > 0 ? host.RamTotalMiB : 4096L;
 
-        // Reserve modest OS/Docker headroom; the rest divides elastically across all active users.
+        // Reserve OS/Docker headroom and honor real MemAvailable so sandboxes cannot OOM-kill the control plane.
         var usableCpu = Math.Max(0.5, hostCores * 0.90);
-        var osReserveMiB = Math.Clamp((long)(hostRamMiB * 0.12), 512L, 4096L);
-        var usableRamMiB = Math.Max(256L, hostRamMiB - osReserveMiB);
+        var osReserveMiB = Math.Clamp((long)(hostRamMiB * 0.12), MinAvailableHeadroomMiB, 4096L);
+        var totalBudgetMiB = Math.Max(256L, hostRamMiB - osReserveMiB);
+        var usableRamMiB = host.RamAvailableMiB > 0
+            ? Math.Min(totalBudgetMiB, Math.Max(256L, host.RamAvailableMiB - MinAvailableHeadroomMiB))
+            : totalBudgetMiB;
 
         // Infra sidecars (DB/Redis/Broker) consume far less RAM/CPU than instrumented JVM/.NET apps.
         var apps = Math.Max(1, appContainerCount);
@@ -73,12 +81,13 @@ public static class ElasticResourceAllocator
         var collectorMemoryMiB = n <= 2 ? 256 : 128;
         var collectorCpus = n <= 2 ? 1.0 : Math.Clamp(Math.Round(Math.Min(0.5, sessionCpu), 2, MidpointRounding.AwayFromZero), 0.10, 1.0);
 
-        var workloadRamMiB = Math.Max(MinContainerMemoryMiB, sessionRamMiB - Math.Min(collectorMemoryMiB, sessionRamMiB * 0.25));
+        // Reserve helper overhead (mavis-collector + live-probe + stdin-scenario) before dividing workload RAM (1.0x, no overcommit).
+        var workloadRamMiB = Math.Max(MinContainerMemoryMiB, sessionRamMiB - HelperOverheadMiB);
         var fairPerUnitMiB = workloadRamMiB / effectiveUnits;
 
         var maxProfileMem = Math.Clamp(baseProfile.MemoryMiB, MinContainerMemoryMiB, MaxContainerMemoryMiB);
-        var memLimit = Math.Clamp((int)Math.Floor(fairPerUnitMiB * 1.25), MinContainerMemoryMiB, maxProfileMem);
-        var memReservation = Math.Clamp((int)Math.Floor(fairPerUnitMiB), MinReservationMiB, memLimit);
+        var memLimit = Math.Clamp((int)Math.Floor(fairPerUnitMiB), MinContainerMemoryMiB, maxProfileMem);
+        var memReservation = Math.Clamp((int)Math.Floor(fairPerUnitMiB * 0.75), MinReservationMiB, memLimit);
 
         return new ElasticSlice(memLimit, memReservation, cpus, cpuShares, collectorMemoryMiB, collectorCpus);
     }

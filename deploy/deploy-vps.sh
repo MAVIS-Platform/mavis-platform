@@ -72,13 +72,17 @@ if meminfo.exists():
             if len(parts) >= 2 and parts[1].isdigit():
                 mem_kb = int(parts[1])
             break
-# Elastic uncapped mode (0): auto-slices host CPU/RAM across active users instead of hard-locking to 1/2/3 slots.
-if keys.get('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS', '') in ('', '1', '2', '3'):
+# Compute safe host-RAM studio session cap ONLY when unset or 0; preserve explicit positive operator overrides.
+host_ram_mib = mem_kb // 1024 if mem_kb > 0 else 8192
+safe_max_active = max(2, min(12, (host_ram_mib - 4500) // 1536))
+existing_active = keys.get('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS', '').strip()
+if existing_active in ('', '0'):
     lines = [l for l in lines if not l.startswith('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=')]
-    lines.append('MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=0')
-if keys.get('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS', '') in ('', '30'):
+    lines.append(f'MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS={safe_max_active}')
+existing_queued = keys.get('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS', '').strip()
+if existing_queued in ('', '0'):
     lines = [l for l in lines if not l.startswith('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=')]
-    lines.append('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=0')
+    lines.append('MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=30')
 p.write_text('\n'.join(lines) + '\n')
 p.chmod(0o600)
 PY
