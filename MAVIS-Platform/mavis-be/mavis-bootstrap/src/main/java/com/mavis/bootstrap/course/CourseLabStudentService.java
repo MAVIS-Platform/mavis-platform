@@ -65,7 +65,7 @@ import java.util.UUID;
 @Service
 @Transactional
 public class CourseLabStudentService {
-    private static final Set<String> ACTIVE_SESSION_STATUSES = Set.of("QUEUED", "ALLOCATED", "RUNNING", "READY_FOR_DISPATCH");
+    private static final Set<String> ACTIVE_SESSION_STATUSES = Set.of("QUEUED", "ALLOCATED", "RUNNING", "READY_FOR_DISPATCH", "CANCELLING");
 
     private final AccessPolicyService access;
     private final CourseLabPolicy courseLabs;

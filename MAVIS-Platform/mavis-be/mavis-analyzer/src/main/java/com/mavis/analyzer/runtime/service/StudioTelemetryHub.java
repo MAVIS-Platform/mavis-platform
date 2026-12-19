@@ -4,8 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator;
+import com.mavis.common.exception.BusinessException;
+import com.mavis.common.exception.ErrorCode;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -19,6 +25,10 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * In-memory ring buffer and SSE fan-out hub for live Studio telemetry.
@@ -33,12 +43,34 @@ public class StudioTelemetryHub {
     static final int MAX_HISTORY_FRAMES = 300;
     static final int MAX_RECENT_OBSERVED_AT = 12;
     static final int MAX_SUBSCRIBERS_PER_SESSION = 8;
+    static final int MAX_GLOBAL_SUBSCRIBERS = 200;
+    static final int MAX_PENDING_EVENTS_PER_SUBSCRIBER = 32;
     static final long DB_SNAPSHOT_INTERVAL_MS = 10_000L;
     private static final long SSE_TIMEOUT_MS = 3_600_000L;
     private static final long IDLE_EVICT_MS = 65 * 60_000L;
 
     private final ObjectMapper mapper;
     private final ConcurrentHashMap<UUID, SessionStream> streams = new ConcurrentHashMap<>();
+    private final AtomicInteger totalSubscribers = new AtomicInteger(0);
+    private final ExecutorService dispatchExecutor = Executors.newFixedThreadPool(4, runnable -> {
+        Thread t = new Thread(runnable, "mavis-studio-sse");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @Autowired(required = false)
+    @Lazy
+    private RuntimeQueueCoordinator queueCoordinator;
+
+    void setQueueCoordinator(RuntimeQueueCoordinator queueCoordinator) {
+        this.queueCoordinator = queueCoordinator;
+    }
+
+    public record TelemetryHubStats(int activeStreams, int totalSubscribers, int maxGlobalSubscribers) {}
+
+    public TelemetryHubStats stats() {
+        return new TelemetryHubStats(streams.size(), Math.max(0, totalSubscribers.get()), MAX_GLOBAL_SUBSCRIBERS);
+    }
 
     public record SessionSnapshot(
             JsonNode latestTelemetry,
@@ -46,16 +78,44 @@ public class StudioTelemetryHub {
             List<String> recentObservedAt,
             List<JsonNode> history) {}
 
-    private record Subscriber(SseEmitter emitter, boolean redactForStudent) {}
+    private static final class PendingEvent {
+        final SseEmitter.SseEventBuilder builder;
+        final UUID heartbeatSessionId;
+        final boolean completeAfterSend;
+
+        PendingEvent(SseEmitter.SseEventBuilder builder, UUID heartbeatSessionId, boolean completeAfterSend) {
+            this.builder = builder;
+            this.heartbeatSessionId = heartbeatSessionId;
+            this.completeAfterSend = completeAfterSend;
+        }
+    }
+
+    private static final class Subscriber {
+        final SseEmitter emitter;
+        final boolean redactForStudent;
+        final AtomicBoolean detached = new AtomicBoolean(false);
+        final AtomicBoolean draining = new AtomicBoolean(false);
+        final Deque<PendingEvent> pending = new ArrayDeque<>();
+
+        Subscriber(SseEmitter emitter, boolean redactForStudent) {
+            this.emitter = emitter;
+            this.redactForStudent = redactForStudent;
+        }
+    }
 
     private static final class SessionStream {
         JsonNode latestTelemetry;
         String receivedAt;
         long lastPersistedAtMs = 0L;
-        long lastTouchedAtMs = System.currentTimeMillis();
+        volatile long lastTouchedAtMs = System.currentTimeMillis();
         final Deque<String> recentObservedAt = new ArrayDeque<>();
         final Deque<JsonNode> history = new ArrayDeque<>();
         final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        dispatchExecutor.shutdownNow();
     }
 
     /**
@@ -161,22 +221,14 @@ public class StudioTelemetryHub {
             return;
         }
         stream.lastTouchedAtMs = System.currentTimeMillis();
-        for (Subscriber sub : stream.subscribers) {
-            JsonNode payload = sub.redactForStudent() ? studentStateView : fullStateView;
-            try {
-                sub.emitter().send(SseEmitter.event().name("state").data(payload));
-            } catch (Exception ex) {
-                stream.subscribers.remove(sub);
-                try { sub.emitter().complete(); } catch (Exception ignored) {}
-            }
-        }
+        broadcast(stream, "state", studentStateView, fullStateView);
     }
 
     public boolean hasNonStudentSubscriber(UUID sessionId) {
         SessionStream stream = streams.get(sessionId);
         if (stream == null || stream.subscribers.isEmpty()) return false;
         for (Subscriber sub : stream.subscribers) {
-            if (!sub.redactForStudent()) return true;
+            if (!sub.redactForStudent) return true;
         }
         return false;
     }
@@ -203,14 +255,43 @@ public class StudioTelemetryHub {
     }
 
     public SseEmitter subscribe(UUID sessionId, JsonNode initialState, boolean redactForStudent) {
-        SessionStream stream = streams.computeIfAbsent(sessionId, ignored -> new SessionStream());
+        if (totalSubscribers.get() >= MAX_GLOBAL_SUBSCRIBERS) {
+            throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE,
+                    "STUDIO_SSE_CAPACITY_EXCEEDED",
+                    "Live telemetry stream capacity reached; please retry shortly.");
+        }
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         Subscriber sub = new Subscriber(emitter, redactForStudent);
-        Runnable detach = () -> {
-            synchronized (stream) {
-                stream.subscribers.remove(sub);
+        final SessionStream[] holder = new SessionStream[1];
+        final List<Subscriber> evicted = new ArrayList<>();
+        // Atomic compute prevents subscribe() racing with evictIdleStreams() and attaching to an evicted stream.
+        streams.compute(sessionId, (ignored, existing) -> {
+            SessionStream stream = existing != null ? existing : new SessionStream();
+            stream.lastTouchedAtMs = System.currentTimeMillis();
+            while (stream.subscribers.size() >= MAX_SUBSCRIBERS_PER_SESSION && !stream.subscribers.isEmpty()) {
+                Subscriber oldest = stream.subscribers.remove(0);
+                if (detachSubscriber(stream, oldest)) {
+                    evicted.add(oldest);
+                }
             }
-        };
+            stream.subscribers.add(sub);
+            totalSubscribers.incrementAndGet();
+            holder[0] = stream;
+            return stream;
+        });
+        // Never perform network I/O (send/complete) while holding ConcurrentHashMap's bin lock.
+        if (!evicted.isEmpty()) {
+            dispatchExecutor.execute(() -> {
+                for (Subscriber oldest : evicted) {
+                    try {
+                        oldest.emitter.send(SseEmitter.event().name("evicted").data(java.util.Map.of("reason", "MAX_SUBSCRIBERS_REACHED")));
+                    } catch (Exception ignoredSend) {}
+                    try { oldest.emitter.complete(); } catch (Exception ignoredComplete) {}
+                }
+            });
+        }
+        SessionStream stream = holder[0];
+        Runnable detach = () -> detachSubscriber(stream, sub);
         emitter.onCompletion(detach);
         emitter.onTimeout(() -> {
             detach.run();
@@ -220,26 +301,30 @@ public class StudioTelemetryHub {
             }
         });
         emitter.onError(ex -> detach.run());
-        synchronized (stream) {
-            stream.lastTouchedAtMs = System.currentTimeMillis();
-            while (stream.subscribers.size() >= MAX_SUBSCRIBERS_PER_SESSION && !stream.subscribers.isEmpty()) {
-                Subscriber oldest = stream.subscribers.remove(0);
-                try {
-                    oldest.emitter().send(SseEmitter.event().name("evicted").data(java.util.Map.of("reason", "MAX_SUBSCRIBERS_REACHED")));
-                } catch (Exception ignored) {}
-                try { oldest.emitter().complete(); } catch (Exception ignored) {}
-            }
-            stream.subscribers.add(sub);
-        }
         try {
             emitter.send(SseEmitter.event().name("state").data(initialState));
         } catch (Exception ex) {
-            synchronized (stream) {
-                stream.subscribers.remove(sub);
-            }
+            detach.run();
             emitter.completeWithError(ex);
         }
         return emitter;
+    }
+
+    public void notifyTerminalAndClear(UUID sessionId, JsonNode studentStateView, JsonNode fullStateView) {
+        SessionStream removed = streams.remove(sessionId);
+        if (removed == null) {
+            return;
+        }
+        List<Subscriber> snapshot;
+        synchronized (removed) {
+            snapshot = new ArrayList<>(removed.subscribers);
+            removed.subscribers.clear();
+        }
+        for (Subscriber sub : snapshot) {
+            if (sub.detached.get()) continue;
+            JsonNode payload = sub.redactForStudent ? studentStateView : fullStateView;
+            enqueueEvent(removed, sub, SseEmitter.event().name("state").data(payload), null, true);
+        }
     }
 
     public void clear(UUID sessionId) {
@@ -253,22 +338,25 @@ public class StudioTelemetryHub {
             removed.subscribers.clear();
         }
         for (Subscriber sub : snapshot) {
-            try { sub.emitter().complete(); } catch (Exception ignored) {}
+            if (sub.detached.compareAndSet(false, true)) {
+                totalSubscribers.updateAndGet(v -> Math.max(0, v - 1));
+            }
+            synchronized (sub.pending) {
+                sub.pending.clear();
+            }
+            try { sub.emitter.complete(); } catch (Exception ignored) {}
         }
     }
 
     @Scheduled(fixedDelay = 20_000L)
     public void sendHeartbeats() {
         for (var entry : streams.entrySet()) {
+            UUID sessionId = entry.getKey();
             SessionStream stream = entry.getValue();
             if (stream.subscribers.isEmpty()) continue;
             for (Subscriber sub : stream.subscribers) {
-                try {
-                    sub.emitter().send(SseEmitter.event().comment("keepalive"));
-                } catch (Exception ex) {
-                    stream.subscribers.remove(sub);
-                    try { sub.emitter().complete(); } catch (Exception ignored) {}
-                }
+                if (sub.detached.get()) continue;
+                enqueueEvent(stream, sub, SseEmitter.event().comment("keepalive"), sessionId, false);
             }
         }
     }
@@ -277,21 +365,100 @@ public class StudioTelemetryHub {
     public void evictIdleStreams() {
         long cutoff = Instant.now().toEpochMilli() - IDLE_EVICT_MS;
         for (var entry : streams.entrySet()) {
-            SessionStream stream = entry.getValue();
-            if (stream.subscribers.isEmpty() && stream.lastTouchedAtMs < cutoff) {
-                streams.remove(entry.getKey(), stream);
-            }
+            UUID sessionId = entry.getKey();
+            streams.computeIfPresent(sessionId, (id, stream) ->
+                    (stream.subscribers.isEmpty() && stream.lastTouchedAtMs < cutoff) ? null : stream);
         }
     }
 
     private void broadcast(SessionStream stream, String eventName, JsonNode studentPayload, JsonNode fullPayload) {
         for (Subscriber sub : stream.subscribers) {
-            JsonNode payload = sub.redactForStudent() ? studentPayload : fullPayload;
+            if (sub.detached.get()) continue;
+            JsonNode payload = sub.redactForStudent ? studentPayload : fullPayload;
+            enqueueEvent(stream, sub, SseEmitter.event().name(eventName).data(payload), null, false);
+        }
+    }
+
+    private boolean detachSubscriber(SessionStream stream, Subscriber sub) {
+        stream.subscribers.remove(sub);
+        if (sub.detached.compareAndSet(false, true)) {
+            totalSubscribers.updateAndGet(v -> Math.max(0, v - 1));
+            synchronized (sub.pending) {
+                sub.pending.clear();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private void enqueueEvent(SessionStream stream, Subscriber sub, SseEmitter.SseEventBuilder event, UUID heartbeatSessionId, boolean completeAfterSend) {
+        synchronized (sub.pending) {
+            if (sub.detached.get()) return;
+            while (sub.pending.size() >= MAX_PENDING_EVENTS_PER_SUBSCRIBER) {
+                sub.pending.removeFirst();
+            }
+            sub.pending.addLast(new PendingEvent(event, heartbeatSessionId, completeAfterSend));
+        }
+        if (sub.draining.compareAndSet(false, true)) {
             try {
-                sub.emitter().send(SseEmitter.event().name(eventName).data(payload));
-            } catch (Exception ex) {
-                stream.subscribers.remove(sub);
-                try { sub.emitter().complete(); } catch (Exception ignored) {}
+                dispatchExecutor.execute(() -> drainSubscriber(stream, sub));
+            } catch (Exception rejected) {
+                sub.draining.set(false);
+                // If executor is shutting down, detach cleanly without blocking caller.
+                if (detachSubscriber(stream, sub)) {
+                    try { sub.emitter.complete(); } catch (Exception ignored) {}
+                }
+            }
+        }
+    }
+
+    private void drainSubscriber(SessionStream stream, Subscriber sub) {
+        try {
+            while (!sub.detached.get()) {
+                PendingEvent next;
+                synchronized (sub.pending) {
+                    next = sub.pending.pollFirst();
+                    if (next == null) {
+                        sub.draining.set(false);
+                        return;
+                    }
+                }
+                try {
+                    sub.emitter.send(next.builder);
+                    if (next.heartbeatSessionId != null && queueCoordinator != null) {
+                        try {
+                            queueCoordinator.recordUiHeartbeat(next.heartbeatSessionId);
+                        } catch (Exception ex) {
+                            log.debug("Failed to record SSE UI heartbeat for session {}: {}", next.heartbeatSessionId, ex.getMessage());
+                        }
+                    }
+                    if (next.completeAfterSend) {
+                        if (detachSubscriber(stream, sub)) {
+                            try { sub.emitter.complete(); } catch (Exception ignored) {}
+                        }
+                        return;
+                    }
+                } catch (Exception ex) {
+                    if (detachSubscriber(stream, sub)) {
+                        try { sub.emitter.complete(); } catch (Exception ignored) {}
+                    }
+                    return;
+                }
+            }
+        } finally {
+            sub.draining.set(false);
+            if (!sub.detached.get()) {
+                boolean hasMore;
+                synchronized (sub.pending) {
+                    hasMore = !sub.pending.isEmpty();
+                }
+                if (hasMore && sub.draining.compareAndSet(false, true)) {
+                    try {
+                        dispatchExecutor.execute(() -> drainSubscriber(stream, sub));
+                    } catch (Exception ignored) {
+                        sub.draining.set(false);
+                    }
+                }
             }
         }
     }

@@ -1403,6 +1403,14 @@ public class RuntimeStudioService {
         notifyStateAfterCommit(session);
     }
 
+    private static boolean isTerminalExecutionStatus(String status) {
+        if (status == null || status.isBlank()) return false;
+        return switch (status.trim().toUpperCase(java.util.Locale.ROOT)) {
+            case "COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT" -> true;
+            default -> false;
+        };
+    }
+
     private void notifyStateAfterCommit(RuntimeSession session) {
         if (telemetryHub == null || session == null || session.getId() == null) return;
         UUID sessionId = session.getId();
@@ -1417,9 +1425,12 @@ public class RuntimeStudioService {
         } else {
             defaultSnapshot = view(session, isStudentSession(session));
         }
-        Runnable deliver = splitRoles
-                ? () -> telemetryHub.notifyState(sessionId, defaultSnapshot, fullSnapshot)
-                : () -> telemetryHub.notifyState(sessionId, defaultSnapshot);
+        boolean terminal = isTerminalExecutionStatus(session.getExecutionStatus());
+        Runnable deliver = terminal
+                ? () -> telemetryHub.notifyTerminalAndClear(sessionId, defaultSnapshot, splitRoles ? fullSnapshot : defaultSnapshot)
+                : (splitRoles
+                        ? () -> telemetryHub.notifyState(sessionId, defaultSnapshot, fullSnapshot)
+                        : () -> telemetryHub.notifyState(sessionId, defaultSnapshot));
         if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
             org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
                     new org.springframework.transaction.support.TransactionSynchronization() {

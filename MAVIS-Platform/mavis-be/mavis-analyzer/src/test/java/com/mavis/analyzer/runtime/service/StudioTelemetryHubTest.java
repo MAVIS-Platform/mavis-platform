@@ -121,4 +121,34 @@ class StudioTelemetryHubTest {
             pool.shutdownNow();
         }
     }
+
+    @Test
+    void notifyTerminalAndClearDropsStreamAndReleasesSubscriberCount() {
+        UUID id = UUID.randomUUID();
+        ObjectNode initial = mapper.createObjectNode().put("executionStatus", "RUNNING");
+        ObjectNode terminal = mapper.createObjectNode().put("executionStatus", "COMPLETED");
+        hub.publish(id, frame("2026-12-19T12:00:00Z", "ok"), "r-0", false, 1_000L);
+        hub.subscribe(id, initial, true);
+        assertEquals(1, hub.stats().activeStreams());
+        assertEquals(1, hub.stats().totalSubscribers());
+
+        hub.notifyTerminalAndClear(id, terminal, terminal);
+
+        assertTrue(hub.latest(id).isEmpty());
+        assertEquals(0, hub.stats().activeStreams());
+        assertEquals(StudioTelemetryHub.MAX_GLOBAL_SUBSCRIBERS, hub.stats().maxGlobalSubscribers());
+    }
+
+    @Test
+    void sendHeartbeatsRecordsUiHeartbeatWhenSubscriberAlive() throws Exception {
+        var coordinator = org.mockito.Mockito.mock(
+                com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator.class);
+        hub.setQueueCoordinator(coordinator);
+        UUID id = UUID.randomUUID();
+        hub.subscribe(id, mapper.createObjectNode().put("executionStatus", "RUNNING"), true);
+        hub.sendHeartbeats();
+        org.mockito.Mockito.verify(coordinator, org.mockito.Mockito.timeout(2_000L).atLeastOnce())
+                .recordUiHeartbeat(id);
+        hub.clear(id);
+    }
 }

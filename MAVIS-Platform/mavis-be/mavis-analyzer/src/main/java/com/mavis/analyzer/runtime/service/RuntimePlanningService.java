@@ -71,7 +71,7 @@ public class RuntimePlanningService {
  private long userStartCooldownSeconds = 0L;
  @Value("${mavis.runtime.max-queued-studio-sessions:0}")
  private int maxQueuedStudioSessions = 0;
- private static final Set<String> ACTIVE_SESSION_STATUSES = Set.of("QUEUED", "ALLOCATED", "RUNNING", "READY_FOR_DISPATCH");
+ private static final Set<String> ACTIVE_SESSION_STATUSES = Set.of("QUEUED", "ALLOCATED", "RUNNING", "READY_FOR_DISPATCH", "CANCELLING");
  private static final List<String> RESERVED_ENV_PREFIXES = List.of("OTEL_","JAVA_","JDK_","DOTNET_","CORECLR_","LD_","MAVIS_");
  private final java.security.SecureRandom secureRandom = new java.security.SecureRandom();
 
@@ -2194,6 +2194,23 @@ public class RuntimePlanningService {
   if (r.interactiveStudio() && runtimeSessions != null) {
    User actor = policy.requireCurrentActiveUser();
    if (actor != null && actor.getId() != null) {
+    // Idempotent re-attach for an already-active non-simulated Studio session owned by this user on the same project.
+    var existingForProject = runtimeSessions.findByProjectIdOrderByCreatedAtDesc(id);
+    if (existingForProject != null) {
+     for (var existing : existingForProject) {
+      if (existing == null || existing.getCompletedAt() != null || existing.getCancelRequestedAt() != null) continue;
+      String st = existing.getExecutionStatus() == null ? "" : existing.getExecutionStatus().toUpperCase(Locale.ROOT);
+      if (!ACTIVE_SESSION_STATUSES.contains(st)) continue;
+      boolean sameUser = existing.getTriggeredBy() != null && actor.getId().equals(existing.getTriggeredBy().getId());
+      boolean simulated = existing.getStudioControl() != null
+              && existing.getStudioControl().path("simulatedSandbox").asBoolean(false);
+      if (sameUser && !simulated) {
+       var dto = RuntimeSessionResponseDTO.fromEntity(existing);
+       boolean isStudent = actor.getRole() != null && "STUDENT".equalsIgnoreCase(actor.getRole().getCode());
+       return isStudent ? RuntimeSessionResponseDTO.redactForStudent(dto) : dto;
+      }
+     }
+    }
     long globalUserActive = runtimeSessions.countActiveNonSimulatedByUser(actor.getId(), ACTIVE_SESSION_STATUSES);
     if (globalUserActive >= 1) {
      String activeSessionId = runtimeSessions.findLatestActiveNonSimulatedSessionIdByUser(actor.getId(), ACTIVE_SESSION_STATUSES);

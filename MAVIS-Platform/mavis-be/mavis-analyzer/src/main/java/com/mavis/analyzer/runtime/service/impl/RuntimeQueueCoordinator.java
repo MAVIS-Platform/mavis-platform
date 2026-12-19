@@ -57,6 +57,17 @@ public class RuntimeQueueCoordinator {
     @Autowired(required = false)
     private TransactionTemplate transactionTemplate;
 
+    @Autowired(required = false)
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @Autowired(required = false)
+    @Lazy
+    private com.mavis.analyzer.runtime.service.StudioTelemetryHub telemetryHub;
+
+    void setTelemetryHub(com.mavis.analyzer.runtime.service.StudioTelemetryHub telemetryHub) {
+        this.telemetryHub = telemetryHub;
+    }
+
     @Value("${mavis.runtime.max-active-studio-sessions:0}")
     private int maxActiveStudioSessions = 0;
 
@@ -261,6 +272,9 @@ public class RuntimeQueueCoordinator {
             uiHeartbeats.remove(sessionId);
             runnerHeartbeats.remove(sessionId);
             dispatchTimestamps.remove(sessionId);
+            if (telemetryHub != null) {
+                telemetryHub.clear(sessionId);
+            }
         }
     }
 
@@ -354,22 +368,36 @@ public class RuntimeQueueCoordinator {
         if (isRemoteWorkerMode() || runtimeRunnerDispatcher == null || !runtimeRunnerDispatcher.isAutoDispatchEnabled()) {
             return 0;
         }
-        // Count-then-claim must be atomic or concurrent drains (scheduler, dispatch finally, stop) overshoot the limit.
-        // shortcut: JVM-level lock assumes one backend instance; use pg_advisory_xact_lock before running several.
+        // Count-then-claim must be atomic across threads AND backend instances (advisory lock on Postgres).
         synchronized (drainLock) {
-            int dispatched = 0;
-            int limit = maxActiveStudioSessions;
-            // <= 0 means uncapped elastic mode: drain all queued sessions (bounded per tick to avoid infinite loop on mocks).
-            while (limit <= 0 ? dispatched < 64 : (dispatched < limit && countActiveSessions() < limit)) {
-                WorkerClaimResult claimed = claimNextQueuedForRemoteWorker("local-dispatcher", "auto");
-                if (!claimed.claimed() || claimed.sessionId() == null) {
-                    break;
-                }
-                runtimeRunnerDispatcher.dispatchSessionAsync(claimed.sessionId());
-                dispatched++;
+            if (jdbcTemplate != null && transactionTemplate != null) {
+                Integer lockedCount = transactionTemplate.execute(status -> {
+                    try {
+                        jdbcTemplate.execute("SELECT pg_advisory_xact_lock(hashtext('mavis_runtime_queue_drain'))");
+                    } catch (Exception ignored) {
+                        // Non-Postgres dialects (e.g. H2 unit tests) fall back to the JVM drainLock.
+                    }
+                    return drainQueueLocked();
+                });
+                return lockedCount != null ? lockedCount : 0;
             }
-            return dispatched;
+            return drainQueueLocked();
         }
+    }
+
+    private int drainQueueLocked() {
+        int dispatched = 0;
+        int limit = maxActiveStudioSessions;
+        // <= 0 means uncapped elastic mode: drain queued sessions (bounded per tick to avoid infinite loop on mocks).
+        while (limit <= 0 ? dispatched < 64 : (dispatched < limit && countActiveSessions() < limit)) {
+            WorkerClaimResult claimed = claimNextQueuedForRemoteWorker("local-dispatcher", "auto");
+            if (!claimed.claimed() || claimed.sessionId() == null) {
+                break;
+            }
+            runtimeRunnerDispatcher.dispatchSessionAsync(claimed.sessionId());
+            dispatched++;
+        }
+        return dispatched;
     }
 
     /** True when sessions must enter through the queue so only the drain decides who runs. */
@@ -612,7 +640,7 @@ public class RuntimeQueueCoordinator {
                 return true;
             });
             if (Boolean.TRUE.equals(marked)) {
-                dispatchTimestamps.remove(id);
+                clearSessionTracking(id);
                 reaped++;
                 staleDispatchesReapedTotal.incrementAndGet();
                 log.warn("Reaped stale READY_FOR_DISPATCH session {} after {}s", id, dispatchStaleSeconds);
@@ -710,7 +738,7 @@ public class RuntimeQueueCoordinator {
                 return true;
             });
             if (Boolean.TRUE.equals(cancelled)) {
-                uiHeartbeats.remove(id);
+                clearSessionTracking(id);
                 reaped++;
                 abandonedReapedTotal.incrementAndGet();
                 log.info("Auto-reaped abandoned QUEUED Studio session {} after {}s inactive",

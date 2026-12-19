@@ -641,4 +641,15 @@ class RuntimeQueueCoordinatorTest {
         assertThat(skipped.status()).isEqualTo("SKIPPED_REMOTE_WORKER");
         assertThat(skipped.orphansRemoved()).isZero();
     }
+
+    @Test
+    void clearSessionTrackingClearsTelemetryHub() {
+        var hub = mock(com.mavis.analyzer.runtime.service.StudioTelemetryHub.class);
+        coordinator.setTelemetryHub(hub);
+        UUID id = UUID.randomUUID();
+        coordinator.recordUiHeartbeat(id);
+        coordinator.recordRunnerActivity(id);
+        coordinator.clearSessionTracking(id);
+        verify(hub).clear(id);
+    }
 }

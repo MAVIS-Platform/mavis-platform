@@ -128,6 +128,16 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
     @Lazy
     private com.mavis.analyzer.runtime.service.RuntimeStudioService runtimeStudioService;
 
+    @Autowired(required = false)
+    @Lazy
+    private com.mavis.analyzer.runtime.service.StudioTelemetryHub telemetryHub;
+
+    private static final Set<String> ACTIVE_REATTACH_STATUSES = Set.of(
+            "QUEUED", "READY_FOR_DISPATCH", "ALLOCATED", "RUNNING", "CANCELLING");
+
+    @Value("${mavis.runtime.user-start-cooldown-seconds:15}")
+    private long userStartCooldownSeconds = 15L;
+
     @Override
     @Transactional(readOnly = true)
     public PreflightCheckResponseDTO runComposePreflight(UUID snapshotId) {
@@ -774,6 +784,67 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
         }
 
         JsonNode rawScenarioConfig = request.getScenarioConfig();
+        boolean isInteractiveStudio = rawScenarioConfig != null && rawScenarioConfig.path("interactiveStudio").asBoolean(false);
+        if (isInteractiveStudio && triggeredBy != null && triggeredBy.getId() != null) {
+            UUID userId = triggeredBy.getId();
+            boolean isAdmin = triggeredBy.getRole() != null
+                    && "SYSTEM_ADMIN".equalsIgnoreCase(triggeredBy.getRole().getCode());
+            // 1. Idempotent re-attach for the same user + assignment/project already active
+            List<RuntimeSession> existingList = assignment != null
+                    ? runtimeSessionRepository.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(assignment.getId(), userId)
+                    : runtimeSessionRepository.findByProjectIdOrderByCreatedAtDesc(project.getId());
+            if (existingList != null) {
+                for (RuntimeSession existing : existingList) {
+                    if (existing == null || existing.getCompletedAt() != null || existing.getCancelRequestedAt() != null) continue;
+                    String existingStatus = existing.getExecutionStatus() == null ? "" : existing.getExecutionStatus().toUpperCase(Locale.ROOT);
+                    if (!ACTIVE_REATTACH_STATUSES.contains(existingStatus)) continue;
+                    boolean sameUser = existing.getTriggeredBy() != null && userId.equals(existing.getTriggeredBy().getId());
+                    boolean sameProject = existing.getProject() != null && project.getId().equals(existing.getProject().getId());
+                    boolean simulated = existing.getStudioControl() != null
+                            && existing.getStudioControl().path("simulatedSandbox").asBoolean(false);
+                    if (sameUser && sameProject && !simulated) {
+                        log.info("Idempotent Studio re-attach: returning active session {} for user {}", existing.getId(), userId);
+                        return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(existing));
+                    }
+                }
+            }
+            // 2. Enforce max 1 active non-simulated session per non-admin user + cooldown + queue cap
+            if (!isAdmin) {
+                long activeByUser = runtimeSessionRepository.countActiveNonSimulatedByUser(userId, ACTIVE_REATTACH_STATUSES);
+                if (activeByUser > 0) {
+                    String activeSessionId = runtimeSessionRepository.findLatestActiveNonSimulatedSessionIdByUser(userId, ACTIVE_REATTACH_STATUSES);
+                    BusinessException ex = new BusinessException(ErrorCode.CONFLICT, "USER_ACTIVE_SESSION_LIMIT",
+                            "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.");
+                    if (activeSessionId != null && !activeSessionId.isBlank()) {
+                        ex = ex.withDetails(Map.of("activeSessionId", activeSessionId));
+                    }
+                    throw ex;
+                }
+                if (userStartCooldownSeconds > 0) {
+                    Long lastCreatedEpoch = runtimeSessionRepository.findLatestNonSimulatedCreatedEpochSecondsByUser(userId);
+                    if (lastCreatedEpoch != null) {
+                        long elapsed = java.time.Instant.now().getEpochSecond() - lastCreatedEpoch;
+                        if (elapsed >= 0 && elapsed < userStartCooldownSeconds) {
+                            long remaining = userStartCooldownSeconds - elapsed;
+                            throw new BusinessException(ErrorCode.CONFLICT, "RUN_COOLDOWN_ACTIVE",
+                                    "Please wait " + remaining + "s before starting another Studio Live session.")
+                                    .withDetails(Map.of("retryAfterSeconds", remaining));
+                        }
+                    }
+                }
+            }
+            if (runtimeQueueCoordinator != null) {
+                int maxQueued = runtimeQueueCoordinator.getMaxQueuedStudioSessions();
+                if (maxQueued > 0) {
+                    long queuedSessions = runtimeQueueCoordinator.countQueuedSessions();
+                    if (queuedSessions >= maxQueued) {
+                        throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
+                                "The Studio Live queue is full (" + queuedSessions + " sessions waiting). Please retry in a few moments.")
+                                .withDetails(Map.of("queuedSessions", queuedSessions));
+                    }
+                }
+            }
+        }
 
         // [CHẶNG 11]: Tính 64-hex SHA-256 cho profileVersionId, runConfigurationVersionId, scenarioVersionId nếu không truyền hoặc là legacy string
         String profileVersionId = request.getProfileVersionId();
@@ -1246,7 +1317,9 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
                 session.setExecutionStatus(recorded);
                 session.setCleanupStatus("CONFIRMED");
                 if (session.getCompletedAt() == null) session.setCompletedAt(OffsetDateTime.now());
-                return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(runtimeSessionRepository.save(session)));
+                RuntimeSession saved = runtimeSessionRepository.save(session);
+                clearTelemetryAfterCommit(sessionId);
+                return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(saved));
             }
         }
 
@@ -1255,6 +1328,7 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
                 || "TIMED_OUT".equals(executionStatus) || "TIMEDOUT".equals(executionStatus) || "TIMEOUT".equals(executionStatus)
                 || ("CANCELLED".equals(executionStatus) && session.getRunnerReceiptJson() != null)) {
             log.info("Phiên thực nghiệm {} đã kết thúc ở trạng thái {}. Trả về idempotent.", sessionId, executionStatus);
+            clearTelemetryAfterCommit(sessionId);
             return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(session));
         }
 
@@ -1269,6 +1343,7 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
             session.setCompletedAt(OffsetDateTime.now());
 
             RuntimeSession updated = runtimeSessionRepository.save(session);
+            clearTelemetryAfterCommit(sessionId);
             if (runtimeQueueCoordinator != null) {
                 runtimeQueueCoordinator.clearSessionTracking(sessionId);
                 if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -1294,7 +1369,9 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
             session.setCleanupStatus("NOT_APPLICABLE");
             session.setCancelRequestedAt(OffsetDateTime.now());
             session.setCompletedAt(OffsetDateTime.now());
-            return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(runtimeSessionRepository.save(session)));
+            RuntimeSession saved = runtimeSessionRepository.save(session);
+            clearTelemetryAfterCommit(sessionId);
+            return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(saved));
         }
         boolean interactiveStudio = session.getScenarioConfig() != null
                 && session.getScenarioConfig().path("interactiveStudio").asBoolean(false);
@@ -2101,6 +2178,20 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
                             "REPLICA_BOUNDS_EXCEEDED: Replica count must be between 1 and 3 for SCALE action");
                 }
             }
+        }
+    }
+
+    private void clearTelemetryAfterCommit(UUID sessionId) {
+        if (telemetryHub == null || sessionId == null) return;
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    telemetryHub.clear(sessionId);
+                }
+            });
+        } else {
+            telemetryHub.clear(sessionId);
         }
     }
 
