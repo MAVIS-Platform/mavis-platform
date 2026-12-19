@@ -4,7 +4,7 @@ import { PageContainer, SectionHeader } from "@/components/layout/page";
 import { RequireSession } from "@/features/auth/access";
 import { DynamicAdminScreen, DynamicAdminStudioWorkbench } from "./dynamic-screens";
 
-const titles: Record<string, string> = {
+const screens: Record<string, string> = {
   users: "User Account List",
   integrations: "Integration Management",
   health: "System Health",
@@ -24,7 +24,7 @@ export default async function AdminPage({ params }: { params: Promise<{ screen: 
   if (screen === "accounts") redirect("/administration/users");
   if (screen === "overview") redirect("/administration/health");
   if (screen === "ai-usage") redirect("/administration/profiles");
-  const title = titles[screen];
+  const title = screens[screen];
   if (!title) notFound();
   if (screen === "studio") {
     return (

@@ -238,7 +238,21 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
       return response;
     }
     const isAvatarAsset = request.method === "GET" && path.startsWith("auth/avatars/");
-    const response = new NextResponse(await upstream.arrayBuffer(), {
+    const isEmptyBodyResponse =
+      request.method === "HEAD" ||
+      upstream.status === 204 ||
+      upstream.status === 205 ||
+      upstream.status === 304;
+    const shouldStreamBody =
+      !isEmptyBodyResponse &&
+      upstream.body != null &&
+      (request.method === "GET" || upstream.ok);
+    const responseBody = isEmptyBodyResponse
+      ? null
+      : shouldStreamBody
+        ? upstream.body
+        : await upstream.arrayBuffer();
+    const response = new NextResponse(responseBody, {
       status: upstream.status,
       headers: {
         "Content-Type": upstream.headers.get("content-type") ?? "application/json",

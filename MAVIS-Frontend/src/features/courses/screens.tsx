@@ -2171,7 +2171,7 @@ function StepContent({
             "Mở Studio Live, kiểm tra phiên, dùng các thao tác Stop, Start hoặc Scale, chụp một snapshot rồi nhấn Hoàn tất Studio.",
           ),
           actionLabel: t("Open Runtime Studio", "Mở Runtime Studio"),
-          action: () => window.location.assign(standaloneStudioHref),
+          action: () => router.push(standaloneStudioHref),
         };
       case "evidence-missing":
       case "submission-runtime":
@@ -2186,7 +2186,7 @@ function StepContent({
             "Quay lại Studio Live, chạy xong kịch bản, chụp ít nhất một ảnh minh họa rồi nhấn Hoàn tất Studio.",
           ),
           actionLabel: t("Return to Runtime Studio", "Quay lại Runtime Studio"),
-          action: () => window.location.assign(runtimeEvidenceHref),
+          action: () => router.push(runtimeEvidenceHref),
         };
       case "submission-failed":
         return {

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import {
   buildUrlWithParams,
@@ -54,8 +54,17 @@ import {
 
 const WORKSPACES_PER_PAGE = 6;
 
+function useOptionalRouter() {
+  try {
+    return useRouter();
+  } catch {
+    return null;
+  }
+}
+
 export function Workspaces() {
   const { t } = useLocale();
+  const router = useOptionalRouter();
   const urlParams = useSearchParams();
   const query = useApiQuery("workspaces", {});
   const session = useSession();
@@ -353,12 +362,16 @@ export function Workspaces() {
                     role="link"
                     tabIndex={0}
                     aria-label={t(`Open ${workspace.name}`, `Mở ${workspace.name}`)}
-                    onClick={() => window.location.assign(workspaceUrl)}
+                    onClick={() => {
+                      if (router) router.push(workspaceUrl);
+                      else window.location.assign(workspaceUrl);
+                    }}
                     onKeyDown={(event) => {
                       if (event.target !== event.currentTarget) return;
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
-                        window.location.assign(workspaceUrl);
+                        if (router) router.push(workspaceUrl);
+                        else window.location.assign(workspaceUrl);
                       }
                     }}
                     className="group flex cursor-pointer flex-col overflow-hidden rounded-lg border bg-card transition-all duration-200 ease-out hover:-translate-y-1 hover:border-primary/40 hover:shadow-lg focus-visible:-translate-y-1 focus-visible:border-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:translate-y-0 active:scale-[0.99]"

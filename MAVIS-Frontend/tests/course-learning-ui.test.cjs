@@ -32,13 +32,14 @@ if (!require.extensions[".ts"]) {
 
 test("MAVIS catalog pages own the new shell while roadmap and Lab keep the existing flow", () => {
   const routes = read("app/[screen]/page.tsx");
+  const dynamicRoutes = read("app/[screen]/dynamic-screens.tsx");
   const home = read("app/page.tsx");
   const mavisPages = read("src/features/courses/mavis-pages.tsx");
 
-  assert.match(routes, /courses:\s*\{[^}]*component:\s*MavisCoursesPage/s);
-  assert.match(routes, /screen === "courses"[^\n]*<MavisCoursesPage/);
-  assert.match(routes, /roadmap:\s*\{[^}]*component:\s*CourseRoadmap/s);
-  assert.match(routes, /lab:\s*\{[^}]*component:\s*LabWorkspace/s);
+  assert.match(dynamicRoutes, /courses:.*MavisCoursesPage/s);
+  assert.match(routes, /screen === "courses"[^\n]*<DynamicCoursesPage/);
+  assert.match(dynamicRoutes, /roadmap:.*CourseRoadmap/s);
+  assert.match(dynamicRoutes, /lab:.*LabWorkspace/s);
   assert.match(routes, /<AppShell\s+scope=\{config\.scope\}\s+activeId=\{screen\}/);
   assert.match(mavisPages, /export function MavisHomePage/);
   assert.match(mavisPages, /export function AllCoursesPage/);
@@ -167,7 +168,7 @@ test("guided Lab launches standalone full-screen Runtime Studio without external
   assert.ok(standalone.includes("step=3#lab-submit"));
   assert.ok(standalone.includes("Runtime access required"));
   assert.ok(!standalone.includes("Quiz Gate Required"));
-  assert.ok(screenPage.includes('if (screen === "studio-live") return <StandaloneStudioLive />;'));
+  assert.ok(screenPage.includes('if (screen === "studio-live") return <DynamicStandaloneStudioLive />;'));
   assert.ok(!stepContentSource.includes("href={`/sessions?"));
   assert.ok(!stepContentSource.includes("href={`/diagrams?"));
   assert.ok(!stepContentSource.includes("href={`/architecture?"));
@@ -1462,6 +1463,7 @@ test("ADM-V2 Enterprise Control Center wires Admin Studio Setup Hub and 1-click 
   const adminScreens = read("src/features/administration/screens.tsx");
   const adminOps = read("src/features/administration/operations.tsx");
   const adminPage = read("app/administration/[screen]/page.tsx");
+  const adminDynamic = read("app/administration/[screen]/dynamic-screens.tsx");
   const runtimeBackend = read("src/features/runtime/backend.tsx");
   const nav = read("src/lib/navigation.ts");
 
@@ -1470,10 +1472,8 @@ test("ADM-V2 Enterprise Control Center wires Admin Studio Setup Hub and 1-click 
     /id:\s*"studio-setup",\s*label:\s*"Studio".*href:\s*"\/administration\/studio-setup"/,
   );
   assert.match(adminOps, /href:\s*"\/administration\/studio-setup"/);
-  assert.match(
-    adminPage,
-    /"studio-setup":\s*\{\s*title:\s*"Studio Setup",\s*component:\s*AdminStudioSetup\s*\}/,
-  );
+  assert.match(adminPage, /"studio-setup":\s*"Studio Setup"/);
+  assert.match(adminDynamic, /"studio-setup":[\s\S]*AdminStudioSetup/);
   assert.match(adminScreens, /export function AdminStudioSetup\(\)/);
   assert.match(adminScreens, /href="\/workspaces"/);
   assert.doesNotMatch(adminScreens, /href="\/administration\/studio"/);
@@ -3061,7 +3061,7 @@ test("Course pause lifecycle keeps reading available but blocks student quiz, St
   assert.match(contracts, /coursePauseReason/);
   assert.match(contracts, /courseResumeAt/);
   assert.match(domain, /coursePauseReason/);
-  assert.match(syllabus, /refreshMs:\s*20_000/);
+  assert.match(syllabus, /refreshMs:\s*120_000/);
   assert.match(syllabus, /const courseIsPaused = currentWorkspace\.status === "INACTIVE"/);
   assert.match(syllabus, /item\.type === "THEORY" \|\| isStandaloneDiagramItem\(item\)/);
   assert.match(syllabus, /paused=\{courseIsPaused\}/);

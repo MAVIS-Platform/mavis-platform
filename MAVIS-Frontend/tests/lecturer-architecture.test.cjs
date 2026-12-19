@@ -250,7 +250,7 @@ test("Lecturer course cards open directly while Class settings own the Active-In
   const workspace = read("src/features/workspaces/screens.tsx");
   const controls = read("src/features/workspaces/manage.tsx");
   assert.match(workspace, /role="link"/);
-  assert.match(workspace, /onClick=\{\(\) => window\.location\.assign\(workspaceUrl\)\}/);
+  assert.match(workspace, /if \(router\) router\.push\(workspaceUrl\);/);
   assert.doesNotMatch(workspace, /<Switch/);
   assert.doesNotMatch(workspace, /Activate this course\?/);
   assert.doesNotMatch(workspace, /t\("Open class", "Mở lớp"\)/);

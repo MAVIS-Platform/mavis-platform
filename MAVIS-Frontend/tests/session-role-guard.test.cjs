@@ -379,5 +379,5 @@ test("MavisShell and /studio enforce explicit role guards", () => {
   const mavisShell = read("src/components/mavis-shell.tsx");
   assert.match(mavisShell, /<RequireSession allowedRoles=\{\["student"\]\} redirectOnForbidden>/);
   const screenPage = read("app/[screen]/page.tsx");
-  assert.match(screenPage, /<RequireSession allowedRoles=\{\["lecturer", "admin"\]\} redirectOnForbidden>[\s\S]*<StudioWorkbench \/>/);
+  assert.match(screenPage, /<RequireSession allowedRoles=\{\["lecturer", "admin"\]\} redirectOnForbidden>[\s\S]*<DynamicStudioWorkbench \/>/);
 });

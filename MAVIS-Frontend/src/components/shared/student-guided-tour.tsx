@@ -33,25 +33,39 @@ const LazyStudentGuidedTourRuntime = dynamic(
   { ssr: false },
 );
 
+function StudentGuidedTourGate({
+  onControllerChange,
+}: {
+  onControllerChange: (value: StudentTourControllerValue | null) => void;
+}) {
+  const pathname = usePathname() || "/home";
+  const session = useSession();
+  const shouldMountRuntime =
+    session.data?.user?.role === "student" && !isAuthExemptPath(pathname);
+
+  useEffect(() => {
+    if (!shouldMountRuntime) {
+      onControllerChange(null);
+    }
+  }, [shouldMountRuntime, onControllerChange]);
+
+  return shouldMountRuntime ? (
+    <LazyStudentGuidedTourRuntime onControllerChange={onControllerChange} />
+  ) : null;
+}
+
 export function StudentGuidedTourProvider({ children }: { children: ReactNode }) {
   const [mounted, setMounted] = useState(false);
   const [controller, setController] = useState<StudentTourControllerValue | null>(null);
-  const pathname = usePathname() || "/home";
-  const session = useSession();
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const shouldMountRuntime =
-    mounted && session.data?.user?.role === "student" && !isAuthExemptPath(pathname);
-
   return (
-    <StudentTourContext.Provider value={shouldMountRuntime ? controller : null}>
+    <StudentTourContext.Provider value={controller}>
       {children}
-      {shouldMountRuntime ? (
-        <LazyStudentGuidedTourRuntime onControllerChange={setController} />
-      ) : null}
+      {mounted ? <StudentGuidedTourGate onControllerChange={setController} /> : null}
     </StudentTourContext.Provider>
   );
 }

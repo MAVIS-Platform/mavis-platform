@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -172,13 +172,19 @@ export function StudentCourseSyllabus({
   const client = useApi();
   const session = useSession();
   const workspaceId = workspace.id;
-  const workspaceRefresh = useApiQuery("workspaces", {}, { refreshMs: 20_000 });
+  const workspaceRefresh = useApiQuery("workspaces", {}, { refreshMs: 120_000 });
   const currentWorkspace = workspaceRefresh.data?.find((candidate) => candidate.id === workspaceId) ?? workspace;
   const courseIsPaused = currentWorkspace.status === "INACTIVE";
   const courseIsArchived = currentWorkspace.status === "ARCHIVED";
   const [lockedItemId, setLockedItemId] = useState<string | null>(null);
+  const lastWorkspaceRefreshRef = useRef<number>(Date.now());
   useEffect(() => {
-    const refreshWorkspace = () => void workspaceRefresh.refetch();
+    const refreshWorkspace = () => {
+      const now = Date.now();
+      if (now - lastWorkspaceRefreshRef.current < 60_000) return;
+      lastWorkspaceRefreshRef.current = now;
+      void workspaceRefresh.refetch();
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") refreshWorkspace();
     };

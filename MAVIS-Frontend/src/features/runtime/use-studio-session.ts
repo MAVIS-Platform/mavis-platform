@@ -273,7 +273,9 @@ export function useStudioSession(sessionId: string) {
       if (typeof navigator !== "undefined" && navigator.onLine === false) return;
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
       if (sseRetryAttemptRef.current < MAX_SSE_RETRIES) {
-        const delayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
+        const baseDelayMs = Math.min(30_000, 3_000 * 2 ** sseRetryAttemptRef.current);
+        const jitterMs = Math.floor(Math.random() * Math.min(1_000, baseDelayMs * 0.25));
+        const delayMs = baseDelayMs + jitterMs;
         sseRetryAttemptRef.current += 1;
         setSseRetryAttempt(sseRetryAttemptRef.current);
         reconnectTimer = window.setTimeout(() => {
@@ -336,12 +338,15 @@ export function useStudioSession(sessionId: string) {
       }
     };
     const onVisibilityResume = () => {
-      if (
-        typeof document !== "undefined" &&
-        document.visibilityState === "visible" &&
-        source.readyState === EventSource.CLOSED &&
-        reconnectTimer === null
-      ) {
+      if (typeof document === "undefined") return;
+      if (document.visibilityState !== "visible") {
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        return;
+      }
+      if (source.readyState === EventSource.CLOSED && reconnectTimer === null) {
         sseRetryAttemptRef.current = 0;
         setSseRetryAttempt(0);
         setSseExhausted(false);

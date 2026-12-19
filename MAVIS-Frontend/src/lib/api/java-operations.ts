@@ -188,7 +188,7 @@ export async function executeJava(
         get(`analyzer/models/${modelId}/graph`),
         get(`analyzer/models/${modelId}/elements`),
       ]);
-      return enrichModelWithSourceUmlMetadata(modelView(metadata, graph, details));
+      return enrichModelWithSourceUmlMetadataAsync(modelView(metadata, graph, details));
     })().catch((error: unknown) => {
       modelRequests.delete(key);
       throw error;
@@ -2168,6 +2168,7 @@ export async function executeJava(
 }
 
 import fs from "node:fs";
+import fsp from "node:fs/promises";
 import {
   sourceMask,
   scanSourceMembers,
@@ -2240,6 +2241,97 @@ function indexMainSourceFiles(
   return out;
 }
 
+const SOURCE_INDEX_CACHE_MAX = 64;
+const SOURCE_META_CACHE_MAX = 256;
+const SOURCE_CACHE_TTL_MS = 5 * 60_000;
+const sourceIndexCache = new Map<string, { value: Map<string, string[]>; expiresAt: number }>();
+const sourceMetaCache = new Map<string, { value: ParsedSourceClassMeta | null; expiresAt: number }>();
+
+function lruGet<T>(cache: Map<string, { value: T; expiresAt: number }>, key: string): { hit: boolean; value?: T } {
+  const entry = cache.get(key);
+  if (!entry) return { hit: false };
+  if (entry.expiresAt <= Date.now()) {
+    cache.delete(key);
+    return { hit: false };
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  return { hit: true, value: entry.value };
+}
+
+function lruSet<T>(cache: Map<string, { value: T; expiresAt: number }>, key: string, value: T, max: number) {
+  cache.delete(key);
+  while (cache.size >= max) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  cache.set(key, { value, expiresAt: Date.now() + SOURCE_CACHE_TTL_MS });
+}
+
+async function pathExists(filePath: string): Promise<boolean> {
+  try {
+    await fsp.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function indexMainSourceFilesAsync(
+  rootDir: string,
+  out = new Map<string, string[]>(),
+): Promise<Map<string, string[]>> {
+  try {
+    const entries = await fsp.readdir(rootDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(rootDir, entry.name);
+      if (entry.isDirectory()) {
+        const lower = entry.name.toLowerCase();
+        if (lower === "build" || lower === "target" || lower === "bin" || lower === "obj" || lower === "node_modules" || lower === ".git" || lower.includes("test")) {
+          continue;
+        }
+        await indexMainSourceFilesAsync(fullPath, out);
+      } else if (entry.isFile() && (entry.name.endsWith(".java") || entry.name.endsWith(".cs"))) {
+        const simple = entry.name.replace(/\.(java|cs)$/i, "");
+        const list = out.get(simple) ?? [];
+        list.push(fullPath);
+        out.set(simple, list);
+      }
+    }
+  } catch {
+    // ignore fs errors
+  }
+  return out;
+}
+
+async function getCachedSourceIndex(rootDir: string): Promise<Map<string, string[]>> {
+  const cached = lruGet(sourceIndexCache, rootDir);
+  if (cached.hit && cached.value) return cached.value;
+  const indexed = await indexMainSourceFilesAsync(rootDir);
+  lruSet(sourceIndexCache, rootDir, indexed, SOURCE_INDEX_CACHE_MAX);
+  return indexed;
+}
+
+async function parseSourceFileToUmlMetaAsync(
+  filePath: string,
+  fallbackName: string,
+  fallbackQName: string,
+): Promise<ParsedSourceClassMeta | null> {
+  const cacheKey = `${filePath}|${fallbackName}|${fallbackQName}`;
+  const cached = lruGet(sourceMetaCache, cacheKey);
+  if (cached.hit) return cached.value ?? null;
+  try {
+    const rawSource = await fsp.readFile(filePath, "utf8");
+    const parsed = parseSourceTextToUmlMeta(filePath, rawSource, fallbackName, fallbackQName);
+    lruSet(sourceMetaCache, cacheKey, parsed, SOURCE_META_CACHE_MAX);
+    return parsed;
+  } catch {
+    lruSet(sourceMetaCache, cacheKey, null, SOURCE_META_CACHE_MAX);
+    return null;
+  }
+}
+
 export function parseSourceFileToUmlMeta(
   filePath: string,
   fallbackName: string,
@@ -2247,6 +2339,19 @@ export function parseSourceFileToUmlMeta(
 ): ParsedSourceClassMeta | null {
   try {
     const rawSource = fs.readFileSync(filePath, "utf8");
+    return parseSourceTextToUmlMeta(filePath, rawSource, fallbackName, fallbackQName);
+  } catch {
+    return null;
+  }
+}
+
+function parseSourceTextToUmlMeta(
+  filePath: string,
+  rawSource: string,
+  fallbackName: string,
+  fallbackQName: string,
+): ParsedSourceClassMeta | null {
+  try {
     const isCSharp = filePath.toLowerCase().endsWith(".cs");
     const stripped = sourceMask(rawSource, false);
 
@@ -2458,6 +2563,138 @@ export function parseSourceFileToUmlMeta(
   }
 }
 
+export async function enrichModelWithSourceUmlMetadataAsync(
+  model: ArchitecturalModel,
+): Promise<ArchitecturalModel> {
+  const needsEnrichment = model.elements.some(
+    (e) =>
+      (e.elementType === "COMPONENT" || e.elementType === "CLASS_INTERFACE") &&
+      !e.properties?.["umlClassifier"] &&
+      typeof e.properties?.["sourcePath"] === "string",
+  );
+  if (!needsEnrichment) return model;
+
+  let repoRoot = "";
+  for (const e of model.elements) {
+    const sp = e.properties?.["sourcePath"];
+    if (typeof sp === "string" && (await pathExists(sp))) {
+      const markerIdx = sp.indexOf("_source_extracted");
+      if (markerIdx !== -1) {
+        const afterMarker = sp.slice(markerIdx);
+        const parts = afterMarker.split(path.sep);
+        if (parts.length >= 2) {
+          repoRoot = sp.slice(0, markerIdx) + parts[0] + path.sep + parts[1];
+          break;
+        }
+      }
+      repoRoot = path.dirname(sp);
+      break;
+    }
+  }
+
+  const fileIndex = repoRoot ? await getCachedSourceIndex(repoRoot) : new Map<string, string[]>();
+  const parsedByElemId = new Map<string, ParsedSourceClassMeta>();
+  const enrichedElements = await Promise.all(
+    model.elements.map(async (elem) => {
+      if (elem.elementType !== "COMPONENT" && elem.elementType !== "CLASS_INTERFACE") return elem;
+      if (elem.properties?.["umlClassifier"]) return elem;
+      const sp = typeof elem.properties?.["sourcePath"] === "string" ? elem.properties["sourcePath"] : "";
+      const qn = typeof elem.properties?.["qualifiedName"] === "string" ? elem.properties["qualifiedName"] : elem.name;
+      const candidates = fileIndex.get(elem.name) ?? [];
+      const qualifiedCandidates = candidates.filter((p) => qn && p.replaceAll(path.sep, ".").includes(qn));
+      const spExists = Boolean(sp) && (await pathExists(sp));
+      const directSource = spExists && [elem.name + ".java", elem.name + ".cs"].includes(path.basename(sp));
+      let resolvedFile = directSource ? sp : qualifiedCandidates.length === 1 ? qualifiedCandidates[0]! : candidates.length === 1 ? candidates[0]! : "";
+      if (!resolvedFile && spExists) {
+        const sibling = path.join(path.dirname(sp), `${elem.name}.java`);
+        resolvedFile = (await pathExists(sibling)) ? sibling : sp;
+      }
+      if (!resolvedFile || !(await pathExists(resolvedFile))) return elem;
+      const meta = await parseSourceFileToUmlMetaAsync(resolvedFile, elem.name, qn);
+      if (!meta || meta.name !== elem.name || (qn.includes(".") && meta.qualifiedName !== qn)) return elem;
+      parsedByElemId.set(elem.id, meta);
+      return {
+        ...elem,
+        properties: {
+          ...(elem.properties ?? {}),
+          packageName: meta.packageName,
+          qualifiedName: meta.qualifiedName,
+          typeKind: meta.typeKind,
+          umlClassifier: {
+            name: meta.name,
+            qualifiedName: meta.qualifiedName,
+            packageName: meta.packageName,
+            typeKind: meta.typeKind,
+            visibility: meta.visibility,
+            languageVisibility: meta.visibility.toLowerCase(),
+            isAbstract: meta.isAbstract,
+            isStatic: meta.isStatic,
+            typeParameters: meta.typeParameters,
+            sourceLanguage: meta.sourceLanguage,
+            extractionCompleteness: "PARTIAL",
+            metadataSource: "LEGACY_SOURCE_PREVIEW",
+            baseTypes: meta.extendsTypes,
+            interfaceTypes: meta.implementsTypes,
+            imports: meta.imports,
+            members: meta.members,
+          },
+        },
+      };
+    }),
+  );
+  return applyUmlEdgeEnrichment(model, enrichedElements, parsedByElemId);
+}
+
+function applyUmlEdgeEnrichment(
+  model: ArchitecturalModel,
+  enrichedElements: ArchitecturalModel["elements"],
+  parsedByElemId: Map<string, ParsedSourceClassMeta>,
+): ArchitecturalModel {
+  const elemById = new Map(enrichedElements.map((e) => [e.id, e]));
+  const matchesDeclaredType = (
+    expression: string,
+    target: ArchitecturalModel["elements"][number],
+    source: ParsedSourceClassMeta,
+  ): boolean => {
+    const qn = String(target.properties?.["qualifiedName"] ?? target.name);
+    const tokens = expression.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) ?? [];
+    return tokens.some((token) => {
+      if (source.typeParameters.includes(token)) return false;
+      if (token.includes(".") && token === qn) return true;
+      const first = token.split(".")[0]!, suffix = token.slice(first.length);
+      const explicit = source.imports.filter((i) => !i.endsWith(".*") && i.split(".").at(-1) === first);
+      if (explicit.length) return explicit.length === 1 && explicit[0] + suffix === qn;
+      if (`${source.packageName}.${token}` === qn) return true;
+      const candidates = source.imports
+        .filter((i) => i.endsWith(".*"))
+        .map((i) => i.slice(0, -1) + token)
+        .filter((candidate) => enrichedElements.some((e) => e.properties?.["qualifiedName"] === candidate));
+      return new Set(candidates).size === 1 && candidates[0] === qn;
+    });
+  };
+  const enrichedEdges = model.edges.map((edge) => {
+    if (edge.protocol !== "CODE_DEPENDENCY") return edge;
+    if (edge.properties?.["umlRelationKind"]) return edge;
+    const srcMeta = parsedByElemId.get(edge.from);
+    const tgtElem = elemById.get(edge.to);
+    if (!srcMeta || !tgtElem) return edge;
+    let umlRelationKind = "DEPENDENCY";
+    let roleName: string | undefined;
+    if (srcMeta.extendsTypes.some((t) => matchesDeclaredType(t.split("<")[0]!, tgtElem, srcMeta))) {
+      umlRelationKind = "GENERALIZATION";
+    } else if (srcMeta.implementsTypes.some((t) => matchesDeclaredType(t.split("<")[0]!, tgtElem, srcMeta))) {
+      umlRelationKind = "REALIZATION";
+    } else {
+      const matchingField = srcMeta.members.find((m) => (m.memberKind === "FIELD" || m.memberKind === "PROPERTY") && matchesDeclaredType(m.type, tgtElem, srcMeta));
+      if (matchingField) {
+        roleName = matchingField.name;
+        umlRelationKind = "ASSOCIATION";
+      }
+    }
+    return { ...edge, properties: { ...(edge.properties ?? {}), umlRelationKind, ...(roleName ? { roleName } : {}) } };
+  });
+  return { ...model, elements: enrichedElements, edges: enrichedEdges };
+}
 export function enrichModelWithSourceUmlMetadata(model: ArchitecturalModel): ArchitecturalModel {
   const needsEnrichment = model.elements.some(
     (e) =>
@@ -2557,76 +2794,5 @@ export function enrichModelWithSourceUmlMetadata(model: ArchitecturalModel): Arc
     };
   });
 
-  const elemById = new Map(enrichedElements.map((e) => [e.id, e]));
-  const matchesDeclaredType = (
-    expression: string,
-    target: ArchitecturalModel["elements"][number],
-    source: ParsedSourceClassMeta,
-  ): boolean => {
-    const qn = String(target.properties?.["qualifiedName"] ?? target.name);
-    const tokens = expression.match(/[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*/g) ?? [];
-    return tokens.some((token) => {
-      if (source.typeParameters.includes(token)) return false;
-      if (token.includes(".") && token === qn) return true;
-      const first = token.split(".")[0]!,
-        suffix = token.slice(first.length);
-      const explicit = source.imports.filter(
-        (i) => !i.endsWith(".*") && i.split(".").at(-1) === first,
-      );
-      if (explicit.length) return explicit.length === 1 && explicit[0] + suffix === qn;
-      if (`${source.packageName}.${token}` === qn) return true;
-      const candidates = source.imports
-        .filter((i) => i.endsWith(".*"))
-        .map((i) => i.slice(0, -1) + token)
-        .filter((candidate) =>
-          enrichedElements.some((e) => e.properties?.["qualifiedName"] === candidate),
-        );
-      return new Set(candidates).size === 1 && candidates[0] === qn;
-    });
-  };
-  const enrichedEdges = model.edges.map((edge) => {
-    if (edge.protocol !== "CODE_DEPENDENCY") return edge;
-    if (edge.properties?.["umlRelationKind"]) return edge;
-    const srcMeta = parsedByElemId.get(edge.from);
-    const tgtElem = elemById.get(edge.to);
-    if (!srcMeta || !tgtElem) return edge;
-
-    let umlRelationKind = "DEPENDENCY";
-    let roleName: string | undefined;
-
-    if (srcMeta.extendsTypes.some((t) => matchesDeclaredType(t.split("<")[0]!, tgtElem, srcMeta))) {
-      umlRelationKind = "GENERALIZATION";
-    } else if (
-      srcMeta.implementsTypes.some((t) => matchesDeclaredType(t.split("<")[0]!, tgtElem, srcMeta))
-    ) {
-      umlRelationKind = "REALIZATION";
-    } else {
-      const matchingField = srcMeta.members.find(
-        (m) =>
-          (m.memberKind === "FIELD" || m.memberKind === "PROPERTY") &&
-          matchesDeclaredType(m.type, tgtElem, srcMeta),
-      );
-      if (matchingField) {
-        roleName = matchingField.name;
-        umlRelationKind = "ASSOCIATION";
-      }
-    }
-
-    return {
-      ...edge,
-      properties: {
-        ...(edge.properties ?? {}),
-        umlRelationKind,
-        ...(roleName ? { roleName } : {}),
-      },
-    };
-  });
-
-  // Canonical graph identities and edges belong to backend analysis. A source
-  // preview may annotate an existing edge, but cannot invent persisted IDs.
-  return {
-    ...model,
-    elements: enrichedElements,
-    edges: enrichedEdges,
-  };
+  return applyUmlEdgeEnrichment(model, enrichedElements, parsedByElemId);
 }
