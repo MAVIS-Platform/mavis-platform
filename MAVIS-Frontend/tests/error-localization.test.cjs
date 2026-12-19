@@ -394,4 +394,35 @@ test("C6.1 & C6.2: Admin index, oversight, reactive forms, no-traceId-on-4xx acr
   const theoryLibSrc = fs.readFileSync(path.join(root, "src/features/workspaces/theory-library.tsx"), "utf8");
   assert.doesNotMatch(theoryLibSrc, /\[composer,\s*composer\?\.body/);
   assert.match(theoryLibSrc, /setEditorId\(\(current\)\s*=>\s*current\s*\?\?\s*"new"\)/);
+
+  // Post-8ffd4c4 unified composer, speed dial, and quiz import regression guards
+  assert.match(courseBuilder, /const isMulti = question\.type === "MULTI_CHOICE";/);
+  assert.match(courseBuilder, /!\(isMulti \? validMulti : validSingle\)/);
+  assert.match(courseBuilder, /question\.options\.every\(\(option\) => option\.trim\(\)\.length > 0\)/);
+  assert.match(courseBuilder, /anyDrawerStateOpen = Boolean\([\s\S]*contentMenuModuleId/);
+  assert.match(courseBuilder, /data-speed-dial-root/);
+  assert.match(courseBuilder, /window\.addEventListener\("pointerdown", onPointerDown\)/);
+  assert.match(courseBuilder, /Đã thêm \$\{viLabel\} vào mốc\./);
+  assert.doesNotMatch(courseBuilder, /Đã thêm \$\{label\} vào mốc\./);
+
+  const quizTypesSrc = fs.readFileSync(path.join(root, "src/features/assignments/quiz-types.ts"), "utf8");
+  assert.match(quizTypesSrc, /export function parseQuizJson\([\s\S]*locale: "en" \| "vi" = "en"/);
+  assert.match(quizTypesSrc, /export function parseQuizCsv\([\s\S]*locale: "en" \| "vi" = "en"/);
+  assert.match(quizTypesSrc, /export function parseNotebookLmQuiz\([\s\S]*locale: "en" \| "vi" = "en"/);
+  assert.match(quizTypesSrc, /Tệp CSV đang trống\./);
+  assert.match(quizTypesSrc, /Nội dung NotebookLM đang trống\./);
+
+  const quizLibSrc = fs.readFileSync(path.join(root, "src/features/courses/quiz-library.tsx"), "utf8");
+  assert.doesNotMatch(quizLibSrc, /\},\s*\[composer\]\);/);
+  assert.match(quizLibSrc, /composer\.onChange\(\{[\s\S]*questions:\s*parsedEn\.draft\.questions/);
+  assert.match(quizLibSrc, /const parsedVi = parseWithLocale\("vi"\);/);
+
+  const diagPreviewSrc = fs.readFileSync(
+    path.join(root, "src/features/architecture/interactive-diagram-preview.tsx"),
+    "utf8",
+  );
+  assert.match(
+    diagPreviewSrc,
+    /useApiMutation\("publishReference",\s*\{\s*suppressToast:\s*true\s*\}\)/,
+  );
 });

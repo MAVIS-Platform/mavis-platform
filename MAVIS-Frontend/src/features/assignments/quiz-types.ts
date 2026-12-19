@@ -134,8 +134,18 @@ function optionIndex(value: unknown, options: JsonOption[]): number | undefined 
   return Number.isInteger(numeric) ? numeric : undefined;
 }
 
-function normalizeJsonQuestion(raw: unknown, index: number): QuizQuestion {
-  if (!raw || typeof raw !== "object") throw new Error(`Question ${index + 1} must be an object`);
+function normalizeJsonQuestion(
+  raw: unknown,
+  index: number,
+  locale: "en" | "vi" = "en",
+): QuizQuestion {
+  if (!raw || typeof raw !== "object") {
+    throw new Error(
+      locale === "vi"
+        ? `Câu ${index + 1} phải là một đối tượng JSON hợp lệ.`
+        : `Question ${index + 1} must be an object`,
+    );
+  }
   const value = raw as Record<string, unknown>;
   const sourceOptions = normalizeJsonOptions(value["options"]);
   const options = sourceOptions.map((option) => option.text);
@@ -161,23 +171,28 @@ function normalizeJsonQuestion(raw: unknown, index: number): QuizQuestion {
   };
 }
 
-export function parseQuizJson(text: string): { draft: QuizDraft; errors: string[] } {
+export function parseQuizJson(
+  text: string,
+  locale: "en" | "vi" = "en",
+): { draft: QuizDraft; errors: string[] } {
   const parsed = JSON.parse(text) as unknown;
   const source =
     parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : { questions: parsed };
   const rawQuestions = Array.isArray(source["questions"]) ? source["questions"] : [];
-  const questions = rawQuestions.map((question, index) => normalizeJsonQuestion(question, index));
+  const questions = rawQuestions.map((question, index) =>
+    normalizeJsonQuestion(question, index, locale),
+  );
   const draft: QuizDraft = {
     lesson: typeof source["lesson"] === "string" ? source["lesson"] : typeof source["title"] === "string" ? source["title"] : "",
     passPercent:
       typeof source["passPercent"] === "number" ? source["passPercent"] : DEFAULT_PASS_PERCENT,
     questions,
   };
-  const errors = questions.flatMap((question, index) => questionErrors(question, index));
+  const errors = questions.flatMap((question, index) => questionErrors(question, index, locale));
   if (!Number.isInteger(draft.passPercent) || draft.passPercent < 1 || draft.passPercent > 100)
-    errors.push("Pass percent must be 1–100");
+    errors.push(locale === "vi" ? "Ngưỡng đạt phải từ 1–100%" : "Pass percent must be 1–100");
   return { draft, errors };
 }
 
@@ -218,9 +233,17 @@ function parseCsvRows(text: string) {
   return rows.filter((value) => value.some((cellValue) => cellValue.trim()));
 }
 
-export function parseQuizCsv(text: string): { draft: QuizDraft; errors: string[] } {
+export function parseQuizCsv(
+  text: string,
+  locale: "en" | "vi" = "en",
+): { draft: QuizDraft; errors: string[] } {
   const rows = parseCsvRows(text);
-  if (!rows.length) return { draft: { lesson: "", passPercent: DEFAULT_PASS_PERCENT, questions: [] }, errors: ["CSV is empty"] };
+  if (!rows.length) {
+    return {
+      draft: { lesson: "", passPercent: DEFAULT_PASS_PERCENT, questions: [] },
+      errors: [locale === "vi" ? "Tệp CSV đang trống." : "CSV is empty"],
+    };
+  }
   const first = rows[0]!.map((value) => value.trim().toLowerCase());
   const hasHeader = first.includes("prompt") || first.includes("type");
   const data = hasHeader ? rows.slice(1) : rows;
@@ -248,7 +271,7 @@ export function parseQuizCsv(text: string): { draft: QuizDraft; errors: string[]
       points: Number(record["points"] || 1),
     };
     questions.push(question);
-    errors.push(...questionErrors(question, index));
+    errors.push(...questionErrors(question, index, locale));
   });
   const draft: QuizDraft = {
     lesson: "",
@@ -285,12 +308,15 @@ export function quizToCsv(questions: QuizQuestion[]) {
 }
 
 
-export function parseNotebookLmQuiz(text: string): { draft: QuizDraft; errors: string[] } {
+export function parseNotebookLmQuiz(
+  text: string,
+  locale: "en" | "vi" = "en",
+): { draft: QuizDraft; errors: string[] } {
   const trimmed = text.trim();
   if (!trimmed) {
     return {
       draft: { lesson: "", passPercent: DEFAULT_PASS_PERCENT, questions: [] },
-      errors: ["NotebookLM input is empty"],
+      errors: [locale === "vi" ? "Nội dung NotebookLM đang trống." : "NotebookLM input is empty"],
     };
   }
   const strippedFence = trimmed
@@ -381,8 +407,12 @@ export function parseNotebookLmQuiz(text: string): { draft: QuizDraft; errors: s
         questions,
       };
       const errors = questions.length
-        ? questions.flatMap((q, i) => questionErrors(q, i))
-        : ["No questions found in NotebookLM JSON"];
+        ? questions.flatMap((q, i) => questionErrors(q, i, locale))
+        : [
+            locale === "vi"
+              ? "Không tìm thấy câu hỏi nào trong JSON NotebookLM."
+              : "No questions found in NotebookLM JSON",
+          ];
       return { draft, errors };
     } catch {
       // Fall through to Markdown parser below if JSON parse fails.
@@ -464,7 +494,11 @@ export function parseNotebookLmQuiz(text: string): { draft: QuizDraft; errors: s
 
   const draft: QuizDraft = { lesson: "", passPercent: DEFAULT_PASS_PERCENT, questions };
   const errors = questions.length
-    ? questions.flatMap((q, i) => questionErrors(q, i))
-    : ["Could not recognize NotebookLM Markdown or JSON questions."];
+    ? questions.flatMap((q, i) => questionErrors(q, i, locale))
+    : [
+        locale === "vi"
+          ? "Không nhận diện được câu hỏi từ Markdown hoặc JSON của NotebookLM."
+          : "Could not recognize NotebookLM Markdown or JSON questions.",
+      ];
   return { draft, errors };
 }

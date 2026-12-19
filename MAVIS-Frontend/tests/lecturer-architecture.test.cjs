@@ -287,7 +287,7 @@ test("Course setup opens each repository's single Interactive Diagram and Lab so
   assert.match(refManage, /onAnalysisStarted=\{\(pending\) =>/);
   assert.match(refManage, /setPendingImport\(pending\)/);
   assert.doesNotMatch(refManage, /publishReference\.mutate/);
-  assert.match(diagramPreview, /useApiMutation\("publishReference"\)/);
+  assert.match(diagramPreview, /useApiMutation\("publishReference"(?:,\s*\{\s*suppressToast:\s*true\s*\})?\)/);
   assert.match(diagramPreview, /ArchitecturePresentation/);
   assert.match(diagramPreview, /function repositoryName/);
   assert.match(diagramPreview, /setModelId\(selectedVersion\.id\)/);

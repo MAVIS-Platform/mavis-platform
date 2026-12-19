@@ -76,7 +76,11 @@ import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { TheoryLibrary } from "@/features/workspaces/theory-library";
 import { QuizLibrary } from "@/features/courses/quiz-library";
-import { type QuizQuestion, type QuizQuestionType } from "@/features/assignments/quiz-types";
+import {
+  quizErrors,
+  type QuizQuestion,
+  type QuizQuestionType,
+} from "@/features/assignments/quiz-types";
 
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
@@ -426,20 +430,30 @@ function draftValid(draft: ItemDraft) {
     if (
       draft.quizQuestions.length > 0 &&
       draft.quizQuestions.some((question) => {
-        const multi = (question as { correctOptions?: unknown }).correctOptions;
+        const isMulti = question.type === "MULTI_CHOICE";
+        const isTrueFalse = question.type === "TRUE_FALSE";
+        const multi = question.correctOptions;
         const validMulti =
           Array.isArray(multi) &&
           multi.length > 0 &&
+          new Set(multi).size === multi.length &&
           multi.every(
-            (idx) => typeof idx === "number" && idx >= 0 && idx < question.options.length,
+            (idx) =>
+              typeof idx === "number" &&
+              Number.isInteger(idx) &&
+              idx >= 0 &&
+              idx < question.options.length,
           );
         const validSingle =
-          question.correctOption >= 0 && question.correctOption < question.options.length;
-        return (
-          !question.prompt.trim() ||
-          question.options.filter((option) => option.trim()).length < 2 ||
-          (!validSingle && !validMulti)
-        );
+          Number.isInteger(question.correctOption) &&
+          question.correctOption >= 0 &&
+          question.correctOption < question.options.length;
+        const hasValidOptions =
+          question.options.length >= 2 &&
+          question.options.length <= 8 &&
+          (!isTrueFalse || question.options.length === 2) &&
+          question.options.every((option) => option.trim().length > 0);
+        return !question.prompt.trim() || !hasValidOptions || !(isMulti ? validMulti : validSingle);
       })
     ) {
       return false;
@@ -1286,7 +1300,12 @@ export function CourseBuilder({
   const isDraft = Boolean(course.data);
 
   const anyDrawerStateOpen = Boolean(
-    drawerOpen || showAddModule || editingModule || addingItemModuleId || editingItem,
+    drawerOpen ||
+    showAddModule ||
+    editingModule ||
+    contentMenuModuleId ||
+    addingItemModuleId ||
+    editingItem,
   );
   useEffect(() => {
     if (!anyDrawerStateOpen) return;
@@ -1304,6 +1323,17 @@ export function CourseBuilder({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [anyDrawerStateOpen]);
+
+  useEffect(() => {
+    if (!contentMenuModuleId) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-speed-dial-root]")) return;
+      setContentMenuModuleId(null);
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, [contentMenuModuleId]);
 
   const editingItemId = editingItem?.itemId ?? null;
 
@@ -1716,6 +1746,19 @@ export function CourseBuilder({
       return;
     }
     if (!draftValid(draft)) {
+      if (draft.type === "QUIZ" && draft.quizQuestions.length > 0) {
+        const quizDraft = {
+          lesson: draft.title,
+          passPercent: draft.passPercent,
+          questions: draft.quizQuestions.map(toQuizQuestion),
+        };
+        const enFirst = quizErrors(quizDraft, "en")[0];
+        const viFirst = quizErrors(quizDraft, "vi")[0];
+        if (enFirst && viFirst) {
+          setAddContentError({ en: enFirst, vi: viFirst });
+          return;
+        }
+      }
       setAddContentError({
         en: "Complete all required content fields.",
         vi: "Hãy hoàn thành các trường nội dung bắt buộc.",
@@ -1747,9 +1790,23 @@ export function CourseBuilder({
         setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
         setAddingItemModuleId(null);
         setAddContentError(null);
-        const label =
-          draft.type === "THEORY" ? "Lesson" : draft.type === "QUIZ" ? "Quiz" : "Practice";
-        toast.success(t(`${label} added to the milestone.`, `Đã thêm ${label} vào mốc.`));
+        const enLabel =
+          draft.type === "THEORY"
+            ? "Lesson"
+            : draft.type === "STATIC_LAB"
+              ? "Interactive Diagram"
+              : draft.type === "QUIZ"
+                ? "Quiz"
+                : "Studio Lab";
+        const viLabel =
+          draft.type === "THEORY"
+            ? "bài học"
+            : draft.type === "STATIC_LAB"
+              ? "sơ đồ tương tác"
+              : draft.type === "QUIZ"
+                ? "Quiz"
+                : "Studio Lab";
+        toast.success(t(`${enLabel} added to the milestone.`, `Đã thêm ${viLabel} vào mốc.`));
       },
       onError: (cause) => {
         setAddContentError(cause);
@@ -1800,6 +1857,19 @@ export function CourseBuilder({
       return;
     }
     if (!draftValid(draft)) {
+      if (draft.type === "QUIZ" && draft.quizQuestions.length > 0) {
+        const quizDraft = {
+          lesson: draft.title,
+          passPercent: draft.passPercent,
+          questions: draft.quizQuestions.map(toQuizQuestion),
+        };
+        const enFirst = quizErrors(quizDraft, "en")[0];
+        const viFirst = quizErrors(quizDraft, "vi")[0];
+        if (enFirst && viFirst) {
+          setEditContentError({ en: enFirst, vi: viFirst });
+          return;
+        }
+      }
       setEditContentError({
         en: "Complete all required content fields.",
         vi: "Hãy hoàn thành các trường nội dung bắt buộc.",
@@ -2396,7 +2466,7 @@ export function CourseBuilder({
                                     )}
 
                                     {isDraft && canCreateModules && (
-                                      <div className="relative border-t p-2.5">
+                                      <div data-speed-dial-root className="relative border-t p-2.5">
                                         {contentMenuModuleId === module.id && (
                                           <div
                                             id={`content-speed-dial-${module.id}`}

@@ -55,7 +55,7 @@ export function InteractiveDiagramPreview({
     { enabled: Boolean(projectId && modelId) },
   );
   const preparedVersions = useApiQuery("referenceVersions", { workspaceId });
-  const publish = useApiMutation("publishReference");
+  const publish = useApiMutation("publishReference", { suppressToast: true });
 
   const selectedProject = (projects.data ?? []).find((project) => project.id === projectId);
   const selectedVersion = [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision)[0];

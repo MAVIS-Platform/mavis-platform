@@ -95,30 +95,46 @@ export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLib
   const [importFormat, setImportFormat] = useState<ImportFormat>("notebooklm");
   const [importText, setImportText] = useState("");
   const [importTitle, setImportTitle] = useState("");
-  const [importErrors, setImportErrors] = useState<string[]>([]);
+  const [importErrors, setImportErrors] = useState<Array<{ en: string; vi: string } | unknown>>([]);
   const [error, setError] = useState<unknown>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizAsset | null>(null);
 
+  const hasComposer = Boolean(composer);
+  const composerQuizAssetId = composer?.quizAssetId ?? "";
+  const composerTitle = composer?.title ?? "";
+  const composerDescription = composer?.description ?? "";
+  const composerPassPercent = composer?.passPercent ?? 70;
+  const composerQuestionsJson = JSON.stringify(composer?.questions ?? []);
+
   useEffect(() => {
-    if (!composer) return;
+    if (!hasComposer) return;
+    const parsedQuestions = JSON.parse(composerQuestionsJson) as QuizQuestion[];
     setEditing((current) => {
       const next = {
-        id: composer.quizAssetId || "composer",
-        title: composer.title,
-        description: composer.description,
-        passPercent: composer.passPercent,
-        questions: composer.questions.length ? composer.questions : [emptyQuestion()],
+        id: composerQuizAssetId || "composer",
+        title: composerTitle,
+        description: composerDescription,
+        passPercent: composerPassPercent,
+        questions: parsedQuestions.length ? parsedQuestions : [emptyQuestion()],
         updatedAt: "",
       };
       return current &&
         current.id === next.id &&
         current.title === next.title &&
+        current.description === next.description &&
         current.passPercent === next.passPercent &&
         JSON.stringify(current.questions) === JSON.stringify(next.questions)
         ? current
         : next;
     });
-  }, [composer]);
+  }, [
+    hasComposer,
+    composerQuizAssetId,
+    composerTitle,
+    composerDescription,
+    composerPassPercent,
+    composerQuestionsJson,
+  ]);
 
   const assets = useQuery({
     queryKey: ["api", "quiz-assets", workspaceId],
@@ -188,35 +204,61 @@ export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLib
   const submitImportedQuiz = () => {
     setImportErrors([]);
     try {
-      const parsed =
+      const parseWithLocale = (targetLocale: "en" | "vi") =>
         importFormat === "json"
-          ? parseQuizJson(importText)
+          ? parseQuizJson(importText, targetLocale)
           : importFormat === "csv"
-            ? parseQuizCsv(importText)
-            : parseNotebookLmQuiz(importText);
-      const title = parsed.draft.lesson.trim() || importTitle.trim();
-      const errors = [...parsed.errors];
-      if (!title)
-        errors.unshift(
-          t("Quiz title is required for this import.", "Cần có tiêu đề Quiz khi nhập."),
-        );
+            ? parseQuizCsv(importText, targetLocale)
+            : parseNotebookLmQuiz(importText, targetLocale);
+      const parsedEn = parseWithLocale("en");
+      const parsedVi = parseWithLocale("vi");
+      const title = parsedEn.draft.lesson.trim() || importTitle.trim();
+      const errors: Array<{ en: string; vi: string }> = parsedEn.errors.map((enMsg, index) => ({
+        en: enMsg,
+        vi: parsedVi.errors[index] ?? enMsg,
+      }));
+      if (!title) {
+        errors.unshift({
+          en: "Quiz title is required for this import.",
+          vi: "Cần có tiêu đề Quiz khi nhập.",
+        });
+      }
       if (errors.length) {
         setImportErrors(errors);
         return;
       }
-      setEditing({
-        ...NEW_ASSET,
-        title,
-        passPercent: parsed.draft.passPercent,
-        questions: parsed.draft.questions,
-      });
+      if (composer) {
+        const nextEditing = {
+          ...NEW_ASSET,
+          id: composer.quizAssetId || "composer",
+          title,
+          description: composer.description,
+          passPercent: parsedEn.draft.passPercent,
+          questions: parsedEn.draft.questions,
+        };
+        setEditing(nextEditing);
+        composer.onChange({
+          quizAssetId: composer.quizAssetId,
+          title,
+          description: composer.description,
+          passPercent: parsedEn.draft.passPercent,
+          questions: parsedEn.draft.questions,
+        });
+      } else {
+        setEditing({
+          ...NEW_ASSET,
+          title,
+          passPercent: parsedEn.draft.passPercent,
+          questions: parsedEn.draft.questions,
+        });
+      }
       setEditorRevision((revision) => revision + 1);
       setImportOpen(false);
       setImportText("");
       setImportTitle("");
       setImportErrors([]);
     } catch (cause) {
-      setImportErrors([getLocalizedErrorMessage(cause, locale)]);
+      setImportErrors([cause]);
     }
   };
 
@@ -499,9 +541,18 @@ export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLib
                 role="alert"
                 className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
               >
-                {importErrors.map((item, index) => (
-                  <li key={`${item}-${index}`}>{item}</li>
-                ))}
+                {importErrors.map((item, index) => {
+                  const text =
+                    item &&
+                    typeof item === "object" &&
+                    "en" in item &&
+                    "vi" in item &&
+                    typeof (item as { en: unknown }).en === "string" &&
+                    typeof (item as { vi: unknown }).vi === "string"
+                      ? t((item as { en: string }).en, (item as { vi: string }).vi)
+                      : getLocalizedErrorMessage(item, locale);
+                  return <li key={`${text}-${index}`}>{text}</li>;
+                })}
               </ul>
             )}
           </div>
