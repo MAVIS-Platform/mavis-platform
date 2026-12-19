@@ -13,6 +13,7 @@ public class AdminDashboardStatsDTO {
 
     private long totalUsers;
     private long runningRuntimeSessions;
+    private long queuedRuntimeSessions;
     private String healthStatus;
     private String liveHealthStatus;
     private long activeLecturers;

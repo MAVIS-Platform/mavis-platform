@@ -1588,7 +1588,7 @@ export const contracts = {
     }),
   ),
   adminHealth: contract(
-    nothing,
+    z.object({ refresh: z.boolean().optional() }),
     z.object({
       status: z.enum(["UP", "DEGRADED", "UNKNOWN"]),
       checkedAt: z.string(),
@@ -1603,8 +1603,31 @@ export const contracts = {
           action: z.string().nullable(),
         }),
       ),
-      jvm: z.object({ usedBytes: z.number(), maxBytes: z.number(), uptimeSeconds: z.number() }),
+      jvm: z.object({
+        usedBytes: z.number(),
+        maxBytes: z.number(),
+        uptimeSeconds: z.number(),
+        threadCount: z.number().optional(),
+        gcCount: z.number().optional(),
+        gcTimeMs: z.number().optional(),
+      }),
       storage: z.object({ totalBytes: z.number().optional(), freeBytes: z.number().optional() }),
+      hikariPool: z
+        .object({
+          activeConnections: z.number(),
+          idleConnections: z.number(),
+          threadsAwaitingConnection: z.number(),
+          totalConnections: z.number(),
+          maximumPoolSize: z.number(),
+        })
+        .optional(),
+      sseTelemetry: z
+        .object({
+          activeStreams: z.number(),
+          totalSubscribers: z.number(),
+          maxGlobalSubscribers: z.number(),
+        })
+        .optional(),
     }),
   ),
   adminRuntimeHealth: contract(
@@ -1660,6 +1683,7 @@ export const contracts = {
       projects: z.number().int().nonnegative(),
       users: z.number().int().nonnegative(),
       runningSessions: z.number().int().nonnegative(),
+      queuedSessions: z.number().int().nonnegative().optional(),
       analysisJobs: z.number().int().nonnegative(),
       activeLecturers: z.number().int().nonnegative().optional(),
       activeStudents: z.number().int().nonnegative().optional(),

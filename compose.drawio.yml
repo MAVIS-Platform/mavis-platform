@@ -6,3 +6,8 @@ services:
     environment:
       DRAWIO_SERVER_URL: http://127.0.0.1:8090/
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

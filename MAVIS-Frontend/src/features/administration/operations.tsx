@@ -9,7 +9,8 @@ import {
   parsePositiveIntParam,
   rememberListReturnUrl,
 } from "@/lib/list-return-state";
-import { useApiMutation, useApiQuery } from "@/hooks/use-api";
+import { useQueryClient } from "@tanstack/react-query";
+import { useApi, useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -154,10 +155,16 @@ export function AdminCommandHeader({
   refreshing?: boolean;
 }) {
   const { t } = useLocale();
+  const api = useApi();
+  const queryClient = useQueryClient();
+  const [manualRefreshing, setManualRefreshing] = useState(false);
   const health = useApiQuery("adminHealth", {}, { refreshMs: 30000, staleTime: 30000 });
+  const runtimeHealth = useApiQuery("adminRuntimeHealth", {}, { refreshMs: 30000, staleTime: 15000 });
   const counts = useApiQuery("platformSummary", {}, { staleTime: 60000 });
-  const isUp = health.data?.status === "UP";
-  const isDegraded = health.data?.status === "DEGRADED";
+  const runtimeReady = runtimeHealth.data?.surveyReadiness;
+  const runtimeAlert = runtimeReady === "BLOCKED" || runtimeReady === "DEGRADED";
+  const isUp = health.data?.status === "UP" && !runtimeAlert;
+  const isDegraded = health.data?.status === "DEGRADED" || runtimeAlert;
   const pendingOrLocked =
     (counts.data?.pendingVerificationUsers ?? 0) + (counts.data?.lockedUsers ?? 0);
 
@@ -233,16 +240,27 @@ export function AdminCommandHeader({
             type="button"
             size="sm"
             variant="outline"
-            disabled={Boolean(refreshing || health.isFetching)}
+            disabled={Boolean(refreshing || manualRefreshing || health.isFetching)}
             onClick={() => {
-              void health.refetch();
+              setManualRefreshing(true);
+              void (async () => {
+                try {
+                  const fresh = await api.execute("adminHealth", { refresh: true });
+                  queryClient.setQueryData(["api", "adminHealth", {}], fresh);
+                } catch {
+                  await health.refetch();
+                } finally {
+                  setManualRefreshing(false);
+                }
+              })();
+              void runtimeHealth.refetch();
               void counts.refetch();
               onRefresh?.();
             }}
             className="border-white/30 bg-white/12 text-white hover:bg-white/20 hover:text-white"
           >
             <RefreshCw
-              className={`mr-1.5 h-4 w-4 ${refreshing || health.isFetching ? "animate-spin" : ""}`}
+              className={`mr-1.5 h-4 w-4 ${refreshing || manualRefreshing || health.isFetching ? "animate-spin" : ""}`}
             />
             {t("Refresh", "Làm mới")}
           </Button>
@@ -362,7 +380,11 @@ export function AdminCommandHeader({
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
             {counts.data
-              ? `${counts.data.analysisJobs ?? 0} ${t("analysis jobs tracked", "tác vụ phân tích")}`
+              ? `${
+                  (counts.data.queuedSessions ?? 0) > 0
+                    ? `${counts.data.queuedSessions} ${t("queued", "đang xếp hàng")} · `
+                    : ""
+                }${counts.data.analysisJobs ?? 0} ${t("analysis jobs tracked", "tác vụ phân tích")}`
               : "—"}
           </p>
         </div>
@@ -535,6 +557,27 @@ export function SystemHealth() {
                       : t("Upload volume", "Ổ lưu trữ tải lên")
                   }
                 />
+                {data.hikariPool && (
+                  <SummaryCard
+                    label={t("Database Pool (HikariCP)", "Pool kết nối DB (HikariCP)")}
+                    value={`${data.hikariPool.activeConnections} / ${data.hikariPool.maximumPoolSize}`}
+                    description={`${t("Idle", "Chờ")}: ${data.hikariPool.idleConnections} · ${t("Waiting", "Xếp hàng")}: ${data.hikariPool.threadsAwaitingConnection}`}
+                  />
+                )}
+                {data.sseTelemetry && (
+                  <SummaryCard
+                    label={t("Live SSE Streams", "Luồng SSE trực tiếp")}
+                    value={`${data.sseTelemetry.totalSubscribers} / ${data.sseTelemetry.maxGlobalSubscribers}`}
+                    description={`${t("Active streams", "Phiên stream đang mở")}: ${data.sseTelemetry.activeStreams}`}
+                  />
+                )}
+                {data.jvm.threadCount !== undefined && (
+                  <SummaryCard
+                    label={t("JVM Threads & GC", "Luồng JVM & GC")}
+                    value={`${data.jvm.threadCount}`}
+                    description={`${t("GC runs", "Lần GC")}: ${data.jvm.gcCount ?? 0} (${data.jvm.gcTimeMs ?? 0} ms)`}
+                  />
+                )}
               </div>
             )}
             <p className="text-xs text-muted-foreground">
@@ -758,7 +801,11 @@ export function SystemHealth() {
               <SummaryCard
                 label={t("Running Sessions", "Phiên đang chạy")}
                 value={counts.data.runningSessions}
-                description={`${counts.data.analysisJobs} ${t("analysis jobs recorded", "tác vụ phân tích đã ghi nhận")}`}
+                description={`${
+                  (counts.data.queuedSessions ?? 0) > 0
+                    ? `${counts.data.queuedSessions} ${t("queued", "đang xếp hàng")} · `
+                    : ""
+                }${counts.data.analysisJobs} ${t("analysis jobs recorded", "tác vụ phân tích đã ghi nhận")}`}
               />
             </div>
           )}

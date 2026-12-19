@@ -37,6 +37,11 @@ services:
     volumes:
       - /tmp/mavis-runner-state:/tmp/mavis-runner-state
       - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /var/run/docker.sock && test -d /tmp/mavis-runner-state"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     logging:
       driver: json-file
       options:

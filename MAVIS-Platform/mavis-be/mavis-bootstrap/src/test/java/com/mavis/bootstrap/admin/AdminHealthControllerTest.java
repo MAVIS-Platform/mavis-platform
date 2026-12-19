@@ -51,4 +51,20 @@ class AdminHealthControllerTest {
   when(storage.getUsableSpace()).thenReturn(5L);
   assertThat(((Map<?,?>)controller.health().getData()).get("status")).isEqualTo("DEGRADED");
  }
+ @Test void refreshBypassesCacheAndReportsSseAndJvmTelemetry() throws Exception {
+  var hub=mock(com.mavis.analyzer.runtime.service.StudioTelemetryHub.class);
+  when(hub.stats()).thenReturn(new com.mavis.analyzer.runtime.service.StudioTelemetryHub.TelemetryHubStats(2,3,200));
+  ReflectionTestUtils.setField(controller,"telemetryHub",hub);
+  Map<?,?> first=(Map<?,?>)controller.health(false).getData();
+  controller.health(false);
+  verify(db,times(1)).getConnection();
+  Map<?,?> refreshed=(Map<?,?>)controller.health(true).getData();
+  verify(db,times(2)).getConnection();
+  @SuppressWarnings("unchecked")
+  Map<String,Object> sse=(Map<String,Object>)first.get("sseTelemetry");
+  @SuppressWarnings("unchecked")
+  Map<String,Object> jvm=(Map<String,Object>)refreshed.get("jvm");
+  assertThat(sse).containsEntry("activeStreams",2).containsEntry("totalSubscribers",3).containsEntry("maxGlobalSubscribers",200);
+  assertThat(jvm).containsKeys("threadCount","gcCount","gcTimeMs");
+ }
 }

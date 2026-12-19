@@ -229,10 +229,14 @@ public class AdminPortalServiceImpl implements AdminPortalService {
                 ? assignmentRepository.countByLabOrderIsNotNull()
                 : 0L;
 
+        long runningSessions = runtimeSessionRepository.countByExecutionStatusIn(List.of("READY_FOR_DISPATCH","ALLOCATED","RUNNING","CANCELLING"));
+        long queuedSessions = runtimeSessionRepository.countByExecutionStatusIn(List.of("QUEUED"));
+        String computedHealth = queuedSessions > 10 ? "degraded" : "available";
         return AdminDashboardStatsDTO.builder()
-                .runningRuntimeSessions(runtimeSessionRepository.countByExecutionStatusIn(List.of("QUEUED","READY_FOR_DISPATCH","ALLOCATED","RUNNING","CANCELLING")))
-                .healthStatus("unknown")
-                .liveHealthStatus("HEALTHY")
+                .runningRuntimeSessions(runningSessions)
+                .queuedRuntimeSessions(queuedSessions)
+                .healthStatus(computedHealth)
+                .liveHealthStatus(queuedSessions > 10 ? "DEGRADED" : "HEALTHY")
                 .activeLecturers(activeLecturers)
                 .activeStudents(activeStudents)
                 .pendingVerificationUsers(pendingUsers)

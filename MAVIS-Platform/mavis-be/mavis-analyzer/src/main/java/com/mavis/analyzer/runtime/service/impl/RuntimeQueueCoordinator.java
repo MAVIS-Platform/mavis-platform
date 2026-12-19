@@ -955,8 +955,14 @@ public class RuntimeQueueCoordinator {
         }
         boolean diskLow = freeMiB >= 0 && freeMiB < Math.max(256L, lowDiskThresholdMiB);
         String configured = configuredOciRuntime == null || configuredOciRuntime.isBlank() ? "auto" : configuredOciRuntime.trim();
-        String effective = "runc";
-        if ("auto".equalsIgnoreCase(configured)) {
+        String effective;
+        if (isRemoteWorkerMode() && !activeWorkers.isEmpty()) {
+            effective = activeWorkers.stream()
+                    .map(WorkerNodeTelemetry::isolationRuntime)
+                    .filter(r -> r != null && !r.isBlank())
+                    .findFirst()
+                    .orElse("runc");
+        } else if ("auto".equalsIgnoreCase(configured)) {
             effective = cachedGvisorAvailable ? "runsc" : "runc";
         } else {
             effective = configured;
@@ -1233,11 +1239,13 @@ public class RuntimeQueueCoordinator {
     }
 
     private File resolveDiskProbeTarget() {
+        File dockerDir = new File("/var/lib/docker");
+        if (dockerDir.exists()) return dockerDir;
         if (runnerStateRoot != null && !runnerStateRoot.isBlank()) {
             File stateDir = new File(runnerStateRoot);
             if (stateDir.exists()) return stateDir;
         }
-        return new File(".");
+        return new File("/");
     }
 
     protected CommandOutput runHostCommand(List<String> command, long timeoutSeconds) {

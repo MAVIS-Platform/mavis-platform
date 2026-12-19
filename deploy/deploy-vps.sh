@@ -48,6 +48,13 @@ reclaim_host_disk() {
   fi
 }
 reclaim_host_disk
+if [ -d /etc/cron.d ] && [ -w /etc/cron.d ]; then
+  cat > /etc/cron.d/mavis-docker-gc <<'CRON'
+# Weekly safe cleanup of dangling Docker images and build cache older than 7 days
+15 3 * * 0 root docker image prune -f --filter "until=168h" >/dev/null 2>&1 || true; docker builder prune -af --filter "until=168h" >/dev/null 2>&1 || true
+CRON
+  chmod 0644 /etc/cron.d/mavis-docker-gc 2>/dev/null || true
+fi
 incoming="/opt/mavis/incoming-$tag"
 test -f "$incoming/compose.production.yml"
 test -f .env.production

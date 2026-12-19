@@ -1013,7 +1013,7 @@ export async function executeJava(
     case "adminAiUsage":
       return get("admin/ai-usage");
     case "adminHealth":
-      return get("admin/health");
+      return get(input["refresh"] ? "admin/health?refresh=true" : "admin/health");
     case "adminRuntimeHealth":
       return get("admin/runtime-health");
     case "adminSweepOrphans":
@@ -1026,6 +1026,7 @@ export async function executeJava(
           totalUsers: z.number().int().nonnegative(),
           totalJobs: z.number().int().nonnegative(),
           runningRuntimeSessions: z.number().int().nonnegative(),
+          queuedRuntimeSessions: z.number().int().nonnegative().nullish(),
           activeLecturers: z.number().int().nonnegative().nullish(),
           activeStudents: z.number().int().nonnegative().nullish(),
           pendingVerificationUsers: z.number().int().nonnegative().nullish(),
@@ -1050,6 +1051,7 @@ export async function executeJava(
         users: a.totalUsers,
         analysisJobs: a.totalJobs,
         runningSessions: a.runningRuntimeSessions,
+        ...(a.queuedRuntimeSessions != null ? { queuedSessions: a.queuedRuntimeSessions } : {}),
         ...(a.activeLecturers != null ? { activeLecturers: a.activeLecturers } : {}),
         ...(a.activeStudents != null ? { activeStudents: a.activeStudents } : {}),
         ...(a.pendingVerificationUsers != null
