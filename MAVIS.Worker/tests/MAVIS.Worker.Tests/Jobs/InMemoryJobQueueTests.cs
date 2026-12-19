@@ -94,6 +94,7 @@ public class InMemoryJobQueueTests
         await queue.SetResultAsync(id1, "{\"ok\":1}");
         await queue.CompleteAsync(id1, success: true);
 
+        now = now.AddSeconds(1);
         var id2 = await queue.EnqueueAsync("Job", new { Index = 2 });
         await queue.DequeueAsync();
         await queue.CompleteAsync(id2, success: true);
