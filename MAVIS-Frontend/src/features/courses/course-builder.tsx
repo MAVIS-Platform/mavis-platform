@@ -76,6 +76,7 @@ import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { TheoryLibrary } from "@/features/workspaces/theory-library";
 import { QuizLibrary } from "@/features/courses/quiz-library";
+import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import {
   quizErrors,
   type QuizQuestion,
@@ -887,6 +888,7 @@ function AddContentDialog({
   open,
   onOpenChange,
   workspaceId,
+  moduleId,
   draft,
   onChange,
   assignments,
@@ -901,6 +903,7 @@ function AddContentDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
+  moduleId?: string;
   draft: ItemDraft;
   onChange: (patch: Partial<ItemDraft>) => void;
   assignments: AssignmentRow[];
@@ -957,6 +960,12 @@ function AddContentDialog({
           : contentKind === "QUIZ"
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
             : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
+  const openStudioLive = (assignmentId: string) => {
+    const returnTo = `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&intent=studio-lab&assignment=${encodeURIComponent(assignmentId)}${moduleId ? `&module=${encodeURIComponent(moduleId)}` : ""}`;
+    window.location.assign(
+      buildStudioLiveHref({ workspaceId, assignmentId, mode: "author", returnTo }),
+    );
+  };
   const attachStudioLabToRepository = (modelId: string) => {
     if (studioLabCreationForModel.current === modelId) return;
     const existingLab = assignments.find(
@@ -978,7 +987,7 @@ function AddContentDialog({
       });
       setRepositorySetupError(null);
       studioLabCreationForModel.current = modelId;
-      setRepositoryDialogOpen(false);
+      openStudioLive(existingLab.id);
       return;
     }
 
@@ -1001,7 +1010,7 @@ function AddContentDialog({
       {
         onSuccess: (lab) => {
           onChange({ referenceModelId: modelId, assignmentId: lab.id, title: lab.title });
-          setRepositoryDialogOpen(false);
+          openStudioLive(lab.id);
         },
         onError: (error) => {
           studioLabCreationForModel.current = null;
@@ -1294,6 +1303,8 @@ export function CourseBuilder({
   const { t, locale } = useLocale();
   const params = useSearchParams();
   const intent = params?.get("intent") ?? null;
+  const intentAssignmentId = params?.get("assignment") ?? "";
+  const intentModuleId = params?.get("module") ?? "";
   const course = useCourseAuthoring(workspaceId);
   const activateCourse = useApiMutation("updateWorkspace", { suppressToast: true });
   const assignments = useApiQuery(
@@ -1443,7 +1454,41 @@ export function CourseBuilder({
       setDrawerOpen(true);
       intentHandledRef.current = true;
     }
-  }, [intent, isDraft, modules, t]);
+    if (intent === "studio-lab") {
+      if (assignments.isPending) return;
+      const studioLab = assignmentRows.find((assignment) => assignment.id === intentAssignmentId);
+      if (!studioLab) return;
+      const moduleId = modules.find((module) => module.id === intentModuleId)?.id ?? modules[0]!.id;
+      setDrafts((current) => ({
+        ...current,
+        [moduleId]: {
+          ...emptyDraft(),
+          type: "RUNTIME_LAB",
+          title: studioLab.title,
+          description:
+            studioLab.instructions
+              ?.split("\n")[0]
+              ?.replace(/^#+\s*/, "")
+              .slice(0, 160) ?? "",
+          assignmentId: studioLab.id,
+          referenceModelId: studioLab.referenceSource?.modelId ?? "",
+        },
+      }));
+      setAddingItemModuleId(moduleId);
+      setCollapsedModules((current) => ({ ...current, [moduleId]: false }));
+      setDrawerOpen(true);
+      intentHandledRef.current = true;
+    }
+  }, [
+    assignmentRows,
+    assignments.isPending,
+    intent,
+    intentAssignmentId,
+    intentModuleId,
+    isDraft,
+    modules,
+    t,
+  ]);
 
   const resolveBuilderItemType = (item: Item): ItemType => {
     if (item.type === "STATIC_LAB") {
@@ -2866,6 +2911,7 @@ export function CourseBuilder({
           }
         }}
         workspaceId={workspaceId}
+        {...(addingItemModule ? { moduleId: addingItemModule.id } : {})}
         draft={addingItemModule ? draftFor(addingItemModule.id) : emptyDraft()}
         onChange={(patch) => {
           if (addingItemModule) {
