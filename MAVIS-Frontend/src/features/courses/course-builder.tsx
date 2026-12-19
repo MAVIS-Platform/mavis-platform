@@ -40,7 +40,6 @@ import {
   Play,
   Plus,
   Send,
-  Search,
   Trash2,
   TriangleAlert,
   X,
@@ -928,6 +927,12 @@ function AddContentDialog({
     return getLocalizedErrorMessage(submitError, locale);
   })();
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
+  const [repositorySetupError, setRepositorySetupError] = useState<string | null>(null);
+  const studioLabCreationForModel = useRef<string | null>(null);
+  const createStudioLab = useApiMutation("createAssignment");
+  useEffect(() => {
+    if (!repositoryDialogOpen) studioLabCreationForModel.current = null;
+  }, [repositoryDialogOpen]);
   const contentKind =
     draft.type === "THEORY"
       ? "LESSON"
@@ -936,7 +941,9 @@ function AddContentDialog({
         : draft.type === "QUIZ"
           ? "QUIZ"
           : "PRACTICE";
-  const studioLabs = assignments.filter((assignment) => assignment.requireRuntimeTrace);
+  const studioLabs = assignments.filter(
+    (assignment) => assignment.requireRuntimeTrace || assignment.labMode === "THEORY_QUIZ_STUDIO",
+  );
   const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
     (assignment) => assignment.id === draft.assignmentId,
   );
@@ -950,9 +957,65 @@ function AddContentDialog({
           : contentKind === "QUIZ"
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
             : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
+  const attachStudioLabToRepository = (modelId: string) => {
+    if (studioLabCreationForModel.current === modelId) return;
+    const existingLab = assignments.find(
+      (assignment) =>
+        assignment.referenceSource?.modelId === modelId &&
+        (assignment.requireRuntimeTrace || assignment.labMode === "THEORY_QUIZ_STUDIO"),
+    );
+
+    if (existingLab) {
+      onChange({
+        referenceModelId: modelId,
+        assignmentId: existingLab.id,
+        title: draft.title.trim() || existingLab.title,
+        description:
+          existingLab.instructions
+            ?.split("\n")[0]
+            ?.replace(/^#+\s*/, "")
+            .slice(0, 160) ?? "",
+      });
+      setRepositorySetupError(null);
+      studioLabCreationForModel.current = modelId;
+      setRepositoryDialogOpen(false);
+      return;
+    }
+
+    const title = draft.title.trim() || `Studio Lab ${assignments.length + 1}`;
+    setRepositorySetupError(null);
+    studioLabCreationForModel.current = modelId;
+    createStudioLab.mutate(
+      {
+        workspaceId,
+        title,
+        description: "",
+        dueAt: null,
+        requireRuntimeTrace: true,
+        labMode: "THEORY_QUIZ_STUDIO",
+        aiPolicy: { labTier: "THEORY_QUIZ_STUDIO", skipQuiz: false },
+        requiredDiagramTypes: [],
+        clearReferenceSource: false,
+        referenceModelId: modelId,
+      },
+      {
+        onSuccess: (lab) => {
+          onChange({ referenceModelId: modelId, assignmentId: lab.id, title: lab.title });
+          setRepositoryDialogOpen(false);
+        },
+        onError: (error) => {
+          studioLabCreationForModel.current = null;
+          setRepositorySetupError(getLocalizedErrorMessage(error, locale));
+        },
+      },
+    );
+  };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => !saving && !createStudioLab.isPending && onOpenChange(next)}
+    >
       <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden">
         <DialogClose
           aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
@@ -1067,7 +1130,10 @@ function AddContentDialog({
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => setRepositoryDialogOpen(true)}
+                      onClick={() => {
+                        setRepositorySetupError(null);
+                        setRepositoryDialogOpen(true);
+                      }}
                     >
                       <GitFork className="mr-1.5 size-3.5" aria-hidden="true" />
                       {draft.referenceModelId
@@ -1162,19 +1228,20 @@ function AddContentDialog({
                       workspaceId={workspaceId}
                       title={t("Repository for Studio Live", "Repository cho Studio Live")}
                       usageContext="lab"
-                      onChange={(modelId, pending) => {
-                        if (!pending && modelId) onChange({ referenceModelId: modelId });
-                      }}
+                      onChange={() => undefined}
                       onVersionChange={(version, pending) => {
                         if (pending || !version.modelId) return;
-                        onChange({ referenceModelId: version.modelId });
-                        setRepositoryDialogOpen(false);
+                        attachStudioLabToRepository(version.modelId);
                       }}
                       onAnalysisComplete={(version) => {
-                        onChange({ referenceModelId: version.modelId });
-                        setRepositoryDialogOpen(false);
+                        attachStudioLabToRepository(version.modelId);
                       }}
                     />
+                    {repositorySetupError && (
+                      <p role="alert" className="text-sm text-destructive">
+                        {repositorySetupError}
+                      </p>
+                    )}
                   </DialogContent>
                 </Dialog>
               </>
@@ -1194,12 +1261,12 @@ function AddContentDialog({
             <Button
               type="button"
               variant="ghost"
-              disabled={saving}
+              disabled={saving || createStudioLab.isPending}
               onClick={() => onOpenChange(false)}
             >
               {t("Cancel", "Hủy")}
             </Button>
-            <Button disabled={saving || loading}>
+            <Button disabled={saving || loading || createStudioLab.isPending}>
               {saving
                 ? mode === "edit"
                   ? t("Saving…", "Đang lưu…")
@@ -1235,7 +1302,6 @@ export function CourseBuilder({
     { enabled: Boolean(workspaceId) },
   );
 
-  const [outlineQuery, setOutlineQuery] = useState("");
   const [collapsedModules, setCollapsedModules] = useState<Record<string, boolean>>({});
 
   const [showAddModule, setShowAddModule] = useState(false);
@@ -1405,39 +1471,12 @@ export function CourseBuilder({
     return entries;
   }, [modules]);
 
-  const normalizedQuery = outlineQuery.trim().toLowerCase();
   const filteredModules = useMemo(() => {
-    if (!normalizedQuery) {
-      return modules.map((mod) => ({
-        module: mod,
-        visibleItems: mod.items.filter((item) => item.type !== "ESSAY"),
-      }));
-    }
-    return modules
-      .map((mod) => {
-        const allVisible = mod.items.filter((item) => item.type !== "ESSAY");
-        const moduleMatches =
-          mod.title.toLowerCase().includes(normalizedQuery) ||
-          (mod.description?.toLowerCase().includes(normalizedQuery) ?? false);
-        if (moduleMatches) return { module: mod, visibleItems: allVisible };
-        const matchedItems = allVisible.filter((item) => {
-          const linked = item.assignmentId
-            ? assignmentRows.find((a) => a.id === item.assignmentId)
-            : undefined;
-          return (
-            item.title.toLowerCase().includes(normalizedQuery) ||
-            (linked?.title.toLowerCase().includes(normalizedQuery) ?? false)
-          );
-        });
-        return { module: mod, visibleItems: matchedItems };
-      })
-      .filter(({ module, visibleItems }) => {
-        const moduleMatches =
-          module.title.toLowerCase().includes(normalizedQuery) ||
-          (module.description?.toLowerCase().includes(normalizedQuery) ?? false);
-        return moduleMatches || visibleItems.length > 0;
-      });
-  }, [modules, normalizedQuery, assignmentRows]);
+    return modules.map((module) => ({
+      module,
+      visibleItems: module.items.filter((item) => item.type !== "ESSAY"),
+    }));
+  }, [modules]);
 
   const busy =
     course.addModule.isPending ||
@@ -1623,7 +1662,7 @@ export function CourseBuilder({
   publishChangesRef.current = publishChanges;
 
   const handleDragEnd = async ({ active, over }: DragEndEvent) => {
-    if (!isDraft || normalizedQuery || !over || active.id === over.id) return;
+    if (!isDraft || !over || active.id === over.id) return;
     const activeId = String(active.id);
     const overId = String(over.id);
     try {
@@ -2027,31 +2066,7 @@ export function CourseBuilder({
       {data && (
         <div className="min-w-0 bg-muted/10">
           <div className="flex min-w-0 flex-col">
-            <div className="flex items-center gap-2 border-b bg-card/80 px-4 py-2.5">
-              <div className="relative min-w-0 flex-1">
-                <Search
-                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-                  aria-hidden="true"
-                />
-                <input
-                  type="search"
-                  aria-label={t("Filter modules or labs", "Tìm chương hoặc bài Lab")}
-                  placeholder={t("Filter modules or labs…", "Tìm chương hoặc bài Lab…")}
-                  value={outlineQuery}
-                  onChange={(event) => setOutlineQuery(event.target.value)}
-                  className="h-9 w-full rounded-lg border border-slate-300 bg-card pr-7 pl-8 text-[13px] text-foreground placeholder:text-foreground/50 outline-none focus:border-primary focus:ring-2 focus:ring-primary/20 dark:border-border"
-                />
-                {outlineQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setOutlineQuery("")}
-                    aria-label={t("Clear filter", "Xóa bộ lọc")}
-                    className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
+            <div className="flex items-center justify-end border-b bg-card/80 px-4 py-2.5">
               {modules.length > 0 && (
                 <Button
                   type="button"
@@ -2097,24 +2112,6 @@ export function CourseBuilder({
                         )}
                   </p>
                 </div>
-              ) : filteredModules.length === 0 ? (
-                <div className="rounded-lg border border-dashed p-5 text-center text-xs text-muted-foreground">
-                  <p>
-                    {t(
-                      "No matching modules or Labs.",
-                      "Không tìm thấy chương hoặc bài Lab phù hợp.",
-                    )}
-                  </p>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="mt-2 h-7 text-xs"
-                    onClick={() => setOutlineQuery("")}
-                  >
-                    {t("Clear filter", "Xóa bộ lọc")}
-                  </Button>
-                </div>
               ) : (
                 <DndContext
                   sensors={sensors}
@@ -2127,8 +2124,7 @@ export function CourseBuilder({
                   >
                     <ol className="space-y-2.5">
                       {filteredModules.map(({ module, visibleItems }) => {
-                        const isCollapsed =
-                          Boolean(collapsedModules[module.id]) && !normalizedQuery;
+                        const isCollapsed = Boolean(collapsedModules[module.id]);
                         const prereqTitle = module.prerequisiteModuleId
                           ? modules.find(
                               (candidate) => candidate.id === module.prerequisiteModuleId,
@@ -2142,9 +2138,7 @@ export function CourseBuilder({
                             key={module.id}
                             id={moduleSortableId(module.id)}
                             activationArea="container"
-                            disabled={
-                              !isDraft || !canCreateModules || busy || Boolean(normalizedQuery)
-                            }
+                            disabled={!isDraft || !canCreateModules || busy}
                             dragLabel={t("Drag to reorder", "Kéo để sắp xếp")}
                           >
                             {(dragHandle) => (
@@ -2255,12 +2249,7 @@ export function CourseBuilder({
                                                 key={item.id}
                                                 id={itemSortableId(module.id, item.id)}
                                                 activationArea="container"
-                                                disabled={
-                                                  !isDraft ||
-                                                  !canCreateModules ||
-                                                  busy ||
-                                                  Boolean(normalizedQuery)
-                                                }
+                                                disabled={!isDraft || !canCreateModules || busy}
                                                 dragLabel={t("Drag to reorder", "Kéo để sắp xếp")}
                                               >
                                                 {(dragHandle) => (
@@ -2535,7 +2524,7 @@ export function CourseBuilder({
                   </SortableContext>
                 </DndContext>
               )}
-              {isDraft && canCreateModules && !normalizedQuery && (
+              {isDraft && canCreateModules && (
                 <button
                   type="button"
                   disabled={busy}
