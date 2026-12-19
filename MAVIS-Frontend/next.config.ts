@@ -4,6 +4,9 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   ...(process.env["MAVIS_DOCKER_STANDALONE"] === "1" ? { output: "standalone" as const } : {}),
   serverExternalPackages: ["elkjs"],
+  experimental: {
+    optimizePackageImports: ["lucide-react", "recharts", "date-fns"],
+  },
   outputFileTracingIncludes: {
     "/api/mavis/*": ["./node_modules/elkjs/lib/elk.bundled.js"],
     "/api/diagram-engine/*": [

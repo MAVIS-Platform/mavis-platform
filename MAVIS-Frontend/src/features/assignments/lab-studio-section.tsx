@@ -24,7 +24,7 @@ import {
   buildStudioLiveHref,
   parseStudioTopology,
   type StudioExerciseView,
-} from "@/features/runtime/standalone-studio-live";
+} from "@/lib/runtime/studio-links";
 import {
   computeMiniTopologyLayout,
   computeMultiTargetBlastRadius,

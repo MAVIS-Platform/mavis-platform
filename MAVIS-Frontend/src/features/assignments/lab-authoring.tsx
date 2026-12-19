@@ -28,7 +28,7 @@ import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { useCourseSetup } from "@/features/workspaces/course-access";
-import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
+import { buildStudioLiveHref } from "@/lib/runtime/studio-links";
 import { type Assignment } from "./requirements";
 import { lecturerCourseAccess } from "@/features/lecturer/application/course-access-policy";
 import { LabRepositoryLink, type LabRepositorySelection } from "./lab-repository-link";

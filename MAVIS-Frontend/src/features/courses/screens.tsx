@@ -86,7 +86,7 @@ import {
 } from "@/features/architecture/module-audit-lens";
 import { ModuleAuditLensBar } from "@/features/architecture/module-audit-lens-bar";
 import { DiagramPreview } from "@/features/architecture/diagram-preview";
-import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
+import { buildStudioLiveHref } from "@/lib/runtime/studio-links";
 import type { ArchitecturalModel, Evidence } from "@/types/domain";
 import { CourseBuilder } from "./course-builder";
 import { useCourseQuiz } from "./course-quiz";

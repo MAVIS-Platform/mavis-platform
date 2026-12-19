@@ -1,4 +1,4 @@
-import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
+import { buildStudioLiveHref } from "@/lib/runtime/studio-links";
 import {
   resolveScreenTour,
   type LocalizedText,
