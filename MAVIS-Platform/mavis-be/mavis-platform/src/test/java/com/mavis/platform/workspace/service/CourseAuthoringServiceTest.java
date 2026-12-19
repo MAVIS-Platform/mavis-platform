@@ -337,14 +337,21 @@ class CourseAuthoringServiceTest {
         when(modules.saveAndFlush(any(CourseModule.class))).thenAnswer(invocation -> {
             CourseModule saved = invocation.getArgument(0);
             assertTrue(saved.getPosition() > 0, "Course module position must stay strictly positive");
+            org.junit.jupiter.api.Assertions.assertNotEquals(
+                    moduleId,
+                    saved.getPrerequisiteModuleId(),
+                    "Deleted module prerequisite must be cleared before flushing"
+            );
             return saved;
         });
 
         service.deleteModule(workspaceId, moduleId);
 
         assertNull(second.getPrerequisiteModuleId());
+        org.mockito.InOrder inOrder = org.mockito.Mockito.inOrder(modules);
+        inOrder.verify(modules).saveAndFlush(second);
+        inOrder.verify(modules).delete(module);
         verify(items).deleteAll(List.of(item));
-        verify(modules).delete(module);
         assertEquals(1, second.getPosition());
     }
 

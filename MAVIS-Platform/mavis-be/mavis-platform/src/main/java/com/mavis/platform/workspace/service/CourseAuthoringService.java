@@ -633,6 +633,12 @@ public class CourseAuthoringService {
         CourseModule target = findModule(course, moduleId);
 
         List<CourseModule> allModules = new java.util.ArrayList<>(modules.findByCourseIdOrderByPositionAsc(course.getId()));
+        for (CourseModule mod : allModules) {
+            if (moduleId.equals(mod.getPrerequisiteModuleId())) {
+                mod.setPrerequisiteModuleId(null);
+                modules.saveAndFlush(mod);
+            }
+        }
         List<CourseItem> moduleItems = items.findByModuleIdOrderByPositionAsc(moduleId);
         if (!moduleItems.isEmpty()) {
             items.deleteAll(moduleItems);
