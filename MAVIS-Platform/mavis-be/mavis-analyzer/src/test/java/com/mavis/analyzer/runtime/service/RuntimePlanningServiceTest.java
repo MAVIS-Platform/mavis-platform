@@ -125,6 +125,11 @@ class RuntimePlanningServiceTest {
     }
 
     private RuntimeConfiguration configuredImageBuild() {
+        var lecturer = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .role(com.mavis.common.entity.Role.builder().code("LECTURER").build())
+                .build();
+        when(policy.requireCurrentActiveUser()).thenReturn(lecturer);
         when(projects.findLockedById(projectId)).thenReturn(Optional.of(project));
         when(sources.findById(snapshotId)).thenReturn(Optional.of(snapshot));
         snapshot.setStoragePath("/qa/pinned-source.zip");

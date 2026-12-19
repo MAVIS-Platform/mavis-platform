@@ -22,11 +22,21 @@ spring:
     enabled: ${MAVIS_DB_MIGRATIONS_ENABLED:false}
     clean-disabled: true
 server:
+  forward-headers-strategy: native
   jwt:
     secret: ${MAVIS_JWT_SECRET}
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 mavis:
   security:
     dev-bypass-enabled: false
+    allowed-origins: ${MAVIS_CORS_ALLOWED_ORIGINS:https://maviss.site}
+  seed:
+    java-coursera:
+      enabled: false
   runtime:
     environment-key: ${MAVIS_RUNTIME_ENVIRONMENT_KEY:}
   runner:

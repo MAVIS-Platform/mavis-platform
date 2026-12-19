@@ -27,6 +27,7 @@ public class RuntimeSessionController {
     private final RuntimeSessionService runtimeSessionService;
     private final OtelTraceCorrelationService otelTraceCorrelationService;
     private final com.mavis.analyzer.runtime.service.RunnerReceiptIngestService runnerReceiptIngestService;
+    private final com.mavis.analyzer.runtime.security.RunnerServiceAuthGuard runnerServiceAuthGuard;
 
     @PostMapping("/runtime/preflight")
     @Operation(summary = "Tiền kiểm tra bảo mật file docker-compose (Compose Preflight Check)",
@@ -109,6 +110,7 @@ public class RuntimeSessionController {
             @PathVariable UUID sessionId,
             @RequestParam UUID baseModelVersionId,
             @RequestBody RuntimeTraceIngestRequestDTO request) {
+        runnerServiceAuthGuard.requireRunnerService();
         ModelVersionResponseDTO response = otelTraceCorrelationService.ingestTraces(sessionId, baseModelVersionId, request);
         return ApiResponse.success("Tiếp nhận và đối chiếu vết OpenTelemetry thành công", response);
     }

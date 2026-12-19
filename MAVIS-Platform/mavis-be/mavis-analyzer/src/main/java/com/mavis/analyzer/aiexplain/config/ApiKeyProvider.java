@@ -28,6 +28,13 @@ public class ApiKeyProvider {
     @Value("${mavis.ai.key-file-path:API_KEY}")
     private String keyFilePath;
 
+    @Value("${spring.profiles.active:}")
+    private String activeProfiles;
+
+    private boolean isCloudProfile() {
+        return activeProfiles != null && activeProfiles.toLowerCase(java.util.Locale.ROOT).contains("cloud");
+    }
+
     /**
      * Dò tìm và giải quyết API Key cho AI Provider.
      *
@@ -51,7 +58,11 @@ public class ApiKeyProvider {
             return Optional.of(key);
         }
 
-        // 2. Dò tìm file cục bộ theo danh sách ưu tiên
+        // 2. Dò tìm file cục bộ theo danh sách ưu tiên (chỉ cho phép ngoài cloud profile)
+        if (isCloudProfile()) {
+            log.debug("Cloud profile: bỏ qua dò tìm file API_KEY cục bộ.");
+            return Optional.empty();
+        }
         List<Path> candidatePaths;
         if (keyFilePath != null && !keyFilePath.isBlank() && !keyFilePath.equals("API_KEY")) {
             candidatePaths = List.of(Path.of(keyFilePath));

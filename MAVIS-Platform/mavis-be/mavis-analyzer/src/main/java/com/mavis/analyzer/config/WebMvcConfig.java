@@ -14,6 +14,6 @@ public class WebMvcConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(rateLimitInterceptor)
-                .addPathPatterns("/api/v1/analyzer/upload", "/api/v1/analyzer/ai/explain");
+                .addPathPatterns("/api/v1/**");
     }
 }

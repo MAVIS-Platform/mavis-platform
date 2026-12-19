@@ -38,7 +38,7 @@ import java.util.UUID;
  * 4. Full published 6-module Coursera Java Microservices course (18 lessons, 60 quizzes, 6 essays, 6 labs).
  */
 @Component
-@ConditionalOnProperty(name = "mavis.seed.java-coursera.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(name = "mavis.seed.java-coursera.enabled", havingValue = "true", matchIfMissing = false)
 @RequiredArgsConstructor
 @Slf4j
 public class JavaCourseMasterSeeder implements ApplicationRunner {
@@ -264,7 +264,7 @@ public class JavaCourseMasterSeeder implements ApplicationRunner {
         try {
             ensurePasskey(workspaceId, primaryCode, primaryLabel, 365 * 24, 200);
             ensurePasskey(workspaceId, backupCode, backupLabel, 180 * 24, 100);
-            log.info("JavaCourseMasterSeeder passkeys {} & {} active for {}", primaryCode, backupCode, workspaceId);
+            log.info("JavaCourseMasterSeeder ensured passkeys for workspace {}", workspaceId);
         } catch (Exception ex) {
             log.warn("JavaCourseMasterSeeder failed to ensure passkeys for {}: {}", workspaceId, ex.getMessage(), ex);
         }
@@ -292,13 +292,11 @@ public class JavaCourseMasterSeeder implements ApplicationRunner {
 
     private User ensureUser(String email, String rawPassword, String fullName, Role role) {
         return users.findByEmail(email).map(existing -> {
-            if (!"ACTIVE".equalsIgnoreCase(existing.getStatus())
-                    || (existing.getPasswordHash() != null
+            // Never overwrite an operator-changed password or re-activate a locked/suspended real account.
+            if (existing.getPasswordHash() != null
                     && (existing.getPasswordHash().contains("hashed_pwd")
-                    || existing.getPasswordHash().contains("YourHashedPasswordHere")))) {
-                existing.setStatus("ACTIVE");
+                    || existing.getPasswordHash().contains("YourHashedPasswordHere"))) {
                 existing.setPasswordHash(passwordEncoder.encode(rawPassword));
-                existing.setPreferredLocale("vi");
                 return users.saveAndFlush(existing);
             }
             return existing;
@@ -338,12 +336,7 @@ public class JavaCourseMasterSeeder implements ApplicationRunner {
         List<UUID> existing = jdbc.queryForList(
                 "SELECT id FROM course_passkeys WHERE digest = ?", UUID.class, digest);
         if (!existing.isEmpty()) {
-            jdbc.update("""
-                    UPDATE course_passkeys
-                    SET is_active = TRUE, revoked_at = NULL,
-                        expires_at = GREATEST(expires_at, ?)
-                    WHERE id = ?
-                    """, OffsetDateTime.now().plusHours(validHours), existing.getFirst());
+            // Never resurrect revoked passkeys on restart.
             return;
         }
         OffsetDateTime now = OffsetDateTime.now();

@@ -53,7 +53,15 @@ public class JwtUtil {
         return Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
     }
 
+    private io.jsonwebtoken.security.MacAlgorithm signingAlgorithm(SecretKey key) {
+        int bitLen = key.getEncoded().length * 8;
+        if (bitLen >= 512) return Jwts.SIG.HS512;
+        if (bitLen >= 384) return Jwts.SIG.HS384;
+        return Jwts.SIG.HS256;
+    }
+
     public String generateToken(String email, UUID userId, String role) {
+        SecretKey key = getSigningKey();
         return Jwts.builder()
                 .id(UUID.randomUUID().toString())
                 .subject(email)
@@ -61,7 +69,7 @@ public class JwtUtil {
                 .claim("role", role)
                 .issuedAt(new Date(System.currentTimeMillis()))
                 .expiration(new Date(System.currentTimeMillis() + jwtExpiration))
-                .signWith(getSigningKey())
+                .signWith(key, signingAlgorithm(key))
                 .compact();
     }
 
@@ -97,8 +105,12 @@ public class JwtUtil {
 
     private Claims signedClaims(String token) {
         try {
-            Claims claims = Jwts.parser().verifyWith(getSigningKey()).build()
-                    .parseSignedClaims(token).getPayload();
+            var signed = Jwts.parser().verifyWith(getSigningKey()).build().parseSignedClaims(token);
+            String alg = signed.getHeader().getAlgorithm();
+            if (alg == null || !(alg.equals("HS256") || alg.equals("HS384") || alg.equals("HS512"))) {
+                return null;
+            }
+            Claims claims = signed.getPayload();
             return claims.getExpiration() == null ? null : claims;
         } catch (JwtException | IllegalArgumentException ignored) {
             return null;

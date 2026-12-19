@@ -264,6 +264,8 @@ public class AuthServiceImpl implements AuthService {
             user = optionalUser.get();
             boolean dirty = false;
             if ("PENDING_VERIFICATION".equals(user.getStatus())) {
+                // Randomize passwordHash so any pre-registered attacker password can never sign into the OAuth-claimed account.
+                user.setPasswordHash(passwordEncoder.encode(UUID.randomUUID() + "-" + UUID.randomUUID()));
                 user.setStatus("ACTIVE");
                 dirty = true;
             } else if (!"ACTIVE".equals(user.getStatus())) {

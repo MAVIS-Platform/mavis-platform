@@ -197,6 +197,13 @@ public class RuntimePlanningService {
  @Transactional
  public BuildImagesView buildSandboxImages(UUID id,BuildImagesRequest r){
   forbidStudentWorkingRuntimeConfig(lock(id));
+  User caller = policy.requireCurrentActiveUser();
+  if (caller == null || caller.getRole() == null
+          || !( "LECTURER".equalsIgnoreCase(caller.getRole().getCode())
+                || "SYSTEM_ADMIN".equalsIgnoreCase(caller.getRole().getCode()) )) {
+   throw new BusinessException(ErrorCode.FORBIDDEN, "FORBIDDEN_BUILD_IMAGES",
+           "Only lecturers or administrators can build sandbox images.");
+  }
   if(imageBuilder==null)throw new BusinessException(ErrorCode.FORBIDDEN,"Local sandbox image building service is unavailable");
   var c=configurations.findById(id).orElse(null);
   UUID snapshotId=(r!=null&&r.snapshotId()!=null)?r.snapshotId():(c!=null?c.getSourceSnapshotId():sources.findFirstByProjectIdOrderByCreatedAtDesc(id).map(SourceSnapshot::getId).orElse(null));
@@ -505,7 +512,7 @@ public class RuntimePlanningService {
 
  @Transactional(readOnly=true)
  public GeneratedScenarioDraftView generateScenario(UUID id,GenerateScenarioRequest r){
-  project(id,false);
+  project(id,true);
   var cfg=configurations.findById(id).orElse(null);
   UUID snapshotId=(r!=null&&r.snapshotId()!=null)?r.snapshotId():(cfg!=null?cfg.getSourceSnapshotId():sources.findFirstByProjectIdOrderByCreatedAtDesc(id).map(SourceSnapshot::getId).orElse(null));
   UUID modelId=(r!=null&&r.modelId()!=null)?r.modelId():(cfg!=null?cfg.getModelVersionId():models.findFirstByProjectIdAndIsLatestValidTrueOrderByRevisionDesc(id).map(ModelVersion::getId).orElse(null));

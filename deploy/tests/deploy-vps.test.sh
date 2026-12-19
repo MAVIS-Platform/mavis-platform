@@ -49,6 +49,7 @@ grep -q 'Waiting for active Studio sessions to finish...' /tmp/deploy-tag1.log
 grep -q -- '--filter label!=com.docker.compose.project' /tmp/prune-calls
 grep -q "IMAGE_TAG=$tag1" /opt/mavis/.release.env
 grep -q 'INITIAL_ENV=preserved' /opt/mavis/.env.production
+grep -q '^MAVIS_JWT_SECRET=.\+' /opt/mavis/.env.production
 grep -q '^MAVIS_RUNTIME_ENVIRONMENT_KEY=.\+' /opt/mavis/.env.production
 grep -Eq '^MAVIS_RUNTIME_MAX_ACTIVE_STUDIO_SESSIONS=([2-9]|1[0-2])$' /opt/mavis/.env.production
 grep -q '^MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS=30$' /opt/mavis/.env.production

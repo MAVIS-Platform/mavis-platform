@@ -90,6 +90,9 @@ public class ProjectServiceImpl implements ProjectService {
 
         boolean guidedStudent = workspace != null && workspace.isCourseMode()
                 && com.mavis.common.security.CourseLabPolicy.isStudent(currentUser);
+        if (com.mavis.common.security.CourseLabPolicy.isStudent(currentUser) && "TEACHER_REFERENCE".equals(projectType)) {
+            throw new BusinessException(ErrorCode.FORBIDDEN, "Students cannot create teacher reference projects");
+        }
         UUID referenceSnapshotId = request.getReferenceSnapshotId();
         if (guidedStudent) {
             if (assignment == null || !"STUDENT_WORKING".equals(projectType)

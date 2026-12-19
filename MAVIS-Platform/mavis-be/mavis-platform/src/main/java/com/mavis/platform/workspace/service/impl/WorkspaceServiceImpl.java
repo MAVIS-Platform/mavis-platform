@@ -555,8 +555,30 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         if (!workspaceRepository.existsById(workspaceId)) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy lớp học");
         }
+        boolean canViewAllEmails;
+        try {
+            accessPolicyService.requireWorkspaceLecturer(workspaceId);
+            canViewAllEmails = true;
+        } catch (BusinessException ignored) {
+            canViewAllEmails = false;
+        }
+        UUID currentUserId = SecurityUtils.getCurrentUserId();
+        boolean maskPeerEmails = !canViewAllEmails;
 
-        return loadMemberDtos(workspaceId);
+        return loadMemberDtos(workspaceId).stream()
+                .map(dto -> (maskPeerEmails && dto.getUserId() != null && !dto.getUserId().equals(currentUserId))
+                        ? maskMemberEmail(dto)
+                        : dto)
+                .toList();
+    }
+
+    private static WorkspaceMemberResponseDTO maskMemberEmail(WorkspaceMemberResponseDTO dto) {
+        String email = dto.getEmail();
+        if (email == null || email.isBlank()) return dto;
+        int at = email.indexOf('@');
+        String masked = at > 1 ? email.charAt(0) + "***" + email.substring(at) : "***";
+        dto.setEmail(masked);
+        return dto;
     }
 
     private List<WorkspaceMemberResponseDTO> loadMemberDtos(UUID workspaceId) {

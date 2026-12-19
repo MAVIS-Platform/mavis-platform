@@ -36,7 +36,14 @@ public class CourseEssayService {
     public List<EssaySubmissionView> listForWorkspace(UUID workspaceId) {
         access.requireWorkspaceMember(workspaceId);
         User actor = access.requireCurrentActiveUser();
-        boolean studentOnly = CourseLabPolicy.isStudent(actor);
+        boolean isWorkspaceStaff;
+        try {
+            access.requireWorkspaceLecturer(workspaceId);
+            isWorkspaceStaff = true;
+        } catch (BusinessException ignored) {
+            isWorkspaceStaff = false;
+        }
+        boolean studentOnly = !isWorkspaceStaff;
 
         if (studentOnly) {
             return jdbc.query("""

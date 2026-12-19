@@ -92,6 +92,9 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
     @Value("${mavis.runner.collector-image:otel/opentelemetry-collector-contrib@sha256:0000000000000000000000000000000000000000000000000000000000000001}")
     private String collectorImage;
 
+    @Value("${mavis.runner.scenario-runner-image:mavis/scenario-runner@sha256:0000000000000000000000000000000000000000000000000000000000000001}")
+    private String scenarioRunnerImage;
+
     private final ConcurrentHashMap<UUID, RuntimeProjectConfigDTO> projectConfigs = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Map<String, String>> projectSecrets = new ConcurrentHashMap<>();
 
@@ -885,17 +888,14 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
                 ? (ObjectNode) bounded.get("profile")
                 : bounded.putObject("profile");
 
-        if (!profile.hasNonNull("collectorImage") || profile.get("collectorImage").asText().isBlank()) {
-            profile.put("collectorImage", collectorImage != null && !collectorImage.isBlank()
-                    ? collectorImage
-                    : "otel/opentelemetry-collector-contrib@sha256:0000000000000000000000000000000000000000000000000000000000000001");
-        }
-        if (!profile.hasNonNull("instrumentationVolume") || profile.get("instrumentationVolume").asText().isBlank()) {
-            profile.put("instrumentationVolume", "mavis-agents-v1");
-        }
-        if (!profile.hasNonNull("scenarioRunnerImage") || profile.get("scenarioRunnerImage").asText().isBlank()) {
-            profile.put("scenarioRunnerImage", "mavis/scenario-runner@sha256:0000000000000000000000000000000000000000000000000000000000000001");
-        }
+        // Always enforce server-pinned collector, instrumentation volume, and scenario runner images (ignore client overrides).
+        profile.put("collectorImage", collectorImage != null && !collectorImage.isBlank()
+                ? collectorImage
+                : "otel/opentelemetry-collector-contrib@sha256:0000000000000000000000000000000000000000000000000000000000000001");
+        profile.put("instrumentationVolume", "mavis-agents-v1");
+        profile.put("scenarioRunnerImage", scenarioRunnerImage != null && !scenarioRunnerImage.isBlank()
+                ? scenarioRunnerImage
+                : "mavis/scenario-runner@sha256:0000000000000000000000000000000000000000000000000000000000000001");
         profile.put("memoryMiB", executionProfile.memoryMiB());
         profile.put("cpus", executionProfile.cpus());
         profile.put("timeoutSeconds", executionProfile.timeoutSeconds());

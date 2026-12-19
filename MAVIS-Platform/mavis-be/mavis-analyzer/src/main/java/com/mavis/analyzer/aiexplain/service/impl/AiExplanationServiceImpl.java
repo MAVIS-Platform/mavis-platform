@@ -73,7 +73,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
     );
 
     private static final String DEFAULT_GEMINI_URL =
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=";
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
@@ -416,7 +416,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
             jsonText = contentNode.asText().trim();
             modelLabel = targetModel;
         } else {
-            String targetUrl = hasCustomUrl ? customEndpointUrl : DEFAULT_GEMINI_URL + apiKey;
+            String targetUrl = hasCustomUrl ? customEndpointUrl : DEFAULT_GEMINI_URL;
             String fullUserPrompt = systemPrompt + "\n\nArchitectural Grounding Context:\n" + promptJson.toPrettyString();
 
             ObjectNode geminiRequest = objectMapper.createObjectNode();
@@ -430,12 +430,15 @@ public class AiExplanationServiceImpl implements AiExplanationService {
             genConfig.put("maxOutputTokens", 420);
             genConfig.put("responseMimeType", "application/json");
 
-            HttpRequest httpRequest = HttpRequest.newBuilder()
+            HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(targetUrl))
                     .header("Content-Type", "application/json")
                     .timeout(Duration.ofSeconds(12))
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(geminiRequest)))
-                    .build();
+                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(geminiRequest)));
+            if (!hasCustomUrl && apiKey != null && !apiKey.isBlank()) {
+                reqBuilder.header("x-goog-api-key", apiKey);
+            }
+            HttpRequest httpRequest = reqBuilder.build();
 
             HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
 

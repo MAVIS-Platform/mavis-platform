@@ -27,8 +27,8 @@ public class RuntimeRecoveryController {
     @PostMapping("/{id}/recovery-result")
     @Transactional(rollbackFor = Exception.class)
     public ApiResponse<Ack> recover(@PathVariable UUID id, @RequestBody Result result) {
-        var session=sessions.findLockedById(id).orElseThrow(()->new BusinessException(ErrorCode.NOT_FOUND,"Session not found"));
         access.requireRunnerService();
+        var session=sessions.findLockedById(id).orElseThrow(()->new BusinessException(ErrorCode.NOT_FOUND,"Session not found"));
         boolean validTimestamp = false;
         try {
             validTimestamp = result != null && result.recoveredAt() != null && OffsetDateTime.parse(result.recoveredAt()) != null;

@@ -672,8 +672,9 @@ public class CourseAccessService {
         boolean matchedViaWorkspaceCode = false;
         UUID workspaceId = foundWorkspaces.stream().findFirst().orElse(null);
         if (workspaceId == null) {
+            // Only allow workspace.code fallback when the class has never issued any passkeys.
             List<UUID> matchedByWorkspaceCode = jdbc.queryForList(
-                    "SELECT id FROM workspaces WHERE UPPER(BTRIM(code)) = UPPER(?)",
+                    "SELECT id FROM workspaces WHERE UPPER(BTRIM(code)) = UPPER(?) AND NOT EXISTS (SELECT 1 FROM course_passkeys cp WHERE cp.workspace_id = workspaces.id)",
                     UUID.class, normalizedCode);
             if (!matchedByWorkspaceCode.isEmpty()) {
                 workspaceId = matchedByWorkspaceCode.get(0);

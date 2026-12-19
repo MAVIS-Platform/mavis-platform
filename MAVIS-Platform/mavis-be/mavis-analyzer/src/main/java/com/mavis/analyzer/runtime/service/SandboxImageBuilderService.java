@@ -311,6 +311,18 @@ public class SandboxImageBuilderService {
 
     protected record BuildSpec(String context, String dockerfile, String target, Map<String, String> args) {}
 
+    private static final Pattern SAFE_BUILD_PATH_PATTERN = Pattern.compile("^[A-Za-z0-9._/-]+$");
+
+    private static String validateSafeBuildPath(String candidate, String label) {
+        if (candidate == null || candidate.isBlank()
+                || candidate.contains("..")
+                || !SAFE_BUILD_PATH_PATTERN.matcher(candidate).matches()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "INVALID_BUILD_PATH",
+                    "Invalid " + label + " path for sandbox image build.");
+        }
+        return candidate;
+    }
+
     private static void synthesizeMissingDockerfileIfBuildable(Path dockerfile, Path contextDir) {
         try {
             if (Files.isRegularFile(contextDir.resolve("pom.xml"))) {
@@ -338,7 +350,7 @@ public class SandboxImageBuilderService {
             try (Stream<Path> s = Files.list(contextDir)) {
                 Optional<Path> csproj = s.filter(p -> Files.isRegularFile(p) && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".csproj")).findFirst();
                 if (csproj.isPresent()) {
-                    String csprojName = csproj.get().getFileName().toString();
+                    String csprojName = validateSafeBuildPath(csproj.get().getFileName().toString(), "csproj");
                     String dllName = csprojName.substring(0, csprojName.length() - ".csproj".length()) + ".dll";
                     Files.writeString(dockerfile, """
                             FROM mcr.microsoft.com/dotnet/sdk:8.0-alpine AS mavis_auto_builder
@@ -364,7 +376,9 @@ public class SandboxImageBuilderService {
                     if (Pattern.compile("(?im)^\\s*(?:COPY|ADD)\\s+(?:--chown=\\S+\\s+)?(?:\\./)?target/").matcher(content).find()) {
                         Path reactorRoot = findMavenReactorRoot(contextDir, workspace);
                         if (reactorRoot != null && !reactorRoot.equals(contextDir)) {
-                            String relMod = reactorRoot.relativize(contextDir).toString().replace('\\', '/');
+                            String relMod = validateSafeBuildPath(
+                                    reactorRoot.relativize(contextDir).toString().replace('\\', '/'),
+                                    "maven module");
                             String rewritten = content.replaceAll(
                                     "(?im)^(\\s*(?:COPY|ADD)\\s+(?:--chown=\\S+\\s+)?)(?:\\./)?target/",
                                     "$1--from=mavis_auto_builder /mavis_build/" + relMod + "/target/");
@@ -372,7 +386,7 @@ public class SandboxImageBuilderService {
                                     FROM maven:3.9.6-eclipse-temurin-21-alpine AS mavis_auto_builder
                                     WORKDIR /mavis_build
                                     COPY . .
-                                    RUN --mount=type=cache,sharing=shared,target=/root/.m2 mvn clean package -pl %s -am -DskipTests -B
+                                    RUN --mount=type=cache,id=m2-sandbox,sharing=private,target=/root/.m2 mvn clean package -pl %s -am -DskipTests -B
 
                                     """.formatted(relMod);
                             Files.writeString(dockerfile, injectBuildKitCacheMounts(header + rewritten), StandardCharsets.UTF_8);
@@ -386,7 +400,7 @@ public class SandboxImageBuilderService {
                                 WORKDIR /mavis_build
                                 COPY pom.xml .
                                 COPY src ./src
-                                RUN --mount=type=cache,sharing=shared,target=/root/.m2 mvn clean package -DskipTests -B
+                                RUN --mount=type=cache,id=m2-sandbox,sharing=private,target=/root/.m2 mvn clean package -DskipTests -B
 
                                 """;
                         Files.writeString(dockerfile, injectBuildKitCacheMounts(header + rewritten), StandardCharsets.UTF_8);
@@ -408,8 +422,8 @@ public class SandboxImageBuilderService {
         }
         String updated = dockerfileContent
                 .replaceAll("(?im)^\\s*RUN\\s+(?:\\./)?mvn(?:w)?\\s+dependency:go-offline[^\\r\\n]*$", "RUN true")
-                .replaceAll("(?im)^(\\s*RUN\\s+)((?:\\./)?mvn(?:w)?\\b)", "$1--mount=type=cache,sharing=shared,target=/root/.m2 $2")
-                .replaceAll("(?im)^(\\s*RUN\\s+)((?:\\./)?gradle(?:w)?\\b)", "$1--mount=type=cache,sharing=shared,target=/root/.gradle $2");
+                .replaceAll("(?im)^(\\s*RUN\\s+)((?:\\./)?mvn(?:w)?\\b)", "$1--mount=type=cache,id=m2-sandbox,sharing=private,target=/root/.m2 $2")
+                .replaceAll("(?im)^(\\s*RUN\\s+)((?:\\./)?gradle(?:w)?\\b)", "$1--mount=type=cache,id=gradle-sandbox,sharing=private,target=/root/.gradle $2");
         if (!updated.equals(dockerfileContent) && !updated.stripLeading().startsWith("# syntax=")) {
             updated = "# syntax=docker/dockerfile:1\n" + updated;
         }
@@ -521,11 +535,19 @@ public class SandboxImageBuilderService {
                         throw new BusinessException(ErrorCode.BAD_REQUEST, "Snapshot archive contains invalid path traversal entry");
                     }
                     if (entry.isDirectory()) {
-                        Files.createDirectories(dest);
+                        if (++fileCount > MAX_ARCHIVE_FILES) {
+                            throw new BusinessException(ErrorCode.BAD_REQUEST, "Snapshot archive exceeds entry count budget for local build");
+                        }
+                        if (!Files.isSymbolicLink(dest)) {
+                            Files.createDirectories(dest);
+                        }
                         continue;
                     }
                     if (++fileCount > MAX_ARCHIVE_FILES) {
                         throw new BusinessException(ErrorCode.BAD_REQUEST, "Snapshot archive exceeds file count budget for local build");
+                    }
+                    if (Files.exists(dest, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(dest)) {
+                        throw new BusinessException(ErrorCode.BAD_REQUEST, "Snapshot archive contains unsafe symbolic link");
                     }
                     Files.createDirectories(dest.getParent());
                     try (InputStream is = zipFile.getInputStream(entry)) {

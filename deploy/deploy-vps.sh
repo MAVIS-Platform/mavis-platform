@@ -52,11 +52,14 @@ incoming="/opt/mavis/incoming-$tag"
 test -f "$incoming/compose.production.yml"
 test -f .env.production
 python3 - <<'PY'
-import base64, os
+import base64, os, secrets
 from pathlib import Path
 p = Path('/opt/mavis/.env.production')
 lines = p.read_text().splitlines()
 keys = {l.split('=', 1)[0]: l.split('=', 1)[1] for l in lines if '=' in l and not l.startswith('#')}
+if not keys.get('MAVIS_JWT_SECRET') or 'dev-only-change-me' in keys.get('MAVIS_JWT_SECRET', '') or len(keys.get('MAVIS_JWT_SECRET', '')) < 32:
+    lines = [l for l in lines if not l.startswith('MAVIS_JWT_SECRET=')]
+    lines.append('MAVIS_JWT_SECRET=' + secrets.token_hex(48))
 if not keys.get('MAVIS_RUNTIME_ENVIRONMENT_KEY'):
     lines = [l for l in lines if not l.startswith('MAVIS_RUNTIME_ENVIRONMENT_KEY=')]
     lines.append('MAVIS_RUNTIME_ENVIRONMENT_KEY=' + base64.b64encode(os.urandom(32)).decode())
@@ -143,7 +146,7 @@ pull_release_images() {
 healthy() {
   for attempt in $(seq 1 45); do
     if docker exec mavis-frontend-1 node -e '
-      Promise.all(["http://127.0.0.1:3000/api/auth-config","http://backend:8080/v3/api-docs","http://worker:8080/api/health/ready"].map(async u=>{
+      Promise.all(["http://127.0.0.1:3000/api/auth-config","http://backend:8080/api/v1/health/live","http://worker:8080/api/health/ready"].map(async u=>{
         const r=await fetch(u,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw new Error("Unhealthy upstream");
       })).catch(()=>process.exit(1));' >/dev/null 2>&1 &&
        curl -fsS --max-time 10 https://maviss.site/login -o /dev/null; then return 0; fi

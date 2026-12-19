@@ -23,6 +23,7 @@ import java.util.Collections;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
@@ -30,6 +31,9 @@ public class SecurityConfig {
 
     @Value("${mavis.security.dev-bypass-enabled:false}")
     private boolean devBypassEnabled;
+
+    @Value("${mavis.security.allowed-origins:http://localhost:3000,http://127.0.0.1:3000}")
+    private String allowedOrigins;
 
     @Bean
     public PasswordEncoder passwordEncoder() {
@@ -55,6 +59,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> {
                 auth.requestMatchers("/api/v1/auth/avatars/**").authenticated();
                 auth.requestMatchers(
+                        "/api/v1/health/live",
                         "/api/v1/auth/**",
                         "/api/v1/internal/ai-usage",
                         "/v3/api-docs/**",
@@ -88,9 +93,18 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOrigins(Arrays.asList("http://localhost:3000", "http://127.0.0.1:3000"));
+        var origins = Arrays.stream((allowedOrigins == null ? "" : allowedOrigins).split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .toList();
+        configuration.setAllowedOrigins(origins.isEmpty()
+                ? Arrays.asList("http://localhost:3000", "http://127.0.0.1:3000")
+                : origins);
         configuration.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
-        configuration.setAllowedHeaders(Collections.singletonList("*"));
+        configuration.setAllowedHeaders(Arrays.asList(
+                "Authorization", "Content-Type", "Accept", "Origin", "X-Requested-With",
+                "X-Request-Id", "X-Idempotency-Key", "X-Mavis-Runner-Key", "X-Mavis-Receipt-Signature",
+                "X-Mavis-Ai-Ingest-Key", "Last-Event-ID", "Cache-Control"));
         configuration.setAllowCredentials(true);
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", configuration);
