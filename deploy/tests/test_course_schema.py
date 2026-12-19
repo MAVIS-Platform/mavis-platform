@@ -209,6 +209,21 @@ class MigrationTest(unittest.TestCase):
         fake_client.apply.assert_not_called()
         fake_client.probe.assert_not_called()
 
+    def test_shared_deploy_backup_runs_once_for_multiple_migrations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            shared = Path(tmp) / "pre-deploy-test.dump"
+            backup1 = Path(tmp) / "before-v57.dump"
+            backup2 = Path(tmp) / "before-v59.dump"
+            client = Mock()
+            client.probe.side_effect = ["missing", "ready", "missing", "ready"]
+            client.backup.side_effect = lambda dest: dest.write_bytes(b"verified-dump")
+
+            module.prepare(client, Path("v57.sql"), backup1, "V57", shared_backup=shared)
+            module.prepare(client, Path("v59.sql"), backup2, "V59", shared_backup=shared)
+
+            client.backup.assert_called_once_with(shared)
+            self.assertEqual(client.apply.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

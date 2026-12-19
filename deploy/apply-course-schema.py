@@ -545,14 +545,18 @@ ON CONFLICT (migration_version) DO NOTHING;
         self.run("psql", "-Xqw", "-v", "ON_ERROR_STOP=1", input_data=script.encode())
 
 
-def prepare(client, migration, backup, label="WF-01"):
+def prepare(client, migration, backup, label="WF-01", shared_backup=None):
     state = client.probe()
     if state == "ready":
         print(f"{label} schema already present.")
         return
     if state != "missing":
         raise ValueError(f"Partial {label} schema requires operator reconciliation")
-    client.backup(backup)
+    if shared_backup is not None and shared_backup.is_file() and shared_backup.stat().st_size > 0:
+        print(f"Reusing verified pre-deploy backup {shared_backup} for {label}.")
+    else:
+        backup_target = shared_backup if shared_backup is not None else backup
+        client.backup(backup_target)
     client.apply(migration)
     if client.probe() != "ready":
         raise ValueError(f"{label} schema verification failed")
@@ -573,7 +577,15 @@ def main(argv=None, stdin=None):
             raise ValueError("Expected <migration.sql> <backup.dump> or --backup-only <backup.dump>")
         migration = Path(args[0])
         version, probe = MIGRATIONS[migration.name]
-        prepare(PostgresClient(connection(backend), version, probe), migration, Path(args[1]), f"V{version}")
+        shared_env = os.environ.get("MAVIS_SHARED_DEPLOY_BACKUP", "").strip()
+        shared_backup = Path(shared_env) if shared_env else None
+        prepare(
+            PostgresClient(connection(backend), version, probe),
+            migration,
+            Path(args[1]),
+            f"V{version}",
+            shared_backup=shared_backup,
+        )
     except (KeyError, OSError, ValueError, subprocess.CalledProcessError):
         sys.exit("Course schema preparation failed before replacement. Check DB access, schema and backup.")
 

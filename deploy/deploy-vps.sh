@@ -34,6 +34,7 @@ reclaim_host_disk() {
   find /opt/mavis -maxdepth 1 -type d -name 'incoming-*' ! -name "incoming-$tag" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   ls -1dt /opt/mavis/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf 2>/dev/null || true
   find /opt/mavis/db-backups -maxdepth 1 -type f -name 'daily-*.dump' -mtime +7 -delete 2>/dev/null || true
+  find /opt/mavis/db-backups -maxdepth 1 -type f -name 'pre-deploy-*.dump' -mtime +7 -delete 2>/dev/null || true
   find /tmp/mavis-runner-state -maxdepth 1 -type d -name 'mavisrun-*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
   local disk_target="/" free_mib=""
   if [ -d /var/lib/docker ] && [ -r /var/lib/docker ]; then
@@ -163,6 +164,7 @@ compose "$prefix" "$tag" "$incoming/compose.production.yml" config --quiet
 pull_release_images
 migration="$incoming/V26__Course_Lab_Access.sql"
 schema_tool="$incoming/apply-course-schema.py"
+export MAVIS_SHARED_DEPLOY_BACKUP="/opt/mavis/db-backups/pre-deploy-${tag}.dump"
 if [ -e "$migration" ] || [ -e "$schema_tool" ]; then
   test -f "$migration" && test -f "$schema_tool" || { echo "Incomplete WF-01 schema package"; exit 1; }
   install -d -m 700 /opt/mavis/db-backups
