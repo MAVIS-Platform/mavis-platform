@@ -327,8 +327,8 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   }
 
   const content = (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className={embedded ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden" : "space-y-4"}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <h2 className="text-2xl font-bold">{t("Lessons", "Bài học")}</h2>
         <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
           <Library className="mr-1.5 size-4" aria-hidden="true" />
@@ -546,8 +546,12 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
       </Dialog>
 
       {editing && (
-        <section className="space-y-4 rounded-xl border bg-card p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+        <section
+          className={`rounded-xl border bg-card p-5 ${
+            embedded ? "flex min-h-0 flex-1 flex-col gap-4 overflow-hidden" : "space-y-4"
+          }`}
+        >
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b pb-3">
             <h2 className="text-sm font-semibold">
               {editorId === "new"
                 ? t("New theory lesson", "Bài lý thuyết mới")
@@ -594,7 +598,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             </div>
           </div>
 
-          <label className="block space-y-1.5 text-xs font-medium">
+          <label className="block shrink-0 space-y-1.5 text-xs font-medium">
             <span>{t("Lesson title", "Tiêu đề bài học")}</span>
             <Input
               maxLength={255}
@@ -607,8 +611,8 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             />
           </label>
 
-          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
-            <label className="flex flex-col gap-1.5 text-xs font-medium">
+          <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+            <label className="flex min-h-0 flex-col gap-1.5 text-xs font-medium">
               <span>{t("Lesson body (Markdown)", "Nội dung bài học (Markdown)")}</span>
               <Textarea
                 rows={14}
@@ -617,14 +621,20 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                   "Write or paste Markdown content…",
                   "Nhập hoặc dán nội dung Markdown…",
                 )}
-                className="h-96 w-full resize-none rounded-xl border bg-background p-4 font-mono text-sm leading-6 shadow-2xs"
+                className={`${
+                  embedded ? "h-full min-h-0" : "h-96"
+                } w-full resize-none rounded-xl border bg-background p-4 font-mono text-sm leading-6 shadow-2xs`}
                 value={draft.body}
                 onChange={(event) => updateDraft({ ...draft, body: event.target.value })}
               />
             </label>
-            <div className="flex flex-col gap-1.5 text-xs font-medium">
+            <div className="flex min-h-0 flex-col gap-1.5 text-xs font-medium">
               <span>{t("Student Preview", "Xem trước như sinh viên")}</span>
-              <div className="h-96 w-full overflow-y-auto rounded-xl border bg-background p-4 shadow-2xs">
+              <div
+                className={`${
+                  embedded ? "h-full min-h-0" : "h-96"
+                } w-full overflow-y-auto rounded-xl border bg-background p-4 shadow-2xs`}
+              >
                 {draft.body.trim() ? (
                   <MarkdownPreview markdown={draft.body} theme={editTheme} />
                 ) : (
@@ -636,7 +646,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t pt-3">
             {importWarnings.length > 0 && (
               <p
                 role="status"

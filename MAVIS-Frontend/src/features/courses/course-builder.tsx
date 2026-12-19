@@ -887,7 +887,6 @@ function AddContentDialog({
   open,
   onOpenChange,
   workspaceId,
-  module,
   draft,
   onChange,
   assignments,
@@ -902,7 +901,6 @@ function AddContentDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
-  module: Module | null;
   draft: ItemDraft;
   onChange: (patch: Partial<ItemDraft>) => void;
   assignments: AssignmentRow[];
@@ -952,31 +950,17 @@ function AddContentDialog({
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
             : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
 
-  const editorTitle =
-    mode === "edit"
-      ? t("Edit learning content", "Chỉnh sửa nội dung học")
-      : contentKind === "LESSON"
-        ? t("New Lesson", "Bài học mới")
-        : contentKind === "DIAGRAM"
-          ? t("New Interactive Diagram", "Sơ đồ tương tác mới")
-          : contentKind === "QUIZ"
-            ? t("New Quiz", "Quiz mới")
-            : t("New Studio Lab", "Studio Lab mới");
-
   return (
     <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
       <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0">
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
-          <DialogHeader className="border-b px-6 py-5">
-            <DialogTitle>{editorTitle}</DialogTitle>
-            <DialogDescription>
-              {module
-                ? `${t("Module", "Chương")} ${module.position} · ${module.title}`
-                : t("Select content for this Module.", "Chọn nội dung cho Chương này.")}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-6 py-5">
+          <div
+            className={`min-h-0 min-w-0 flex-1 px-6 py-5 ${
+              contentKind === "LESSON"
+                ? "flex flex-col overflow-hidden"
+                : "space-y-5 overflow-x-hidden overflow-y-auto"
+            }`}
+          >
             {loading && (
               <div
                 role="status"
@@ -995,73 +979,67 @@ function AddContentDialog({
             )}
 
             {contentKind === "LESSON" && (
-              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
-                <TheoryLibrary
-                  embedded
-                  composer={{
-                    workspaceId,
-                    title: draft.title,
-                    body: draft.body,
-                    onChange: ({ title, body, theoryAssetId }) =>
-                      onChange({
-                        title,
-                        body,
-                        theoryAssetId,
-                        lessonKind: "THEORY",
-                        referenceVersionId: "",
-                        referenceModelId: "",
-                        description: body
-                          .replace(/[#*_`>\n]/g, " ")
-                          .trim()
-                          .slice(0, 160),
-                      }),
-                  }}
-                />
-              </section>
+              <TheoryLibrary
+                embedded
+                composer={{
+                  workspaceId,
+                  title: draft.title,
+                  body: draft.body,
+                  onChange: ({ title, body, theoryAssetId }) =>
+                    onChange({
+                      title,
+                      body,
+                      theoryAssetId,
+                      lessonKind: "THEORY",
+                      referenceVersionId: "",
+                      referenceModelId: "",
+                      description: body
+                        .replace(/[#*_`>\n]/g, " ")
+                        .trim()
+                        .slice(0, 160),
+                    }),
+                }}
+              />
             )}
 
             {contentKind === "DIAGRAM" && (
-              <section className="rounded-2xl border bg-background p-4 shadow-sm">
-                <InteractiveDiagramPreview
-                  embedded
-                  workspaceId={workspaceId}
-                  onModelSelected={({ modelId, title }) =>
-                    onChange({
-                      referenceModelId: modelId,
-                      title: draft.title.trim() || title,
-                    })
-                  }
-                />
-              </section>
+              <InteractiveDiagramPreview
+                embedded
+                workspaceId={workspaceId}
+                onModelSelected={({ modelId, title }) =>
+                  onChange({
+                    referenceModelId: modelId,
+                    title: draft.title.trim() || title,
+                  })
+                }
+              />
             )}
 
             {contentKind === "QUIZ" && (
-              <section className="space-y-4 rounded-2xl border bg-background p-4 shadow-sm">
-                <QuizLibrary
-                  embedded
-                  workspaceId={workspaceId}
-                  composer={{
-                    quizAssetId: draft.quizAssetId,
-                    title: draft.title,
-                    description: draft.description,
-                    passPercent: draft.passPercent,
-                    questions: draft.quizQuestions.map(toQuizQuestion),
-                    onChange: ({ quizAssetId, title, description, passPercent, questions }) =>
-                      onChange({
-                        quizAssetId,
-                        title,
-                        description,
-                        passPercent,
-                        quizQuestions: questions.map(toInlineQuizQuestion),
-                      }),
-                  }}
-                />
-              </section>
+              <QuizLibrary
+                embedded
+                workspaceId={workspaceId}
+                composer={{
+                  quizAssetId: draft.quizAssetId,
+                  title: draft.title,
+                  description: draft.description,
+                  passPercent: draft.passPercent,
+                  questions: draft.quizQuestions.map(toQuizQuestion),
+                  onChange: ({ quizAssetId, title, description, passPercent, questions }) =>
+                    onChange({
+                      quizAssetId,
+                      title,
+                      description,
+                      passPercent,
+                      quizQuestions: questions.map(toInlineQuizQuestion),
+                    }),
+                }}
+              />
             )}
 
             {contentKind === "PRACTICE" && (
               <>
-                <section className="space-y-5 rounded-2xl border bg-card p-5 shadow-sm">
+                <section className="space-y-5">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="space-y-1">
                       <p className="text-xs font-semibold uppercase tracking-wider text-primary">
@@ -2174,13 +2152,6 @@ export function CourseBuilder({
                                 }`}
                               >
                                 <div className="flex items-center gap-2 px-4 py-3.5">
-                                  <span
-                                    className="touch-none cursor-grab rounded-md p-1 text-muted-foreground active:cursor-grabbing"
-                                    title={t("Drag to reorder", "Kéo để sắp xếp")}
-                                    aria-hidden="true"
-                                  >
-                                    <GripVertical className="size-4" />
-                                  </span>
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2508,7 +2479,7 @@ export function CourseBuilder({
                                                   animationDelay: `${index * 45}ms`,
                                                   animationFillMode: "both",
                                                 }}
-                                                className="flex min-h-9 min-w-40 items-center gap-2 rounded-full border bg-card px-3 py-2 text-left text-xs font-semibold shadow-md animate-in fade-in-0 slide-in-from-bottom-2 duration-200 transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary/5 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 motion-reduce:animate-none"
+                                                className="flex min-h-9 min-w-40 items-center gap-2 rounded-full border bg-card px-3 py-2 text-left text-xs font-semibold shadow-md animate-in fade-in-0 slide-in-from-bottom-2 duration-200 transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary hover:text-primary-foreground hover:shadow-lg hover:[&>span:first-child]:bg-primary-foreground/15 hover:[&>span:first-child]:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 motion-reduce:animate-none"
                                               >
                                                 <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
                                                   <Icon className="size-3.5" aria-hidden="true" />
@@ -2611,7 +2582,7 @@ export function CourseBuilder({
                       className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5"
                     >
                       <label className="block space-y-1 text-xs font-medium">
-                        <span>{t("Module title", "Tên chương")}</span>
+                        <span>{t("Title", "Tiêu đề")}</span>
                         <Input
                           required
                           maxLength={255}
@@ -2624,7 +2595,7 @@ export function CourseBuilder({
                         />
                       </label>
                       <label className="block space-y-1 text-xs font-medium">
-                        <span>{t("Module description", "Mô tả chương")}</span>
+                        <span>{t("Description (optional)", "Mô tả (không bắt buộc)")}</span>
                         <Textarea
                           rows={3}
                           placeholder={t(
@@ -2668,7 +2639,7 @@ export function CourseBuilder({
                       className="min-h-0 flex-1 space-y-3.5 overflow-y-auto p-5"
                     >
                       <label className="block space-y-1 text-xs font-medium">
-                        <span>{t("Module title", "Tên chương")}</span>
+                        <span>{t("Title", "Tiêu đề")}</span>
                         <Input
                           required
                           maxLength={255}
@@ -2677,7 +2648,7 @@ export function CourseBuilder({
                         />
                       </label>
                       <label className="block space-y-1 text-xs font-medium">
-                        <span>{t("Module description", "Mô tả chương")}</span>
+                        <span>{t("Description (optional)", "Mô tả (không bắt buộc)")}</span>
                         <Textarea
                           rows={3}
                           value={editModuleDescription}
@@ -2898,7 +2869,6 @@ export function CourseBuilder({
           }
         }}
         workspaceId={workspaceId}
-        module={addingItemModule}
         draft={addingItemModule ? draftFor(addingItemModule.id) : emptyDraft()}
         onChange={(patch) => {
           if (addingItemModule) {
@@ -2929,7 +2899,6 @@ export function CourseBuilder({
           }
         }}
         workspaceId={workspaceId}
-        module={editingItemModule}
         draft={editingItem?.draft ?? emptyDraft()}
         onChange={(patch) => {
           setEditingItem((current) =>
