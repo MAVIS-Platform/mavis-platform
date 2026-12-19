@@ -1,32 +1,53 @@
 package com.mavis.platform.security.jwt;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Ticker;
 import com.mavis.common.utils.HashUtils;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.ZoneOffset;
 import java.util.Date;
 import java.util.UUID;
 
 @Component
-@RequiredArgsConstructor
 public class JwtUtil {
+    private static final Duration REVOCATION_CACHE_TTL = Duration.ofSeconds(30);
+    private static final long REVOCATION_CACHE_MAX_SIZE = 10_000L;
+
     private final JdbcTemplate jdbc;
+    private final Cache<String, Boolean> revokedTokenCache;
 
     @Value("${server.jwt.secret}")
     private String secretKey;
 
     @Value("${server.jwt.expiration}")
     private long jwtExpiration;
+
+    @Autowired
+    public JwtUtil(JdbcTemplate jdbc) {
+        this(jdbc, Ticker.systemTicker());
+    }
+
+    JwtUtil(JdbcTemplate jdbc, Ticker ticker) {
+        this.jdbc = jdbc;
+        this.revokedTokenCache = Caffeine.newBuilder()
+                .ticker(ticker)
+                .expireAfterWrite(REVOCATION_CACHE_TTL)
+                .maximumSize(REVOCATION_CACHE_MAX_SIZE)
+                .build();
+    }
 
     private SecretKey getSigningKey() {
         return Keys.hmacShaKeyFor(secretKey.getBytes(StandardCharsets.UTF_8));
@@ -47,21 +68,31 @@ public class JwtUtil {
     public Claims activeClaims(String token) {
         Claims claims = signedClaims(token);
         if (claims == null) return null;
+        String tokenDigest = digest(token);
+        Boolean cached = revokedTokenCache.getIfPresent(tokenDigest);
+        if (cached != null) {
+            return Boolean.TRUE.equals(cached) ? null : claims;
+        }
+        // Fail-closed: allow DB errors to propagate instead of accepting an unchecked token.
         Boolean revoked = jdbc.queryForObject("""
                 SELECT EXISTS (SELECT 1 FROM revoked_access_tokens WHERE digest = ?)
-                """, Boolean.class, digest(token));
-        return Boolean.TRUE.equals(revoked) ? null : claims;
+                """, Boolean.class, tokenDigest);
+        boolean isRevoked = Boolean.TRUE.equals(revoked);
+        revokedTokenCache.put(tokenDigest, isRevoked);
+        return isRevoked ? null : claims;
     }
 
     @Transactional
     public void revoke(String token) {
         Claims claims = signedClaims(token);
         if (claims == null) return;
+        String tokenDigest = digest(token);
         jdbc.update("DELETE FROM revoked_access_tokens WHERE expires_at <= CURRENT_TIMESTAMP");
         jdbc.update("""
                 INSERT INTO revoked_access_tokens (digest, expires_at) VALUES (?, ?)
                 ON CONFLICT (digest) DO NOTHING
-                """, digest(token), claims.getExpiration().toInstant().atOffset(ZoneOffset.UTC));
+                """, tokenDigest, claims.getExpiration().toInstant().atOffset(ZoneOffset.UTC));
+        revokedTokenCache.put(tokenDigest, Boolean.TRUE);
     }
 
     private Claims signedClaims(String token) {

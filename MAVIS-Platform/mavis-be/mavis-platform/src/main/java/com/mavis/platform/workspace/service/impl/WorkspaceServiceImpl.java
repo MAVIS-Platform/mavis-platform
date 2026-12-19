@@ -107,6 +107,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         }
 
         log.info("Workspace created: id={}, code={}, createdBy={}", workspace.getId(), workspace.getCode(), currentUser.getEmail());
+        com.mavis.platform.workspace.controller.CourseCatalogController.evictCatalogCache();
 
         OffsetDateTime createdAt = workspace.getCreatedAt() != null ? workspace.getCreatedAt() : now;
         OffsetDateTime updatedAt = workspace.getUpdatedAt() != null ? workspace.getUpdatedAt() : now;
@@ -332,6 +333,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         workspace.setUpdatedAt(OffsetDateTime.now());
 
         workspace = workspaceRepository.save(workspace);
+        com.mavis.platform.workspace.controller.CourseCatalogController.evictCatalogCache();
 
         long memberCount = workspaceMemberRepository.countByWorkspaceId(workspaceId);
         long assignmentCount = assignmentRepository.countByWorkspaceId(workspaceId);
@@ -374,6 +376,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         workspace.setStatus("ARCHIVED");
         workspace.setUpdatedAt(OffsetDateTime.now());
         workspace = workspaceRepository.save(workspace);
+        com.mavis.platform.workspace.controller.CourseCatalogController.evictCatalogCache();
 
         long memberCount = workspaceMemberRepository.countByWorkspaceId(workspaceId);
         long assignmentCount = assignmentRepository.countByWorkspaceId(workspaceId);

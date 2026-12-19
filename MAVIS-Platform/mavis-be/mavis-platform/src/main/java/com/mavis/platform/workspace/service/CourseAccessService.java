@@ -169,6 +169,7 @@ public class CourseAccessService {
         assignment.setLabOrder(next);
         syncDerivedLabComposition(assignment);
         workspace.setCourseMode(true);
+        com.mavis.platform.workspace.controller.CourseCatalogController.evictCatalogCache();
         audit("COURSE_LAB_PUBLISHED", "ASSIGNMENT", assignmentId);
         if (events != null) {
             var runtimeModel = resolveStudioRuntimeModel(assignment);

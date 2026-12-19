@@ -1,5 +1,7 @@
 package com.mavis.platform.announcement;
 
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.mavis.common.dto.ApiResponse;
 import com.mavis.common.entity.User;
 import com.mavis.common.exception.BusinessException;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.util.*;
 
@@ -31,12 +34,22 @@ public class AnnouncementController {
     private static final Set<String> AUDIENCES = Set.of("ALL", "STUDENT", "LECTURER", "WORKSPACE");
     private static final Set<String> STATUSES = Set.of("DRAFT", "SCHEDULED", "PUBLISHED", "EXPIRED", "ARCHIVED");
 
+    private static final String LIVE_CACHE_KEY = "candidates";
+    private static final Cache<String, List<CachedAnnouncement>> LIVE_CACHE = Caffeine.newBuilder()
+            .expireAfterWrite(Duration.ofSeconds(60))
+            .maximumSize(4)
+            .build();
+
     private final AccessPolicyService access;
     private final JdbcTemplate jdbc;
 
     public AnnouncementController(AccessPolicyService access, JdbcTemplate jdbc) {
         this.access = access;
         this.jdbc = jdbc;
+    }
+
+    public static void evictLiveCache() {
+        LIVE_CACHE.invalidateAll();
     }
 
     @GetMapping("/announcements")
@@ -48,6 +61,39 @@ public class AnnouncementController {
             case "LECTURER" -> "LECTURER";
             default -> "ALL";
         };
+        OffsetDateTime now = OffsetDateTime.now();
+        List<CachedAnnouncement> candidates = LIVE_CACHE.get(LIVE_CACHE_KEY, key -> loadLiveCandidates());
+        boolean hasActiveWorkspaceScoped = candidates.stream()
+                .anyMatch(item -> "WORKSPACE".equals(item.response().audienceType()) && isLiveAt(item.response(), now));
+        Set<UUID> userWorkspaceIds = Set.of();
+        if (hasActiveWorkspaceScoped) {
+            List<UUID> ids = jdbc.queryForList(
+                    "SELECT workspace_id FROM workspace_members WHERE user_id = ?",
+                    UUID.class,
+                    user.getId());
+            if (ids != null && !ids.isEmpty()) {
+                userWorkspaceIds = new HashSet<>(ids);
+            }
+        }
+        Set<UUID> finalWorkspaceIds = userWorkspaceIds;
+        List<AnnouncementResponse> rows = candidates.stream()
+                .filter(item -> isLiveAt(item.response(), now))
+                .filter(item -> {
+                    String audience = item.response().audienceType();
+                    if ("ALL".equals(audience) || audienceRole.equals(audience)) {
+                        return true;
+                    }
+                    if ("WORKSPACE".equals(audience)) {
+                        return item.workspaceIds().stream().anyMatch(finalWorkspaceIds::contains);
+                    }
+                    return false;
+                })
+                .map(CachedAnnouncement::response)
+                .toList();
+        return ApiResponse.success(rows);
+    }
+
+    private List<CachedAnnouncement> loadLiveCandidates() {
         List<AnnouncementResponse> rows = jdbc.query("""
                 SELECT a.id, a.title, a.content, a.priority, a.status, a.audience_type, a.pinned,
                        a.publish_at, a.expire_at, a.created_at, a.updated_at,
@@ -55,21 +101,33 @@ public class AnnouncementController {
                 FROM announcements a
                 JOIN users creator ON creator.id = a.created_by
                 WHERE a.status IN ('PUBLISHED', 'SCHEDULED')
-                  AND a.publish_at IS NOT NULL AND a.publish_at <= now()
+                  AND a.publish_at IS NOT NULL
                   AND (a.expire_at IS NULL OR a.expire_at > now())
-                  AND (
-                    a.audience_type = 'ALL'
-                    OR a.audience_type = ?
-                    OR (a.audience_type = 'WORKSPACE' AND EXISTS (
-                        SELECT 1
-                        FROM announcement_workspaces aw
-                        JOIN workspace_members wm ON wm.workspace_id = aw.workspace_id
-                        WHERE aw.announcement_id = a.id AND wm.user_id = ?
-                    ))
-                  )
                 ORDER BY a.pinned DESC, a.publish_at DESC, a.id DESC
-                """, this::map, audienceRole, user.getId());
-        return ApiResponse.success(rows);
+                """, this::map);
+        Map<UUID, Set<UUID>> workspacesByAnnouncement = new HashMap<>();
+        boolean needsWorkspaces = rows.stream().anyMatch(r -> "WORKSPACE".equals(r.audienceType()));
+        if (needsWorkspaces) {
+            jdbc.query(
+                    "SELECT announcement_id, workspace_id FROM announcement_workspaces",
+                    rs -> {
+                        UUID announcementId = rs.getObject("announcement_id", UUID.class);
+                        UUID workspaceId = rs.getObject("workspace_id", UUID.class);
+                        if (announcementId != null && workspaceId != null) {
+                            workspacesByAnnouncement.computeIfAbsent(announcementId, ignored -> new HashSet<>()).add(workspaceId);
+                        }
+                    });
+        }
+        return rows.stream()
+                .map(row -> new CachedAnnouncement(row, workspacesByAnnouncement.getOrDefault(row.id(), Set.of())))
+                .toList();
+    }
+
+    private static boolean isLiveAt(AnnouncementResponse row, OffsetDateTime now) {
+        if (row.publishAt() == null || row.publishAt().isAfter(now)) {
+            return false;
+        }
+        return row.expireAt() == null || row.expireAt().isAfter(now);
     }
 
     @GetMapping("/admin/announcements")
@@ -116,6 +174,7 @@ public class AnnouncementController {
                 """, id, input.title(), input.content(), input.priority(), input.status(), input.audience(),
                 input.pinned(), timestamp(input.publishAt()), timestamp(input.expireAt()), admin.getId(), admin.getId());
         replaceWorkspaces(id, input.workspaceIds());
+        evictLiveCache();
         return ApiResponse.success(find(id));
     }
 
@@ -136,6 +195,7 @@ public class AnnouncementController {
                 """, input.title(), input.content(), input.priority(), input.status(), input.audience(),
                 input.pinned(), timestamp(input.publishAt()), timestamp(input.expireAt()), admin.getId(), id);
         replaceWorkspaces(id, input.workspaceIds());
+        evictLiveCache();
         return ApiResponse.success(find(id));
     }
 
@@ -163,6 +223,7 @@ public class AnnouncementController {
                     publish_at = coalesce(publish_at, now()), updated_by = ?, updated_at = now()
                 WHERE id = ?
                 """, admin.getId(), id);
+        evictLiveCache();
         return ApiResponse.success(find(id));
     }
 
@@ -173,6 +234,7 @@ public class AnnouncementController {
         access.requireSystemAdmin();
         ensureExists(id);
         jdbc.update("UPDATE announcements SET status = 'DRAFT', updated_by = ?, updated_at = now() WHERE id = ?", admin.getId(), id);
+        evictLiveCache();
         return ApiResponse.success(find(id));
     }
 
@@ -183,6 +245,7 @@ public class AnnouncementController {
         if (jdbc.update("DELETE FROM announcements WHERE id = ?", id) == 0) {
             throw new BusinessException(ErrorCode.NOT_FOUND, "ANNOUNCEMENT_NOT_FOUND", "Announcement not found");
         }
+        evictLiveCache();
         return ApiResponse.success(null);
     }
 
@@ -310,4 +373,6 @@ public class AnnouncementController {
     private record Normalized(
             String title, String content, String priority, String status, String audience, boolean pinned,
             OffsetDateTime publishAt, OffsetDateTime expireAt, List<UUID> workspaceIds) {}
+
+    private record CachedAnnouncement(AnnouncementResponse response, Set<UUID> workspaceIds) {}
 }

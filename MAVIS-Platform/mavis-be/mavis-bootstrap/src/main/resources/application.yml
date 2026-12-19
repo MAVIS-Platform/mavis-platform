@@ -29,8 +29,17 @@ spring:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         jdbc:
           batch_size: 500
+        default_batch_fetch_size: 32
         order_inserts: true
         order_updates: true
+
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+  task:
+    scheduling:
+      pool:
+        size: 4
 
   flyway:
     enabled: true
@@ -57,6 +66,17 @@ spring:
 
 server:
   port: 8080
+  shutdown: graceful
+  compression:
+    enabled: true
+    min-response-size: 1024
+    mime-types: application/json,application/xml,text/html,text/xml,text/plain,text/css,application/javascript,text/javascript,image/svg+xml
+  tomcat:
+    threads:
+      max: 150
+      min-spare: 16
+    accept-count: 100
+    max-connections: 4096
 
   jwt:
     secret: "3cfa76ef14937c1c0ea519f8fc057a80fcd04a7420f8e8bcd0a756788e25d2b7c7b8d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c"
