@@ -906,6 +906,23 @@ public sealed class TraceTelemetryV2Tests
             var ex1 = await Assert.ThrowsAsync<RuntimeStageException>(() => badEnvSession.ExecuteInfrastructureActionsAsync(CancellationToken.None));
             Assert.Equal("ENV_OVERRIDE_INVALID", ex1.Code);
 
+            // Reject dangerous runtime env var (NODE_OPTIONS) and missing allowlist
+            var nodeOptsDef = definition with { InfrastructureActions = [new("SET_ENV", "orders", EnvKey: "NODE_OPTIONS", EnvValue: "--inspect")] };
+            var nodeOptsSession = new DockerComposeSession(nodeOptsDef, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(nodeOptsSession, dir);
+            var exNode = await Assert.ThrowsAsync<RuntimeStageException>(() => nodeOptsSession.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+            Assert.Equal("ENV_OVERRIDE_INVALID", exNode.Code);
+
+            var noAllowlistDef = definition with
+            {
+                Profile = profile with { AllowedEnvKeys = null },
+                InfrastructureActions = [new("SET_ENV", "orders", EnvKey: "FEATURE_FAST_CHECKOUT", EnvValue: "true")]
+            };
+            var noAllowlistSession = new DockerComposeSession(noAllowlistDef, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(noAllowlistSession, dir);
+            var exNoAllow = await Assert.ThrowsAsync<RuntimeStageException>(() => noAllowlistSession.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+            Assert.Equal("ENV_OVERRIDE_INVALID", exNoAllow.Code);
+
             var badSwapDef = definition with { InfrastructureActions = [new("SWAP_VERSION", "orders", TargetImage: unauthorized)] };
             var badSwapSession = new DockerComposeSession(badSwapDef, root, "receivers: {}", docker);
             typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(badSwapSession, dir);

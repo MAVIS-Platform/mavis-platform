@@ -34,7 +34,6 @@ services:
       - "${MAVIS_WORKER_CONCURRENCY:-0}"
     group_add:
       - "${DOCKER_GID:-999}"
-      - "0"
     volumes:
       - /tmp/mavis-runner-state:/tmp/mavis-runner-state
       - /var/run/docker.sock:/var/run/docker.sock

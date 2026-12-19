@@ -38,7 +38,8 @@ public static class ComposeOverrideBuilder
     }
 
     public static string Build(ComposePreflightResult preflight, RunnerExecutionProfile profile, string collectorConfigPath,
-        IReadOnlyDictionary<string,string>? protectedValues = null, string? ociRuntime = null, bool writableRootfsUnderKernelSandbox = false)
+        IReadOnlyDictionary<string,string>? protectedValues = null, string? ociRuntime = null, bool writableRootfsUnderKernelSandbox = false,
+        string? tracesDirectory = null)
     {
         var normalizedRuntime = string.IsNullOrWhiteSpace(ociRuntime) ? "runc" : ociRuntime.Trim();
         if (normalizedRuntime != "runc" && !IsKernelSandboxedRuntime(normalizedRuntime))
@@ -139,19 +140,23 @@ public static class ComposeOverrideBuilder
         if (profile.Applications.Keys.Any(k => !preflight.Services.Contains(k, StringComparer.Ordinal))) throw new ArgumentException("Application mapping is not present in Compose.");
         var collectorMem = Math.Clamp(profile.CollectorMemoryMiB, 64, 512);
         var collectorCpus = Math.Clamp(double.IsFinite(profile.CollectorCpus) ? profile.CollectorCpus : 1.0, 0.1, 2.0);
+        var useTracesBind = !string.IsNullOrWhiteSpace(tracesDirectory);
         services["mavis-collector"] = new
         {
             image = profile.CollectorImage, command = new[] { "--config=/etc/mavis-collector.yaml" },
             cap_drop = new[] { "ALL" }, security_opt = new[] { "no-new-privileges:true" }, read_only = true,
             mem_limit = collectorMem + "m", memswap_limit = collectorMem + "m", cpus = collectorCpus, pids_limit = 64, networks = new[] { "default" },
             logging = new { driver = "json-file", options = new Dictionary<string, string> { ["max-size"] = "10m", ["max-file"] = "2" } },
-            user = "0:0",
+            user = "10001:10001",
             volumes = new object[] {
                 new { type = "bind", source = collectorConfigPath, target = "/etc/mavis-collector.yaml", read_only = true },
-                new { type = "volume", source = "mavis-traces", target = "/traces", read_only = false }
+                useTracesBind
+                    ? new { type = "bind", source = tracesDirectory!, target = "/traces", read_only = false }
+                    : new { type = "volume", source = "mavis-traces", target = "/traces", read_only = false }
             }
         };
-        var volumes = new Dictionary<string, object> { ["mavis-traces"] = new { } };
+        var volumes = new Dictionary<string, object>();
+        if (!useTracesBind) volumes["mavis-traces"] = new { };
         if (profile.Applications.Values.Any(a => a.Runtime != "passthrough"))
             volumes["mavis-instrumentation"] = new { external = true, name = profile.InstrumentationVolume };
         var result = new

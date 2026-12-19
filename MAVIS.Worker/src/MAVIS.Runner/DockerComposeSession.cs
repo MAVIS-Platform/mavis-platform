@@ -79,7 +79,14 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var collectorPath = Path.Combine(_directory, "collector.yaml");
         Stage = "OVERRIDE";
-        var overrides = ComposeOverrideBuilder.Build(preflight, definition.Profile, collectorPath, secrets);
+        var tracesDir = Path.Combine(_directory, "traces");
+        Directory.CreateDirectory(tracesDir);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(tracesDir,
+                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+                UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
+        var overrides = ComposeOverrideBuilder.Build(preflight, definition.Profile, collectorPath, secrets, tracesDirectory: tracesDir);
         await File.WriteAllTextAsync(collectorPath, collectorConfiguration, ct);
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(collectorPath, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
@@ -92,7 +99,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         IsolationRuntime = await ResolveIsolationRuntimeAsync(docker, _directory, requestedRuntime, ct);
         if (ComposeOverrideBuilder.IsKernelSandboxedRuntime(IsolationRuntime))
         {
-            overrides = ComposeOverrideBuilder.Build(preflight, definition.Profile, collectorPath, secrets, IsolationRuntime, writableRootfsUnderKernelSandbox);
+            overrides = ComposeOverrideBuilder.Build(preflight, definition.Profile, collectorPath, secrets, IsolationRuntime, writableRootfsUnderKernelSandbox, tracesDir);
             await File.WriteAllTextAsync(Path.Combine(_directory, "override.json"), overrides, ct);
         }
         Stage = "INSTRUMENTATION_PROFILE";
@@ -1205,19 +1212,27 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         }
     }
 
+    private static readonly string[] DeniedRuntimeEnvExact =
+    [
+        "PATH", "NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP", "MAVEN_OPTS",
+        "GRADLE_OPTS", "SPRING_APPLICATION_JSON", "ASPNETCORE_HOSTINGSTARTUPASSEMBLIES",
+        "RUBYOPT", "PERL5OPT", "BASH_ENV", "ENV"
+    ];
+
     private bool IsAllowedRuntimeEnvOverride(string service, string? envKey, string? envValue)
     {
         if (string.IsNullOrWhiteSpace(envKey) || envValue is null || envValue.Length > 256) return false;
         if (envValue.Any(c => c is '\r' or '\n' or '\0')) return false;
         var key = envKey.Trim();
         if (!System.Text.RegularExpressions.Regex.IsMatch(key, "^[A-Z][A-Z0-9_]{0,63}$")) return false;
-        if (key == "PATH" || new[] { "OTEL_", "JAVA_", "JDK_", "DOTNET_", "CORECLR_", "LD_", "MAVIS_" }
-                .Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal)))
+        if (DeniedRuntimeEnvExact.Contains(key, StringComparer.Ordinal)
+                || new[] { "OTEL_", "JAVA_", "JDK_", "DOTNET_", "CORECLR_", "LD_", "MAVIS_" }
+                    .Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal)))
             return false;
-        if (definition.Profile.AllowedEnvKeys is not null
-            && definition.Profile.AllowedEnvKeys.TryGetValue(service, out var allowed)
-            && allowed is { Count: > 0 }
-            && !allowed.Contains(key, StringComparer.Ordinal))
+        if (definition.Profile.AllowedEnvKeys is null
+            || !definition.Profile.AllowedEnvKeys.TryGetValue(service, out var allowed)
+            || allowed is not { Count: > 0 }
+            || !allowed.Contains(key, StringComparer.Ordinal))
             return false;
         return true;
     }

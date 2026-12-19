@@ -61,7 +61,9 @@ services:
       MAVIS_RUNNER_DOCKER_SOCKET_MOUNTED: "true"
     group_add:
       - "${DOCKER_GID:-999}"
-      - "0"
+    networks:
+      - edge
+      - internal
     volumes:
       - data:/data
       - /tmp/mavis-runner-state:/tmp/mavis-runner-state
@@ -86,6 +88,10 @@ services:
       context: ..
       dockerfile: MAVIS.Worker/Dockerfile.production
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - internal
     mem_limit: ${MAVIS_WORKER_MEM_LIMIT:-1g}
     cpus: ${MAVIS_WORKER_CPUS:-1.5}
     pids_limit: 256
@@ -112,6 +118,10 @@ services:
       args:
         NEXT_PUBLIC_DRAWIO_URL: ${NEXT_PUBLIC_DRAWIO_URL:-https://maviss.site/drawio}
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - edge
     mem_limit: ${MAVIS_FE_MEM_LIMIT:-768m}
     cpus: ${MAVIS_FE_CPUS:-1.0}
     pids_limit: 256
@@ -125,7 +135,7 @@ services:
       MAVIS_AI_API_KEY: ${MAVIS_AI_API_KEY:-}
       MAVIS_GOOGLE_CLIENT_ID: ${MAVIS_GOOGLE_CLIENT_ID:-}
       MAVIS_GITHUB_CLIENT_ID: ${MAVIS_GITHUB_CLIENT_ID:-}
-      MAVIS_PUBLIC_URL: ${MAVIS_PUBLIC_URL:-}
+      MAVIS_PUBLIC_URL: ${MAVIS_PUBLIC_URL:-https://maviss.site}
     ports:
       - "${MAVIS_BIND_ADDRESS:-127.0.0.1}:${MAVIS_FE_PORT:-3000}:3000"
     depends_on:
@@ -145,3 +155,8 @@ services:
 
 volumes:
   data:
+
+networks:
+  edge:
+  internal:
+    internal: true

@@ -146,9 +146,10 @@ pull_release_images() {
 healthy() {
   for attempt in $(seq 1 45); do
     if docker exec mavis-frontend-1 node -e '
-      Promise.all(["http://127.0.0.1:3000/api/auth-config","http://backend:8080/api/v1/health/live","http://worker:8080/api/health/ready"].map(async u=>{
+      Promise.all(["http://127.0.0.1:3000/api/auth-config","http://backend:8080/api/v1/health/live"].map(async u=>{
         const r=await fetch(u,{signal:AbortSignal.timeout(10000)});if(!r.ok)throw new Error("Unhealthy upstream");
       })).catch(()=>process.exit(1));' >/dev/null 2>&1 &&
+       docker exec mavis-backend-1 bash -c 'exec 3<>/dev/tcp/worker/8080 && printf "GET /api/health/ready HTTP/1.0\r\nHost: worker\r\n\r\n" >&3 && head -n 1 <&3 | grep -q "200"' >/dev/null 2>&1 &&
        curl -fsS --max-time 10 https://maviss.site/login -o /dev/null; then return 0; fi
     sleep 4
   done

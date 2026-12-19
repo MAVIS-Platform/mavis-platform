@@ -135,7 +135,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
       rotatedRefresh = refreshed.refreshToken;
     }
     const headers = new Headers();
-    for (const key of ["content-type", "idempotency-key"]) {
+    for (const key of ["content-type", "idempotency-key", "x-forwarded-for", "x-real-ip"]) {
       const value = request.headers.get(key);
       if (value) headers.set(key, value);
     }

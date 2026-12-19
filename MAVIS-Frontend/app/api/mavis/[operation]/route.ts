@@ -149,8 +149,14 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     };
     const authPath = authPaths[operation];
     if (authPath) {
+      const fwdHeaders: Record<string, string> = {};
+      const xff = request.headers.get("x-forwarded-for");
+      const xri = request.headers.get("x-real-ip");
+      if (xff) fwdHeaders["X-Forwarded-For"] = xff;
+      if (xri) fwdHeaders["X-Real-IP"] = xri;
       const result = await javaRequest(`auth/${authPath}`, undefined, {
         method: "POST",
+        headers: fwdHeaders,
         body: JSON.stringify(parsed.data),
         signal: request.signal,
       });

@@ -2,4 +2,5 @@ ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet@sha256:d5633778c754e89a386882e
 FROM ${RUNTIME_IMAGE}
 WORKDIR /runner
 COPY artifacts/runner-publish/ ./
+USER $APP_UID
 ENTRYPOINT ["dotnet", "MAVIS.Runner.dll"]
