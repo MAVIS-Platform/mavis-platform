@@ -1,14 +1,11 @@
 import type { ApiAdapter } from "@/lib/api/contracts";
 import type { AppRole } from "@/types/domain";
 import { globalNavigation, projectNavigation, lecturerWorkspaceNavigation } from "@/lib/navigation";
+import { defaultHomeForRole, isRouteAllowedForRole } from "./route-policy";
 import { safeLoginRedirect } from "./safe-login-redirect";
 
 export function defaultLoginDestination(role: AppRole) {
-  return role === "admin"
-    ? "/administration/health"
-    : role === "lecturer"
-      ? "/workspaces"
-      : "/home";
+  return defaultHomeForRole(role);
 }
 
 export async function loginDestination(next: string | null, role: AppRole, api: ApiAdapter) {
@@ -37,7 +34,7 @@ export async function loginDestination(next: string | null, role: AppRole, api: 
       "/interactive-diagrams",
     ].includes(path) ||
     /^\/submissions\/[^/]+$/.test(path);
-  if (!known || (path.startsWith("/administration/") && role !== "admin")) return fallback;
+  if (!known || !isRouteAllowedForRole(path, role, { mode: api.mode })) return fallback;
   try {
     const projectId = url.searchParams.get("project");
     const workspaceId = url.searchParams.get("workspace");

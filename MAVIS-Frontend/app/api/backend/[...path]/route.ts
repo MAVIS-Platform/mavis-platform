@@ -5,11 +5,16 @@ import { githubImportRequest } from "@/lib/mainflow-api";
 import { cookies } from "next/headers";
 import { allowedBackendPath } from "@/lib/api/backend-path";
 import { ApiError } from "@/lib/errors/api-error";
+import { normalizeRoleClaim } from "@/lib/auth/route-policy";
 import {
+  applyRoleHintCookie,
   applySessionCookies,
+  clearSessionCookies,
+  evictRefreshTokenCache,
   isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
+  ROLE_HINT_COOKIE_NAME,
   SESSION_COOKIE_NAME,
 } from "@/lib/auth/session-refresh";
 
@@ -37,11 +42,12 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
   if (path === "logout" && request.method === "POST") {
     try {
       const token = jar.get(cookieName)?.value;
-      if (token) {
+      const refreshToken = jar.get(refreshCookieName)?.value;
+      if (token || refreshToken) {
         try {
           await javaRequest("auth/logout", token, {
             method: "POST",
-            headers: { "X-Refresh-Token": jar.get(refreshCookieName)?.value ?? "" },
+            headers: { "X-Refresh-Token": refreshToken ?? "" },
             signal: request.signal,
           });
         } catch (err) {
@@ -50,12 +56,12 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
           }
         }
       }
+      evictRefreshTokenCache(refreshToken);
       const response = NextResponse.json(
         { data: null },
         { headers: { "Cache-Control": "no-store" } },
       );
-      response.cookies.delete(cookieName);
-      response.cookies.delete(refreshCookieName);
+      clearSessionCookies(response);
       return response;
     } catch {
       return NextResponse.json(
@@ -98,10 +104,12 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
         { headers: { "Cache-Control": "no-store" } },
       );
       if (!value.user) {
-        response.cookies.delete(cookieName);
-        if (refreshRevoked) response.cookies.delete(refreshCookieName);
+        if (refreshRevoked) evictRefreshTokenCache(refreshToken);
+        clearSessionCookies(response, { keepRefresh: !refreshRevoked });
       } else if (rotatedRefresh && activeToken) {
-        applySessionCookies(response, activeToken, rotatedRefresh, secure);
+        applySessionCookies(response, activeToken, rotatedRefresh, secure, value.user.role);
+      } else if (jar.get(ROLE_HINT_COOKIE_NAME)?.value !== value.user.role) {
+        applyRoleHintCookie(response, value.user.role, secure);
       }
       return response;
     } catch {
@@ -226,7 +234,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
           { status: 502 },
         );
       const response = NextResponse.json({ ...result, data: user });
-      applySessionCookies(response, jwt, issuedRefresh, secure);
+      applySessionCookies(response, jwt, issuedRefresh, secure, normalizeRoleClaim(user.role));
       return response;
     }
     const isAvatarAsset = request.method === "GET" && path.startsWith("auth/avatars/");
@@ -250,19 +258,19 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
     if (rotatedRefresh && token && upstream.status !== 401) {
       applySessionCookies(response, token, rotatedRefresh, secure);
     }
-    if (upstream.status === 401) {
-      response.cookies.delete(cookieName);
-      response.cookies.delete(refreshCookieName);
+    if (!login && upstream.status === 401) {
+      evictRefreshTokenCache(refreshToken);
+      clearSessionCookies(response);
     }
     return response;
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
+      evictRefreshTokenCache(refreshToken);
       const response = NextResponse.json(
         { errorCode: "AUTH_UNAUTHORIZED", message: "Please sign in" },
         { status: 401, headers: { "Cache-Control": "no-store" } },
       );
-      response.cookies.delete(cookieName);
-      response.cookies.delete(refreshCookieName);
+      clearSessionCookies(response);
       return response;
     }
     const isTimeout =

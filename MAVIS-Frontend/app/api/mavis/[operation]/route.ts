@@ -7,10 +7,14 @@ import { currentSession, signIn, executeJava } from "@/lib/api/java-operations";
 import { javaRequest } from "@/lib/api/java-client";
 import { ApiError } from "@/lib/errors/api-error";
 import {
+  applyRoleHintCookie,
   applySessionCookies,
+  clearSessionCookies,
+  evictRefreshTokenCache,
   isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
+  ROLE_HINT_COOKIE_NAME,
   SESSION_COOKIE_NAME,
 } from "@/lib/auth/session-refresh";
 export const dynamic = "force-dynamic";
@@ -127,10 +131,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
       }
       const response = NextResponse.json(session, { headers: { "Cache-Control": "no-store" } });
       if (!session.user) {
-        response.cookies.delete(cookieName);
-        if (refreshRevoked) response.cookies.delete(refreshCookieName);
+        if (refreshRevoked) evictRefreshTokenCache(refreshToken);
+        clearSessionCookies(response, { keepRefresh: !refreshRevoked });
       } else if (activeToken && activeToken !== token) {
-        applySessionCookies(response, activeToken, rotatedRefresh, secure);
+        applySessionCookies(response, activeToken, rotatedRefresh, secure, session.user.role);
+      } else if (request.cookies.get(ROLE_HINT_COOKIE_NAME)?.value !== session.user.role) {
+        applyRoleHintCookie(response, session.user.role, secure);
       }
       return response;
     }
@@ -158,11 +164,11 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
       const response = NextResponse.json(auth.session, {
         headers: { "Cache-Control": "no-store" },
       });
-      applySessionCookies(response, auth.token, auth.refreshToken, secure);
+      applySessionCookies(response, auth.token, auth.refreshToken, secure, auth.session.user?.role);
       return response;
     }
     if (operation === "signOut") {
-      if (token) {
+      if (token || refreshToken) {
         try {
           await javaRequest("auth/logout", token, {
             method: "POST",
@@ -175,12 +181,12 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
           }
         }
       }
+      evictRefreshTokenCache(refreshToken);
       const response = NextResponse.json(
         { ok: true },
         { headers: { "Cache-Control": "no-store" } },
       );
-      response.cookies.delete(cookieName);
-      response.cookies.delete(refreshCookieName);
+      clearSessionCookies(response);
       return response;
     }
     let activeToken = token;
@@ -192,9 +198,9 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
         rotatedRefresh = refreshed.refreshToken;
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
+          evictRefreshTokenCache(refreshToken);
           const response = fail(401);
-          response.cookies.delete(cookieName);
-          response.cookies.delete(refreshCookieName);
+          clearSessionCookies(response);
           return response;
         }
         throw err;
@@ -218,9 +224,9 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
           rotatedRefresh = refreshed.refreshToken;
         } catch (refreshErr) {
           if (refreshErr instanceof ApiError && refreshErr.status === 401) {
+            evictRefreshTokenCache(refreshToken);
             const response = fail(401);
-            response.cookies.delete(cookieName);
-            response.cookies.delete(refreshCookieName);
+            clearSessionCookies(response);
             return response;
           }
           throw refreshErr;

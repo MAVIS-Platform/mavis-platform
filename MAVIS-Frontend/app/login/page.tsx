@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { loginDestination } from "@/lib/auth/login-destination";
+import { broadcastAuthEvent, clearUnscopedAuthStorage } from "@/lib/auth/session-sync";
 import { SocialSignIn } from "@/features/auth/social-sign-in";
 import { LoginBackground } from "@/features/auth/login-background";
 import { normalizeError, publicErrorCode } from "@/lib/errors/api-error";
@@ -68,10 +69,16 @@ export default function LoginPage() {
   const passwordErrorText = fieldErrors.password
     ? resolveLocalizedMessage(fieldErrors.password, activeLocale, t)
     : "";
-  const finish = async (session: { user: { role: AppRole } | null }) => {
+  const finish = async (session: { user: { id?: string; role: AppRole } | null }) => {
     await client.cancelQueries();
     client.clear();
+    clearUnscopedAuthStorage();
     client.setQueryData(["api", "session", {}], session);
+    broadcastAuthEvent({
+      type: "LOGIN",
+      userId: session.user?.id ?? null,
+      role: session.user?.role ?? null,
+    });
     const nextParam = params.get("next");
     const destination = await loginDestination(nextParam, session.user?.role ?? "student", api);
     router.replace(destination);

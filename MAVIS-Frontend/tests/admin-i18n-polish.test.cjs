@@ -312,7 +312,8 @@ test("Task #07 Navigation & Layout: SectionHeader supports backHref, /submission
   assert.match(page, /backHref\?:/);
   assert.doesNotMatch(subDetail, /contextName=\{submissionId\}/);
   assert.doesNotMatch(subDetail, /backHref="\/submissions"/);
-  assert.match(notifPage, /backHref="\/"/);
+  assert.match(notifPage, /<NotificationsHeader \/>/);
+  assert.match(read("app/notifications/notifications-header.tsx"), /backHref=\{backHref\}/);
   assert.match(appShell, /\/workspace-overview\?workspace=\$\{encodeURIComponent\(selectedWorkspaceId\)\}/);
   assert.match(wsShell, /Back to classes/);
   assert.doesNotMatch(courses, /<LabToc/);

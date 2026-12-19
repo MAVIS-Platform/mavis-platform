@@ -2,6 +2,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { ApiAdapter } from "@/lib/api/contracts";
 import { normalizeError } from "@/lib/errors/api-error";
 import { isPublicAuthOperation } from "./auth-errors";
+import { clearUnscopedAuthStorage } from "./session-sync";
 
 // A resource's 401 only triggers a check of /auth/me. Public authentication
 // failures and permission errors must never sign out an existing session.
@@ -14,7 +15,7 @@ export function createSessionRecovery(client: QueryClient, api: ApiAdapter) {
       ["session", "mockLogin", "signOut"].includes(String(operation))
     )
       return;
-    const previous = client.getQueryData<{ user: unknown }>(["api", "session", {}]);
+    const previous = client.getQueryData<{ user: { id?: string; role?: string } | null }>(["api", "session", {}]);
     if (!previous?.user) return;
     pending ??= (async () => {
       try {
@@ -26,6 +27,14 @@ export function createSessionRecovery(client: QueryClient, api: ApiAdapter) {
           } catch {
             // ignore storage errors
           }
+          clearUnscopedAuthStorage();
+          await client.cancelQueries({ predicate: (q) => q.queryKey[1] !== "session" });
+          client.removeQueries({ predicate: (q) => q.queryKey[1] !== "session" });
+        } else if (
+          previous.user &&
+          (previous.user.id !== session.user.id || previous.user.role !== session.user.role)
+        ) {
+          clearUnscopedAuthStorage();
           await client.cancelQueries({ predicate: (q) => q.queryKey[1] !== "session" });
           client.removeQueries({ predicate: (q) => q.queryKey[1] !== "session" });
         }

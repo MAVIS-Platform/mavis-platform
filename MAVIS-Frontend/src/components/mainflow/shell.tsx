@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { api, contextHref, type Project, type Model } from "@/lib/mainflow-api";
 import { useSession } from "@/hooks/use-api";
 import { RequireSession } from "@/features/auth/access";
+import { broadcastAuthEvent, clearUnscopedAuthStorage } from "@/lib/auth/session-sync";
 import { MainflowProvider } from "./provider";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -56,11 +57,18 @@ function Authenticated({ children, title }: { children: React.ReactNode; title: 
     enabled: !!session.data?.authenticated && !!project,
   });
   async function logout() {
+    try {
+      window.sessionStorage?.setItem("mavis.manualSignOut", "1");
+    } catch {
+      // ignore storage errors
+    }
     await api("logout", { method: "POST" });
     await cache.cancelQueries();
+    clearUnscopedAuthStorage();
     cache.clear();
-    router.replace("/login");
-    router.refresh();
+    cache.setQueryData(["api", "session", {}], { user: null });
+    broadcastAuthEvent({ type: "LOGOUT", userId: null, role: null });
+    router.replace("/login?signedOut=1");
   }
   return (
     <RequireSession>

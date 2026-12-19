@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense, useState, type ReactNode } from "react";
-import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { Toaster } from "@/components/ui/sonner";
 import { BackendAdapter } from "@/lib/api/backend-adapter";
@@ -9,6 +9,8 @@ import { MockAdapter, type MockScenario } from "@/lib/api/mock-adapter";
 import type { ApiAdapter } from "@/lib/api/contracts";
 import { normalizeError } from "@/lib/errors/api-error";
 import { createSessionRecovery } from "@/lib/auth/session-recovery";
+import { defaultHomeForRole, isPublicRoute, isRouteAllowedForRole } from "@/lib/auth/route-policy";
+import { clearUnscopedAuthStorage, subscribeAuthEvents } from "@/lib/auth/session-sync";
 import { StudentGuidedTourProvider } from "@/components/shared/student-guided-tour";
 import { NetworkStatusBanner } from "@/components/shared/network-status-banner";
 import { ApiContext, SelectionContext } from "./app-context";
@@ -57,6 +59,7 @@ export function AppProvider({
     return (
       <ApiContext.Provider value={api}>
         <QueryClientProvider client={client}>
+          <AuthSyncBridge mode={mode} />
           <NetworkStatusBanner />
           {children}
           <Toaster />
@@ -68,6 +71,7 @@ export function AppProvider({
   return (
     <ApiContext.Provider value={api}>
       <QueryClientProvider client={client}>
+        <AuthSyncBridge mode={mode} />
         <NetworkStatusBanner />
         <Suspense fallback={<p className="p-8">Loading workspace…</p>}>
           <UrlSelection mode={mode}>{children}</UrlSelection>
@@ -76,6 +80,44 @@ export function AppProvider({
       </QueryClientProvider>
     </ApiContext.Provider>
   );
+}
+
+function AuthSyncBridge({ mode }: { mode: "mock" | "backend" }) {
+  const client = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  useEffect(() => {
+    return subscribeAuthEvents((event) => {
+      if (event.type === "LOGOUT") {
+        try {
+          window.sessionStorage?.setItem("mavis.manualSignOut", "1");
+          window.sessionStorage?.removeItem("mavis.sessionExpired");
+        } catch {
+          // ignore storage errors
+        }
+        void client.cancelQueries();
+        client.clear();
+        clearUnscopedAuthStorage();
+        client.setQueryData(["api", "session", {}], { user: null });
+        if (!isPublicRoute(pathname)) {
+          router.replace("/login?signedOut=1");
+        }
+        return;
+      }
+      void client.cancelQueries();
+      client.clear();
+      clearUnscopedAuthStorage();
+      void client.invalidateQueries({ queryKey: ["api", "session"] });
+      if (
+        event.role &&
+        !isPublicRoute(pathname) &&
+        !isRouteAllowedForRole(pathname, event.role, { mode })
+      ) {
+        router.replace(defaultHomeForRole(event.role));
+      }
+    });
+  }, [client, mode, pathname, router]);
+  return null;
 }
 
 function UrlSelection({ mode, children }: { mode: "mock" | "backend"; children: ReactNode }) {

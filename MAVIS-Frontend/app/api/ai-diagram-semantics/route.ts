@@ -7,6 +7,7 @@ import { AiRateLimitError, aiDiagramRateLimiter } from "@/lib/ai/rate-limit";
 import { currentSession } from "@/lib/api/java-operations";
 import {
   applySessionCookies,
+  isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
   SESSION_COOKIE_NAME,
@@ -293,6 +294,7 @@ export async function POST(request: NextRequest) {
   let rotatedToken: string | undefined;
   let rotatedRefresh: string | undefined;
   let userId: string;
+  let userRole: "student" | "lecturer" | "admin";
   try {
     let session;
     if (!token && refreshToken) {
@@ -317,30 +319,29 @@ export async function POST(request: NextRequest) {
     }
     if (!session.user) return fail(401);
     userId = session.user.id;
+    userRole = session.user.role;
   } catch (err) {
     if (err instanceof ApiError && err.status === 401) return fail(401);
     return fail(503);
   }
   const withSessionCookies = (res: NextResponse): NextResponse => {
     if (rotatedToken) {
-      applySessionCookies(
-        res,
-        rotatedToken,
-        rotatedRefresh,
-        request.nextUrl.protocol === "https:",
-      );
+      applySessionCookies(res, rotatedToken, rotatedRefresh, isSecureRequest(request), userRole);
     }
     return res;
   };
   const MAX_BODY_BYTES = 512 * 1024;
   const declaredLength = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-    return NextResponse.json(
-      { error: "Payload too large", code: "PAYLOAD_TOO_LARGE" },
-      { status: 413, headers: { "Cache-Control": "no-store" } },
+    return withSessionCookies(
+      NextResponse.json(
+        { error: "Payload too large", code: "PAYLOAD_TOO_LARGE" },
+        { status: 413, headers: { "Cache-Control": "no-store" } },
+      ),
     );
   }
   try {
+    const postAuthResponse = await (async (): Promise<NextResponse> => {
     const rawBody = await request.text();
     if (Buffer.byteLength(rawBody, "utf8") > MAX_BODY_BYTES) {
       return NextResponse.json(
@@ -843,6 +844,8 @@ export async function POST(request: NextRequest) {
     enrichmentCache.set(seqCacheKey, merged);
 
     return NextResponse.json({ enrichment: merged, cached: false });
+    })();
+    return withSessionCookies(postAuthResponse);
   } catch (err) {
     if (err instanceof AiRateLimitError) {
       return withSessionCookies(NextResponse.json(

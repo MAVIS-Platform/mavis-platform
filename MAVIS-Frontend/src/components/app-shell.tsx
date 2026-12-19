@@ -58,6 +58,8 @@ import { useApi, useApiMutation, useApiQuery, useSession, useSelection } from "@
 import { RequireSession } from "@/features/auth/access";
 import { adminJobsReturnHref } from "@/lib/navigation/admin-job-review";
 import { defaultLoginDestination } from "@/lib/auth/login-destination";
+import { allowedRolesForPath } from "@/lib/auth/route-policy";
+import { broadcastAuthEvent, clearUnscopedAuthStorage } from "@/lib/auth/session-sync";
 import { Breadcrumbs, ContextPanel, Header, Sidebar } from "@/components/layout/page";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Permission } from "@/lib/auth/permissions";
@@ -79,11 +81,17 @@ export type AppShellProps = {
 };
 
 export function AppShell(props: AppShellProps) {
-  const pathname = usePathname();
   // FlowFrame verifies the Java session. Do not run the provisional session
   // adapter or its permission gate for the integrated backend mainflow.
   if (props.live) return <ShellChrome {...props} />;
+  return <GuardedAppShell {...props} />;
+}
+
+function GuardedAppShell(props: AppShellProps) {
+  const pathname = usePathname();
+  const api = useApi();
   const preview = Boolean(props.onPreviewNavigate);
+  const allowedRoles = preview ? null : allowedRolesForPath(pathname, { mode: api.mode });
   const permission: Permission | undefined =
     preview || ["/design-system", "/profile", "/notifications", "/studio"].includes(pathname)
       ? undefined
@@ -101,9 +109,13 @@ export function AppShell(props: AppShellProps) {
               ].includes(pathname)
             ? "workspace:read"
             : "project:read";
-  if (preview || pathname === "/design-system") return <ManagedShellChrome {...props} />;
+  if (preview || (pathname === "/design-system" && api.mode !== "backend"))
+    return <ManagedShellChrome {...props} />;
   return (
-    <RequireSession {...(permission ? { permission } : {})}>
+    <RequireSession
+      {...(permission ? { permission } : {})}
+      {...(allowedRoles ? { allowedRoles, redirectOnForbidden: true } : {})}
+    >
       <ManagedShellChrome {...props} />
     </RequireSession>
   );
@@ -186,8 +198,10 @@ function ManagedShellChrome(props: AppShellProps) {
       await queryClient.cancelQueries();
       await signOut.mutateAsync({});
       await queryClient.cancelQueries();
+      clearUnscopedAuthStorage();
       queryClient.clear();
       queryClient.setQueryData(["api", "session", {}], { user: null });
+      broadcastAuthEvent({ type: "LOGOUT", userId: null, role: null });
       router.replace("/login?signedOut=1");
     } catch {
       setSigningOut(false);

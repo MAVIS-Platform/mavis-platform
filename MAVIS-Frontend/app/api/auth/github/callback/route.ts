@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readAppConfiguration } from "@/lib/api/config";
 import { signIn } from "@/lib/api/java-operations";
 import { defaultLoginDestination } from "@/lib/auth/login-destination";
+import { isRouteAllowedForRole } from "@/lib/auth/route-policy";
 import { safeLoginRedirect } from "@/lib/auth/safe-login-redirect";
 import { ApiError } from "@/lib/errors/api-error";
 import { githubStateCookieName, publicOrigin } from "@/lib/auth/oauth-origin";
@@ -68,7 +69,12 @@ export async function GET(request: NextRequest) {
     const auth = await signIn({ code, redirectUri }, request.signal, "github");
     const role = auth.session.user.role;
     const roleAllowedNext =
-      safeNext && (!safeNext.startsWith("/administration") || role === "admin") ? safeNext : null;
+      safeNext &&
+      isRouteAllowedForRole(new URL(safeNext, "https://mavis.invalid").pathname, role, {
+        mode: "backend",
+      })
+        ? safeNext
+        : null;
     const destination = roleAllowedNext ?? defaultLoginDestination(role);
 
     const response = NextResponse.redirect(`${origin}${destination}`, {
@@ -77,7 +83,7 @@ export async function GET(request: NextRequest) {
     });
     const secure = origin.startsWith("https://") || isSecureRequest(request);
     response.cookies.delete(githubStateCookieName);
-    applySessionCookies(response, auth.token, auth.refreshToken, secure);
+    applySessionCookies(response, auth.token, auth.refreshToken, secure, role);
     return response;
   } catch (error) {
     const errorCode = error instanceof ApiError && error.code ? error.code : "AUTH_OAUTH_FAILED";

@@ -11,6 +11,7 @@ import { NotificationBell } from "@/features/notifications/inbox";
 import { RequireSession } from "@/features/auth/access";
 import { LocaleSwitchButton, useLocale } from "@/lib/i18n/locale-context";
 import { useApi, useApiMutation, useSession } from "@/hooks/use-api";
+import { broadcastAuthEvent, clearUnscopedAuthStorage } from "@/lib/auth/session-sync";
 import { roleLabels, type AppRole } from "@/lib/navigation";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { StudentTourMenuItem, StudentTourTrigger } from "@/components/shared/student-guided-tour";
@@ -53,8 +54,10 @@ function MavisChrome({ children }: { children: ReactNode }) {
       await queryClient.cancelQueries();
       await signOut.mutateAsync({});
       await queryClient.cancelQueries();
+      clearUnscopedAuthStorage();
       queryClient.clear();
       queryClient.setQueryData(["api", "session", {}], { user: null });
+      broadcastAuthEvent({ type: "LOGOUT", userId: null, role: null });
       router.replace("/login?signedOut=1");
     } catch {
       setSigningOut(false);
@@ -211,7 +214,7 @@ function MavisChrome({ children }: { children: ReactNode }) {
 
 export function MavisShell({ children }: { children: ReactNode }) {
   return (
-    <RequireSession>
+    <RequireSession allowedRoles={["student"]} redirectOnForbidden>
       <MavisChrome>{children}</MavisChrome>
     </RequireSession>
   );

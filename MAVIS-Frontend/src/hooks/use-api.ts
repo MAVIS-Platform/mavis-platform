@@ -8,6 +8,7 @@ import {
 import { toast } from "sonner";
 import { ApiContext, SelectionContext } from "@/providers/app-context";
 import type { Operation, Request, Response } from "@/lib/api/contracts";
+import { broadcastAuthEvent, clearUnscopedAuthStorage } from "@/lib/auth/session-sync";
 import { normalizeError } from "@/lib/errors/api-error";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { hasPermission, type Permission } from "@/lib/auth/permissions";
@@ -84,15 +85,29 @@ export function useApiQuery<K extends Operation>(
     queryFn: async ({ signal }) => {
       const result = await api.execute(operation, input, signal);
       if (operation === "session" && typeof window !== "undefined") {
-        const previous = client.getQueryData<{ user?: unknown }>(["api", "session", {}]);
+        const previous = client.getQueryData<{ user?: { id?: string; role?: "student" | "lecturer" | "admin" } | null }>(["api", "session", {}]);
         const nextUser =
           result && typeof result === "object" && "user" in result
-            ? (result as { user?: unknown }).user
+            ? (result as { user?: { id?: string; role?: "student" | "lecturer" | "admin" } | null }).user
             : undefined;
         try {
           if (nextUser) {
             window.sessionStorage?.removeItem("mavis.manualSignOut");
+            if (
+              previous?.user &&
+              (previous.user.id !== nextUser.id || previous.user.role !== nextUser.role)
+            ) {
+              client.removeQueries({ predicate: (q) => q.queryKey[1] !== "session" });
+              clearUnscopedAuthStorage();
+              broadcastAuthEvent({
+                type: "USER_SWITCH",
+                userId: nextUser.id ?? null,
+                role: nextUser.role ?? null,
+              });
+            }
           } else if (previous?.user && !nextUser) {
+            client.removeQueries({ predicate: (q) => q.queryKey[1] !== "session" });
+            clearUnscopedAuthStorage();
             if (window.sessionStorage?.getItem("mavis.manualSignOut") === "1") {
               window.sessionStorage.removeItem("mavis.manualSignOut");
             } else {

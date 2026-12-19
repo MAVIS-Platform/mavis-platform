@@ -33,6 +33,7 @@ import { AvatarStudioDialog } from "./avatar-studio-dialog";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { hasPermission } from "@/lib/auth/permissions";
 import { roleLabels } from "@/lib/navigation";
+import { defaultLoginDestination } from "@/lib/auth/login-destination";
 import { normalizeError } from "@/lib/errors/api-error";
 import {
   focusFirstInvalidField,
@@ -45,12 +46,7 @@ type User = NonNullable<Response<"session">["user"]>;
 export function Profile() {
   const { locale, t } = useLocale();
   const session = useSession();
-  const homeHref =
-    session.data?.user?.role === "admin"
-      ? "/administration/health"
-      : session.data?.user?.role === "lecturer"
-        ? "/workspaces"
-        : "/courses";
+  const homeHref = defaultLoginDestination(session.data?.user?.role ?? "student");
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl space-y-4 sm:space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-3">

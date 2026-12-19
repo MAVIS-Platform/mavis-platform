@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { RequireSession } from "@/features/auth/access";
 import { PageContainer, SectionHeader } from "@/components/layout/page";
 import { ProjectSelector, ImportSnapshotAction } from "@/features/projects/components";
 import { ProjectOverview, SourceSnapshots, AnalysisHistory } from "@/features/projects/screens";
@@ -162,7 +163,12 @@ export default async function FeaturePage({ params }: { params: Promise<{ screen
   // The three student-facing catalog pages own their MAVIS top navigation.
   // Course roadmap and Lab routes deliberately remain inside the existing shell.
   if (screen === "courses") return <MavisCoursesPage />;
-  if (screen === "studio") return <StudioWorkbench />;
+  if (screen === "studio")
+    return (
+      <RequireSession allowedRoles={["lecturer", "admin"]} redirectOnForbidden>
+        <StudioWorkbench />
+      </RequireSession>
+    );
   if (screen === "studio-live") return <StandaloneStudioLive />;
   const Screen = config.component;
   if (screen === "diagrams")

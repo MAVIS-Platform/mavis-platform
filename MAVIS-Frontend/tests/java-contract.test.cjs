@@ -20,16 +20,16 @@ test("backend proxy returns 401 for revoked refresh sessions and clears both coo
  const originalLoad=Module._load;
  const filename=require.resolve("../app/api/backend/[...path]/route.ts");
  let backend;
+ let mode="revoked",calls=[];
  try {
   Module._load=function(id,...args){
-   if(id==="next/headers") return {cookies:async()=>({get:name=>({value:name==="mavis_session"?"old-jwt":"old-refresh"})})};
+   if(id==="next/headers") return {cookies:async()=>({get:name=>({value:name==="mavis_session"?"old-jwt":`old-refresh-${mode}`})})};
    return originalLoad.call(this,id,...args);
   };
   delete require.cache[filename];
   backend=require(filename);
  } finally { Module._load=originalLoad; }
  t.after(()=>delete require.cache[filename]);
- let mode="revoked",calls=[];
  t.mock.method(globalThis,"fetch",async(url,options={})=>{
   calls.push({url,authorization:options.headers?.get?.("Authorization")});
   if(url.endsWith("/auth/refresh")) {
