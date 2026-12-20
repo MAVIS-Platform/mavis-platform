@@ -878,6 +878,37 @@ public class RuntimeStudioService {
         boolean expired = expireStaleActions(control);
         OffsetDateTime nowForClaim = OffsetDateTime.now();
         boolean staleGeneration = false;
+        // 7: systemSetup must still run before a student action that was accepted before the next poll.
+        // A fast first click can queue while the initial CPU setup has not been seeded yet; seed it first
+        // so the Worker claims the setup action, then the queued student action on a later poll. Never do
+        // this when an action generation is stale/recovery is required: that path must reconcile first.
+        boolean hasActiveSetup = false;
+        boolean hasStaleGeneration = false;
+        for (JsonNode node : control.withArray("actions")) {
+            if (actionPinnedGenerationStale((ObjectNode) node, lockedSession)) { hasStaleGeneration = true; break; }
+            if (node.path("systemSetup").asBoolean(false)
+                    && ("PENDING".equals(node.path("status").asText()) || "RUNNING".equals(node.path("status").asText())))
+                hasActiveSetup = true;
+        }
+        if (!control.path("finishRequested").asBoolean() && !hasActiveSetup && !hasStaleGeneration && !hasActionRecoveryRequired(control)) {
+            java.util.Map.Entry<String, Integer> pendingCpu = nextPendingInitialCpuLimit(lockedSession, control);
+            if (pendingCpu != null) {
+                control.withArray("appliedInitialCpuLimits").add(pendingCpu.getKey());
+                ObjectNode setupAction = mapper.createObjectNode()
+                        .put("actionId", UUID.randomUUID().toString())
+                        .put("action", "THROTTLE_CPU")
+                        .put("service", pendingCpu.getKey())
+                        .put("cpuPercent", pendingCpu.getValue())
+                        .put("systemSetup", true)
+                        .put("status", "RUNNING")
+                        .put("requestedAt", nowForClaim.toString());
+                pinActionGeneration(setupAction, lockedSession);
+                control.withArray("actions").add(setupAction);
+                save(lockedSession, control);
+                response.put("finishRequested", false).put("cancelRequested", false).set("command", sanitizeRunnerCommand(setupAction));
+                return response;
+            }
+        }
         for (JsonNode node : control.withArray("actions")) {
             String status = node.path("status").asText();
             if (actionPinnedGenerationStale((ObjectNode) node, lockedSession)) {

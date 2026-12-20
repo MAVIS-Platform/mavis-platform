@@ -980,6 +980,42 @@ class RuntimeStudioServiceTest {
     }
 
     @Test
+    void studentActionSubmittedBeforeFirstSetupPollStillRunsAfterInitialCpuSetup() {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+
+        ObjectNode scenario = (ObjectNode) session.getScenarioConfig();
+        scenario.putObject("exerciseCriteria").put("blindMode", true).put("maxActions", 4);
+        ObjectNode initialState = scenario.putObject("initialState");
+        initialState.putArray("stoppedServices");
+        initialState.putObject("cpuLimits").put("orders", 25);
+
+        // Fast first click: the user action is accepted before any poll has seeded the initial CPU setup.
+        UUID scaleId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(scaleId, "SCALE", "orders", 2));
+
+        // The next poll still seeds and dispatches the automatic setup first, preserving setup-before-action order.
+        var poll1 = service.poll(id, session.getResourceProject());
+        assertEquals("THROTTLE_CPU", poll1.path("command").path("action").asText());
+        assertEquals("orders", poll1.path("command").path("service").asText());
+        assertEquals(25, poll1.path("command").path("cpuPercent").asInt());
+        UUID setupId = UUID.fromString(poll1.path("command").path("actionId").asText());
+        ObjectNode ackResult = mapper.createObjectNode()
+                .put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "orders")
+                .put("replicasBefore", 1).put("replicasAfter", 1);
+        ackResult.putObject("metricsAfter").put("cpuPercent", 25);
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(setupId, id, session.getResourceProject(), "CONFIRMED", ackResult));
+
+        // The queued student action is claimed only afterwards.
+        var poll2 = service.poll(id, session.getResourceProject());
+        assertEquals(scaleId.toString(), poll2.path("command").path("actionId").asText());
+        assertEquals("SCALE", poll2.path("command").path("action").asText());
+        assertEquals(2, poll2.path("command").path("replicas").asInt());
+    }
+
+    @Test
     void changeImpactEnforcesTargetScopeCompleteTargetsAndStructuredTiers() {
         var studentUser = com.mavis.common.entity.User.builder()
                 .id(UUID.randomUUID())
@@ -1180,7 +1216,17 @@ class RuntimeStudioServiceTest {
             // Restore CPU to 100% and try finishing immediately (<4s) -> OBSERVATION_WINDOW_ACTIVE
             UUID cpuActId = UUID.randomUUID();
             service.submit(id, new RuntimeStudioService.ActionRequest(cpuActId, "THROTTLE_CPU", "payment", null, 100));
-            service.poll(id, session.getResourceProject());
+            // The initial CPU setup is still pending: the next poll must dispatch it before the user action.
+            var setupPoll = service.poll(id, session.getResourceProject());
+            assertEquals("THROTTLE_CPU", setupPoll.path("command").path("action").asText());
+            assertEquals("payment", setupPoll.path("command").path("service").asText());
+            assertEquals(10, setupPoll.path("command").path("cpuPercent").asInt());
+            UUID setupId = UUID.fromString(setupPoll.path("command").path("actionId").asText());
+            service.acknowledge(id, new RuntimeStudioService.AckRequest(setupId, id, session.getResourceProject(), "CONFIRMED",
+                    mapper.createObjectNode().put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "payment")
+                            .put("replicasBefore", 1).put("replicasAfter", 1).set("metricsAfter", mapper.createObjectNode().put("cpuPercent", 10))));
+            var cpuPoll = service.poll(id, session.getResourceProject());
+            assertEquals(cpuActId.toString(), cpuPoll.path("command").path("actionId").asText());
             service.acknowledge(id, new RuntimeStudioService.AckRequest(cpuActId, id, session.getResourceProject(), "CONFIRMED",
                     mapper.createObjectNode().put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "payment")
                             .put("replicasBefore", 1).put("replicasAfter", 1).set("metricsAfter", mapper.createObjectNode().put("cpuPercent", 100))));
@@ -1232,7 +1278,17 @@ class RuntimeStudioServiceTest {
 
             UUID scaleId = UUID.randomUUID();
             service.submit(id, new RuntimeStudioService.ActionRequest(scaleId, "SCALE", "order-service", 2));
-            service.poll(id, session.getResourceProject());
+            // Pending initial CPU setup must be applied before the queued user action.
+            var setupPoll = service.poll(id, session.getResourceProject());
+            assertEquals("THROTTLE_CPU", setupPoll.path("command").path("action").asText());
+            assertEquals("payment", setupPoll.path("command").path("service").asText());
+            assertEquals(10, setupPoll.path("command").path("cpuPercent").asInt());
+            UUID setupId = UUID.fromString(setupPoll.path("command").path("actionId").asText());
+            service.acknowledge(id, new RuntimeStudioService.AckRequest(setupId, id, session.getResourceProject(), "CONFIRMED",
+                    mapper.createObjectNode().put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "payment")
+                            .put("replicasBefore", 1).put("replicasAfter", 1).set("metricsAfter", mapper.createObjectNode().put("cpuPercent", 10))));
+            var scalePoll = service.poll(id, session.getResourceProject());
+            assertEquals(scaleId.toString(), scalePoll.path("command").path("actionId").asText());
             service.acknowledge(id, new RuntimeStudioService.AckRequest(scaleId, id, session.getResourceProject(), "CONFIRMED",
                     mapper.createObjectNode().put("confirmed", true).put("action", "SCALE").put("service", "order-service")
                             .put("replicasBefore", 1).put("replicasAfter", 2)));
