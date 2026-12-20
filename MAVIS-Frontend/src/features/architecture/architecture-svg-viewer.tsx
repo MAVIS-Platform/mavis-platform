@@ -98,6 +98,13 @@ interface ParsedDiagram {
   hasDashedEdge: boolean;
 }
 
+export interface ScenarioSvgRelationship {
+  id: string;
+  from: string;
+  to: string;
+  label?: string | undefined;
+}
+
 export function getSvgNodePalette(
   role: string,
   shape: ParsedSvgNode["shape"],
@@ -847,6 +854,7 @@ export function ArchitectureSvgViewer({
   onDoubleClickNode,
   scenarioEditing = false,
   onScenarioConnectionCreate,
+  scenarioRelationships = [],
   focusFilter,
   impactHighlight,
 }: {
@@ -857,6 +865,7 @@ export function ArchitectureSvgViewer({
   /** Lets the teaching layer draw relationships without changing analysed nodes or edges. */
   scenarioEditing?: boolean;
   onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
+  scenarioRelationships?: ReadonlyArray<ScenarioSvgRelationship>;
   focusFilter?: DiagramFocusFilter | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
 }) {
@@ -1019,6 +1028,13 @@ export function ArchitectureSvgViewer({
       y: (clientY - rect.top - current.pan.y) / current.zoom,
     };
   }, []);
+  const resolveScenarioNode = useCallback(
+    (id: string) =>
+      parsed?.nodes.find(
+        (node) => node.id === id || node.mavisId === id || node.canonicalId === id || node.underlyingIds?.includes(id),
+      ),
+    [parsed],
+  );
 
   if (!parsed) {
     const hasXml = Boolean(xml?.trim());
@@ -1348,6 +1364,47 @@ export function ArchitectureSvgViewer({
                       </text>
                     </g>
                   )}
+                </g>
+              );
+            })}
+
+            {scenarioRelationships.map((relationship) => {
+              const source = resolveScenarioNode(relationship.from);
+              const target = resolveScenarioNode(relationship.to);
+              if (!source || !target) return null;
+              const x1 = source.x + source.width / 2;
+              const y1 = source.y + source.height / 2;
+              const x2 = target.x + target.width / 2;
+              const y2 = target.y + target.height / 2;
+              const selected = selectedId === relationship.id;
+              return (
+                <g
+                  key={relationship.id}
+                  data-svg-edge={relationship.id}
+                  className="cursor-pointer"
+                  onClick={() => onSelect?.(relationship.id)}
+                >
+                  <path d={`M ${x1} ${y1} L ${x2} ${y2}`} fill="none" stroke="transparent" strokeWidth={14} />
+                  <path
+                    d={`M ${x1} ${y1} L ${x2} ${y2}`}
+                    fill="none"
+                    stroke={selected ? edgeStrokeSelected : "#16a34a"}
+                    strokeWidth={selected ? 3 : 2.2}
+                    strokeDasharray="7 4"
+                    markerEnd={`url(#${selected ? arrowActiveId : arrowId})`}
+                  />
+                  {relationship.label ? (
+                    <text
+                      x={(x1 + x2) / 2}
+                      y={(y1 + y2) / 2 - 6}
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={600}
+                      fill={selected ? edgeStrokeSelected : "#15803d"}
+                    >
+                      {relationship.label}
+                    </text>
+                  ) : null}
                 </g>
               );
             })}

@@ -11,6 +11,7 @@ import {
   ArchitectureSvgViewer,
   type DiagramFocusFilter,
   type ImpactHighlight,
+  type ScenarioSvgRelationship,
 } from "./architecture-svg-viewer";
 import { ScenarioDiagram } from "./scenario-diagram";
 import { UmlDiagramWorkspace } from "./uml-diagram-workspace";
@@ -353,6 +354,21 @@ export function ArchitectureDiagrams({
     const matchedDocEdge = c4DocEdges.find((edge) => edge.key === rawId);
     onSelect(matchedDocEdge?.canonicalId ?? rawId);
   };
+  const scenarioRelationships = useMemo<ScenarioSvgRelationship[]>(
+    () =>
+      model.edges
+        .filter((edge) => edge.protocol === "TEACHING_SCENARIO")
+        .map((edge) => ({
+          id: edge.id,
+          from: edge.from,
+          to: edge.to,
+          label:
+            typeof edge.properties?.["label"] === "string"
+              ? (edge.properties["label"] as string)
+              : undefined,
+        })),
+    [model.edges],
+  );
   return (
     <section
       aria-label="Architecture diagrams"
@@ -549,6 +565,7 @@ export function ArchitectureDiagrams({
               onSelect={resolveCanvasSelect}
               scenarioEditing={scenarioEditing}
               onScenarioConnectionCreate={onScenarioConnectionCreate}
+              scenarioRelationships={scenarioRelationships}
               onDoubleClickNode={
                 kind === "CONTAINER"
                   ? (rawId) => {

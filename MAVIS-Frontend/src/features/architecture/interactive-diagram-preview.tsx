@@ -1,7 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GitBranch, Network, PanelsTopLeft, Pencil, Plus } from "lucide-react";
+import {
+  ArrowLeft,
+  Download,
+  GitBranch,
+  Maximize2,
+  Network,
+  PanelsTopLeft,
+  Pencil,
+  Plus,
+  Search,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -18,7 +28,7 @@ import { ArchitecturePresentationWithLecturerOverrides } from "./architecture-pr
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { ScenarioCanvasEditor } from "./scenario-canvas-editor";
 
-type PreviewMode = "diagram" | "graph";
+type PreviewView = "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH";
 
 function repositoryName(project: { name: string; repository: string }) {
   const match = project.repository.match(/github\.com\/[^/\s]+\/([^/\s]+)/i);
@@ -46,7 +56,10 @@ export function InteractiveDiagramPreview({
   const [projectId, setProjectId] = useState("");
   const [modelId, setModelId] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [mode, setMode] = useState<PreviewMode>("diagram");
+  const [view, setView] = useState<PreviewView>("CONTAINER");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const workspaceRef = useRef<HTMLDivElement>(null);
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
   const [scenarioEditing, setScenarioEditing] = useState(false);
   const publishedOnSelection = useRef(new Set<string>());
@@ -126,189 +139,331 @@ export function InteractiveDiagramPreview({
     workspaceId,
   ]);
 
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!model.data || !query) return { elements: [], connections: [] };
+    const elements = model.data.elements
+      .filter((element) => element.name.toLowerCase().includes(query))
+      .slice(0, 8);
+    const connections = model.data.edges
+      .filter((edge) => {
+        const source =
+          model.data?.elements.find((element) => element.id === edge.from)?.name ?? edge.from;
+        const target =
+          model.data?.elements.find((element) => element.id === edge.to)?.name ?? edge.to;
+        return `${source} ${target} ${edge.protocol}`.toLowerCase().includes(query);
+      })
+      .slice(0, 8);
+    return { elements, connections };
+  }, [model.data, searchQuery]);
+
+  const exportSvg = () => {
+    const svg = workspaceRef.current?.querySelector<SVGSVGElement>(
+      'svg[aria-label="Architecture diagram SVG preview"]',
+    );
+    if (!svg) return;
+    const payload = new XMLSerializer().serializeToString(svg);
+    const url = URL.createObjectURL(new Blob([payload], { type: "image/svg+xml" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${selectedProject ? repositoryName(selectedProject) : "interactive-diagram"}.svg`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  const toggleFullscreen = async () => {
+    if (!workspaceRef.current) return;
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await workspaceRef.current.requestFullscreen?.();
+  };
+
   const content = projects.isPending ? (
     <LoadingState />
   ) : projects.isError ? (
     <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
   ) : (
-    <section className="space-y-5" aria-labelledby="interactive-diagram-title">
-      <div className="rounded-2xl border bg-card p-5 shadow-sm">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-              {t("Course authoring", "Biên soạn khóa học")}
-            </p>
-            <h2 id="interactive-diagram-title" className="text-xl font-bold tracking-tight">
-              {t("Interactive Diagram Preview", "Xem trước sơ đồ tương tác")}
-            </h2>
-          </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setRepositoryDialogOpen(true)}
-          >
-            <Plus className="mr-1.5 size-3.5" aria-hidden="true" />
-            {projectId
-              ? t("Change repository", "Đổi repository")
-              : t("Add repository", "Thêm repository")}
-          </Button>
-        </div>
-
-        <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
-          <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>{t("Repository Library", "Thư viện Repository")}</DialogTitle>
-              <DialogDescription>
-                {t(
-                  "Select a saved revision, or import a repository without leaving this editor.",
-                  "Chọn revision đã lưu, hoặc nhập repository mới ngay trong trình soạn thảo này.",
-                )}
-              </DialogDescription>
-            </DialogHeader>
-            <AssignmentSourcePicker
-              workspaceId={workspaceId}
-              title={t("Repository for Interactive Diagram", "Repository cho Sơ đồ tương tác")}
-              usageContext="repository"
-              onChange={() => undefined}
-              onVersionChange={(version, pending) => {
-                if (pending || !version.projectId || !version.modelId) return;
-                setProjectId(version.projectId);
-                setModelId(version.modelId);
-                setRepositoryDialogOpen(false);
-              }}
-              onAnalysisComplete={(version) => {
-                setProjectId(version.projectId);
-                setModelId(version.modelId);
-                setRepositoryDialogOpen(false);
-                void projects.refetch();
-                void preparedVersions.refetch();
-              }}
-            />
-          </DialogContent>
-        </Dialog>
-
-        {!projectId && (
-          <p
-            role="status"
-            className="mt-4 rounded-xl border border-dashed p-4 text-sm text-muted-foreground"
-          >
-            {t(
-              "Add or select a repository first. Its analyzed architecture will be used to create this interactive diagram.",
-              "Hãy thêm hoặc chọn repository trước. Kiến trúc đã phân tích của nó sẽ được dùng để tạo sơ đồ tương tác.",
-            )}
-          </p>
-        )}
-        {projectId && selectedProject && (
-          <p className="mt-4 flex items-center gap-2 rounded-xl border bg-muted/20 p-3 text-sm">
-            <GitBranch className="size-4 text-primary" aria-hidden="true" />
-            <span>{t("Repository ready:", "Repository đã chọn:")}</span>
-            <strong>{repositoryName(selectedProject)}</strong>
-            {selectedVersion && (
-              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
-                {t("Revision", "Revision")} {selectedVersion.snapshotId.slice(0, 8)}
-              </span>
-            )}
-          </p>
-        )}
-        {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 && (
-          <p
-            role="status"
-            className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-900 dark:text-amber-200"
-          >
-            {t(
-              "This repository has no analyzed revision yet.",
-              "Repository này chưa có revision đã phân tích.",
-            )}
-          </p>
-        )}
-        {versions.isError && (
-          <div className="mt-4">
-            <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
-          </div>
-        )}
-      </div>
-
-      {model.isPending && modelId ? (
-        <LoadingState label={t("Loading interactive diagram…", "Đang tải sơ đồ tương tác…")} />
-      ) : null}
-      {model.isError && <ErrorState error={model.error} onRetry={() => void model.refetch()} />}
-      {model.data && selectedVersion ? (
-        <section
-          className="space-y-4 rounded-2xl border bg-card p-4 shadow-sm sm:p-5"
-          aria-label={t("Interactive diagram", "Sơ đồ tương tác")}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 items-center gap-2 text-sm">
-              <GitBranch className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <span className="truncate font-semibold">
-                {selectedProject ? repositoryName(selectedProject) : ""}
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant={scenarioEditing ? "default" : "outline"}
-                onClick={() => setScenarioEditing((current) => !current)}
-              >
-                <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                {scenarioEditing
-                  ? t("Exit scenario edit", "Thoát chỉnh kịch bản")
-                  : t("Edit scenario", "Chỉnh kịch bản")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={mode === "diagram" ? "default" : "outline"}
-                onClick={() => setMode("diagram")}
-              >
-                <PanelsTopLeft className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("C1–C3", "C1–C3")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant={mode === "graph" ? "default" : "outline"}
-                onClick={() => setMode("graph")}
-              >
-                <Network className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("Dependency Graph", "Đồ thị phụ thuộc")}
-              </Button>
-            </div>
-          </div>
-          {scenarioEditing ? (
-            <ScenarioCanvasEditor model={model.data} onSaved={() => setScenarioEditing(false)} />
-          ) : (
-            <div className="rounded-xl border bg-muted/10 p-2 sm:p-3">
-              <ArchitecturePresentationWithLecturerOverrides
-                model={model.data}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                systemName={selectedProject ? repositoryName(selectedProject) : undefined}
-                mode={mode}
-              />
-            </div>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
-            <p className="text-xs leading-5 text-muted-foreground">
+    <section
+      ref={workspaceRef}
+      className="flex min-h-[min(760px,calc(100svh-112px))] flex-col overflow-hidden bg-background"
+      aria-labelledby="interactive-diagram-title"
+    >
+      <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
+        <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{t("Repository Library", "Thư viện Repository")}</DialogTitle>
+            <DialogDescription>
               {t(
-                "The analyzed architecture stays read-only. Scenario links are saved separately for this repository revision.",
-                "Kiến trúc đã phân tích luôn chỉ đọc. Liên kết kịch bản được lưu riêng theo revision repository này.",
+                "Select a saved revision, or import a repository without leaving this editor.",
+                "Chọn revision đã lưu, hoặc nhập repository mới ngay trong trình soạn thảo này.",
+              )}
+            </DialogDescription>
+          </DialogHeader>
+          <AssignmentSourcePicker
+            workspaceId={workspaceId}
+            title={t("Repository for Interactive Diagram", "Repository cho Sơ đồ tương tác")}
+            usageContext="repository"
+            onChange={() => undefined}
+            onVersionChange={(version, pending) => {
+              if (pending || !version.projectId || !version.modelId) return;
+              setProjectId(version.projectId);
+              setModelId(version.modelId);
+              setRepositoryDialogOpen(false);
+            }}
+            onAnalysisComplete={(version) => {
+              setProjectId(version.projectId);
+              setModelId(version.modelId);
+              setRepositoryDialogOpen(false);
+              void projects.refetch();
+              void preparedVersions.refetch();
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+
+      <header className="flex min-h-14 items-center justify-between gap-3 border-b bg-card px-4 py-2 shadow-sm sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-muted-foreground hover:bg-muted"
+            onClick={() => window.history.back()}
+            aria-label={t("Back", "Quay lại")}
+          >
+            <ArrowLeft className="size-4" />
+          </button>
+          <div className="min-w-0">
+            <h2 id="interactive-diagram-title" className="truncate text-base font-semibold">
+              {t("Interactive Diagram", "Sơ đồ tương tác")}
+            </h2>
+            {selectedProject && selectedVersion ? (
+              <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                <span className="truncate" title={repositoryName(selectedProject)}>
+                  {repositoryName(selectedProject)}
+                </span>
+                <span className="rounded-full bg-primary/10 px-2 py-0.5 font-medium text-primary">
+                  rev {selectedVersion.revision}
+                </span>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {!scenarioEditing ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setRepositoryDialogOpen(true)}
+            >
+              <GitBranch className="mr-1.5 size-3.5" />
+              {projectId
+                ? t("Change repository", "Đổi repository")
+                : t("Add repository", "Thêm repository")}
+            </Button>
+          ) : null}
+        </div>
+      </header>
+
+      {!projectId ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <div className="max-w-md text-center">
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Add or select a repository to load its analyzed architecture.",
+                "Hãy thêm hoặc chọn repository để tải kiến trúc đã phân tích.",
               )}
             </p>
+            <Button type="button" className="mt-4" onClick={() => setRepositoryDialogOpen(true)}>
+              <Plus className="mr-1.5 size-4" />
+              {t("Add repository", "Thêm repository")}
+            </Button>
           </div>
-          {publish.error && (
-            <ErrorState
-              error={publish.error}
-              onRetry={() => {
-                publish.reset();
-                void preparedVersions.refetch();
-              }}
-            />
-          )}
-        </section>
-      ) : null}
+        </div>
+      ) : (
+        <>
+          {versions.isError ? (
+            <div className="border-b px-4 py-2">
+              <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
+            </div>
+          ) : null}
+          {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 ? (
+            <p
+              role="status"
+              className="border-b bg-amber-500/10 px-4 py-2 text-sm text-amber-900 dark:text-amber-200"
+            >
+              {t(
+                "This repository has no analyzed revision yet.",
+                "Repository này chưa có revision đã phân tích.",
+              )}
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 sm:px-4">
+            {!scenarioEditing ? (
+              <div
+                className="flex shrink-0 rounded-lg border bg-muted/40 p-0.5"
+                role="tablist"
+                aria-label={t("Diagram views", "Các góc nhìn sơ đồ")}
+              >
+                {(
+                  [
+                    ["CONTEXT", "Context (C1)", PanelsTopLeft],
+                    ["CONTAINER", "Container (C2)", PanelsTopLeft],
+                    ["COMPONENT", "Component (C3)", PanelsTopLeft],
+                    ["GRAPH", "Dependency Graph", Network],
+                  ] as const
+                ).map(([value, label, Icon]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === value}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${view === value ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-background"}`}
+                    onClick={() => setView(value)}
+                  >
+                    <Icon className="mr-1 inline size-3.5" />
+                    {t(label, label)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <span className="text-sm font-semibold text-primary">
+                {t("Edit Scenario", "Chỉnh kịch bản")}
+              </span>
+            )}
+            {!scenarioEditing ? (
+              <div className="relative min-w-[220px] flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
+                <input
+                  className="h-8 w-full rounded-md border bg-background pl-8 pr-3 text-sm"
+                  placeholder={t("Search elements or connections…", "Tìm thành phần hoặc kết nối…")}
+                  value={searchQuery}
+                  onFocus={() => setSearchOpen(true)}
+                  onChange={(event) => {
+                    setSearchQuery(event.target.value);
+                    setSearchOpen(true);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") setSearchOpen(false);
+                  }}
+                />
+                {searchOpen &&
+                searchQuery.trim() &&
+                (searchResults.elements.length || searchResults.connections.length) ? (
+                  <div
+                    className="absolute left-0 top-10 z-30 w-full min-w-[320px] rounded-lg border bg-popover p-2 shadow-xl"
+                    onMouseLeave={() => setSearchOpen(false)}
+                  >
+                    {searchResults.elements.length ? (
+                      <div>
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted-foreground">
+                          {t("Elements", "Thành phần")}
+                        </p>
+                        {searchResults.elements.map((element) => (
+                          <button
+                            type="button"
+                            key={element.id}
+                            className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-muted"
+                            onClick={() => {
+                              setSelectedId(element.id);
+                              setSearchOpen(false);
+                            }}
+                          >
+                            {element.name}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                    {searchResults.connections.length ? (
+                      <div className="mt-1 border-t pt-1">
+                        <p className="px-2 py-1 text-[10px] font-semibold uppercase text-muted-foreground">
+                          {t("Connections", "Kết nối")}
+                        </p>
+                        {searchResults.connections.map((edge) => (
+                          <button
+                            type="button"
+                            key={edge.id}
+                            className="block w-full rounded px-2 py-1.5 text-left text-sm hover:bg-muted"
+                            onClick={() => {
+                              setSelectedId(edge.id);
+                              setSearchOpen(false);
+                            }}
+                          >
+                            {edge.from} → {edge.to}
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <div className="flex-1" />
+            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!scenarioEditing && view !== "GRAPH" ? (
+                <Button type="button" size="sm" variant="outline" onClick={exportSvg}>
+                  <Download className="mr-1.5 size-3.5" />
+                  {t("Export SVG", "Xuất SVG")}
+                </Button>
+              ) : null}
+              {!scenarioEditing ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void toggleFullscreen()}
+                >
+                  <Maximize2 className="mr-1.5 size-3.5" />
+                  {t("Fullscreen", "Toàn màn hình")}
+                </Button>
+              ) : null}
+              {!scenarioEditing ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className="bg-primary"
+                  onClick={() => setScenarioEditing(true)}
+                >
+                  <Pencil className="mr-1.5 size-3.5" />
+                  {t("Edit scenario", "Chỉnh kịch bản")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          <div
+            className="min-h-0 flex-1 overflow-auto"
+            aria-label={t("Interactive diagram", "Sơ đồ tương tác")}
+          >
+            {model.isPending && modelId ? (
+              <LoadingState
+                label={t("Loading interactive diagram…", "Đang tải sơ đồ tương tác…")}
+              />
+            ) : null}
+            {model.isError ? (
+              <ErrorState error={model.error} onRetry={() => void model.refetch()} />
+            ) : null}
+            {model.data && selectedVersion ? (
+              scenarioEditing ? (
+                <ScenarioCanvasEditor
+                  model={model.data}
+                  initialView={view}
+                  onCancel={() => setScenarioEditing(false)}
+                  onSaved={() => setScenarioEditing(false)}
+                />
+              ) : (
+                <ArchitecturePresentationWithLecturerOverrides
+                  model={model.data}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  systemName={selectedProject ? repositoryName(selectedProject) : undefined}
+                  mode={view === "GRAPH" ? "graph" : "diagram"}
+                  guidedStatic
+                  controlledKind={view === "GRAPH" ? undefined : view}
+                  hideKindSelector
+                />
+              )
+            ) : null}
+          </div>
+        </>
+      )}
     </section>
   );
 

@@ -441,7 +441,13 @@ export function DependencyNetwork({
     });
     cy.on("tap", "node, edge", (event) => {
       const target = event.target;
-      if (scenarioMode && target.isEdge()) return;
+      if (scenarioMode && target.isEdge()) {
+        const scenarioId = (target.data("underlyingEdgeIds") as string[] | undefined)?.find((id) =>
+          id.startsWith("teaching:"),
+        );
+        if (scenarioId) selection.current.onSelect(scenarioId);
+        return;
+      }
       if (target.isEdge() && selection.current.onConnectionSelect && target.data("connectionKey")) {
         const key = String(target.data("connectionKey"));
         if (selection.current.selectedConnectionKey === key)
