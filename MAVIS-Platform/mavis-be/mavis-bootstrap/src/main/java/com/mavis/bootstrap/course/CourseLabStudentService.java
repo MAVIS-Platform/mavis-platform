@@ -50,6 +50,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -290,6 +293,16 @@ public class CourseLabStudentService {
             courseLabs.requireReadable(lab, actor);
         }
 
+        // Student session lists only need summary fields. Loading the full RuntimeSession entity also
+        // pulls runner_receipt_json (up to ~12 MB per session), studio_control and recovery_result_json.
+        // Those JSON columns are not part of the student list response and used to hold one DB
+        // connection for >10s (Hikari "apparent connection leak" warnings). Keep the original entity
+        // path as a compatibility fallback for callers/tests that stub the JPA repositories.
+        List<RuntimeSessionResponseDTO> summaries = listStudioSessionSummaries(workspaceId, assignmentId, actor.getId());
+        if (summaries != null && !summaries.isEmpty()) {
+            return summaries;
+        }
+
         Map<UUID, RuntimeSession> merged = new LinkedHashMap<>();
         for (RuntimeSession s : runtimeSessions.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(assignmentId, actor.getId())) {
             merged.put(s.getId(), s);
@@ -308,6 +321,216 @@ public class CourseLabStudentService {
                 .map(RuntimeSessionResponseDTO::fromEntity)
                 .map(dto -> studentViewer ? RuntimeSessionResponseDTO.redactForStudent(dto) : dto)
                 .toList();
+    }
+
+    private List<RuntimeSessionResponseDTO> listStudioSessionSummaries(UUID workspaceId, UUID assignmentId, UUID actorId) {
+        if (actorId == null) return List.of();
+        String sql = """
+                SELECT rs.id, rs.project_id, rs.source_snapshot_id, rs.assignment_id,
+                       a.title AS lab_title, rs.triggered_by, u.full_name AS triggered_by_name,
+                       rs.profile_name, rs.scenario_name, rs.scenario_config::text AS scenario_config_json,
+                       rs.scenario_status, rs.execution_status, rs.evidence_status, rs.cleanup_status,
+                       rs.trace_quality, rs.mapping_status, rs.trace_status, rs.publication_gate_status,
+                       rs.trace_storage_path, rs.model_version_id, rs.enriched_model_version_id,
+                       rs.profile_version_id, rs.run_configuration_version_id, rs.scenario_version_id,
+                       rs.resource_project, rs.sandbox_enforcement_confirmed,
+                       rs.started_at, rs.completed_at, rs.cancel_requested_at, rs.created_at,
+                       rs.receipt_digest,
+                       CASE WHEN rs.runner_receipt_json IS NULL THEN NULL
+                            WHEN jsonb_typeof(rs.runner_receipt_json #> '{outcome,trace,spans}') = 'array'
+                            THEN jsonb_array_length(rs.runner_receipt_json #> '{outcome,trace,spans}') END AS captured_span_count,
+                       COALESCE(lower(rs.studio_control ->> 'simulatedSandbox') = 'true', false) AS simulated_sandbox,
+                       rs.runner_receipt_json IS NOT NULL AS has_receipt,
+                       rs.recovery_result_json::text AS recovery_result_json,
+                       rs.runner_receipt_json #> '{outcome,diagnostics}' AS outcome_diagnostics,
+                       rs.runner_receipt_json #> '{outcome,trace,warnings}' AS trace_warnings,
+                       rs.runner_receipt_json -> 'infrastructureActions' AS infrastructure_actions,
+                       rs.studio_control -> 'actions' AS studio_actions
+                FROM runtime_sessions rs
+                LEFT JOIN projects p ON p.id = rs.project_id
+                LEFT JOIN assignments a ON a.id = rs.assignment_id
+                LEFT JOIN users u ON u.id = rs.triggered_by
+                WHERE rs.triggered_by = ?
+                  AND (rs.assignment_id = ? OR (p.workspace_id = ? AND p.assignment_id = ?))
+                ORDER BY rs.created_at DESC NULLS LAST, rs.id
+                """;
+        return jdbc.query(sql, this::mapStudioSessionSummary, actorId, assignmentId, workspaceId, assignmentId);
+    }
+
+    private RuntimeSessionResponseDTO mapStudioSessionSummary(ResultSet rs, int rowNum) throws SQLException {
+        String traceStatus = rs.getString("trace_status");
+        String traceQuality = rs.getString("trace_quality");
+        JsonNode scenarioConfig = readSummaryJson(rs.getString("scenario_config_json"));
+        JsonNode recovery = readSummaryJson(rs.getString("recovery_result_json"));
+        JsonNode outcomeDiagnostics = readSummaryJson(rs.getString("outcome_diagnostics"));
+        JsonNode warnings = readSummaryJson(rs.getString("trace_warnings"));
+        JsonNode actualActions = readSummaryJson(rs.getString("infrastructure_actions"));
+        JsonNode studioActions = readSummaryJson(rs.getString("studio_actions"));
+        Object spanObj = rs.getObject("captured_span_count");
+        Integer capturedSpanCount = spanObj == null ? null : ((Number) spanObj).intValue();
+        Boolean sandboxConfirmed = rs.getObject("sandbox_enforcement_confirmed", Boolean.class);
+
+        List<String> diagnostics = new ArrayList<>();
+        String failureReason = null;
+        if (recovery != null && recovery.isObject()) {
+            String code = summaryText(recovery, "code");
+            String reason = summaryFirstNonBlank(summaryText(recovery, "reason"), summaryText(recovery, "message"));
+            if (reason != null) failureReason = reason;
+            if (code != null) addSummaryDiagnostic(diagnostics, code);
+            JsonNode recDiags = recovery.path("diagnostics");
+            if (recDiags.isArray()) {
+                for (JsonNode d : recDiags) addSummaryDiagnostic(diagnostics, d.asText(""));
+            }
+        }
+        if (outcomeDiagnostics != null && outcomeDiagnostics.isArray()) {
+            for (JsonNode d : outcomeDiagnostics) addSummaryDiagnostic(diagnostics, d.asText(""));
+        }
+        boolean traceComplete = "COMPLETE".equalsIgnoreCase(traceStatus);
+        if (warnings != null && warnings.isArray()) {
+            for (JsonNode w : warnings) {
+                String warn = w.asText("").trim();
+                if (warn.isEmpty() || "ATTRIBUTES_EVENTS_AND_SPAN_NAMES_OMITTED_FOR_REDACTION".equalsIgnoreCase(warn)) continue;
+                if (traceComplete && ("MISSING_PARENT_SPAN".equalsIgnoreCase(warn) || "UNMAPPED_SERVICE".equalsIgnoreCase(warn))) continue;
+                addSummaryDiagnostic(diagnostics, warn);
+            }
+        }
+
+        String executionStatus = rs.getString("execution_status");
+        String scenarioStatus = rs.getString("scenario_status");
+        if (failureReason == null) {
+            String exec = executionStatus == null ? "" : executionStatus.toUpperCase(Locale.ROOT);
+            String scen = scenarioStatus == null ? "" : scenarioStatus.toUpperCase(Locale.ROOT);
+            if ("CANCELLED".equals(exec) || "CANCELLED".equals(scen)) {
+                failureReason = "Runtime session was cancelled before completion.";
+            } else if ("TIMED_OUT".equals(exec) || "TIMEOUT".equals(exec) || "TIMEOUT".equals(scen)) {
+                failureReason = !diagnostics.isEmpty()
+                        ? "Runtime session timed out (" + diagnostics.get(0) + ")."
+                        : "Runtime session exceeded the execution deadline.";
+            } else if ("FAILED".equals(exec) || "FAILED".equals(scen)) {
+                failureReason = !diagnostics.isEmpty()
+                        ? diagnostics.get(0)
+                        : "Runtime execution failed before scenario verification completed.";
+            }
+        }
+        boolean studioVerified = hasVerifiedStudioEvidenceSummary(
+                scenarioConfig, studioActions, actualActions, rs.getBoolean("has_receipt"),
+                rs.getString("receipt_digest"), traceQuality, rs.getBoolean("simulated_sandbox"),
+                executionStatus, scenarioStatus, rs.getString("evidence_status"), rs.getString("cleanup_status"),
+                traceStatus, sandboxConfirmed, capturedSpanCount);
+
+        return RuntimeSessionResponseDTO.builder()
+                .id(rs.getObject("id", UUID.class))
+                .projectId(rs.getObject("project_id", UUID.class))
+                .sourceSnapshotId(rs.getObject("source_snapshot_id", UUID.class))
+                .assignmentId(rs.getObject("assignment_id", UUID.class))
+                .labTitle(rs.getString("lab_title"))
+                .triggeredById(rs.getObject("triggered_by", UUID.class))
+                .triggeredByName(rs.getString("triggered_by_name"))
+                .profileName(rs.getString("profile_name"))
+                .scenarioName(rs.getString("scenario_name"))
+                .scenarioStatus(scenarioStatus)
+                .executionStatus(executionStatus)
+                .evidenceStatus(rs.getString("evidence_status"))
+                .cleanupStatus(rs.getString("cleanup_status"))
+                .traceQuality(traceQuality)
+                .mappingStatus(rs.getString("mapping_status"))
+                .traceStatus(traceStatus)
+                .publicationGateStatus(rs.getString("publication_gate_status"))
+                .traceStoragePath(rs.getString("trace_storage_path"))
+                .modelVersionId(rs.getObject("model_version_id", UUID.class))
+                .enrichedModelVersionId(rs.getObject("enriched_model_version_id", UUID.class))
+                .profileVersionId(rs.getString("profile_version_id"))
+                .runConfigurationVersionId(rs.getString("run_configuration_version_id"))
+                .scenarioVersionId(rs.getString("scenario_version_id"))
+                .resourceProject(rs.getString("resource_project"))
+                .sandboxEnforcementConfirmed(sandboxConfirmed)
+                .failureReason(failureReason)
+                .diagnostics(diagnostics)
+                .capturedSpanCount(capturedSpanCount)
+                .studioVerified(studioVerified)
+                .cancelRequestedAt(rs.getObject("cancel_requested_at", OffsetDateTime.class))
+                .startedAt(rs.getObject("started_at", OffsetDateTime.class))
+                .completedAt(rs.getObject("completed_at", OffsetDateTime.class))
+                .createdAt(rs.getObject("created_at", OffsetDateTime.class))
+                .build();
+    }
+
+    private static boolean hasVerifiedStudioEvidenceSummary(JsonNode scenarioConfig, JsonNode studioActions,
+            JsonNode actualActions, boolean hasReceipt, String receiptDigest, String traceQuality,
+            boolean simulatedSandbox, String executionStatus, String scenarioStatus, String evidenceStatus,
+            String cleanupStatus, String traceStatus, Boolean sandboxConfirmed, Integer spanCount) {
+        if (simulatedSandbox || (traceQuality != null && traceQuality.toUpperCase(Locale.ROOT).startsWith("SIMULATED"))) return false;
+        boolean interactive = scenarioConfig != null && scenarioConfig.path("interactiveStudio").asBoolean(false);
+        boolean scenarioAcceptable = "PASSED".equalsIgnoreCase(scenarioStatus)
+                || (interactive && "FAILED".equalsIgnoreCase(scenarioStatus));
+        if (scenarioConfig == null || !hasReceipt || receiptDigest == null || receiptDigest.isBlank()
+                || !"COMPLETED".equalsIgnoreCase(executionStatus) || !scenarioAcceptable
+                || !"AVAILABLE".equalsIgnoreCase(evidenceStatus) || !"CONFIRMED".equalsIgnoreCase(cleanupStatus)
+                || !Boolean.TRUE.equals(sandboxConfirmed)
+                || !("COMPLETE".equalsIgnoreCase(traceStatus) || "PARTIAL".equalsIgnoreCase(traceStatus))) return false;
+        if (spanCount == null || spanCount <= 0 || actualActions == null || !actualActions.isArray()) return false;
+        JsonNode planned = interactive ? studioActions : scenarioConfig.path("infrastructureActions");
+        if (planned == null || !planned.isArray()) return false;
+        for (JsonNode action : actualActions) {
+            if (!action.path("confirmed").asBoolean(false)) continue;
+            String type = action.path("action").asText();
+            String service = action.path("service").asText();
+            int before = action.path("replicasBefore").asInt(-1);
+            int after = action.path("replicasAfter").asInt(-1);
+            if (service.isBlank() || before < 0 || before > 8 || after < 0 || after > 8
+                    || !action.path("metricsBefore").isObject() || !action.path("metricsAfter").isObject()) continue;
+            boolean changed = switch (type) {
+                case "STOP", "PAUSE" -> before > 0 && after == 0;
+                case "START" -> before == 0 && after > 0;
+                case "RESUME" -> (before == 0 && after > 0)
+                        || (action.path("metricsBefore").path("pausedReplicas").asInt(0) > 0 && after > before);
+                case "SCALE" -> before > 0 && after > 0 && before != after;
+                case "THROTTLE_CPU" -> {
+                    int pct = action.path("metricsAfter").path("cpuPercent").asInt(0);
+                    yield before > 0 && after == before && pct >= 10 && pct <= 100;
+                }
+                case "SET_LOAD" -> {
+                    int rps = action.path("metricsAfter").path("targetRps").asInt(0);
+                    yield before >= 0 && after == before && rps >= 1 && rps <= 50;
+                }
+                case "SET_ENV" -> after >= 1 && !action.path("metricsAfter").path("envKey").asText("").isBlank();
+                case "SWAP_VERSION" -> {
+                    String img = action.path("metricsAfter").path("image").asText("");
+                    yield after >= 1 && (img.startsWith("sha256:") || img.contains("@sha256:"));
+                }
+                default -> false;
+            };
+            if (!changed) continue;
+            for (JsonNode plan : planned) {
+                if (type.equals(plan.path("action").asText()) && service.equals(plan.path("service").asText())
+                        && (!"SCALE".equals(type) || after == plan.path("replicas").asInt(-1))) return true;
+            }
+        }
+        return false;
+    }
+
+    private static String summaryText(JsonNode node, String field) {
+        if (node == null || !node.hasNonNull(field)) return null;
+        String text = node.get(field).asText("").trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private static String summaryFirstNonBlank(String a, String b) {
+        return a != null ? a : b;
+    }
+
+    private static void addSummaryDiagnostic(List<String> diagnostics, String raw) {
+        String value = raw == null ? null : raw.trim();
+        if (value != null && !value.isEmpty() && !diagnostics.contains(value)) diagnostics.add(value);
+    }
+
+    private JsonNode readSummaryJson(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try {
+            return json.readTree(raw);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     static JsonNode redactStudioExerciseForStudent(JsonNode exercise) {
