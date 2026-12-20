@@ -502,6 +502,13 @@ class RuntimeStudioServiceTest {
         var frame1 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:01Z").put("marker", "first");
         var frame2 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:02Z").put("marker", "second");
         service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame1));
+        var stopId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(stopId, "STOP", "orders", null));
+        service.poll(id, session.getResourceProject());
+        var stopResult = mapper.createObjectNode().put("confirmed", true).put("action", "STOP")
+                .put("service", "orders").put("replicasBefore", 1).put("replicasAfter", 0);
+        stopResult.putObject("metricsAfter");
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(stopId, id, session.getResourceProject(), "CONFIRMED", stopResult));
         service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame2));
 
         var pinned = service.capture(id, new RuntimeStudioService.CaptureRequest("Pinned earlier frame", null,
@@ -509,6 +516,11 @@ class RuntimeStudioServiceTest {
         assertEquals("2026-12-20T10:00:01Z", pinned.path("telemetry").path("observedAt").asText());
         assertEquals("first", pinned.path("telemetry").path("marker").asText());
         assertEquals(id + "-1", pinned.path("frameId").asText());
+        assertEquals(0, pinned.path("actions").size());
+        var pinnedLater = service.capture(id, new RuntimeStudioService.CaptureRequest("Pinned later frame", null,
+                "2026-12-20T10:00:02Z", null, id + "-2"));
+        assertEquals(1, pinnedLater.path("actions").size());
+        assertEquals("STOP", pinnedLater.path("actions").get(0).path("action").asText());
 
         var stale = assertThrows(BusinessException.class, () -> service.capture(id,
                 new RuntimeStudioService.CaptureRequest("Expired frame", null, null, null, id + "-999")));

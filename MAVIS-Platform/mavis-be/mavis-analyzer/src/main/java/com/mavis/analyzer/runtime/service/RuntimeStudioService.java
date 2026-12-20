@@ -235,8 +235,16 @@ public class RuntimeStudioService {
             .put("capturedAt", OffsetDateTime.now().toString()).put("explanation", request.explanation().trim());
         evidence.set("telemetry", effectiveTelemetry.deepCopy());
         if (pinnedByFrameId) evidence.put("frameId", request.frameId());
+        ObjectNode evidenceControl = control;
+        int pinnedRevision = pinnedByFrameId ? effectiveTelemetry.path("actionRevision").asInt(-1) : -1;
+        long pinnedSequence = pinnedByFrameId ? effectiveTelemetry.path("sequence").asLong(-1) : -1;
+        if (pinnedByFrameId && pinnedRevision >= 0) {
+            evidenceControl = control.deepCopy();
+            var evidenceActions = evidenceControl.withArray("actions");
+            while (evidenceActions.size() > pinnedRevision) evidenceActions.remove(evidenceActions.size() - 1);
+        }
         var userActions = mapper.createArrayNode();
-        for (JsonNode act : control.withArray("actions")) {
+        for (JsonNode act : evidenceControl.withArray("actions")) {
             if (!act.path("systemSetup").asBoolean(false)) userActions.add(act.deepCopy());
         }
         evidence.set("actions", userActions);
@@ -244,10 +252,13 @@ public class RuntimeStudioService {
         if (control.hasNonNull("prediction")) {
             evidence.set("prediction", control.get("prediction").deepCopy());
         }
-        if (exerciseCriteria != null || control.hasNonNull("prediction")) {
+        if (exerciseCriteria != null || evidenceControl.hasNonNull("prediction")) {
             java.util.List<JsonNode> history = liveSnapshot != null ? liveSnapshot.history() : java.util.List.of();
+            if (pinnedByFrameId && pinnedSequence >= 0) {
+                history = history.stream().filter(f -> f.path("sequence").asLong(Long.MAX_VALUE) <= pinnedSequence).toList();
+            }
             evidence.set("exerciseEvaluation",
-                    StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, control, effectiveTelemetry, history, extractInitialState(session)));
+                    StudioExerciseEvaluator.evaluate(mapper, exerciseCriteria, evidenceControl, effectiveTelemetry, history, extractInitialState(session)));
         }
         if(request.imageData()!=null) {
             try {
