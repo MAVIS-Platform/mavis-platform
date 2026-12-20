@@ -495,6 +495,26 @@ class RuntimeStudioServiceTest {
         verify(sessions, times(1)).save(session);
     }
 
+    @Test void captureByFrameIdPinsEarlierFrameAndRejectsExpiredFrame() {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+        var frame1 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:01Z").put("marker", "first");
+        var frame2 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:02Z").put("marker", "second");
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame1));
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame2));
+
+        var pinned = service.capture(id, new RuntimeStudioService.CaptureRequest("Pinned earlier frame", null,
+                "2026-12-20T10:00:01Z", null, id + "-1"));
+        assertEquals("2026-12-20T10:00:01Z", pinned.path("telemetry").path("observedAt").asText());
+        assertEquals("first", pinned.path("telemetry").path("marker").asText());
+        assertEquals(id + "-1", pinned.path("frameId").asText());
+
+        var stale = assertThrows(BusinessException.class, () -> service.capture(id,
+                new RuntimeStudioService.CaptureRequest("Expired frame", null, null, null, id + "-999")));
+        assertTrue(stale.getMessage().contains("STUDIO_FRAME_EXPIRED"));
+    }
+
     @Test void pauseResumeAndThrottleCpuValidateParametersAndAcknowledgeCleanly() {
         // THROTTLE_CPU requires cpuPercent; PAUSE forbids cpuPercent
         assertThrows(BusinessException.class, () -> service.submit(id,

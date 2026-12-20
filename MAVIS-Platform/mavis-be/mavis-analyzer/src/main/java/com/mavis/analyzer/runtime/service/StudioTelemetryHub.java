@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class StudioTelemetryHub {
 
     static final int MAX_HISTORY_FRAMES = 300;
+    static final int MAX_FULL_FRAME_HISTORY = 12;
     static final int MAX_RECENT_OBSERVED_AT = 12;
     static final int MAX_SUBSCRIBERS_PER_SESSION = 8;
     static final int MAX_GLOBAL_SUBSCRIBERS = 200;
@@ -110,6 +111,7 @@ public class StudioTelemetryHub {
         volatile long lastTouchedAtMs = System.currentTimeMillis();
         final Deque<String> recentObservedAt = new ArrayDeque<>();
         final Deque<JsonNode> history = new ArrayDeque<>();
+        final Deque<JsonNode> fullHistory = new ArrayDeque<>();
         long nextFrameSeq;
         final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
     }
@@ -170,6 +172,14 @@ public class StudioTelemetryHub {
             frameId = sessionId + "-" + frameSequence;
             compactFrame.put("frameId", frameId);
             compactFrame.put("sequence", frameSequence);
+            JsonNode pinnedFrame = redactedTelemetry.deepCopy();
+            if (pinnedFrame instanceof ObjectNode pinnedObject)
+            {
+                pinnedObject.put("frameId", frameId);
+                pinnedObject.put("sequence", frameSequence);
+            }
+            stream.fullHistory.addLast(pinnedFrame);
+            while (stream.fullHistory.size() > MAX_FULL_FRAME_HISTORY) stream.fullHistory.removeFirst();
             stream.receivedAt = receivedAt;
             stream.lastTouchedAtMs = nowMs;
             stream.history.addLast(compactFrame);
@@ -259,7 +269,7 @@ public class StudioTelemetryHub {
             if (stream.latestTelemetry == null) {
                 return Optional.empty();
             }
-            return Optional.of(new SessionSnapshot(
+        return Optional.of(new SessionSnapshot(
                     stream.latestTelemetry.deepCopy(),
                     stream.receivedAt,
                     new ArrayList<>(stream.recentObservedAt),
@@ -269,6 +279,18 @@ public class StudioTelemetryHub {
 
     public SseEmitter subscribe(UUID sessionId, JsonNode initialState) {
         return subscribe(sessionId, initialState, true);
+    }
+
+    /** Returns a bounded full telemetry frame by frameId for capture pinning (empty when expired/unknown). */
+    public Optional<JsonNode> pinnedFrame(UUID sessionId, String frameId) {
+        if (sessionId == null || frameId == null || frameId.isBlank()) return Optional.empty();
+        SessionStream stream = streams.get(sessionId);
+        if (stream == null) return Optional.empty();
+        synchronized (stream) {
+            for (JsonNode frame : stream.fullHistory)
+                if (frameId.equals(frame.path("frameId").asText())) return Optional.of(frame.deepCopy());
+        }
+        return Optional.empty();
     }
 
     public SseEmitter subscribe(UUID sessionId, JsonNode initialState, boolean redactForStudent) {

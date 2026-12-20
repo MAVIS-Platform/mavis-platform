@@ -89,9 +89,10 @@ public class RuntimeStudioService {
                                               @Size(max=64) String leaseTokenHash) {}
     public record CaptureRequest(@NotBlank @Size(max=4000) String explanation,
         @Size(max=450000) String imageData, @Size(max=100) String observedAt,
-        @Size(max=5000000) String videoData) {
-        public CaptureRequest(String explanation) {this(explanation,null,null,null);}
-        public CaptureRequest(String explanation, String imageData, String observedAt) {this(explanation,imageData,observedAt,null);}
+        @Size(max=5000000) String videoData, @Size(max=128) String frameId) {
+        public CaptureRequest(String explanation) {this(explanation,null,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt) {this(explanation,imageData,observedAt,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData) {this(explanation,imageData,observedAt,videoData,null);}
     }
     @Transactional(readOnly = true)
     public JsonNode receipt(UUID id) {
@@ -191,12 +192,23 @@ public class RuntimeStudioService {
         expireStaleActions(control);
         if (hasActionRecoveryRequired(control)) throw actionRecoveryRequired(control);
         StudioTelemetryHub.SessionSnapshot liveSnapshot = telemetryHub != null ? telemetryHub.latest(id).orElse(null) : null;
-        JsonNode effectiveTelemetry = liveSnapshot != null ? liveSnapshot.latestTelemetry()
-                : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
+        boolean pinnedByFrameId = request.frameId() != null && !request.frameId().isBlank();
+        JsonNode effectiveTelemetry;
+        if (pinnedByFrameId) {
+            // LIVE-05: bind capture/evaluation to the exact frame the client saw; expired frames must be recaptured.
+            effectiveTelemetry = telemetryHub != null ? telemetryHub.pinnedFrame(id, request.frameId()).orElse(null) : null;
+            if (effectiveTelemetry == null)
+                throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
+            if (request.observedAt() != null && !request.observedAt().equals(effectiveTelemetry.path("observedAt").asText()))
+                throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
+        } else {
+            effectiveTelemetry = liveSnapshot != null ? liveSnapshot.latestTelemetry()
+                    : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
+        }
         if (effectiveTelemetry == null || effectiveTelemetry.isNull())
             throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "STUDIO_TELEMETRY_NOT_READY",
                     "Wait for observed telemetry before capturing evidence.");
-        if (request.observedAt() != null && !request.observedAt().equals(effectiveTelemetry.path("observedAt").asText())) {
+        if (!pinnedByFrameId && request.observedAt() != null && !request.observedAt().equals(effectiveTelemetry.path("observedAt").asText())) {
             boolean recentFrame = request.observedAt().equals(control.path("telemetry").path("observedAt").asText());
             for (JsonNode seen : control.withArray("recentObservedAt")) recentFrame |= request.observedAt().equals(seen.asText());
             if (liveSnapshot != null) recentFrame |= liveSnapshot.recentObservedAt().contains(request.observedAt());
@@ -219,6 +231,7 @@ public class RuntimeStudioService {
             .put("modelVersionId", session.getModelVersion() == null ? "" : session.getModelVersion().getId().toString())
             .put("capturedAt", OffsetDateTime.now().toString()).put("explanation", request.explanation().trim());
         evidence.set("telemetry", effectiveTelemetry.deepCopy());
+        if (pinnedByFrameId) evidence.put("frameId", request.frameId());
         var userActions = mapper.createArrayNode();
         for (JsonNode act : control.withArray("actions")) {
             if (!act.path("systemSetup").asBoolean(false)) userActions.add(act.deepCopy());
