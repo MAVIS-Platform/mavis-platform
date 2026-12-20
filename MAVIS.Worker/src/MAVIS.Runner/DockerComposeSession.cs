@@ -1317,6 +1317,16 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct);
             results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
             if (cpuObservation is not null) AnnotateCpuQuota(results[^1].MetricsAfter, cpuObservation);
+            if (action == "SET_LOAD")
+            {
+                // 2B LIVE-07/08: SET_LOAD confirms only after the live probe actually receives the new target.
+                var observedTargetRps = warmProbeAfter?["targetRps"]?.GetValue<int>();
+                var probeTargetVerified = observedTargetRps == rpsAfter;
+                if (!probeTargetVerified) expected = false;
+                results[^1] = results[^1] with { Confirmed = expected };
+                results[^1].MetricsAfter["probeTargetVerified"] = probeTargetVerified;
+                if (!probeTargetVerified) results[^1].MetricsAfter["probeTargetError"] = "TARGET_RPS_NOT_OBSERVED";
+            }
             if (imageObservation is not null) AnnotateImage(results[^1].MetricsAfter, imageObservation);
             if (envObservation is not null) AnnotateEnv(results[^1].MetricsAfter, envObservation);
             if (journalEntry is not null && journalActionId is not null)
