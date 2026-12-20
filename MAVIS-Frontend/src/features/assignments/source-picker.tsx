@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { SelectField } from "@/components/shared/forms";
 import { StatusLabel } from "@/components/shared/data";
+import { Check, Github, LibraryBig, Upload } from "lucide-react";
 import type { Assignment } from "./requirements";
 
 export type CuratedSampleRepo = {
@@ -125,9 +126,7 @@ export function AssignmentSourcePicker({
   const api = useApi(),
     cache = useQueryClient();
   const { t, locale } = useLocale();
-  const [mode, setMode] = useState(
-      initialRepositoryUrl ? "github" : initial?.projectId ? "existing" : "github",
-    ),
+  const [mode, setMode] = useState(initialRepositoryUrl ? "github" : "existing"),
     [repository, setRepository] = useState(initialRepositoryUrl ?? "");
   const [lookup, setLookup] = useState(initialRepositoryUrl?.trim() ?? ""),
     [branch, setBranch] = useState(""),
@@ -405,55 +404,143 @@ export function AssignmentSourcePicker({
   const selectedOtherProject = otherWorkspaceProjects.find((p) => p.id === otherProjectId);
   const sortedVersions = [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision);
 
-  // Auto-select the latest analyzed revision when a reference project is selected
-  useEffect(() => {
-    if (mode === "existing" && projectId && !modelId && sortedVersions.length > 0) {
-      const latest = sortedVersions[0]!;
-      setModelId(latest.id);
-      setSnapshotId(latest.snapshotId);
-    }
-  }, [mode, projectId, modelId, sortedVersions]);
+  const libraryProjects = (projects.data ?? []).filter(
+    (project) => project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate,
+  );
+  const selectedLibraryProject = libraryProjects.find((project) => project.id === projectId);
+
+  function refreshSelectedRepository() {
+    if (!selectedLibraryProject?.repository) return;
+    const repositoryUrl = selectedLibraryProject.repository.trim();
+    setMode("github");
+    setRepository(repositoryUrl);
+    setLookup(repositoryUrl);
+    setBranch(selectedLibraryProject.defaultBranch ?? "");
+    setCommit("");
+    setModelId("");
+    setSnapshotId("");
+    setJobId("");
+    setMessage("");
+    prepare.reset();
+    retry.reset();
+  }
 
   return (
-    <fieldset className="space-y-4 rounded-xl border bg-muted/20 p-4" disabled={busy}>
-      <div className="flex flex-wrap gap-2">
+    <fieldset className="space-y-5 rounded-2xl border bg-card p-5 shadow-sm" disabled={busy}>
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
+        <div className="space-y-1">
+          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
+            <LibraryBig className="size-3.5" aria-hidden="true" />
+            {t("Repository Library", "Thư viện Repository")}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            {t(
+              "Choose an analyzed snapshot, or import a repository for this class.",
+              "Chọn một bản chụp đã phân tích, hoặc nhập repository cho lớp học này.",
+            )}
+          </p>
+        </div>
+        <span className="rounded-full border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+          {libraryProjects.length} {t("repository", "repository")}
+        </span>
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-3">
         {(
           [
-            ["github", t("GitHub repository", "Repo GitHub")],
-            ["zip", t("Upload ZIP", "Tải file ZIP")],
-            ["existing", t("Imported repo", "Repo đã nhập")],
+            ["existing", t("Library", "Thư viện"), LibraryBig],
+            ["github", t("Import GitHub", "Nhập GitHub"), Github],
+            ["zip", t("Upload ZIP", "Tải file ZIP"), Upload],
           ] as const
-        ).map(([id, label]) => (
+        ).map(([id, label, Icon]) => (
           <Button
             type="button"
             key={id}
-            size="sm"
+            size="default"
             variant={mode === id ? "default" : "outline"}
             aria-pressed={mode === id}
+            className="justify-start"
             onClick={() => changeMode(id)}
           >
+            <Icon className="mr-2 size-4" aria-hidden="true" />
             {label}
           </Button>
         ))}
       </div>
       {mode === "existing" ? (
         <>
-          <SelectField
-            label={t("Reference project in this class", "Dự án tham chiếu trong lớp")}
-            value={projectId}
-            onChange={(value) => {
-              setProjectId(value);
-              setOtherProjectId("");
-              setModelId("");
-              setSnapshotId("");
-            }}
-            options={[
-              { value: "", label: t("Select an analyzed project…", "Chọn dự án đã phân tích…") },
-              ...(projects.data ?? [])
-                .filter((p) => p.projectType === "TEACHER_REFERENCE" || p.isReferenceTemplate)
-                .map((p) => ({ value: p.id, label: formatClassProjectLabel(p) })),
-            ]}
-          />
+          <div className="space-y-2">
+            <p className="text-sm font-medium">
+              {t("Available in this class", "Có sẵn trong lớp này")}
+            </p>
+            {projects.isFetching ? (
+              <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                {t("Loading repository library…", "Đang tải thư viện repository…")}
+              </p>
+            ) : libraryProjects.length === 0 ? (
+              <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">
+                {t(
+                  "No repository has been imported yet. Use Import GitHub or Upload ZIP to add the first one.",
+                  "Chưa có repository nào được nhập. Hãy dùng Nhập GitHub hoặc Tải file ZIP để thêm repository đầu tiên.",
+                )}
+              </p>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {libraryProjects.map((project) => {
+                  const selected = project.id === projectId;
+                  return (
+                    <button
+                      key={project.id}
+                      type="button"
+                      className={`rounded-xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        selected
+                          ? "border-primary bg-primary/5 shadow-sm"
+                          : "bg-background hover:border-primary/50 hover:bg-muted/40"
+                      }`}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        setProjectId(project.id);
+                        setOtherProjectId("");
+                        setModelId("");
+                        setSnapshotId("");
+                      }}
+                    >
+                      <span className="flex items-start justify-between gap-3">
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold">
+                            {formatClassProjectLabel(project)}
+                          </span>
+                          <span className="mt-1 block truncate text-xs text-muted-foreground">
+                            {project.repository || t("Imported source", "Nguồn đã nhập")}
+                          </span>
+                        </span>
+                        {selected && <Check className="mt-0.5 size-4 shrink-0 text-primary" />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+          {selectedLibraryProject?.repository && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed bg-muted/30 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">
+                  {t("Need a newer source snapshot?", "Cần bản chụp mã nguồn mới hơn?")}
+                </p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {t(
+                    "Refresh creates a new revision. Content already using an older revision stays unchanged.",
+                    "Làm mới sẽ tạo revision mới. Nội dung đang dùng revision cũ vẫn không thay đổi.",
+                  )}
+                </p>
+              </div>
+              <Button type="button" size="sm" variant="outline" onClick={refreshSelectedRepository}>
+                <Github className="mr-1.5 size-3.5" aria-hidden="true" />
+                {t("Refresh latest", "Làm mới bản mới nhất")}
+              </Button>
+            </div>
+          )}
           {otherWorkspaceProjects.length > 0 && (
             <div className="space-y-2.5 rounded-lg border border-dashed bg-background/60 p-3">
               <p className="text-sm font-medium">
@@ -511,21 +598,47 @@ export function AssignmentSourcePicker({
           )}
           {projectId &&
             (sortedVersions.length > 0 ? (
-              <SelectField
-                label={t(
-                  "Analyzed revision (Model Version)",
-                  "Phiên bản đã phân tích (Model Version)",
-                )}
-                value={modelId}
-                onChange={(value) => {
-                  setModelId(value);
-                  setSnapshotId(sortedVersions.find((m) => m.id === value)?.snapshotId ?? "");
-                }}
-                options={sortedVersions.map((m, idx) => ({
-                  value: m.id,
-                  label: `${m.label}${idx === 0 ? t(" (Latest)", " (Mới nhất)") : ""} · ${snapshots.data?.find((s) => s.id === m.snapshotId)?.name ?? m.snapshotId.slice(0, 8)}`,
-                }))}
-              />
+              <div className="space-y-2">
+                <p className="text-sm font-medium">{t("Choose a revision", "Chọn revision")}</p>
+                <div className="space-y-2">
+                  {sortedVersions.map((version, index) => {
+                    const selected = modelId === version.id;
+                    const snapshot = snapshots.data?.find((item) => item.id === version.snapshotId);
+                    return (
+                      <button
+                        key={version.id}
+                        type="button"
+                        className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                          selected
+                            ? "border-primary bg-primary/5 shadow-sm"
+                            : "bg-background hover:border-primary/50 hover:bg-muted/40"
+                        }`}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          setModelId(version.id);
+                          setSnapshotId(version.snapshotId);
+                        }}
+                      >
+                        <span>
+                          <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                            {version.label}
+                            {index === 0 && (
+                              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                                {t("Latest", "Mới nhất")}
+                              </span>
+                            )}
+                          </span>
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            {snapshot?.name ?? version.snapshotId.slice(0, 8)} ·{" "}
+                            {version.snapshotId.slice(0, 8)}
+                          </span>
+                        </span>
+                        {selected && <Check className="size-4 shrink-0 text-primary" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             ) : versions.isFetching || snapshots.isFetching ? (
               <p className="text-xs text-muted-foreground">
                 {t("Loading analyzed revisions…", "Đang tải các phiên bản đã phân tích…")}

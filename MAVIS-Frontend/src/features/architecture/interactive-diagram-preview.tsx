@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { GitBranch, Network, PanelsTopLeft, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -39,7 +39,7 @@ export function InteractiveDiagramPreview({
   workspaceId: string;
   flowMode?: "setup" | "content";
   embedded?: boolean;
-  onModelSelected?: (selection: { modelId: string; title: string }) => void;
+  onModelSelected?: (selection: { modelId: string; snapshotId: string; title: string }) => void;
 }) {
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
@@ -60,7 +60,12 @@ export function InteractiveDiagramPreview({
   const publish = useApiMutation("publishReference", { suppressToast: true });
 
   const selectedProject = (projects.data ?? []).find((project) => project.id === projectId);
-  const selectedVersion = [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision)[0];
+  const orderedVersions = useMemo(
+    () => [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision),
+    [versions.data],
+  );
+  const selectedVersion = orderedVersions.find((version) => version.id === modelId);
+  const latestVersion = orderedVersions[0];
   const isPrepared = Boolean(
     selectedVersion &&
     (preparedVersions.data ?? []).some(
@@ -69,15 +74,16 @@ export function InteractiveDiagramPreview({
   );
 
   useEffect(() => {
-    if (!selectedVersion || modelId === selectedVersion.id) return;
-    setModelId(selectedVersion.id);
+    if (!latestVersion || modelId) return;
+    setModelId(latestVersion.id);
     setSelectedId(null);
-  }, [modelId, selectedVersion]);
+  }, [latestVersion, modelId]);
 
   useEffect(() => {
     if (!selectedVersion || !modelId || !onModelSelected) return;
     onModelSelected({
       modelId,
+      snapshotId: selectedVersion.snapshotId,
       title: selectedProject ? repositoryName(selectedProject) : selectedVersion.snapshotId,
     });
   }, [modelId, onModelSelected, selectedProject, selectedVersion]);
@@ -151,11 +157,11 @@ export function InteractiveDiagramPreview({
         <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
           <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
             <DialogHeader>
-              <DialogTitle>{t("Select repository", "Chọn repository")}</DialogTitle>
+              <DialogTitle>{t("Repository Library", "Thư viện Repository")}</DialogTitle>
               <DialogDescription>
                 {t(
-                  "Import and analyze a new repository, or use one that is already ready in this class.",
-                  "Nhập và phân tích repository mới, hoặc dùng repository đã sẵn sàng trong lớp này.",
+                  "Select a saved revision, or import a repository without leaving this editor.",
+                  "Chọn revision đã lưu, hoặc nhập repository mới ngay trong trình soạn thảo này.",
                 )}
               </DialogDescription>
             </DialogHeader>
@@ -197,6 +203,11 @@ export function InteractiveDiagramPreview({
             <GitBranch className="size-4 text-primary" aria-hidden="true" />
             <span>{t("Repository ready:", "Repository đã chọn:")}</span>
             <strong>{repositoryName(selectedProject)}</strong>
+            {selectedVersion && (
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+                {t("Revision", "Revision")} {selectedVersion.snapshotId.slice(0, 8)}
+              </span>
+            )}
           </p>
         )}
         {projectId && !versions.isPending && (versions.data?.length ?? 0) === 0 && (

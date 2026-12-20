@@ -1086,9 +1086,10 @@ function AddContentDialog({
               <InteractiveDiagramPreview
                 embedded
                 workspaceId={workspaceId}
-                onModelSelected={({ modelId, title }) =>
+                onModelSelected={({ modelId, snapshotId, title }) =>
                   onChange({
                     referenceModelId: modelId,
+                    referenceVersionId: snapshotId,
                     title: draft.title.trim() || title,
                   })
                 }
@@ -1225,11 +1226,11 @@ function AddContentDialog({
                 <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
                   <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
                     <DialogHeader>
-                      <DialogTitle>{t("Select repository", "Chọn repository")}</DialogTitle>
+                      <DialogTitle>{t("Repository Library", "Thư viện Repository")}</DialogTitle>
                       <DialogDescription>
                         {t(
-                          "Import and analyze a new repository, or use one that is already ready in this class.",
-                          "Nhập và phân tích repository mới, hoặc dùng repository đã sẵn sàng trong lớp này.",
+                          "Select a saved revision, or import a repository without leaving this editor.",
+                          "Chọn revision đã lưu, hoặc nhập repository mới ngay trong trình soạn thảo này.",
                         )}
                       </DialogDescription>
                     </DialogHeader>
