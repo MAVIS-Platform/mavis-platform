@@ -1032,6 +1032,25 @@ public sealed class StudioActionJournalTests : IDisposable
         {
             if (args.Count > 3 && args[0] == "inspect" && args[1] == "--format")
             {
+                if (args[2].Contains("Config.Env", StringComparison.Ordinal))
+                {
+                    var entries = new List<string>();
+                    var overridePath = Path.Combine(directory, "action-override.json");
+                    if (File.Exists(overridePath))
+                    {
+                        try
+                        {
+                            using var overrideDoc = JsonDocument.Parse(File.ReadAllText(overridePath));
+                            foreach (var svc in overrideDoc.RootElement.GetProperty("services").EnumerateObject())
+                                if (svc.Value.TryGetProperty("environment", out var envNode) && envNode.ValueKind == JsonValueKind.Object)
+                                    foreach (var pair in envNode.EnumerateObject())
+                                        entries.Add(pair.Name + "=" + (pair.Value.GetString() ?? "").Replace("$", "$", StringComparison.Ordinal));
+                        }
+                        catch (JsonException) { }
+                    }
+                    var envLine = JsonSerializer.Serialize(entries);
+                    return new DockerCommandResult(0, string.Join("\n", Enumerable.Repeat(envLine, Math.Max(1, args.Count - 3))), "");
+                }
                 var now = DateTimeOffset.UtcNow;
                 var lines = new List<string>();
                 foreach (var id in args.Skip(3))

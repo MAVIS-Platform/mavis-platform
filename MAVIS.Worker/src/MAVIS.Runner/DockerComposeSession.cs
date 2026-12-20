@@ -1152,6 +1152,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             double? appliedCpus = null;
             CpuQuotaObservation? cpuObservation = null;
             ImageObservation? imageObservation = null;
+            EnvObservation? envObservation = null;
             int? rpsBefore = null;
             int? rpsAfter = null;
             string? appliedEnvKey = null;
@@ -1294,6 +1295,11 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 imageObservation = await VerifyRunningImageAsync(after.runningIds, imageAfter!, ct);
                 if (!imageObservation.Verified) expected = false;
             }
+            if (expected && action == "SET_ENV" && after.runningIds.Length > 0 && appliedEnvKey is not null && appliedEnvVal is not null)
+            {
+                envObservation = await VerifyRunningEnvAsync(after.runningIds, appliedEnvKey, appliedEnvVal, ct);
+                if (!envObservation.Verified) expected = false;
+            }
             var performedAt = DateTimeOffset.UtcNow;
             results.Add(new(action, service, before.running, after.running,
                 Metrics(before, beforeWorkload, null, null, rpsBefore, null, null, imageBefore, warmProbeBefore),
@@ -1312,6 +1318,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
             if (cpuObservation is not null) AnnotateCpuQuota(results[^1].MetricsAfter, cpuObservation);
             if (imageObservation is not null) AnnotateImage(results[^1].MetricsAfter, imageObservation);
+            if (envObservation is not null) AnnotateEnv(results[^1].MetricsAfter, envObservation);
             if (journalEntry is not null && journalActionId is not null)
             {
                 // No heartbeat may race the ACK_PENDING commit: stop and await the heartbeat task first.
@@ -1529,6 +1536,34 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         if (observation.ObservedImage is not null) metrics["imageObserved"] = observation.ObservedImage;
         if (observation.Error is not null) metrics["imageError"] = observation.Error;
     }
+
+    /// <summary>2B LIVE-07: verify the allowlisted env override on every running replica without returning its value.</summary>
+    private async Task<EnvObservation> VerifyRunningEnvAsync(string[] ids, string envKey, string envValue, CancellationToken ct)
+    {
+        var inspected = await docker.RunAsync(new[] { "inspect", "--format", "{{json .Config.Env}}" }.Concat(ids).ToArray(), _directory!, 15, ct);
+        if (inspected.ExitCode != 0) return new(false, "ENV_INSPECT_FAILED");
+        var lines = inspected.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length != ids.Length) return new(false, "ENV_INSPECT_INCOMPLETE");
+        var expected = envKey + "=" + envValue;
+        foreach (var line in lines)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return new(false, "ENV_INSPECT_UNREADABLE");
+                var found = doc.RootElement.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString() == expected);
+                if (!found) return new(false, "ENV_MISMATCH");
+            }
+            catch (JsonException) { return new(false, "ENV_INSPECT_UNREADABLE"); }
+        }
+        return new(true, null);
+    }
+
+    private static void AnnotateEnv(JsonObject metrics, EnvObservation observation)
+    {
+        metrics["envVerified"] = observation.Verified;
+        if (observation.Error is not null) metrics["envError"] = observation.Error;
+    }
      private async Task<List<(string Service, int Total, int Running, string[] Ids)>> ReadAllServiceStatesAsync(CancellationToken ct)
     {
         var ps = await Command(["ps", "--all", "--format", "{{.Service}}|{{.ID}}|{{.State}}"], ct);
@@ -1583,6 +1618,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private sealed record CpuQuotaObservation(int DesiredPercent, double ExpectedCpus, double? ObservedCpus,
         double? ObservedPercent, bool Verified, string? Error);
     private sealed record ImageObservation(bool Verified, string? ObservedImage, string? Error);
+    private sealed record EnvObservation(bool Verified, string? Error);
     private readonly ConcurrentDictionary<string, CpuQuotaObservation> _cpuQuotaObservations = new(StringComparer.Ordinal);
     private double _currentBaseCpus = Math.Clamp(double.IsFinite(definition.Profile.Cpus) ? definition.Profile.Cpus : 1.0, 0.05, 4.0);
     private readonly SemaphoreSlim _rebalanceGate = new(1, 1);
