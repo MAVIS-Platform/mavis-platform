@@ -793,21 +793,29 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
             boolean isAdmin = triggeredBy.getRole() != null
                     && "SYSTEM_ADMIN".equalsIgnoreCase(triggeredBy.getRole().getCode());
             // 1. Idempotent re-attach for the same user + assignment/project already active
-            List<RuntimeSession> existingList = assignment != null
-                    ? runtimeSessionRepository.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(assignment.getId(), userId)
-                    : runtimeSessionRepository.findByProjectIdOrderByCreatedAtDesc(project.getId());
+            // Use scalar-only candidates: loading full RuntimeSession entities here pulled every receipt JSON
+            // (tens of MB) inside the Studio start transaction and caused the >10s Hikari leak warning.
+            List<Object[]> existingList = assignment != null
+                    ? runtimeSessionRepository.findReattachCandidatesByAssignmentAndUser(assignment.getId(), userId)
+                    : runtimeSessionRepository.findReattachCandidatesByProject(project.getId());
             if (existingList != null) {
-                for (RuntimeSession existing : existingList) {
-                    if (existing == null || existing.getCompletedAt() != null || existing.getCancelRequestedAt() != null) continue;
-                    String existingStatus = existing.getExecutionStatus() == null ? "" : existing.getExecutionStatus().toUpperCase(Locale.ROOT);
+                for (Object[] existing : existingList) {
+                    if (existing == null || existing.length < 7) continue;
+                    if (Boolean.TRUE.equals(existing[4]) || Boolean.TRUE.equals(existing[5])) continue;
+                    String existingStatus = existing[1] == null ? "" : existing[1].toString().toUpperCase(Locale.ROOT);
                     if (!ACTIVE_REATTACH_STATUSES.contains(existingStatus)) continue;
-                    boolean sameUser = existing.getTriggeredBy() != null && userId.equals(existing.getTriggeredBy().getId());
-                    boolean sameProject = existing.getProject() != null && project.getId().equals(existing.getProject().getId());
-                    boolean simulated = existing.getStudioControl() != null
-                            && existing.getStudioControl().path("simulatedSandbox").asBoolean(false);
+                    UUID existingProjectId = (UUID) existing[2];
+                    UUID existingUserId = (UUID) existing[3];
+                    boolean sameUser = existingUserId != null && userId.equals(existingUserId);
+                    boolean sameProject = existingProjectId != null && project.getId().equals(existingProjectId);
+                    boolean simulated = "true".equalsIgnoreCase(String.valueOf(existing[6]));
                     if (sameUser && sameProject && !simulated) {
-                        log.info("Idempotent Studio re-attach: returning active session {} for user {}", existing.getId(), userId);
-                        return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(existing));
+                        UUID existingId = (UUID) existing[0];
+                        log.info("Idempotent Studio re-attach: returning active session {} for user {}", existingId, userId);
+                        RuntimeSession existingEntity = runtimeSessionRepository.findById(existingId).orElse(null);
+                        if (existingEntity != null) {
+                            return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(existingEntity));
+                        }
                     }
                 }
             }

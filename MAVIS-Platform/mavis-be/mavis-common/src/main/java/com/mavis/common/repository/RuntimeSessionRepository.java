@@ -59,6 +59,26 @@ public interface RuntimeSessionRepository extends JpaRepository<RuntimeSession, 
     @EntityGraph(attributePaths = {"project", "sourceSnapshot", "triggeredBy", "assignment"})
     List<RuntimeSession> findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(UUID assignmentId, UUID triggeredById);
 
+    /**
+     * Lightweight re-attach candidates for session start: select only scalar/status columns and never
+     * load runner_receipt_json / studio_control. A completed session receipt can be 8-12 MB, so loading
+     * all sessions for this lookup inside the start transaction used to read ~48 MB per start.
+     */
+    @Query(value = "SELECT id, execution_status, project_id, triggered_by, "
+            + "(completed_at IS NOT NULL), (cancel_requested_at IS NOT NULL), "
+            + "COALESCE(studio_control->>'simulatedSandbox', 'false') "
+            + "FROM runtime_sessions WHERE assignment_id = :assignmentId AND triggered_by = :userId "
+            + "ORDER BY created_at DESC", nativeQuery = true)
+    List<Object[]> findReattachCandidatesByAssignmentAndUser(@Param("assignmentId") UUID assignmentId,
+            @Param("userId") UUID userId);
+
+    @Query(value = "SELECT id, execution_status, project_id, triggered_by, "
+            + "(completed_at IS NOT NULL), (cancel_requested_at IS NOT NULL), "
+            + "COALESCE(studio_control->>'simulatedSandbox', 'false') "
+            + "FROM runtime_sessions WHERE project_id = :projectId "
+            + "ORDER BY created_at DESC", nativeQuery = true)
+    List<Object[]> findReattachCandidatesByProject(@Param("projectId") UUID projectId);
+
     @EntityGraph(attributePaths = {"project", "sourceSnapshot", "triggeredBy", "assignment"})
     List<RuntimeSession> findByProject_Workspace_IdAndTriggeredBy_IdOrderByCreatedAtDesc(UUID workspaceId, UUID triggeredById);
 

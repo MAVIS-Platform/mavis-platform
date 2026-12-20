@@ -264,6 +264,34 @@ class RuntimeSessionServiceImplTest {
     }
 
     @Test
+    void interactiveStudioReattachUsesLightweightCandidatesWithoutLoadingFullSessions() {
+        UUID userId = UUID.randomUUID();
+        var student = com.mavis.common.entity.User.builder().id(userId)
+                .role(com.mavis.common.entity.Role.builder().code("STUDENT").build()).build();
+        when(userRepository.findById(userId)).thenReturn(Optional.of(student));
+        UUID activeId = UUID.randomUUID();
+        when(runtimeSessionRepository.findReattachCandidatesByProject(projectId))
+                .thenReturn(java.util.Collections.singletonList(new Object[] {
+                        activeId, "RUNNING", projectId, userId, false, false, "false" }));
+        RuntimeSession active = RuntimeSession.builder().id(activeId).project(project)
+                .triggeredBy(student).executionStatus("RUNNING").build();
+        when(runtimeSessionRepository.findById(activeId)).thenReturn(Optional.of(active));
+        when(modelVersionRepository.findFirstByProjectIdAndIsLatestValidTrueOrderByRevisionDesc(projectId))
+                .thenReturn(Optional.of(validModel));
+        ObjectNode scenarioConfig = objectMapper.createObjectNode().put("interactiveStudio", true);
+        RuntimeSessionCreateRequest request = RuntimeSessionCreateRequest.builder()
+                .projectId(projectId).sourceSnapshotId(snapshotId).triggeredById(userId)
+                .scenarioConfig(scenarioConfig).build();
+
+        RuntimeSessionResponseDTO response = runtimeSessionService.createRuntimeSession(request);
+
+        assertThat(response.getId()).isEqualTo(activeId);
+        verify(runtimeSessionRepository).findReattachCandidatesByProject(projectId);
+        verify(runtimeSessionRepository, never()).findByProjectIdOrderByCreatedAtDesc(any());
+        verify(runtimeSessionRepository, never()).save(any(RuntimeSession.class));
+    }
+
+    @Test
     @DisplayName("CHẶNG 11: Chặn tạo session khi dự án chưa có ModelVersion hợp lệ nào")
     void testCreateRuntimeSession_NoValidModel_ThrowsBadRequest() {
         when(modelVersionRepository.findFirstByProjectIdAndIsLatestValidTrueOrderByRevisionDesc(projectId))
