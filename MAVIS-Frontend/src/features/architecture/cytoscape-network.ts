@@ -49,6 +49,10 @@ export function shortProtocolLabel(
   edge?: ArchitecturalModel["edges"][number],
   nodes?: Map<string, ArchitecturalModel["elements"][number]>,
 ): string {
+  if (protocol === "TEACHING_SCENARIO") {
+    const label = edge?.properties?.["label"];
+    return typeof label === "string" && label.trim() ? label : "Scenario step";
+  }
   switch (protocol) {
     case "GATEWAY_ROUTE":
       return "Route";

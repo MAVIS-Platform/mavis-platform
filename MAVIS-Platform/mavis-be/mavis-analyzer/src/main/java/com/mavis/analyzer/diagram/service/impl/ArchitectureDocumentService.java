@@ -21,6 +21,8 @@ public class ArchitectureDocumentService {
     /** A read-only teaching overlay. Students may consume it with a guided diagram,
      * but only users with project write access can create a revision. */
     private static final String LECTURER_OVERRIDES_VIEW = "lecturer-overrides";
+    /** Teaching paths are separate from analyzed architecture and can be read in guided content. */
+    private static final String TEACHING_SCENARIO_VIEW = "teaching-scenario";
     private final ModelVersionRepository models;
     private final ArchitectureDocumentRepository documents;
     private final AccessPolicyService access;
@@ -125,7 +127,9 @@ public class ArchitectureDocumentService {
     public Document get(UUID modelId,String viewKey,Long revision) {
         validateKey(viewKey);
         ModelVersion model=model(modelId);access.requireProjectReadAccess(model.getProject());
-        if (CourseLabPolicy.isGuidedStaticStudent(model, access) && !LECTURER_OVERRIDES_VIEW.equals(viewKey)) {
+        if (CourseLabPolicy.isGuidedStaticStudent(model, access)
+                && !LECTURER_OVERRIDES_VIEW.equals(viewKey)
+                && !TEACHING_SCENARIO_VIEW.equals(viewKey)) {
             requireGuidedView(CourseworkDiagramTypes.fromView(viewKey));
         }
         var result=revision==null ? documents.findTopByModelVersionIdAndViewKeyOrderByRevisionDesc(modelId,viewKey) : documents.findByModelVersionIdAndViewKeyAndRevision(modelId,viewKey,revision);

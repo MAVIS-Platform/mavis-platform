@@ -16,7 +16,7 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { ArchitecturePresentationWithLecturerOverrides } from "./architecture-presentation";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
-import { LecturerArchitectureEditor } from "./lecturer-architecture-editor";
+import { ScenarioCanvasEditor } from "./scenario-canvas-editor";
 
 type PreviewMode = "diagram" | "graph";
 
@@ -75,10 +75,10 @@ export function InteractiveDiagramPreview({
   );
 
   useEffect(() => {
-    if (!selectedVersion || modelId) return;
-    setModelId(selectedVersion.id);
+    if (!latestVersion || modelId) return;
+    setModelId(latestVersion.id);
     setSelectedId(null);
-  }, [modelId, selectedVersion]);
+  }, [latestVersion, modelId]);
 
   useEffect(() => {
     if (!selectedVersion || !modelId || !onModelSelected) return;
@@ -248,7 +248,7 @@ export function InteractiveDiagramPreview({
             <div className="flex flex-wrap gap-2">
               <Button type="button" size="sm" variant="outline" onClick={() => setEditorOpen(true)}>
                 <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("Edit teaching layer", "Chỉnh lớp giảng dạy")}
+                {t("Edit scenario", "Chỉnh kịch bản")}
               </Button>
               <Button
                 type="button"
@@ -273,18 +273,16 @@ export function InteractiveDiagramPreview({
           <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
             <DialogContent className="flex h-[92svh] max-w-[96vw] flex-col overflow-hidden p-0 sm:max-w-[96vw]">
               <DialogHeader className="shrink-0 border-b px-6 py-5 pr-14">
-                <DialogTitle>
-                  {t("Edit architecture for teaching", "Chỉnh kiến trúc phục vụ giảng dạy")}
-                </DialogTitle>
+                <DialogTitle>{t("Edit scenario canvas", "Chỉnh canvas kịch bản")}</DialogTitle>
                 <DialogDescription>
                   {t(
-                    "Your changes are an overlay on the analyzed architecture. They do not alter the repository or source analysis.",
-                    "Các thay đổi là lớp phủ trên kiến trúc đã phân tích, không làm thay đổi repository hoặc dữ liệu phân tích nguồn.",
+                    "Nodes stay locked to the selected repository revision. You can add, label, and remove teaching scenario relationships without altering source analysis.",
+                    "Node được khóa theo revision repository đã chọn. Bạn có thể thêm, đặt nhãn và xóa liên kết kịch bản giảng dạy mà không thay đổi dữ liệu phân tích nguồn.",
                   )}
                 </DialogDescription>
               </DialogHeader>
               <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-                <LecturerArchitectureEditor model={model.data} />
+                <ScenarioCanvasEditor model={model.data} />
               </div>
             </DialogContent>
           </Dialog>
@@ -300,8 +298,8 @@ export function InteractiveDiagramPreview({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <p className="text-xs leading-5 text-muted-foreground">
               {t(
-                "The analyzed architecture stays read-only. Use the teaching layer to rename, describe, or hide material for learners.",
-                "Kiến trúc đã phân tích luôn chỉ đọc. Dùng lớp giảng dạy để đổi tên, thêm mô tả hoặc ẩn nội dung với sinh viên.",
+                "The analyzed architecture stays read-only. Scenario links are saved separately for this repository revision.",
+                "Kiến trúc đã phân tích luôn chỉ đọc. Liên kết kịch bản được lưu riêng theo revision repository này.",
               )}
             </p>
           </div>

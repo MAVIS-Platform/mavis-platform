@@ -23,6 +23,11 @@ import {
   parseLecturerArchitectureOverrides,
   type LecturerArchitectureOverrides,
 } from "./lecturer-architecture-overrides";
+import {
+  parseTeachingScenario,
+  TEACHING_SCENARIO_VIEW,
+  withTeachingScenario,
+} from "./teaching-scenario";
 import { useApiQuery } from "@/hooks/use-api";
 
 export type ArchitecturePresentationProps = {
@@ -393,11 +398,25 @@ export function ArchitecturePresentationWithLecturerOverrides(
     modelId: props.model.id,
     viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
   });
+  const savedScenario = useApiQuery("architectureDocument", {
+    modelId: props.model.id,
+    viewId: TEACHING_SCENARIO_VIEW,
+  });
   const lecturerOverrides = useMemo(
     () => parseLecturerArchitectureOverrides(saved.data?.xml),
     [saved.data?.xml],
   );
-  return <ArchitecturePresentation {...props} lecturerOverrides={lecturerOverrides} />;
+  const scenarioModel = useMemo(
+    () => withTeachingScenario(props.model, parseTeachingScenario(savedScenario.data?.xml)),
+    [props.model, savedScenario.data?.xml],
+  );
+  return (
+    <ArchitecturePresentation
+      {...props}
+      model={scenarioModel}
+      lecturerOverrides={lecturerOverrides}
+    />
+  );
 }
 
 function InspectorPanelWrapper({

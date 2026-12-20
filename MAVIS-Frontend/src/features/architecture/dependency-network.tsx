@@ -31,7 +31,7 @@ function isDarkThemeActive(): boolean {
     typeof document !== "undefined" &&
     Boolean(
       document.documentElement?.classList?.contains("dark") ||
-        document.documentElement?.dataset?.["theme"] === "dark",
+      document.documentElement?.dataset?.["theme"] === "dark",
     )
   );
 }
@@ -61,6 +61,7 @@ export function DependencyNetwork({
   lensFocusActive = false,
   lensFocusNodeIds,
   lensFocusEdgeIds,
+  scenarioMode = false,
 }: {
   connections?: NetworkConnection[];
   selectedConnectionKey?: string | null;
@@ -86,6 +87,8 @@ export function DependencyNetwork({
   lensFocusActive?: boolean | undefined;
   lensFocusNodeIds?: ReadonlyArray<string> | undefined;
   lensFocusEdgeIds?: ReadonlyArray<string> | undefined;
+  /** Canvas used by Lecturer to author teaching-only relationship paths. */
+  scenarioMode?: boolean;
 }) {
   const fillHeightRef = useRef(fillHeight);
   fillHeightRef.current = fillHeight;
@@ -129,9 +132,10 @@ export function DependencyNetwork({
   const isFullscreenView = fullscreen || overlayFullscreen;
   useEffect(() => {
     const update = () => {
-      const target =
-        section.current?.closest("[data-architecture-workspace]") ?? section.current;
-      setFullscreen(Boolean(document.fullscreenElement && target && document.fullscreenElement === target));
+      const target = section.current?.closest("[data-architecture-workspace]") ?? section.current;
+      setFullscreen(
+        Boolean(document.fullscreenElement && target && document.fullscreenElement === target),
+      );
       requestAnimationFrame(() => {
         graph.current?.resize();
         graph.current?.fit(undefined, 28);
@@ -327,11 +331,11 @@ export function DependencyNetwork({
             "control-point-step-size": 45,
             "line-color": "data(color)",
             "target-arrow-color": "data(color)",
-            "target-arrow-shape": guidedStatic ? "triangle" : "none",
+            "target-arrow-shape": guidedStatic || scenarioMode ? "triangle" : "none",
             "source-arrow-shape": "none",
             "line-style": "solid",
-            "arrow-scale": guidedStatic ? 0.9 : 0.8,
-            opacity: guidedStatic ? 0.8 : 0.65,
+            "arrow-scale": guidedStatic || scenarioMode ? 0.9 : 0.8,
+            opacity: guidedStatic || scenarioMode ? 0.8 : 0.65,
             "overlay-opacity": 0,
           },
         },
@@ -348,13 +352,16 @@ export function DependencyNetwork({
         },
         { selector: ".muted", style: { opacity: 0.15 } },
         { selector: ".lens-muted", style: { opacity: 0.28 } },
-        { selector: "node.lens-focused", style: { "border-width": 3, "border-color": "#0284c7", "font-weight": "bold" } },
+        {
+          selector: "node.lens-focused",
+          style: { "border-width": 3, "border-color": "#0284c7", "font-weight": "bold" },
+        },
         { selector: "edge.lens-focused", style: { width: 2.5, opacity: 1 } },
         { selector: "node.focused", style: { "border-width": 4, "font-weight": "bold" } },
         { selector: "edge.focused", style: { width: 3, opacity: 1 } },
         { selector: "node.search-match", style: { "border-width": 4, "font-weight": "bold" } },
         ...exploreStyles,
-        ...(guidedStatic
+        ...(guidedStatic || scenarioMode
           ? [
               {
                 selector:
@@ -405,11 +412,8 @@ export function DependencyNetwork({
     });
     cy.on("tap", "node, edge", (event) => {
       const target = event.target;
-      if (
-        target.isEdge() &&
-        selection.current.onConnectionSelect &&
-        target.data("connectionKey")
-      ) {
+      if (scenarioMode && target.isEdge()) return;
+      if (target.isEdge() && selection.current.onConnectionSelect && target.data("connectionKey")) {
         const key = String(target.data("connectionKey"));
         if (selection.current.selectedConnectionKey === key)
           selection.current.onClearConnection?.();
@@ -501,7 +505,7 @@ export function DependencyNetwork({
       refreshTheme.current = () => {};
       presentMode.current = () => {};
     };
-  }, [active, elements, guidedStatic, nodes, projection.model]);
+  }, [active, elements, guidedStatic, nodes, projection.model, scenarioMode]);
 
   useEffect(() => {
     if (!fillHeight) return;
@@ -550,10 +554,10 @@ export function DependencyNetwork({
     const lensEdgeSet = new Set(lensFocusEdgeIds ?? []);
     const applyLens = Boolean(
       lensFocusActive &&
-        !focus.active &&
-        highlightIds.length === 0 &&
-        !selectedId &&
-        (lensNodeSet.size > 0 || lensEdgeSet.size > 0),
+      !focus.active &&
+      highlightIds.length === 0 &&
+      !selectedId &&
+      (lensNodeSet.size > 0 || lensEdgeSet.size > 0),
     );
     cy.batch(() => {
       cy.elements().removeClass("muted focused search-match neighbor lens-muted lens-focused");
@@ -631,105 +635,104 @@ export function DependencyNetwork({
       }
       aria-label="Dependency graph"
     >
-        <div data-tour="graph-controls" className="flex flex-wrap items-center gap-2 border-b p-3">
-          {showPresentationOptions && (
-            <div
-              role="group"
-              aria-label="Graph presentation"
-              className="flex gap-1 rounded-lg border p-1"
-            >
-              <Button
-                size="sm"
-                variant={mode === "analysis" ? "secondary" : "ghost"}
-                aria-pressed={mode === "analysis"}
-                onClick={() => setMode("analysis")}
-              >
-                Analysis
-              </Button>
-              <Button
-                size="sm"
-                variant={mode === "explore" ? "secondary" : "ghost"}
-                aria-pressed={mode === "explore"}
-                onClick={() => setMode("explore")}
-              >
-                ✦ Explore
-              </Button>
-            </div>
-          )}
-          <label className="mr-auto text-sm">
-            <span className="sr-only">Search graph</span>
-            <input
-              aria-label="Search graph"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setElementPage(1);
-              }}
-              className="h-9 w-52 rounded-md border bg-background px-3"
-              placeholder="Search service…"
-            />
-          </label>
-          {highlightIds.length > 0 && (
-            <Button variant="outline" size="sm" onClick={onClearHighlight}>
-              Return to selection
-            </Button>
-          )}
-          <DiagramViewportToolbar
-            onZoomIn={() => zoom(1.2)}
-            onZoomOut={() => zoom(1 / 1.2)}
-            onFit={fitGraph}
-            fullscreen={isFullscreenView}
-            zoomInAriaLabel="Zoom graph in"
-            zoomOutAriaLabel="Zoom graph out"
-            fitAriaLabel="Fit graph"
-            helpAriaLabel="Graph help"
-            helpTourTrigger="graph-help"
-            onToggleFullscreen={() => setOverlayFullscreen((prev) => !prev)}
-            guideFooter={
-              <div className="mt-3 border-t pt-3 text-xs leading-relaxed">
-                <p className="font-semibold">
-                  {mode === "explore" ? "Explore mode" : "Analysis mode"}
-                </p>
-                {mode === "explore" ? (
-                  <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
-                    <li>
-                      Node size reflects relationship connectivity before line grouping, not
-                      traffic.
-                    </li>
-                    <li>
-                      Color groups connected service clusters; gray means unclassified or
-                      unconnected. Grouping does not establish ownership.
-                    </li>
-                    <li>
-                      Hover, select, search or zoom in to reveal labels. Hover or select to reveal
-                      direction arrows.
-                    </li>
-                    <li>
-                      Select a node to light up its connections. This pulse is a selection effect,
-                      not live traffic.
-                    </li>
-                  </ul>
-                ) : (
-                  <p className="mt-2 text-muted-foreground">
-                    Colors and badges identify element types. A plain line groups recorded
-                    relationships; select a line for its original directions, types, sources and
-                    evidence.
-                  </p>
-                )}
-              </div>
-            }
-          />
-          {fillHeight && (
+      <div data-tour="graph-controls" className="flex flex-wrap items-center gap-2 border-b p-3">
+        {showPresentationOptions && (
+          <div
+            role="group"
+            aria-label="Graph presentation"
+            className="flex gap-1 rounded-lg border p-1"
+          >
             <Button
               size="sm"
-              variant="outline"
-              aria-pressed={dockToolsOpen}
-              onClick={() => setDockToolsOpen(!dockToolsOpen)}
+              variant={mode === "analysis" ? "secondary" : "ghost"}
+              aria-pressed={mode === "analysis"}
+              onClick={() => setMode("analysis")}
             >
-              Graph controls
+              Analysis
             </Button>
-          )}
-        </div>
+            <Button
+              size="sm"
+              variant={mode === "explore" ? "secondary" : "ghost"}
+              aria-pressed={mode === "explore"}
+              onClick={() => setMode("explore")}
+            >
+              ✦ Explore
+            </Button>
+          </div>
+        )}
+        <label className="mr-auto text-sm">
+          <span className="sr-only">Search graph</span>
+          <input
+            aria-label="Search graph"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setElementPage(1);
+            }}
+            className="h-9 w-52 rounded-md border bg-background px-3"
+            placeholder="Search service…"
+          />
+        </label>
+        {highlightIds.length > 0 && (
+          <Button variant="outline" size="sm" onClick={onClearHighlight}>
+            Return to selection
+          </Button>
+        )}
+        <DiagramViewportToolbar
+          onZoomIn={() => zoom(1.2)}
+          onZoomOut={() => zoom(1 / 1.2)}
+          onFit={fitGraph}
+          fullscreen={isFullscreenView}
+          zoomInAriaLabel="Zoom graph in"
+          zoomOutAriaLabel="Zoom graph out"
+          fitAriaLabel="Fit graph"
+          helpAriaLabel="Graph help"
+          helpTourTrigger="graph-help"
+          onToggleFullscreen={() => setOverlayFullscreen((prev) => !prev)}
+          guideFooter={
+            <div className="mt-3 border-t pt-3 text-xs leading-relaxed">
+              <p className="font-semibold">
+                {mode === "explore" ? "Explore mode" : "Analysis mode"}
+              </p>
+              {mode === "explore" ? (
+                <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
+                  <li>
+                    Node size reflects relationship connectivity before line grouping, not traffic.
+                  </li>
+                  <li>
+                    Color groups connected service clusters; gray means unclassified or unconnected.
+                    Grouping does not establish ownership.
+                  </li>
+                  <li>
+                    Hover, select, search or zoom in to reveal labels. Hover or select to reveal
+                    direction arrows.
+                  </li>
+                  <li>
+                    Select a node to light up its connections. This pulse is a selection effect, not
+                    live traffic.
+                  </li>
+                </ul>
+              ) : (
+                <p className="mt-2 text-muted-foreground">
+                  Colors and badges identify element types. A plain line groups recorded
+                  relationships; select a line for its original directions, types, sources and
+                  evidence.
+                </p>
+              )}
+            </div>
+          }
+        />
+        {fillHeight && (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-pressed={dockToolsOpen}
+            onClick={() => setDockToolsOpen(!dockToolsOpen)}
+          >
+            Graph controls
+          </Button>
+        )}
+      </div>
       {runtimeEdgeCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-600/30 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/30 dark:text-emerald-200">
           <div className="flex items-center gap-2 text-xs font-medium">
