@@ -54,6 +54,24 @@ class StudioTelemetryHubTest {
     }
 
     @Test
+    void framesCarryMonotonicSequenceAndFrameId() {
+        UUID id = UUID.randomUUID();
+        for (int i = 0; i < 3; i++) {
+            hub.publish(id, frame(String.format("2026-12-20T12:00:0%dZ", i), "log"), "r-" + i, false, i * 1000L);
+        }
+        var latest = hub.latest(id).orElseThrow();
+        assertEquals(3, latest.history().size());
+        for (int i = 0; i < 3; i++) {
+            var historyFrame = latest.history().get(i);
+            assertEquals(i + 1, historyFrame.path("sequence").asLong());
+            assertEquals(id + "-" + (i + 1), historyFrame.path("frameId").asText());
+        }
+        // A delayed older frame is rejected and must not consume a new sequence/frameId.
+        assertFalse(hub.publish(id, frame("2026-12-20T12:00:01Z", "old"), "r-old", false, 4000L));
+        assertEquals(3, hub.latest(id).orElseThrow().history().size());
+    }
+
+    @Test
     void ringBufferBoundsHistoryToMaxFrames() {
         UUID id = UUID.randomUUID();
         for (int i = 0; i < StudioTelemetryHub.MAX_HISTORY_FRAMES + 25; i++) {

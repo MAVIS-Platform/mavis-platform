@@ -110,6 +110,7 @@ public class StudioTelemetryHub {
         volatile long lastTouchedAtMs = System.currentTimeMillis();
         final Deque<String> recentObservedAt = new ArrayDeque<>();
         final Deque<JsonNode> history = new ArrayDeque<>();
+        long nextFrameSeq;
         final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
     }
 
@@ -146,6 +147,8 @@ public class StudioTelemetryHub {
         SessionStream stream = streams.computeIfAbsent(sessionId, ignored -> new SessionStream());
         ObjectNode compactFrame = buildCompactFrame(redactedTelemetry);
         boolean shouldPersist;
+        long frameSequence;
+        String frameId;
         synchronized (stream) {
             String prevObserved = stream.latestTelemetry != null
                     ? stream.latestTelemetry.path("observedAt").asText("")
@@ -163,6 +166,10 @@ public class StudioTelemetryHub {
                 }
             }
             stream.latestTelemetry = redactedTelemetry;
+            frameSequence = ++stream.nextFrameSeq;
+            frameId = sessionId + "-" + frameSequence;
+            compactFrame.put("frameId", frameId);
+            compactFrame.put("sequence", frameSequence);
             stream.receivedAt = receivedAt;
             stream.lastTouchedAtMs = nowMs;
             stream.history.addLast(compactFrame);
@@ -179,9 +186,17 @@ public class StudioTelemetryHub {
         if (!stream.subscribers.isEmpty()) {
             ObjectNode fullPayload = buildTelemetryEventPayload(redactedTelemetry, compactFrame, receivedAt, executionStatus);
             JsonNode effectiveStudentTelemetry = studentTelemetry != null ? studentTelemetry : redactedTelemetry;
+            ObjectNode studentCompact = effectiveStudentTelemetry == redactedTelemetry
+                    ? compactFrame
+                    : buildCompactFrame(effectiveStudentTelemetry);
+            if (studentCompact != compactFrame)
+            {
+                studentCompact.put("frameId", frameId);
+                studentCompact.put("sequence", frameSequence);
+            }
             ObjectNode studentPayload = effectiveStudentTelemetry == redactedTelemetry
                     ? fullPayload
-                    : buildTelemetryEventPayload(effectiveStudentTelemetry, buildCompactFrame(effectiveStudentTelemetry), receivedAt, executionStatus);
+                    : buildTelemetryEventPayload(effectiveStudentTelemetry, studentCompact, receivedAt, executionStatus);
             broadcast(stream, "telemetry", studentPayload, fullPayload);
         }
         return shouldPersist;
@@ -192,6 +207,8 @@ public class StudioTelemetryHub {
         payload.set("telemetry", telemetry);
         payload.put("telemetryReceivedAt", receivedAt);
         payload.set("frame", compactFrame);
+        if (compactFrame.hasNonNull("frameId")) payload.put("frameId", compactFrame.path("frameId").asText());
+        if (compactFrame.hasNonNull("sequence")) payload.put("sequence", compactFrame.path("sequence").asLong());
         if (executionStatus != null && !executionStatus.isBlank()) {
             payload.put("executionStatus", executionStatus);
         }
