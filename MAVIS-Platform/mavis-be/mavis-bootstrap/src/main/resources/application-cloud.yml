@@ -11,7 +11,10 @@ spring:
       max-lifetime: 1200000
       keepalive-time: 300000
       idle-timeout: 600000
-      leak-detection-threshold: 10000
+      # Batch RunnerReceipt ingestion (up to ~21k spans) legitimately runs ~20-25s. After removing
+      # overfetch on start/list, that batch is the only remaining >10s transaction and is not a leak;
+      # 60s still catches genuine connection leaks. Override with MAVIS_DB_LEAK_DETECTION_THRESHOLD_MS.
+      leak-detection-threshold: ${MAVIS_DB_LEAK_DETECTION_THRESHOLD_MS:60000}
       data-source-properties:
         reWriteBatchedInserts: true
   jpa:
