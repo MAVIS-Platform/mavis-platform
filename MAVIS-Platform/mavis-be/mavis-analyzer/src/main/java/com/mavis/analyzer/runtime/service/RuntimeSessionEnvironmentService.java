@@ -20,6 +20,7 @@ import java.util.*;
 public class RuntimeSessionEnvironmentService {
  private final RuntimeSessionRepository sessions;private final RunnerServiceAuthGuard runner;private final ObjectMapper json;private final String key;
  @org.springframework.beans.factory.annotation.Autowired(required = false)
+ @org.springframework.context.annotation.Lazy
  private RuntimeQueueCoordinator queueCoordinator;
  public RuntimeSessionEnvironmentService(RuntimeSessionRepository sessions,RunnerServiceAuthGuard runner,ObjectMapper json,@Value("${mavis.runtime.environment-key:}") String key){this.sessions=sessions;this.runner=runner;this.json=json;this.key=(key!=null&&!key.isBlank())?key:(runner!=null&&runner.derivedEnvironmentKey()!=null?runner.derivedEnvironmentKey():"");}
  private BusinessException invalid(String message){return new BusinessException(ErrorCode.BAD_REQUEST,message);}
