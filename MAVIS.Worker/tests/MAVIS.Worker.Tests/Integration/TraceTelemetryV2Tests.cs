@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using MAVIS.Runner;
 using Xunit;
 
@@ -943,6 +944,8 @@ public sealed class TraceTelemetryV2Tests
             Assert.All(results, r => Assert.True(r.Confirmed));
             Assert.Equal("FEATURE_FAST_CHECKOUT", results[0].MetricsAfter["envKey"]!.GetValue<string>());
             Assert.Equal(v2, results[1].MetricsAfter["image"]!.GetValue<string>());
+            Assert.True(results[1].MetricsAfter["imageVerified"]!.GetValue<bool>());
+            Assert.Equal(v2, results[1].MetricsAfter["imageObserved"]!.GetValue<string>());
             var overrideText = await File.ReadAllTextAsync(Path.Combine(dir, "action-override.json"));
             Assert.Contains("true$$1", overrideText);
             Assert.Contains(v2, overrideText);
@@ -977,6 +980,45 @@ public sealed class TraceTelemetryV2Tests
             typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(badSwapSession, dir);
             var ex2 = await Assert.ThrowsAsync<RuntimeStageException>(() => badSwapSession.ExecuteInfrastructureActionsAsync(CancellationToken.None));
             Assert.Equal("SWAP_IMAGE_INVALID", ex2.Code);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task SwapVersionImageMismatchIsNotConfirmed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-swap-mismatch-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var v1 = "orders@sha256:" + new string('a', 64);
+            var v2 = "orders@sha256:" + new string('b', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + new string('a', 64), "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + new string('a', 64),
+                AlternateImages: new Dictionary<string, string> { ["orders"] = v2 });
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: {v1}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("SWAP_VERSION", "orders", TargetImage: v2)]);
+            var docker = new FaultActionMockDocker { ReportImageOverride = v1 };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+            typeof(DockerComposeSession).GetField("_originalPinnedImages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, new Dictionary<string, string> { ["orders"] = v1 });
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var observed = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(observed.Confirmed);
+            Assert.False(observed.MetricsAfter["imageVerified"]!.GetValue<bool>());
+            Assert.Equal(v1, observed.MetricsAfter["imageObserved"]!.GetValue<string>());
+            Assert.Equal("IMAGE_MISMATCH", observed.MetricsAfter["imageError"]!.GetValue<string>());
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
@@ -1036,8 +1078,10 @@ public sealed class TraceTelemetryV2Tests
     {
         private string _state = "running";
         private long _nanoCpus = 1_000_000_000;
+        private string _image = "orders@sha256:" + new string('a', 64);
         public bool FailUpdates { get; set; }
         public long? ReportNanoCpusOverride { get; set; }
+        public string? ReportImageOverride { get; set; }
         public List<IReadOnlyList<string>> Calls { get; } = [];
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
@@ -1053,6 +1097,11 @@ public sealed class TraceTelemetryV2Tests
             }
             if (args[0] == "inspect")
             {
+                if (args.Count > 2 && args[2].Contains("Config.Image", StringComparison.Ordinal))
+                {
+                    var image = ReportImageOverride ?? _image;
+                    return Task.FromResult(new DockerCommandResult(0, string.Join("\n", Enumerable.Repeat(image, Math.Max(1, args.Count - 3)))));
+                }
                 var reported = ReportNanoCpusOverride ?? _nanoCpus;
                 var line = $"{reported}|0|0|{(_state == "running").ToString().ToLowerInvariant()}";
                 var count = Math.Max(1, args.Count - 3);
@@ -1060,6 +1109,24 @@ public sealed class TraceTelemetryV2Tests
             }
             if (args[0] == "compose")
             {
+                if (args.Contains("up"))
+                {
+                    _state = "running";
+                    var overridePath = Path.Combine(workingDirectory, "action-override.json");
+                    if (File.Exists(overridePath))
+                    {
+                        try
+                        {
+                            using var overrideDoc = JsonDocument.Parse(File.ReadAllText(overridePath));
+                            if (overrideDoc.RootElement.TryGetProperty("services", out var services)
+                                && services.TryGetProperty("orders", out var orders)
+                                && orders.TryGetProperty("image", out var imageNode))
+                                _image = imageNode.GetString() ?? _image;
+                        }
+                        catch (JsonException) { }
+                    }
+                    return Task.FromResult(new DockerCommandResult(0, ""));
+                }
                 if (args.Contains("ps")) return Task.FromResult(new DockerCommandResult(0, $"orders-1|{_state}\n"));
                 if (args.Contains("pause")) { _state = "paused"; return Task.FromResult(new DockerCommandResult(0, "")); }
                 if (args.Contains("unpause")) { _state = "running"; return Task.FromResult(new DockerCommandResult(0, "")); }
