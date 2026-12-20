@@ -676,6 +676,8 @@ export function useStudioSession(sessionId: string) {
       explanationOverride?: string;
       videoData?: string;
       posterImageData?: string;
+      videoFirstObservedAt?: string;
+      videoLastObservedAt?: string;
     },
   ): Promise<boolean> {
     const finalExplanation = (options?.explanationOverride ?? explanation).trim();
@@ -720,6 +722,8 @@ export function useStudioSession(sessionId: string) {
           explanation: finalExplanation,
           ...(imageData ? { imageData } : {}),
           ...(options?.videoData ? { videoData: options.videoData } : {}),
+          ...(options?.videoFirstObservedAt ? { videoFirstObservedAt: options.videoFirstObservedAt } : {}),
+          ...(options?.videoLastObservedAt ? { videoLastObservedAt: options.videoLastObservedAt } : {}),
           ...(pinnedFrameId ? { frameId: pinnedFrameId } : {}),
           observedAt: pinnedObservedAt,
         });

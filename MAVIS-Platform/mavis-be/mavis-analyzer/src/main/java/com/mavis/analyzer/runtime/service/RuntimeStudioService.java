@@ -89,10 +89,12 @@ public class RuntimeStudioService {
                                               @Size(max=64) String leaseTokenHash) {}
     public record CaptureRequest(@NotBlank @Size(max=4000) String explanation,
         @Size(max=450000) String imageData, @Size(max=100) String observedAt,
-        @Size(max=5000000) String videoData, @Size(max=128) String frameId) {
-        public CaptureRequest(String explanation) {this(explanation,null,null,null,null);}
-        public CaptureRequest(String explanation, String imageData, String observedAt) {this(explanation,imageData,observedAt,null,null);}
-        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData) {this(explanation,imageData,observedAt,videoData,null);}
+        @Size(max=5000000) String videoData, @Size(max=128) String frameId,
+        @Size(max=100) String videoFirstObservedAt, @Size(max=100) String videoLastObservedAt) {
+        public CaptureRequest(String explanation) {this(explanation,null,null,null,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt) {this(explanation,imageData,observedAt,null,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData) {this(explanation,imageData,observedAt,videoData,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData, String frameId) {this(explanation,imageData,observedAt,videoData,frameId,null,null);}
     }
     @Transactional(readOnly = true)
     public JsonNode receipt(UUID id) {
@@ -235,6 +237,8 @@ public class RuntimeStudioService {
             .put("capturedAt", OffsetDateTime.now().toString()).put("explanation", request.explanation().trim());
         evidence.set("telemetry", effectiveTelemetry.deepCopy());
         if (pinnedByFrameId) evidence.put("frameId", request.frameId());
+        if (request.videoFirstObservedAt() != null) evidence.put("videoFirstObservedAt", request.videoFirstObservedAt());
+        if (request.videoLastObservedAt() != null) evidence.put("videoLastObservedAt", request.videoLastObservedAt());
         ObjectNode evidenceControl = control;
         int pinnedRevision = pinnedByFrameId ? effectiveTelemetry.path("actionRevision").asInt(-1) : -1;
         long pinnedSequence = pinnedByFrameId ? effectiveTelemetry.path("sequence").asLong(-1) : -1;
