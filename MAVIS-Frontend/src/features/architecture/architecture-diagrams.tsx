@@ -80,6 +80,8 @@ export function ArchitectureDiagrams({
   hideKindSelector = false,
   focusFilter,
   impactHighlight,
+  scenarioEditing = false,
+  onScenarioConnectionCreate,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -95,6 +97,8 @@ export function ArchitectureDiagrams({
   hideKindSelector?: boolean;
   focusFilter?: DiagramFocusFilter | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
+  scenarioEditing?: boolean;
+  onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
 }) {
   const { locale, t } = useLocale();
   const searchParams = useSearchParams();
@@ -543,6 +547,8 @@ export function ArchitectureDiagrams({
               focusFilter={focusFilter}
               impactHighlight={impactHighlight}
               onSelect={resolveCanvasSelect}
+              scenarioEditing={scenarioEditing}
+              onScenarioConnectionCreate={onScenarioConnectionCreate}
               onDoubleClickNode={
                 kind === "CONTAINER"
                   ? (rawId) => {

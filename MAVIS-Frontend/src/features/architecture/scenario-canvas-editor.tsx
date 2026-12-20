@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, Link2, Save, Trash2, X } from "lucide-react";
+import { ArrowRight, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ErrorState, LoadingState } from "@/components/shared/request-state";
 import { useApi, useApiQuery } from "@/hooks/use-api";
@@ -12,10 +12,10 @@ import { DependencyNetwork } from "./dependency-network";
 import {
   emptyTeachingScenario,
   parseTeachingScenario,
-  scenarioModel,
   serializeTeachingScenario,
   TEACHING_SCENARIO_VIEW,
   type TeachingScenario,
+  withTeachingScenario,
 } from "./teaching-scenario";
 
 type ScenarioView = "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH";
@@ -51,9 +51,8 @@ export function ScenarioCanvasEditor({
   });
   const [scenario, setScenario] = useState<TeachingScenario>(emptyTeachingScenario);
   const [view, setView] = useState<ScenarioView>("CONTAINER");
-  const [sourceId, setSourceId] = useState<string | null>(null);
-  const [targetId, setTargetId] = useState<string | null>(null);
-  const [label, setLabel] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedRelationshipId, setSelectedRelationshipId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -63,7 +62,9 @@ export function ScenarioCanvasEditor({
 
   const visibleNodes = useMemo(() => nodesForView(model, view), [model, view]);
   const visibleIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
-  const canvasModel = useMemo(() => scenarioModel(model, scenario), [model, scenario]);
+  // Keep the analysed draft relationships in the view. Lecturer relationships
+  // are an additive teaching layer, never a replacement for the repo draft.
+  const canvasModel = useMemo(() => withTeachingScenario(model, scenario), [model, scenario]);
   const graphCanvasModel = useMemo(
     () => ({ ...canvasModel, elements: visibleNodes }),
     [canvasModel, visibleNodes],
@@ -74,38 +75,26 @@ export function ScenarioCanvasEditor({
   );
 
   const chooseNode = (id: string | null) => {
-    if (!id) {
-      setSourceId(null);
-      setTargetId(null);
+    if (!id) return;
+    if (id.startsWith("teaching:")) {
+      setSelectedRelationshipId(id.slice("teaching:".length));
+      setSelectedId(id);
       return;
     }
-    if (!visibleIds.has(id)) return;
-    if (!sourceId || (sourceId && targetId)) {
-      setSourceId(id);
-      setTargetId(null);
-      return;
-    }
-    if (id === sourceId) return;
-    setTargetId(id);
+    if (visibleIds.has(id)) setSelectedId(id);
   };
-  const addRelationship = () => {
-    if (!sourceId || !targetId || sourceId === targetId) return;
+  const addRelationship = (from: string, to: string) => {
+    if (from === to || !visibleIds.has(from) || !visibleIds.has(to)) return;
+    const id = crypto.randomUUID();
     setScenario((current) => ({
       ...current,
       relationships: [
         ...current.relationships,
-        {
-          id: crypto.randomUUID(),
-          from: sourceId,
-          to: targetId,
-          label: label.trim() || "Scenario step",
-          order: current.relationships.length + 1,
-        },
+        { id, from, to, label: "Scenario step", order: current.relationships.length + 1 },
       ],
     }));
-    setSourceId(null);
-    setTargetId(null);
-    setLabel("");
+    setSelectedRelationshipId(id);
+    setSelectedId(`teaching:${id}`);
   };
   const removeRelationship = (id: string) =>
     setScenario((current) => ({
@@ -113,6 +102,13 @@ export function ScenarioCanvasEditor({
       relationships: current.relationships
         .filter((relationship) => relationship.id !== id)
         .map((relationship, index) => ({ ...relationship, order: index + 1 })),
+    }));
+  const updateRelationshipLabel = (id: string, label: string) =>
+    setScenario((current) => ({
+      ...current,
+      relationships: current.relationships.map((relationship) =>
+        relationship.id === id ? { ...relationship, label } : relationship,
+      ),
     }));
   const save = async () => {
     if (!saved.data) return;
@@ -142,11 +138,12 @@ export function ScenarioCanvasEditor({
     return <LoadingState label={t("Loading teaching scenario…", "Đang tải kịch bản giảng dạy…")} />;
   if (saved.isError) return <ErrorState error={saved.error} onRetry={() => void saved.refetch()} />;
 
-  const sourceName = sourceId ? nodeById.get(sourceId)?.name : undefined;
-  const targetName = targetId ? nodeById.get(targetId)?.name : undefined;
   const displayedRelationships = scenario.relationships.filter(
     (relationship) => visibleIds.has(relationship.from) && visibleIds.has(relationship.to),
   );
+  const selectedRelationship = selectedRelationshipId
+    ? scenario.relationships.find((relationship) => relationship.id === selectedRelationshipId) ?? null
+    : null;
   return (
     <section
       className="flex min-h-0 flex-col gap-3"
@@ -179,8 +176,8 @@ export function ScenarioCanvasEditor({
       </div>
       <p className="rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs leading-5 text-muted-foreground">
         {t(
-          "Nodes are locked to this repository revision. Click a source node, then a target node on the canvas to draw a teaching relationship. Only these scenario relationships are saved.",
-          "Node được khóa theo revision repository. Bấm node nguồn rồi node đích trên canvas để tạo liên kết kịch bản. Chỉ các liên kết kịch bản này được lưu.",
+          "Nodes and repository relationships are locked. Hover a node, drag from its + connection point to another node, then name the teaching relationship. Only this teaching layer is saved.",
+          "Node và liên kết từ repository đều bị khóa. Rê chuột vào node, kéo từ điểm nối + sang node khác rồi đặt tên liên kết kịch bản. Chỉ lớp giảng dạy này được lưu.",
         )}
       </p>
       <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_22rem]">
@@ -188,69 +185,61 @@ export function ScenarioCanvasEditor({
           {view === "GRAPH" ? (
             <DependencyNetwork
               model={graphCanvasModel}
-              selectedId={targetId ?? sourceId}
+              selectedId={selectedId}
               onSelect={chooseNode}
               guidedStatic
               fillHeight
               scenarioMode
+              onScenarioConnectionCreate={addRelationship}
               showPresentationOptions={false}
             />
           ) : (
             <ArchitectureDiagrams
               model={canvasModel}
-              selectedId={targetId ?? sourceId}
+              selectedId={selectedId}
               onSelect={chooseNode}
               guidedStatic
               controlledKind={view}
               hideKindSelector
+              scenarioEditing
+              onScenarioConnectionCreate={addRelationship}
             />
           )}
         </div>
         <aside className="space-y-3 rounded-xl border bg-card p-3">
-          <div>
-            <p className="text-sm font-semibold">{t("Draw relationship", "Tạo liên kết")}</p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {sourceName ? sourceName : t("Choose a source node", "Chọn node nguồn")}
-              {targetName ? (
-                <>
+          <div className="rounded-lg border bg-primary/5 p-2.5">
+            <p className="text-sm font-semibold">{t("Selected teaching link", "Liên kết đang chọn")}</p>
+            {selectedRelationship ? (
+              <>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {nodeById.get(selectedRelationship.from)?.name ?? selectedRelationship.from}
                   <ArrowRight className="mx-1 inline size-3" />
-                  {targetName}
-                </>
-              ) : null}
-            </p>
-          </div>
-          <input
-            className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-            placeholder={t("Relationship label", "Nhãn liên kết")}
-            value={label}
-            onChange={(event) => setLabel(event.target.value)}
-            disabled={!sourceId || !targetId}
-          />
-          <div className="flex gap-2">
-            <Button
-              type="button"
-              size="sm"
-              className="flex-1"
-              onClick={addRelationship}
-              disabled={!sourceId || !targetId}
-            >
-              <Link2 className="mr-1.5 size-3.5" />
-              {t("Add link", "Thêm liên kết")}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                setSourceId(null);
-                setTargetId(null);
-                setLabel("");
-              }}
-              disabled={!sourceId && !targetId}
-              aria-label={t("Clear selection", "Bỏ chọn")}
-            >
-              <X className="size-3.5" />
-            </Button>
+                  {nodeById.get(selectedRelationship.to)?.name ?? selectedRelationship.to}
+                </p>
+                <input
+                  className="mt-2 h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+                  aria-label={t("Teaching relationship label", "Nhãn liên kết giảng dạy")}
+                  value={selectedRelationship.label}
+                  onChange={(event) => updateRelationshipLabel(selectedRelationship.id, event.target.value)}
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  className="mt-2 inline-flex items-center text-xs font-medium text-destructive hover:underline"
+                  onClick={() => {
+                    removeRelationship(selectedRelationship.id);
+                    setSelectedRelationshipId(null);
+                  }}
+                >
+                  <Trash2 className="mr-1 size-3.5" />
+                  {t("Delete this link", "Xóa liên kết này")}
+                </button>
+              </>
+            ) : (
+              <p className="mt-1 text-xs text-muted-foreground">
+                {t("Drag a connection point on the canvas to create a teaching link.", "Kéo một điểm nối trên canvas để tạo liên kết giảng dạy.")}
+              </p>
+            )}
           </div>
           <div className="border-t pt-3">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">

@@ -845,6 +845,8 @@ export function ArchitectureSvgViewer({
   selectedId,
   onSelect,
   onDoubleClickNode,
+  scenarioEditing = false,
+  onScenarioConnectionCreate,
   focusFilter,
   impactHighlight,
 }: {
@@ -852,6 +854,9 @@ export function ArchitectureSvgViewer({
   selectedId?: string | null | undefined;
   onSelect?: ((id: string) => void) | undefined;
   onDoubleClickNode?: ((id: string) => void) | undefined;
+  /** Lets the teaching layer draw relationships without changing analysed nodes or edges. */
+  scenarioEditing?: boolean;
+  onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
   focusFilter?: DiagramFocusFilter | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
 }) {
@@ -883,6 +888,12 @@ export function ArchitectureSvgViewer({
     moved: boolean;
   }>({ active: false, pointerId: -1, startX: 0, startY: 0, originX: 0, originY: 0, moved: false });
   const suppressClickRef = useRef(false);
+  const [scenarioDrag, setScenarioDrag] = useState<{
+    sourceId: string;
+    start: { x: number; y: number };
+    current: { x: number; y: number };
+  } | null>(null);
+  const [scenarioHoverId, setScenarioHoverId] = useState<string | null>(null);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
   );
@@ -997,6 +1008,16 @@ export function ArchitectureSvgViewer({
 
   const toggleFullscreen = useCallback(() => {
     setIsOverlayFullscreen((prev) => !prev);
+  }, []);
+
+  const svgPointFromClient = useCallback((clientX: number, clientY: number) => {
+    const rect = viewportRef.current?.getBoundingClientRect();
+    const current = viewRef.current;
+    if (!rect) return { x: 0, y: 0 };
+    return {
+      x: (clientX - rect.left - current.pan.x) / current.zoom,
+      y: (clientY - rect.top - current.pan.y) / current.zoom,
+    };
   }, []);
 
   if (!parsed) {
@@ -1131,6 +1152,18 @@ export function ArchitectureSvgViewer({
           role="img"
           aria-label="Architecture diagram SVG preview"
           data-no-translate="true"
+          onPointerMove={(event) => {
+            if (!scenarioDrag) return;
+            event.stopPropagation();
+            setScenarioDrag((current) =>
+              current ? { ...current, current: svgPointFromClient(event.clientX, event.clientY) } : null,
+            );
+          }}
+          onPointerUp={(event) => {
+            if (!scenarioDrag) return;
+            event.stopPropagation();
+            setScenarioDrag(null);
+          }}
         >
             <defs>
               <marker
@@ -1319,6 +1352,18 @@ export function ArchitectureSvgViewer({
               );
             })}
 
+            {scenarioDrag && (
+              <path
+                d={`M ${scenarioDrag.start.x} ${scenarioDrag.start.y} L ${scenarioDrag.current.x} ${scenarioDrag.current.y}`}
+                fill="none"
+                stroke="#2563eb"
+                strokeWidth={2.4}
+                strokeDasharray="6 4"
+                markerEnd={`url(#${arrowActiveId})`}
+                pointerEvents="none"
+              />
+            )}
+
             {/* Layer 3: Architectural Nodes (Cards, Cylinders, Channels, Ellipses, Diamonds) */}
             {parsed.nodes
               .filter((n) => n.shape !== "boundary")
@@ -1404,6 +1449,9 @@ export function ArchitectureSvgViewer({
                 const showFocusHalo = Boolean(
                   !hasImpactHighlight && effectiveFocusFilter?.active && isFocusedNode && !isSelected,
                 );
+                const isScenarioSource = scenarioDrag?.sourceId === selectTarget;
+                const showScenarioPort = scenarioEditing && Boolean(selectTarget) &&
+                  (scenarioHoverId === selectTarget || isScenarioSource);
 
                 return (
                   <g
@@ -1423,6 +1471,19 @@ export function ArchitectureSvgViewer({
                           }
                         : undefined
                     }
+                    onPointerEnter={() => {
+                      if (scenarioEditing && selectTarget) setScenarioHoverId(selectTarget);
+                    }}
+                    onPointerLeave={() => {
+                      if (scenarioEditing && !isScenarioSource) setScenarioHoverId(null);
+                    }}
+                    onPointerUp={(event) => {
+                      if (!scenarioDrag || !selectTarget || scenarioDrag.sourceId === selectTarget) return;
+                      event.stopPropagation();
+                      onScenarioConnectionCreate?.(scenarioDrag.sourceId, selectTarget);
+                      setScenarioDrag(null);
+                      setScenarioHoverId(null);
+                    }}
                     className={onSelect && selectTarget ? "cursor-pointer" : undefined}
                   >
                     {(impactTier === "target" || isSelected || showFocusHalo) && (
@@ -1542,6 +1603,26 @@ export function ArchitectureSvgViewer({
                         </text>
                       );
                     })}
+                    {showScenarioPort && (
+                      <g
+                        transform={`translate(${node.width + 12}, ${node.height / 2})`}
+                        onPointerDown={(event) => {
+                          if (!selectTarget) return;
+                          event.preventDefault();
+                          event.stopPropagation();
+                          const start = { x: node.x + node.width + 12, y: node.y + node.height / 2 };
+                          setScenarioDrag({
+                            sourceId: selectTarget,
+                            start,
+                            current: svgPointFromClient(event.clientX, event.clientY),
+                          });
+                        }}
+                        className="cursor-crosshair"
+                      >
+                        <circle r={10} fill="#ffffff" stroke="#2563eb" strokeWidth={2} />
+                        <path d="M -4 0 H 4 M 0 -4 V 4" stroke="#2563eb" strokeWidth={1.8} strokeLinecap="round" />
+                      </g>
+                    )}
                   </g>
                 );
               })}

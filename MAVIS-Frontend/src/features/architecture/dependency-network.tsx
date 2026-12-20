@@ -62,6 +62,7 @@ export function DependencyNetwork({
   lensFocusNodeIds,
   lensFocusEdgeIds,
   scenarioMode = false,
+  onScenarioConnectionCreate,
 }: {
   connections?: NetworkConnection[];
   selectedConnectionKey?: string | null;
@@ -89,6 +90,7 @@ export function DependencyNetwork({
   lensFocusEdgeIds?: ReadonlyArray<string> | undefined;
   /** Canvas used by Lecturer to author teaching-only relationship paths. */
   scenarioMode?: boolean;
+  onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
 }) {
   const fillHeightRef = useRef(fillHeight);
   fillHeightRef.current = fillHeight;
@@ -179,6 +181,7 @@ export function DependencyNetwork({
     onConnectionSelect,
     onClearConnection,
     selectedConnectionKey,
+    onScenarioConnectionCreate,
   });
   selection.current = {
     selectedId,
@@ -186,6 +189,7 @@ export function DependencyNetwork({
     onConnectionSelect,
     onClearConnection,
     selectedConnectionKey,
+    onScenarioConnectionCreate,
   };
   const rightDrag = useRef<{
     id: number;
@@ -283,6 +287,7 @@ export function DependencyNetwork({
       minZoom: 0.05,
       maxZoom: 5,
       userZoomingEnabled: false,
+      autoungrabify: scenarioMode,
       selectionType: "single",
       autounselectify: true,
       boxSelectionEnabled: false,
@@ -360,6 +365,10 @@ export function DependencyNetwork({
         { selector: "node.focused", style: { "border-width": 4, "font-weight": "bold" } },
         { selector: "edge.focused", style: { width: 3, opacity: 1 } },
         { selector: "node.search-match", style: { "border-width": 4, "font-weight": "bold" } },
+        {
+          selector: "node.scenario-source",
+          style: { "border-width": 4, "border-color": "#2563eb", "background-color": "#dbeafe" },
+        },
         ...exploreStyles,
         ...(guidedStatic || scenarioMode
           ? [
@@ -409,6 +418,26 @@ export function DependencyNetwork({
     cy.on("mouseout", "node, edge", () => {
       cy.elements().removeClass("hovered hover-neighbor");
       setHovered(null);
+    });
+    let scenarioSourceId: string | null = null;
+    cy.on("mousedown", "node", (event) => {
+      if (!scenarioMode) return;
+      scenarioSourceId = String(event.target.data("sourceId"));
+      cy.nodes().removeClass("scenario-source");
+      event.target.addClass("scenario-source");
+    });
+    cy.on("mouseup", "node", (event) => {
+      if (!scenarioMode || !scenarioSourceId) return;
+      const targetId = String(event.target.data("sourceId"));
+      const sourceId = scenarioSourceId;
+      scenarioSourceId = null;
+      cy.nodes().removeClass("scenario-source");
+      if (sourceId !== targetId) selection.current.onScenarioConnectionCreate?.(sourceId, targetId);
+    });
+    cy.on("mouseup", (event) => {
+      if (!scenarioMode || event.target !== cy) return;
+      scenarioSourceId = null;
+      cy.nodes().removeClass("scenario-source");
     });
     cy.on("tap", "node, edge", (event) => {
       const target = event.target;
