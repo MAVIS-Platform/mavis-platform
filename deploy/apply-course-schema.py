@@ -488,9 +488,33 @@ class PostgresClient:
         self.settings = settings
         self.migration_version = migration_version
         self.schema_probe = schema_probe
+        self._docker_network_resolved = False
+        self._docker_network = None
+
+    def _resolve_docker_network(self):
+        explicit = os.environ.get("MAVIS_SCHEMA_DOCKER_NETWORK", "").strip()
+        if explicit:
+            return explicit
+        if not self._docker_network_resolved:
+            self._docker_network_resolved = True
+            # Never use mavis_internal (internal: true has no route to external Aiven PostgreSQL).
+            for candidate in ("mavis_edge", "mavis_default"):
+                probe = subprocess.run(
+                    ["docker", "network", "inspect", candidate],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                if probe.returncode == 0:
+                    self._docker_network = candidate
+                    break
+        return self._docker_network
 
     def run(self, *command, input_data=None, stdin=None, stdout=None):
-        args = ["docker", "run", "--rm", "-i", "--network", "mavis_default"]
+        args = ["docker", "run", "--rm", "-i"]
+        network = self._resolve_docker_network()
+        if network:
+            args.extend(("--network", network))
         for key in self.settings:
             args.extend(("--env", key))
         return subprocess.run(

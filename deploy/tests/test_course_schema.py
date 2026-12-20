@@ -224,6 +224,43 @@ class MigrationTest(unittest.TestCase):
             client.backup.assert_called_once_with(shared)
             self.assertEqual(client.apply.call_count, 2)
 
+    def test_docker_network_resolves_edge_default_or_bridge_fallback(self):
+        # 1. Explicit override takes precedence
+        with patch.dict(os.environ, {"MAVIS_SCHEMA_DOCKER_NETWORK": "custom_net"}, clear=False), \
+             patch.object(module.subprocess, "run") as run:
+            run.return_value = Mock(returncode=0)
+            client = module.PostgresClient({})
+            client.run("psql", "-c", "SELECT 1")
+            cmd = run.call_args.args[0]
+            self.assertIn("--network", cmd)
+            self.assertEqual(cmd[cmd.index("--network") + 1], "custom_net")
+
+        # 2. Auto-detects mavis_edge when present
+        def inspect_edge(cmd, **kwargs):
+            if cmd[:3] == ["docker", "network", "inspect"]:
+                return Mock(returncode=0 if cmd[3] == "mavis_edge" else 1)
+            return Mock(returncode=0)
+
+        with patch.dict(os.environ, {"MAVIS_SCHEMA_DOCKER_NETWORK": ""}, clear=False), \
+             patch.object(module.subprocess, "run", side_effect=inspect_edge) as run:
+            client = module.PostgresClient({})
+            client.run("psql", "-c", "SELECT 1")
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd[cmd.index("--network") + 1], "mavis_edge")
+
+        # 3. Falls back to Docker default bridge (omits --network) when neither mavis_edge nor mavis_default exists
+        def inspect_none(cmd, **kwargs):
+            if cmd[:3] == ["docker", "network", "inspect"]:
+                return Mock(returncode=1)
+            return Mock(returncode=0)
+
+        with patch.dict(os.environ, {"MAVIS_SCHEMA_DOCKER_NETWORK": ""}, clear=False), \
+             patch.object(module.subprocess, "run", side_effect=inspect_none) as run:
+            client = module.PostgresClient({})
+            client.run("psql", "-c", "SELECT 1")
+            cmd = run.call_args.args[0]
+            self.assertNotIn("--network", cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
