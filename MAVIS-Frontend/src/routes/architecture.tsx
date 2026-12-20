@@ -26,6 +26,10 @@ import { LIST_RETURN_SCOPES, readListReturnUrl, resolveBackHref } from "@/lib/li
 import { FlowFrame } from "@/components/mainflow/shell";
 import { ModelFlow } from "@/components/mainflow/model-flow";
 import { useCourseRoadmap } from "@/features/workspaces/course-access";
+import {
+  LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
+  parseLecturerArchitectureOverrides,
+} from "@/features/architecture/lecturer-architecture-overrides";
 export default function ArchitecturePage() {
   return (
     <AppShell>
@@ -72,10 +76,16 @@ export function ArchitectureWorkspace({
     { projectId: state.projectId },
     { enabled: !!state.projectId },
   );
-  const isStudent = session.data?.user?.role === "student";
-  const course = useCourseRoadmap(
-    isStudent ? project.data?.workspaceId ?? "" : "",
+  const lecturerOverrides = useApiQuery(
+    "architectureDocument",
+    {
+      modelId: state.model?.id ?? "",
+      viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
+    },
+    { enabled: !!state.model?.id },
   );
+  const isStudent = session.data?.user?.role === "student";
+  const course = useCourseRoadmap(isStudent ? (project.data?.workspaceId ?? "") : "");
   const [selected, setSelected] = useState<{ modelId: string; elementId: string } | null>(null);
   const id = selected?.modelId === state.model?.id ? (selected?.elementId ?? null) : null;
   const latestEnriched = state.models.find((m) => "origin" in m && m.origin === "RUNTIME_ENRICHED");
@@ -83,10 +93,13 @@ export function ArchitectureWorkspace({
   const currentIsEnriched = Boolean(
     currentSummary && "origin" in currentSummary && currentSummary.origin === "RUNTIME_ENRICHED",
   );
-  const awaitingCourse = isStudent && (project.isPending ||
-    (!!project.data?.workspaceId && course.isPending && course.fetchStatus !== "idle"));
-  const guidedStatic = !currentIsEnriched && (course.data?.guided === true ||
-    (isStudent && !!project.data?.workspaceId && course.isError));
+  const awaitingCourse =
+    isStudent &&
+    (project.isPending ||
+      (!!project.data?.workspaceId && course.isPending && course.fetchStatus !== "idle"));
+  const guidedStatic =
+    !currentIsEnriched &&
+    (course.data?.guided === true || (isStudent && !!project.data?.workspaceId && course.isError));
   return (
     <PageContainer>
       <div className="space-y-2.5">
@@ -99,9 +112,11 @@ export function ArchitectureWorkspace({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-600/30 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-900 dark:border-emerald-500/40 dark:bg-emerald-950/30 dark:text-emerald-200">
             <span>
               <strong className="font-semibold text-emerald-800 dark:text-emerald-300">
-                ⚡ {t("Runtime-Enriched Revision", "Phiên bản giàu dữ liệu Runtime")} {latestEnriched.revision} {t("Available", "khả dụng")}:
+                ⚡ {t("Runtime-Enriched Revision", "Phiên bản giàu dữ liệu Runtime")}{" "}
+                {latestEnriched.revision} {t("Available", "khả dụng")}:
               </strong>{" "}
-              {t("You are viewing Static Revision", "Bạn đang xem Phiên bản Tĩnh")} {state.model.revision}.{" "}
+              {t("You are viewing Static Revision", "Bạn đang xem Phiên bản Tĩnh")}{" "}
+              {state.model.revision}.{" "}
               {t(
                 "Switch to the Runtime-Enriched model to inspect OpenTelemetry-verified service edges and observed sequence traces.",
                 "Hãy chuyển sang mô hình Runtime-Enriched để kiểm tra các kết nối xác thực từ OpenTelemetry và luồng tuần tự thực tế.",
@@ -112,7 +127,8 @@ export function ArchitectureWorkspace({
               className="h-7 bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-500"
               onClick={() => state.selectModel(latestEnriched.id)}
             >
-              {t("Switch to Runtime-Enriched Revision", "Chuyển sang phiên bản Runtime-Enriched")} {latestEnriched.revision} →
+              {t("Switch to Runtime-Enriched Revision", "Chuyển sang phiên bản Runtime-Enriched")}{" "}
+              {latestEnriched.revision} →
             </Button>
           </div>
         )}
@@ -245,11 +261,16 @@ export function ArchitectureWorkspace({
               </div>
             ) : (
               <>
-                {state.model && awaitingCourse && <ArchitectureLoading mode={resolvedMode} loadingRevisions={false} />}
+                {state.model && awaitingCourse && (
+                  <ArchitectureLoading mode={resolvedMode} loadingRevisions={false} />
+                )}
                 {state.model && !awaitingCourse && (
                   <ArchitecturePresentation
                     key={`${state.model.id}:${guidedStatic}`}
                     model={state.model}
+                    lecturerOverrides={parseLecturerArchitectureOverrides(
+                      lecturerOverrides.data?.xml,
+                    )}
                     mode={resolvedMode}
                     selectedId={id}
                     controlledKind={resolvedMode === "diagram" ? diagramKind : undefined}
@@ -261,7 +282,9 @@ export function ArchitectureWorkspace({
                       if (state.model) {
                         const synced = syncSelectionForDiagramKind(state.model, id, nextKind);
                         if (synced !== id) {
-                          setSelected(synced ? { modelId: state.model.id, elementId: synced } : null);
+                          setSelected(
+                            synced ? { modelId: state.model.id, elementId: synced } : null,
+                          );
                         }
                       }
                     }}

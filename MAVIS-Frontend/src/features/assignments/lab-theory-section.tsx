@@ -41,7 +41,7 @@ import {
 import { useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
-import { ArchitecturePresentation } from "@/features/architecture/architecture-presentation";
+import { ArchitecturePresentationWithLecturerOverrides } from "@/features/architecture/architecture-presentation";
 import { DiagramPreview } from "@/features/architecture/diagram-preview";
 import { useCourseAuthoring, useStudentLabContext } from "@/features/workspaces/course-access";
 import { AssignmentSourceDetails } from "./source-picker";
@@ -1406,7 +1406,7 @@ export function LabTheorySection({
                     </div>
                   </div>
                   {modelQuery.data && (c4Tab === "GRAPH" || modelQuery.data.elements.length > 0) ? (
-                    <ArchitecturePresentation
+                    <ArchitecturePresentationWithLecturerOverrides
                       key={`${modelQuery.data.id}:${c4Tab}`}
                       model={modelQuery.data}
                       mode={c4Tab === "GRAPH" ? "graph" : "diagram"}

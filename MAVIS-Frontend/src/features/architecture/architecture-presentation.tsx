@@ -16,14 +16,16 @@ import {
   type GraphCategory,
 } from "./graph-projection";
 import { computeSelectionScopeKey, type SequenceSelectionContext } from "./three-e-content";
-import { useApiQuery } from "@/hooks/use-api";
 import {
   applyLecturerArchitectureOverrides,
+  emptyLecturerArchitectureOverrides,
   LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
   parseLecturerArchitectureOverrides,
+  type LecturerArchitectureOverrides,
 } from "./lecturer-architecture-overrides";
+import { useApiQuery } from "@/hooks/use-api";
 
-type Props = {
+export type ArchitecturePresentationProps = {
   projectId?: string;
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -37,6 +39,7 @@ type Props = {
   onKindChange?: ((kind: DiagramKind, targetServiceId?: string) => void) | undefined;
   hideKindSelector?: boolean | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
+  lecturerOverrides?: LecturerArchitectureOverrides | undefined;
 };
 
 const DEFAULT_GUIDED_HIDDEN_CATEGORIES: GraphCategory[] = [
@@ -60,18 +63,11 @@ export function ArchitecturePresentation({
   onKindChange,
   hideKindSelector = false,
   impactHighlight,
-}: Props) {
-  const lecturerOverrides = useApiQuery("architectureDocument", {
-    modelId: model.id,
-    viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
-  });
+  lecturerOverrides = emptyLecturerArchitectureOverrides(),
+}: ArchitecturePresentationProps) {
   const displayModel = useMemo(
-    () =>
-      applyLecturerArchitectureOverrides(
-        model,
-        parseLecturerArchitectureOverrides(lecturerOverrides.data?.xml),
-      ),
-    [lecturerOverrides.data?.xml, model],
+    () => applyLecturerArchitectureOverrides(model, lecturerOverrides),
+    [lecturerOverrides, model],
   );
   const defaultHiddenCategories = useMemo<GraphCategory[]>(
     () => (guidedStatic ? DEFAULT_GUIDED_HIDDEN_CATEGORIES : []),
@@ -386,6 +382,22 @@ export function ArchitecturePresentation({
       </div>
     </div>
   );
+}
+
+/** Uses the regular AppProvider query path. Keep ArchitecturePresentation itself
+ * provider-free so it remains reusable in static previews and isolated tests. */
+export function ArchitecturePresentationWithLecturerOverrides(
+  props: Omit<ArchitecturePresentationProps, "lecturerOverrides">,
+) {
+  const saved = useApiQuery("architectureDocument", {
+    modelId: props.model.id,
+    viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
+  });
+  const lecturerOverrides = useMemo(
+    () => parseLecturerArchitectureOverrides(saved.data?.xml),
+    [saved.data?.xml],
+  );
+  return <ArchitecturePresentation {...props} lecturerOverrides={lecturerOverrides} />;
 }
 
 function InspectorPanelWrapper({

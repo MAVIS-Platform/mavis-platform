@@ -30,9 +30,12 @@ import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { resolveSystemName } from "@/lib/architecture/system-name";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
-import { ArchitecturePresentation } from "@/features/architecture/architecture-presentation";
+import { ArchitecturePresentationWithLecturerOverrides } from "@/features/architecture/architecture-presentation";
 import { DiagramPreview } from "@/features/architecture/diagram-preview";
-import { useRuntimeSetupReadiness, useStudentLabContext } from "@/features/workspaces/course-access";
+import {
+  useRuntimeSetupReadiness,
+  useStudentLabContext,
+} from "@/features/workspaces/course-access";
 import { AssignmentSourcePicker } from "./source-picker";
 import type { Assignment } from "./requirements";
 
@@ -239,8 +242,7 @@ export function LabSourceSection({
   const lastAutoSavedModelRef = useRef<string>(assignment.referenceSource?.modelId ?? "");
 
   const isPublished = assignment.labOrder != null;
-  const dueAt =
-    assignment.dueAt && assignment.dueAt !== "No deadline" ? assignment.dueAt : null;
+  const dueAt = assignment.dueAt && assignment.dueAt !== "No deadline" ? assignment.dueAt : null;
   const reference = assignment.referenceSource;
   const referenceProject =
     (modelId && pickedVersion?.modelId === modelId ? pickedVersion.projectId : undefined) ||
@@ -313,11 +315,7 @@ export function LabSourceSection({
     cache,
   ]);
 
-  const studentCtx = useStudentLabContext(
-    workspaceId,
-    assignment.id,
-    hasSource,
-  );
+  const studentCtx = useStudentLabContext(workspaceId, assignment.id, hasSource);
   const modelQuery = useApiQuery(
     "model",
     {
@@ -330,13 +328,13 @@ export function LabSourceSection({
   const staticReady = (modelQuery.data?.elements.length ?? 0) > 0;
   const studioConfiguredReady = Boolean(
     readiness.data?.preflightCompatible &&
-      readiness.data?.runnerReady &&
-      (readiness.data?.runnerIssues?.length ?? 0) === 0,
+    readiness.data?.runnerReady &&
+    (readiness.data?.runnerIssues?.length ?? 0) === 0,
   );
   const studioComposeReady = Boolean(
     readiness.data?.preflightCompatible &&
-      !readiness.data?.configured &&
-      (readiness.data?.runnerIssues?.length ?? 0) === 0,
+    !readiness.data?.configured &&
+    (readiness.data?.runnerIssues?.length ?? 0) === 0,
   );
   const studioReady = studioConfiguredReady || studioComposeReady;
   const detectedServices = readiness.data?.detectedServices ?? [];
@@ -553,10 +551,7 @@ export function LabSourceSection({
   const serviceVisualByName = useMemo(
     () =>
       new Map(
-        repoDissection.services.map((s) => [
-          s.name,
-          getNodeVisual(s.name, s.kind, s.technology),
-        ]),
+        repoDissection.services.map((s) => [s.name, getNodeVisual(s.name, s.kind, s.technology)]),
       ),
     [repoDissection.services],
   );
@@ -641,7 +636,10 @@ export function LabSourceSection({
               className="group flex flex-col items-center"
             >
               <span className="flex size-16 items-center justify-center rounded-2xl border-2 border-dashed border-muted-foreground/35 bg-muted/40 text-muted-foreground transition group-hover:scale-[1.04] group-hover:border-primary group-hover:bg-primary/10 group-hover:text-primary">
-                <Plus className="size-8 stroke-[1.75] transition-transform group-hover:rotate-90" aria-hidden="true" />
+                <Plus
+                  className="size-8 stroke-[1.75] transition-transform group-hover:rotate-90"
+                  aria-hidden="true"
+                />
               </span>
               <h2 className="mt-4 text-base font-semibold text-foreground">
                 {t("Import reference repository", "Nhập kho mã nguồn tham chiếu")}
@@ -655,7 +653,10 @@ export function LabSourceSection({
             </button>
           ) : (
             <p className="text-sm text-muted-foreground">
-              {t("This published Lab has no reference repository attached.", "Bài Lab đã công bố này không gắn kho mã nguồn tham chiếu.")}
+              {t(
+                "This published Lab has no reference repository attached.",
+                "Bài Lab đã công bố này không gắn kho mã nguồn tham chiếu.",
+              )}
             </p>
           )}
         </section>
@@ -675,13 +676,9 @@ export function LabSourceSection({
                       {t("Reference Architecture", "Kiến trúc tham chiếu")}
                     </h2>
                     {save.isPending ? (
-                      <Badge variant="outline">
-                        {t("Saving…", "Đang lưu…")}
-                      </Badge>
+                      <Badge variant="outline">{t("Saving…", "Đang lưu…")}</Badge>
                     ) : hasUnsavedSelection ? (
-                      <Badge variant="warning">
-                        {t("Unsaved", "Chưa lưu")}
-                      </Badge>
+                      <Badge variant="warning">{t("Unsaved", "Chưa lưu")}</Badge>
                     ) : reference?.modelId ? (
                       <span
                         role={save.isSuccess ? "status" : undefined}
@@ -716,7 +713,13 @@ export function LabSourceSection({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {reference?.modelId && (
-                  <Button asChild type="button" size="sm" variant="outline" className="h-8 px-2.5 text-xs">
+                  <Button
+                    asChild
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-2.5 text-xs"
+                  >
                     <a
                       href={`/api/backend/assignments/${encodeURIComponent(assignment.id)}/reference-source`}
                       download
@@ -797,7 +800,10 @@ export function LabSourceSection({
                 className="flex flex-col gap-1 px-5 py-3.5 text-left transition hover:bg-emerald-50/60 focus-visible:outline-none dark:hover:bg-slate-800/60"
               >
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                  <Database className="size-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <Database
+                    className="size-3.5 text-emerald-600 dark:text-emerald-400"
+                    aria-hidden="true"
+                  />
                   {t("Data & Messaging", "Dữ liệu & Kênh tin")}
                 </span>
                 <div className="flex items-baseline gap-2">
@@ -816,7 +822,10 @@ export function LabSourceSection({
                 className="flex flex-col gap-1 px-5 py-3.5 text-left transition hover:bg-violet-50/60 focus-visible:outline-none dark:hover:bg-slate-800/60"
               >
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                  <ArrowLeftRight className="size-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                  <ArrowLeftRight
+                    className="size-3.5 text-violet-600 dark:text-violet-400"
+                    aria-hidden="true"
+                  />
                   {t("Connections", "Kết nối")}
                 </span>
                 <div className="flex items-baseline gap-2">
@@ -837,7 +846,10 @@ export function LabSourceSection({
                 className="flex flex-col gap-1 px-5 py-3.5 text-left transition hover:bg-teal-50/60 focus-visible:outline-none dark:hover:bg-slate-800/60"
               >
                 <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400">
-                  <Container className="size-3.5 text-teal-600 dark:text-teal-400" aria-hidden="true" />
+                  <Container
+                    className="size-3.5 text-teal-600 dark:text-teal-400"
+                    aria-hidden="true"
+                  />
                   {t("Docker Deploy", "Docker Deploy")}
                 </span>
                 <div className="flex items-center gap-2">
@@ -845,12 +857,18 @@ export function LabSourceSection({
                     <span className="text-xs text-muted-foreground">…</span>
                   ) : studioConfiguredReady || studioComposeReady ? (
                     <span className="inline-flex items-center gap-1 text-base font-bold text-emerald-700 dark:text-emerald-400">
-                      <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                      <CheckCircle2
+                        className="size-4 text-emerald-600 dark:text-emerald-400"
+                        aria-hidden="true"
+                      />
                       {t("Pass", "Đạt")}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-base font-bold text-amber-700 dark:text-amber-400">
-                      <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                      <AlertTriangle
+                        className="size-4 text-amber-600 dark:text-amber-400"
+                        aria-hidden="true"
+                      />
                       {t("Check", "Kiểm tra")}
                     </span>
                   )}
@@ -872,7 +890,10 @@ export function LabSourceSection({
               </p>
             )}
             {save.error && (
-              <p role="alert" className="border-b border-destructive/20 bg-destructive/5 px-5 py-2 text-xs text-destructive">
+              <p
+                role="alert"
+                className="border-b border-destructive/20 bg-destructive/5 px-5 py-2 text-xs text-destructive"
+              >
                 {getLocalizedErrorMessage(save.error, t("en", "vi") as "vi" | "en")}
               </p>
             )}
@@ -941,14 +962,20 @@ export function LabSourceSection({
 
             {/* Tab Panel Content */}
             <div className="bg-slate-50/60 p-5 dark:bg-background/20">
-              {repoDetailTab === "services" && (
-                modelQuery.isPending ? (
+              {repoDetailTab === "services" &&
+                (modelQuery.isPending ? (
                   <p className="py-4 text-xs text-muted-foreground">
-                    {t("Inspecting repository services and components…", "Đang phân tích các service và thành phần trong repo…")}
+                    {t(
+                      "Inspecting repository services and components…",
+                      "Đang phân tích các service và thành phần trong repo…",
+                    )}
                   </p>
                 ) : repoDissection.services.length === 0 ? (
                   <p className="rounded-xl border border-dashed p-5 text-center text-xs text-muted-foreground">
-                    {t("No top-level services or nodes detected in this snapshot.", "Chưa phát hiện service hay thành phần cấp cao trong bản snapshot này.")}
+                    {t(
+                      "No top-level services or nodes detected in this snapshot.",
+                      "Chưa phát hiện service hay thành phần cấp cao trong bản snapshot này.",
+                    )}
                   </p>
                 ) : (
                   <div className="grid gap-3.5 lg:grid-cols-2">
@@ -974,14 +1001,15 @@ export function LabSourceSection({
                                 </p>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600 dark:text-muted-foreground">
                                   <span className="font-medium">{visual.roleLabel}</span>
-                                  {stackLabel && stackLabel.toLowerCase() !== visual.roleLabel.toLowerCase() && (
-                                    <>
-                                      <span className="text-slate-300 dark:text-border">·</span>
-                                      <span className="font-semibold text-slate-800 dark:text-foreground/90">
-                                        {stackLabel}
-                                      </span>
-                                    </>
-                                  )}
+                                  {stackLabel &&
+                                    stackLabel.toLowerCase() !== visual.roleLabel.toLowerCase() && (
+                                      <>
+                                        <span className="text-slate-300 dark:text-border">·</span>
+                                        <span className="font-semibold text-slate-800 dark:text-foreground/90">
+                                          {stackLabel}
+                                        </span>
+                                      </>
+                                    )}
                                 </div>
                               </div>
                             </div>
@@ -1003,7 +1031,10 @@ export function LabSourceSection({
                                     title={`${dep.target}: ${dep.protocols.join(", ")}`}
                                     className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-border/80 dark:bg-muted/30"
                                   >
-                                    <ArrowRight className="size-3 shrink-0 text-slate-400 dark:text-muted-foreground" aria-hidden="true" />
+                                    <ArrowRight
+                                      className="size-3 shrink-0 text-slate-400 dark:text-muted-foreground"
+                                      aria-hidden="true"
+                                    />
                                     <span className="font-mono font-semibold text-slate-800 dark:text-foreground/90">
                                       {dep.target}
                                     </span>
@@ -1033,40 +1064,60 @@ export function LabSourceSection({
                       );
                     })}
                   </div>
-                )
-              )}
+                ))}
 
-              {repoDetailTab === "connections" && (
-                repoDissection.connections.length === 0 ? (
+              {repoDetailTab === "connections" &&
+                (repoDissection.connections.length === 0 ? (
                   <p className="rounded-xl border border-dashed p-5 text-center text-xs text-muted-foreground">
-                    {t("No inter-service connections detected.", "Chưa phát hiện kết nối giữa các service.")}
+                    {t(
+                      "No inter-service connections detected.",
+                      "Chưa phát hiện kết nối giữa các service.",
+                    )}
                   </p>
                 ) : (
                   <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs dark:border-border/80 dark:bg-card">
                     <table className="w-full text-left text-xs">
                       <thead className="border-b border-slate-200 bg-slate-100/90 text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:border-border/70 dark:bg-slate-900/60 dark:text-slate-300">
                         <tr>
-                          <th className="px-4 py-2.5 font-semibold">{t("Flow", "Luồng kết nối")}</th>
-                          <th className="px-4 py-2.5 font-semibold">{t("Channels", "Giao thức")}</th>
-                          <th className="px-4 py-2.5 text-right font-semibold">{t("Refs", "Lượt")}</th>
+                          <th className="px-4 py-2.5 font-semibold">
+                            {t("Flow", "Luồng kết nối")}
+                          </th>
+                          <th className="px-4 py-2.5 font-semibold">
+                            {t("Channels", "Giao thức")}
+                          </th>
+                          <th className="px-4 py-2.5 text-right font-semibold">
+                            {t("Refs", "Lượt")}
+                          </th>
                           {repoDissection.hasConnectionFiles && (
-                            <th className="px-4 py-2.5 font-semibold">{t("Source", "Tệp nguồn")}</th>
+                            <th className="px-4 py-2.5 font-semibold">
+                              {t("Source", "Tệp nguồn")}
+                            </th>
                           )}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200/80 dark:divide-border/60">
                         {repoDissection.connections.map((conn) => {
-                          const fromDot = serviceVisualByName.get(conn.from)?.dotClass ?? "bg-blue-600 dark:bg-sky-400";
-                          const toDot = serviceVisualByName.get(conn.to)?.dotClass ?? "bg-emerald-600 dark:bg-emerald-400";
+                          const fromDot =
+                            serviceVisualByName.get(conn.from)?.dotClass ??
+                            "bg-blue-600 dark:bg-sky-400";
+                          const toDot =
+                            serviceVisualByName.get(conn.to)?.dotClass ??
+                            "bg-emerald-600 dark:bg-emerald-400";
                           return (
-                            <tr key={conn.key} className="align-middle transition hover:bg-slate-50 dark:hover:bg-muted/25">
+                            <tr
+                              key={conn.key}
+                              className="align-middle transition hover:bg-slate-50 dark:hover:bg-muted/25"
+                            >
                               <td className="px-4 py-2.5">
                                 <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
                                   <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900 dark:text-foreground">
                                     <span className={`size-2 rounded-full ${fromDot}`} />
                                     {conn.from}
                                   </span>
-                                  <ArrowRight className="size-3.5 shrink-0 text-slate-400 dark:text-muted-foreground" aria-hidden="true" />
+                                  <ArrowRight
+                                    className="size-3.5 shrink-0 text-slate-400 dark:text-muted-foreground"
+                                    aria-hidden="true"
+                                  />
                                   <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-foreground/90">
                                     <span className={`size-2 rounded-full ${toDot}`} />
                                     {conn.to}
@@ -1105,14 +1156,16 @@ export function LabSourceSection({
                       </tbody>
                     </table>
                   </div>
-                )
-              )}
+                ))}
 
               {repoDetailTab === "deploy" && (
                 <div className="space-y-4 text-xs">
                   {readiness.isPending ? (
                     <p className="py-3 text-muted-foreground">
-                      {t("Inspecting Docker Compose, Dockerfiles & runtime probes…", "Đang kiểm tra Docker Compose, Dockerfile & health probe…")}
+                      {t(
+                        "Inspecting Docker Compose, Dockerfiles & runtime probes…",
+                        "Đang kiểm tra Docker Compose, Dockerfile & health probe…",
+                      )}
                     </p>
                   ) : readiness.isError ? (
                     <p className="text-destructive">
@@ -1129,9 +1182,15 @@ export function LabSourceSection({
                       >
                         <span className="flex items-center gap-2 font-semibold">
                           {studioConfiguredReady || studioComposeReady ? (
-                            <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                            <CheckCircle2
+                              className="size-4 text-emerald-600 dark:text-emerald-400"
+                              aria-hidden="true"
+                            />
                           ) : (
-                            <AlertTriangle className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                            <AlertTriangle
+                              className="size-4 text-amber-600 dark:text-amber-400"
+                              aria-hidden="true"
+                            />
                           )}
                           {studioConfiguredReady || studioComposeReady
                             ? t("Docker check passed", "Kiểm tra Docker thành công")
@@ -1144,7 +1203,9 @@ export function LabSourceSection({
                               : "bg-amber-600 text-white dark:bg-amber-500/25 dark:text-amber-300"
                           }`}
                         >
-                          {studioConfiguredReady || studioComposeReady ? t("Pass", "Đạt") : t("Check", "Cần kiểm tra")}
+                          {studioConfiguredReady || studioComposeReady
+                            ? t("Pass", "Đạt")
+                            : t("Check", "Cần kiểm tra")}
                         </span>
                       </div>
 
@@ -1165,7 +1226,8 @@ export function LabSourceSection({
                       {composeAppServices.length > 0 && (
                         <div className="space-y-2">
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-muted-foreground">
-                            {t("Application Containers", "Container Ứng dụng")} ({composeAppServices.length})
+                            {t("Application Containers", "Container Ứng dụng")} (
+                            {composeAppServices.length})
                           </p>
                           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                             {composeAppServices.map((svc) => {
@@ -1201,7 +1263,8 @@ export function LabSourceSection({
                       {composeInfraServices.length > 0 && (
                         <div className="space-y-2">
                           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-muted-foreground">
-                            {t("Infrastructure & Sandbox", "Hạ tầng & Sandbox")} ({composeInfraServices.length})
+                            {t("Infrastructure & Sandbox", "Hạ tầng & Sandbox")} (
+                            {composeInfraServices.length})
                           </p>
                           <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                             {composeInfraServices.map((svc) => {
@@ -1255,8 +1318,14 @@ export function LabSourceSection({
                       {repoDissection.configFiles.length > 0 && (
                         <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-2xs dark:border-border/70 dark:bg-card">
                           <p className="flex items-center gap-1.5 font-semibold text-foreground">
-                            <FileCode2 className="size-3.5 text-slate-500 dark:text-muted-foreground" aria-hidden="true" />
-                            {t("Build & Deployment Files Detected", "Tệp build & triển khai phát hiện được")}
+                            <FileCode2
+                              className="size-3.5 text-slate-500 dark:text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                            {t(
+                              "Build & Deployment Files Detected",
+                              "Tệp build & triển khai phát hiện được",
+                            )}
                           </p>
                           <div className="flex flex-wrap gap-1.5">
                             {repoDissection.configFiles.slice(0, 12).map((file) => (
@@ -1329,8 +1398,9 @@ export function LabSourceSection({
             </div>
 
             <div className={previewKind === "GRAPH" ? "min-h-72 p-4" : "min-h-72"}>
-              {modelQuery.data && (previewKind === "GRAPH" || modelQuery.data.elements.length > 0) ? (
-                <ArchitecturePresentation
+              {modelQuery.data &&
+              (previewKind === "GRAPH" || modelQuery.data.elements.length > 0) ? (
+                <ArchitecturePresentationWithLecturerOverrides
                   key={`${modelQuery.data.id}:${previewKind}`}
                   model={modelQuery.data}
                   mode={previewKind === "GRAPH" ? "graph" : "diagram"}
@@ -1352,7 +1422,8 @@ export function LabSourceSection({
                   systemName={resolveSystemName({
                     elements: modelQuery.data?.elements,
                     modelSystemName:
-                      modelQuery.data?.systemName ?? studentCtx.data?.referenceArchitecture?.systemName,
+                      modelQuery.data?.systemName ??
+                      studentCtx.data?.referenceArchitecture?.systemName,
                     repositoryUrl: modelQuery.data?.repositoryUrl ?? reference?.repositoryUrl,
                     explicitSystemName: reference?.projectName ?? assignment.title,
                   })}
@@ -1389,12 +1460,7 @@ export function LabSourceSection({
 
       {onNavigate && (
         <div className="flex justify-end">
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            onClick={() => onNavigate("studio")}
-          >
+          <Button type="button" size="sm" variant="default" onClick={() => onNavigate("studio")}>
             {t("Next", "Tiếp theo")}
             <ArrowRight className="ml-1.5 size-4" aria-hidden="true" />
           </Button>
@@ -1450,7 +1516,10 @@ export function LabSourceSection({
             <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/20 px-5 py-3.5">
               <p className="text-xs text-muted-foreground">
                 {hasUnsavedSelection
-                  ? t("Analysis ready — click Save source to Lab to pin it.", "Đã phân tích xong — bấm Lưu nguồn vào Lab để ghim.")
+                  ? t(
+                      "Analysis ready — click Save source to Lab to pin it.",
+                      "Đã phân tích xong — bấm Lưu nguồn vào Lab để ghim.",
+                    )
                   : ""}
               </p>
               <div className="flex items-center gap-2">

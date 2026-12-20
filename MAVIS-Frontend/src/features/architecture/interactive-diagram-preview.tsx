@@ -14,7 +14,7 @@ import { ErrorState, LoadingState } from "@/components/shared/request-state";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
-import { ArchitecturePresentation } from "./architecture-presentation";
+import { ArchitecturePresentationWithLecturerOverrides } from "./architecture-presentation";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { LecturerArchitectureEditor } from "./lecturer-architecture-editor";
 
@@ -277,7 +277,7 @@ export function InteractiveDiagramPreview({
             </DialogContent>
           </Dialog>
           <div className="rounded-xl border bg-muted/10 p-2 sm:p-3">
-            <ArchitecturePresentation
+            <ArchitecturePresentationWithLecturerOverrides
               model={model.data}
               selectedId={selectedId}
               onSelect={setSelectedId}
