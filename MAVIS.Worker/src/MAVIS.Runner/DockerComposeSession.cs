@@ -1309,12 +1309,27 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             // spawning an extra docker-run curl container on SCALE/SET_LOAD/THROTTLE_CPU adds 3-8s of lag and CPU contention.
             var useLiveProbeOnly = definition.InteractiveStudio && _probeStream is not null
                 && action is "SCALE" or "SET_LOAD" or "THROTTLE_CPU";
-            var afterWorkload = expected && beforeWorkload is not null && !useLiveProbeOnly ? await ExecuteWorkloadAsync(ct) : null;
+            var observationWarnings = new List<string>();
+            HttpScenarioOutcome? afterWorkload = null;
+            if (expected && beforeWorkload is not null && !useLiveProbeOnly)
+            {
+                // 2B LIVE-08: optional post-action observation must not turn an already-verified action into FAILED.
+                try { afterWorkload = await ExecuteWorkloadAsync(ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (RunnerOwnershipLostException) { throw; }
+                catch (RuntimeStageException ex) { observationWarnings.Add("WORKLOAD_OBSERVATION_" + ex.Code); }
+                catch (Exception) { observationWarnings.Add("WORKLOAD_OBSERVATION_FAILED"); }
+            }
             if (afterWorkload is not null)
                 RememberTraceSteps(afterWorkload);
             JsonNode? warmProbeAfter = null;
             if (expected && definition.InteractiveStudio && _probeStream is not null && action is "SCALE" or "SET_LOAD" or "START" or "RESUME" or "THROTTLE_CPU")
-                warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct);
+            {
+                try { warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (RunnerOwnershipLostException) { throw; }
+                catch (Exception) { observationWarnings.Add("PROBE_OBSERVATION_FAILED"); }
+            }
             results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
             if (cpuObservation is not null) AnnotateCpuQuota(results[^1].MetricsAfter, cpuObservation);
             if (action == "SET_LOAD")
@@ -1329,6 +1344,12 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             }
             if (imageObservation is not null) AnnotateImage(results[^1].MetricsAfter, imageObservation);
             if (envObservation is not null) AnnotateEnv(results[^1].MetricsAfter, envObservation);
+            if (observationWarnings.Count > 0)
+            {
+                var warningArray = new JsonArray();
+                foreach (var warning in observationWarnings) warningArray.Add(warning);
+                results[^1].MetricsAfter["observationWarnings"] = warningArray;
+            }
             if (journalEntry is not null && journalActionId is not null)
             {
                 // No heartbeat may race the ACK_PENDING commit: stop and await the heartbeat task first.

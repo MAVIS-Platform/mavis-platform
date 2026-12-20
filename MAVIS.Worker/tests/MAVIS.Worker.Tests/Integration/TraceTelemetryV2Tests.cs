@@ -960,6 +960,43 @@ public sealed class TraceTelemetryV2Tests
     }
 
     [Fact]
+    public async Task OptionalPostActionObservationFailureIsWarningNotActionFailure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-observation-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                Cpus: 1.0, ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("THROTTLE_CPU", "orders", CpuPercent: 50)]);
+            var docker = new FaultActionMockDocker { FailWorkloadAfterCalls = 0 };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+            typeof(DockerComposeSession).GetField("_scenario", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, new HttpScenarioOutcome("s1", "Passed",
+                    [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 4)]));
+
+            var results = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+
+            var action = Assert.Single(results);
+            Assert.True(action.Confirmed);
+            Assert.True(action.MetricsAfter["cpuQuotaVerified"]!.GetValue<bool>());
+            var warnings = action.MetricsAfter["observationWarnings"]!.AsArray();
+            Assert.Contains(warnings, w => w!.GetValue<string>() == "WORKLOAD_OBSERVATION_SCENARIO_CONTAINER_FAILED");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public async Task SetEnvAndSwapVersionEnforceAllowlistsAndWriteActionOverrideFile()
     {
         var root = Path.Combine(Path.GetTempPath(), "mavis-envswap-" + Guid.NewGuid().ToString("N"));
@@ -1175,6 +1212,8 @@ public sealed class TraceTelemetryV2Tests
         public long? ReportNanoCpusOverride { get; set; }
         public string? ReportImageOverride { get; set; }
         public bool ReportEnvMissing { get; set; }
+        public int? FailWorkloadAfterCalls { get; set; }
+        private int _workloadCalls;
         public List<IReadOnlyList<string>> Calls { get; } = [];
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
@@ -1242,6 +1281,9 @@ public sealed class TraceTelemetryV2Tests
 
         public Task<DockerCommandResult> RunWithInputAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, string input, CancellationToken ct)
         {
+            _workloadCalls++;
+            if (FailWorkloadAfterCalls is int threshold && _workloadCalls > threshold)
+                return Task.FromResult(new DockerCommandResult(1, "", "simulated observation failure"));
             var outcome = new HttpScenarioOutcome("s1", "Passed",
                 [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 4)]);
             var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
