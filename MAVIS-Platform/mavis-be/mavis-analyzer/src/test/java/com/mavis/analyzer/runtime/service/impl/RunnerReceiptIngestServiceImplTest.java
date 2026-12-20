@@ -503,6 +503,102 @@ class RunnerReceiptIngestServiceImplTest {
     }
 
     @Test
+    @DisplayName("CHẶNG 12: Independent probe missing parent stays Partial quality but does not poison traceStatus")
+    void independentProbeMissingParentDoesNotForcePartialStatus() {
+        String extTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String extParentSpanId = "0000000000000001";
+        ObjectNode scenarioNode = objectMapper.createObjectNode();
+        ObjectNode stepNode = scenarioNode.putArray("steps").addObject();
+        stepNode.put("id", "step1");
+        stepNode.put("traceId", extTraceId);
+        stepNode.put("parentSpanId", extParentSpanId);
+
+        RunnerCorrelatedSpanDTO scenarioRoot = RunnerCorrelatedSpanDTO.builder()
+                .traceId(extTraceId)
+                .spanId("00f067aa0ba902b7")
+                .parentSpanId(extParentSpanId)
+                .runtimeService("order-service")
+                .modelServiceId(serviceAId.toString())
+                .durationNanoseconds("20000000")
+                .httpStatusCode(200)
+                .build();
+        RunnerCorrelatedSpanDTO probeSpan = RunnerCorrelatedSpanDTO.builder()
+                .traceId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                .spanId("bbbbbbbbbbbbbbbb")
+                .parentSpanId("cccccccccccccccc")
+                .runtimeService("order-service")
+                .modelServiceId(serviceAId.toString())
+                .durationNanoseconds("10000000")
+                .httpStatusCode(200)
+                .build();
+        RunnerTraceCorrelationDTO trace = RunnerTraceCorrelationDTO.builder()
+                .sessionId(sessionId.toString())
+                .modelVersionId(modelVersionId.toString())
+                .spans(List.of(scenarioRoot, probeSpan))
+                .warnings(List.of("MISSING_PARENT_SPAN", "ATTRIBUTES_EVENTS_AND_SPAN_NAMES_OMITTED_FOR_REDACTION"))
+                .build();
+        RunnerOutcomeDTO outcome = RunnerOutcomeDTO.builder()
+                .executionStatus("Completed")
+                .scenarioStatus("Passed")
+                .evidenceStatus("Available")
+                .cleanupStatus("Confirmed")
+                .traceQuality("Partial")
+                .mappingStatus("Mapped")
+                .scenario(scenarioNode)
+                .trace(trace)
+                .build();
+        RunnerReceiptIngestRequestDTO receipt = createValidReceiptBuilder().imageSourceCorrespondence("Verified")
+                .outcome(outcome).build();
+
+        runnerReceiptIngestService.ingestRunnerReceiptAck(sessionId, receipt);
+
+        assertThat(session.getTraceStatus()).isEqualTo("COMPLETE");
+        assertThat(session.getTraceQuality()).isEqualTo("Partial");
+    }
+
+    @Test
+    @DisplayName("CHẶNG 12: Missing parent on a scenario trace still marks traceStatus PARTIAL")
+    void scenarioTraceBrokenInternalParentStillPartial() {
+        String extTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        ObjectNode scenarioNode = objectMapper.createObjectNode();
+        ObjectNode stepNode = scenarioNode.putArray("steps").addObject();
+        stepNode.put("id", "step1");
+        stepNode.put("traceId", extTraceId);
+
+        RunnerCorrelatedSpanDTO scenarioRoot = RunnerCorrelatedSpanDTO.builder()
+                .traceId(extTraceId)
+                .spanId("00f067aa0ba902b7")
+                .parentSpanId("dddddddddddddddd")
+                .runtimeService("order-service")
+                .modelServiceId(serviceAId.toString())
+                .durationNanoseconds("20000000")
+                .httpStatusCode(200)
+                .build();
+        RunnerTraceCorrelationDTO trace = RunnerTraceCorrelationDTO.builder()
+                .sessionId(sessionId.toString())
+                .modelVersionId(modelVersionId.toString())
+                .spans(List.of(scenarioRoot))
+                .warnings(List.of("ATTRIBUTES_EVENTS_AND_SPAN_NAMES_OMITTED_FOR_REDACTION"))
+                .build();
+        RunnerOutcomeDTO outcome = RunnerOutcomeDTO.builder()
+                .executionStatus("Completed")
+                .scenarioStatus("Passed")
+                .evidenceStatus("Available")
+                .cleanupStatus("Confirmed")
+                .traceQuality("Partial")
+                .mappingStatus("Mapped")
+                .scenario(scenarioNode)
+                .trace(trace)
+                .build();
+        RunnerReceiptIngestRequestDTO receipt = createValidReceiptBuilder().imageSourceCorrespondence("Verified")
+                .outcome(outcome).build();
+
+        runnerReceiptIngestService.ingestRunnerReceiptAck(sessionId, receipt);
+
+        assertThat(session.getTraceStatus()).isEqualTo("PARTIAL");
+    }
+
+    @Test
     @DisplayName("CHẶNG 12: StartupFailure (spans rỗng) -> SKIPPED_NO_EVIDENCE, không tạo ModelVersion mới")
     void testIngestRunnerReceipt_StartupFailure_SkippedNoEvidence() {
         RunnerOutcomeDTO outcome = RunnerOutcomeDTO.builder()

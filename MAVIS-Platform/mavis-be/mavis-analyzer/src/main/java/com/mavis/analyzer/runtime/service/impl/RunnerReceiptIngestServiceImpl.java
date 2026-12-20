@@ -253,6 +253,7 @@ public class RunnerReceiptIngestServiceImpl implements RunnerReceiptIngestServic
         Set<String> externalRootSpanIds = new HashSet<>();
         Map<String, JsonNode> externalRootStepByTraceParent = new LinkedHashMap<>();
         Map<String, Integer> traceOrderByTraceId = new LinkedHashMap<>();
+        Set<String> scenarioTraceIds = new HashSet<>();
         Map<String, Integer> stepOrderByStepId = new LinkedHashMap<>();
         if (session.getScenarioConfig() != null && session.getScenarioConfig().path("scenario").path("steps").isArray()) {
             int cfgIdx = 1;
@@ -271,6 +272,7 @@ public class RunnerReceiptIngestServiceImpl implements RunnerReceiptIngestServic
                     String tid = stepNode.get("traceId").asText("").trim().toLowerCase(Locale.ROOT);
                     if (!tid.isEmpty()) {
                         traceOrderByTraceId.putIfAbsent(tid, traceOrdIdx);
+                        scenarioTraceIds.add(tid);
                     }
                 }
                 traceOrdIdx++;
@@ -367,11 +369,19 @@ public class RunnerReceiptIngestServiceImpl implements RunnerReceiptIngestServic
         }
 
         // [CHẶNG 12]: hasBrokenInternalParent
+        // Independent probe traces are outside the scenario capture boundary: their missing parent
+        // is already surfaced as the explicitly non-structural MISSING_PARENT_SPAN warning and as
+        // traceQuality=Partial. Do not reclassify that accepted probe root as a broken internal
+        // parent. A missing parent on an actual scenario trace (which has no such warning) still
+        // makes the trace PARTIAL, and TRACE_TRUNCATED / CAUSAL_CYCLE remain structural.
+        boolean acceptsProbeExternalRoots = warnings.stream().anyMatch("MISSING_PARENT_SPAN"::equalsIgnoreCase);
         boolean hasBrokenInternalParent = false;
         for (RunnerCorrelatedSpanDTO span : spans) {
             if (span.getParentSpanId() != null && !span.getParentSpanId().isBlank()) {
                 String parentKey = (span.getTraceId() + ":" + span.getParentSpanId()).toLowerCase(Locale.ROOT);
-                if (!spanMap.containsKey(parentKey) && !externalRootSpanIds.contains(parentKey)) {
+                String traceKey = span.getTraceId() == null ? "" : span.getTraceId().trim().toLowerCase(Locale.ROOT);
+                boolean acceptedProbeRoot = acceptsProbeExternalRoots && !scenarioTraceIds.contains(traceKey);
+                if (!spanMap.containsKey(parentKey) && !externalRootSpanIds.contains(parentKey) && !acceptedProbeRoot) {
                     hasBrokenInternalParent = true;
                     break;
                 }
