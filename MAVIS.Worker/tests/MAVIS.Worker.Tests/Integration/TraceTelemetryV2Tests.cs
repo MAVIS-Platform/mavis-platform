@@ -1071,6 +1071,39 @@ public sealed class TraceTelemetryV2Tests
     }
 
     [Fact]
+    public async Task T15_ReplicaCrashDuringReadinessIsNotConfirmed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-t15-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("SCALE", "orders", Replicas: 2)]);
+            var docker = new BackToBackStudioDocker { DropOneReplicaAfterReadiness = true };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var action = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(action.Confirmed);
+            Assert.Equal(1, action.ReplicasAfter);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public async Task SwapVersionReadinessFailureRestoresPreviousImageOverride()
     {
         var root = Path.Combine(Path.GetTempPath(), "mavis-swap-rollback-" + Guid.NewGuid().ToString("N"));
@@ -1422,6 +1455,8 @@ public sealed class TraceTelemetryV2Tests
     private sealed class BackToBackStudioDocker : IDockerCommands
     {
         private readonly Dictionary<string, int> _running = new(StringComparer.Ordinal) { ["orders"] = 1, ["payment"] = 1 };
+        public bool DropOneReplicaAfterReadiness { get; set; }
+        private bool _droppedAfterReadiness;
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
         {
@@ -1460,6 +1495,11 @@ public sealed class TraceTelemetryV2Tests
 
         public Task<DockerCommandResult> RunWithInputAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, string input, CancellationToken ct)
         {
+            if (DropOneReplicaAfterReadiness && !_droppedAfterReadiness)
+            {
+                _droppedAfterReadiness = true;
+                _running["orders"] = Math.Max(0, _running["orders"] - 1);
+            }
             var outcome = new HttpScenarioOutcome("s1", "Passed",
                 [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 5)]);
             var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
