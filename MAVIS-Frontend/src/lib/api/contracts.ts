@@ -1169,6 +1169,7 @@ export const contracts = {
       imageData: z.string().max(1500000).optional(),
       videoData: z.string().max(5050000).optional(),
       observedAt: z.string().max(100).optional(),
+      frameId: z.string().max(128).optional(),
     }),
     z.record(z.string(), z.unknown()),
     true,

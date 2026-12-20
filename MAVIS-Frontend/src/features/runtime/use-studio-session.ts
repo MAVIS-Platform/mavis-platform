@@ -164,11 +164,13 @@ export function useStudioSession(sessionId: string) {
     resetFinish();
     resetCancel();
     resetCapture();
+    frameIdsByObservedAtRef.current.clear();
   }, [sessionId, resetAction, resetPrediction, resetFinish, resetCancel, resetCapture]);
 
   const data = state.data;
   const latestObservedAtRef = useRef<string | undefined>(undefined);
   latestObservedAtRef.current = data?.telemetry?.observedAt;
+  const frameIdsByObservedAtRef = useRef<Map<string, string>>(new Map());
   const executionStatus = data?.executionStatus?.toUpperCase() ?? "";
   useEffect(() => {
     setHasSealedReceipt(Boolean(data?.receiptDigest));
@@ -360,6 +362,8 @@ export function useStudioSession(sessionId: string) {
           telemetry?: unknown;
           telemetryReceivedAt?: string;
           frame?: unknown;
+          frameId?: string;
+          sequence?: number;
           executionStatus?: string;
         };
         const parsedTelemetry = contracts.studioState.output.shape.telemetry.safeParse(
@@ -367,6 +371,11 @@ export function useStudioSession(sessionId: string) {
         );
         if (!parsedTelemetry.success || !parsedTelemetry.data) return;
         const nextTelemetry = parsedTelemetry.data;
+        if (typeof payload.frameId === "string" && nextTelemetry.observedAt) {
+          const frameIds = frameIdsByObservedAtRef.current;
+          frameIds.set(nextTelemetry.observedAt, payload.frameId);
+          while (frameIds.size > 20) frameIds.delete(frameIds.keys().next().value as string);
+        }
         const parsedFrame = payload.frame
           ? contracts.studioState.output.shape.telemetryHistory.unwrap().element.safeParse(payload.frame)
           : null;
@@ -671,6 +680,10 @@ export function useStudioSession(sessionId: string) {
     setCapturing(true);
     setDownloadError(null);
     let succeeded = false;
+    const pinnedObservedAt = latestObservedAtRef.current ?? data.telemetry?.observedAt;
+    const pinnedFrameId = pinnedObservedAt
+      ? frameIdsByObservedAtRef.current.get(pinnedObservedAt)
+      : undefined;
     const task = (async () => {
       try {
         const sessionUser = queryClient.getQueryData<ApiResponse<"session">>([
@@ -697,7 +710,8 @@ export function useStudioSession(sessionId: string) {
           explanation: finalExplanation,
           ...(imageData ? { imageData } : {}),
           ...(options?.videoData ? { videoData: options.videoData } : {}),
-          observedAt: latestObservedAtRef.current ?? data.telemetry?.observedAt,
+          ...(pinnedFrameId ? { frameId: pinnedFrameId } : {}),
+          observedAt: pinnedObservedAt,
         });
         const createdId =
           created && typeof created["id"] === "string" ? (created["id"] as string) : null;
