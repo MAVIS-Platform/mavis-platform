@@ -7,6 +7,7 @@ import { ErrorState, LoadingState } from "@/components/shared/request-state";
 import { useApi, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
 import type { ArchitecturalModel } from "@/types/domain";
+import { ArchitectureDiagrams } from "./architecture-diagrams";
 import { DependencyNetwork } from "./dependency-network";
 import {
   emptyTeachingScenario,
@@ -49,7 +50,7 @@ export function ScenarioCanvasEditor({
     viewId: TEACHING_SCENARIO_VIEW,
   });
   const [scenario, setScenario] = useState<TeachingScenario>(emptyTeachingScenario);
-  const [view, setView] = useState<ScenarioView>("GRAPH");
+  const [view, setView] = useState<ScenarioView>("CONTAINER");
   const [sourceId, setSourceId] = useState<string | null>(null);
   const [targetId, setTargetId] = useState<string | null>(null);
   const [label, setLabel] = useState("");
@@ -62,9 +63,10 @@ export function ScenarioCanvasEditor({
 
   const visibleNodes = useMemo(() => nodesForView(model, view), [model, view]);
   const visibleIds = useMemo(() => new Set(visibleNodes.map((node) => node.id)), [visibleNodes]);
-  const canvasModel = useMemo(
-    () => scenarioModel({ ...model, elements: visibleNodes }, scenario),
-    [model, scenario, visibleNodes],
+  const canvasModel = useMemo(() => scenarioModel(model, scenario), [model, scenario]);
+  const graphCanvasModel = useMemo(
+    () => ({ ...canvasModel, elements: visibleNodes }),
+    [canvasModel, visibleNodes],
   );
   const nodeById = useMemo(
     () => new Map(model.elements.map((node) => [node.id, node])),
@@ -77,6 +79,7 @@ export function ScenarioCanvasEditor({
       setTargetId(null);
       return;
     }
+    if (!visibleIds.has(id)) return;
     if (!sourceId || (sourceId && targetId)) {
       setSourceId(id);
       setTargetId(null);
@@ -182,15 +185,26 @@ export function ScenarioCanvasEditor({
       </p>
       <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-h-[520px] overflow-hidden rounded-xl border">
-          <DependencyNetwork
-            model={canvasModel}
-            selectedId={targetId ?? sourceId}
-            onSelect={chooseNode}
-            guidedStatic
-            fillHeight
-            scenarioMode
-            showPresentationOptions={false}
-          />
+          {view === "GRAPH" ? (
+            <DependencyNetwork
+              model={graphCanvasModel}
+              selectedId={targetId ?? sourceId}
+              onSelect={chooseNode}
+              guidedStatic
+              fillHeight
+              scenarioMode
+              showPresentationOptions={false}
+            />
+          ) : (
+            <ArchitectureDiagrams
+              model={canvasModel}
+              selectedId={targetId ?? sourceId}
+              onSelect={chooseNode}
+              guidedStatic
+              controlledKind={view}
+              hideKindSelector
+            />
+          )}
         </div>
         <aside className="space-y-3 rounded-xl border bg-card p-3">
           <div>

@@ -48,7 +48,7 @@ export function InteractiveDiagramPreview({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<PreviewMode>("diagram");
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
-  const [editorOpen, setEditorOpen] = useState(false);
+  const [scenarioEditing, setScenarioEditing] = useState(false);
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -246,9 +246,16 @@ export function InteractiveDiagramPreview({
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" onClick={() => setEditorOpen(true)}>
+              <Button
+                type="button"
+                size="sm"
+                variant={scenarioEditing ? "default" : "outline"}
+                onClick={() => setScenarioEditing((current) => !current)}
+              >
                 <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
-                {t("Edit scenario", "Chỉnh kịch bản")}
+                {scenarioEditing
+                  ? t("Exit scenario edit", "Thoát chỉnh kịch bản")
+                  : t("Edit scenario", "Chỉnh kịch bản")}
               </Button>
               <Button
                 type="button"
@@ -270,31 +277,19 @@ export function InteractiveDiagramPreview({
               </Button>
             </div>
           </div>
-          <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-            <DialogContent className="flex h-[92svh] max-w-[96vw] flex-col overflow-hidden p-0 sm:max-w-[96vw]">
-              <DialogHeader className="shrink-0 border-b px-6 py-5 pr-14">
-                <DialogTitle>{t("Edit scenario canvas", "Chỉnh canvas kịch bản")}</DialogTitle>
-                <DialogDescription>
-                  {t(
-                    "Nodes stay locked to the selected repository revision. You can add, label, and remove teaching scenario relationships without altering source analysis.",
-                    "Node được khóa theo revision repository đã chọn. Bạn có thể thêm, đặt nhãn và xóa liên kết kịch bản giảng dạy mà không thay đổi dữ liệu phân tích nguồn.",
-                  )}
-                </DialogDescription>
-              </DialogHeader>
-              <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-                <ScenarioCanvasEditor model={model.data} />
-              </div>
-            </DialogContent>
-          </Dialog>
-          <div className="rounded-xl border bg-muted/10 p-2 sm:p-3">
-            <ArchitecturePresentationWithLecturerOverrides
-              model={model.data}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              systemName={selectedProject ? repositoryName(selectedProject) : undefined}
-              mode={mode}
-            />
-          </div>
+          {scenarioEditing ? (
+            <ScenarioCanvasEditor model={model.data} onSaved={() => setScenarioEditing(false)} />
+          ) : (
+            <div className="rounded-xl border bg-muted/10 p-2 sm:p-3">
+              <ArchitecturePresentationWithLecturerOverrides
+                model={model.data}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                systemName={selectedProject ? repositoryName(selectedProject) : undefined}
+                mode={mode}
+              />
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <p className="text-xs leading-5 text-muted-foreground">
               {t(
