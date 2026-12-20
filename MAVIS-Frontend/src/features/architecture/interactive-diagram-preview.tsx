@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { GitBranch, Network, PanelsTopLeft, Plus } from "lucide-react";
+import { GitBranch, Network, PanelsTopLeft, Pencil, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +16,7 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { ArchitecturePresentation } from "./architecture-presentation";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
+import { LecturerArchitectureEditor } from "./lecturer-architecture-editor";
 
 type PreviewMode = "diagram" | "graph";
 
@@ -47,6 +48,7 @@ export function InteractiveDiagramPreview({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mode, setMode] = useState<PreviewMode>("diagram");
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -232,6 +234,10 @@ export function InteractiveDiagramPreview({
               </span>
             </div>
             <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" variant="outline" onClick={() => setEditorOpen(true)}>
+                <Pencil className="mr-1.5 size-3.5" aria-hidden="true" />
+                {t("Edit teaching layer", "Chỉnh lớp giảng dạy")}
+              </Button>
               <Button
                 type="button"
                 size="sm"
@@ -252,6 +258,24 @@ export function InteractiveDiagramPreview({
               </Button>
             </div>
           </div>
+          <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+            <DialogContent className="flex h-[92svh] max-w-[96vw] flex-col overflow-hidden p-0 sm:max-w-[96vw]">
+              <DialogHeader className="shrink-0 border-b px-6 py-5 pr-14">
+                <DialogTitle>
+                  {t("Edit architecture for teaching", "Chỉnh kiến trúc phục vụ giảng dạy")}
+                </DialogTitle>
+                <DialogDescription>
+                  {t(
+                    "Your changes are an overlay on the analyzed architecture. They do not alter the repository or source analysis.",
+                    "Các thay đổi là lớp phủ trên kiến trúc đã phân tích, không làm thay đổi repository hoặc dữ liệu phân tích nguồn.",
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+                <LecturerArchitectureEditor model={model.data} />
+              </div>
+            </DialogContent>
+          </Dialog>
           <div className="rounded-xl border bg-muted/10 p-2 sm:p-3">
             <ArchitecturePresentation
               model={model.data}
@@ -264,8 +288,8 @@ export function InteractiveDiagramPreview({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
             <p className="text-xs leading-5 text-muted-foreground">
               {t(
-                "Inspect nodes, relationships, and their evidence above. Editing the generated architecture is not part of this step.",
-                "Hãy kiểm tra node, quan hệ và bằng chứng ở trên. Chỉnh sửa kiến trúc sinh tự động chưa thuộc bước này.",
+                "The analyzed architecture stays read-only. Use the teaching layer to rename, describe, or hide material for learners.",
+                "Kiến trúc đã phân tích luôn chỉ đọc. Dùng lớp giảng dạy để đổi tên, thêm mô tả hoặc ẩn nội dung với sinh viên.",
               )}
             </p>
           </div>

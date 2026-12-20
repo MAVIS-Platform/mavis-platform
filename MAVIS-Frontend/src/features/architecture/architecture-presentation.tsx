@@ -16,6 +16,12 @@ import {
   type GraphCategory,
 } from "./graph-projection";
 import { computeSelectionScopeKey, type SequenceSelectionContext } from "./three-e-content";
+import { useApiQuery } from "@/hooks/use-api";
+import {
+  applyLecturerArchitectureOverrides,
+  LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
+  parseLecturerArchitectureOverrides,
+} from "./lecturer-architecture-overrides";
 
 type Props = {
   projectId?: string;
@@ -55,6 +61,18 @@ export function ArchitecturePresentation({
   hideKindSelector = false,
   impactHighlight,
 }: Props) {
+  const lecturerOverrides = useApiQuery("architectureDocument", {
+    modelId: model.id,
+    viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
+  });
+  const displayModel = useMemo(
+    () =>
+      applyLecturerArchitectureOverrides(
+        model,
+        parseLecturerArchitectureOverrides(lecturerOverrides.data?.xml),
+      ),
+    [lecturerOverrides.data?.xml, model],
+  );
   const defaultHiddenCategories = useMemo<GraphCategory[]>(
     () => (guidedStatic ? DEFAULT_GUIDED_HIDDEN_CATEGORIES : []),
     [guidedStatic],
@@ -79,8 +97,8 @@ export function ArchitecturePresentation({
 
   // Unified projection shared between DependencyNetwork (canvas) and SelectionThreeE (panel)
   const baseProjection = useMemo(
-    () => projectGraphModel(model, expanded, origin),
-    [model, expanded, origin],
+    () => projectGraphModel(displayModel, expanded, origin),
+    [displayModel, expanded, origin],
   );
 
   const projection = useMemo(
@@ -100,8 +118,8 @@ export function ArchitecturePresentation({
   }, [mode, selectedId, projection.model, onSelect]);
 
   const connections = useMemo(
-    () => networkConnections(model, projection.model),
-    [model, projection.model],
+    () => networkConnections(displayModel, projection.model),
+    [displayModel, projection.model],
   );
   const connection =
     mode === "graph" && connectionSelection?.modelId === model.id
@@ -133,7 +151,7 @@ export function ArchitecturePresentation({
       onSelect(null);
       return;
     }
-    const sourceEdge = model.edges.find((edge) => edge.id === id);
+    const sourceEdge = displayModel.edges.find((edge) => edge.id === id);
     if (
       mode !== "graph" ||
       connection ||
@@ -161,12 +179,12 @@ export function ArchitecturePresentation({
 
   const projectedEdge = useMemo(() => {
     if (!selectedId || mode !== "graph" || connection) return undefined;
-    const original = model.edges.find((edge) => edge.id === selectedId);
+    const original = displayModel.edges.find((edge) => edge.id === selectedId);
     if (original && (original.underlyingEdgeIds?.length ?? 0) <= 1) return undefined;
     return projection.model.edges.find(
       (e) => e.id === selectedId || e.underlyingEdgeIds?.includes(selectedId),
     );
-  }, [model, projection, selectedId, mode, connection]);
+  }, [displayModel, projection, selectedId, mode, connection]);
 
   const activeSequenceContext = mode === "diagram" ? sequenceContext : null;
   const workspace = useRef<HTMLDivElement>(null);
@@ -195,7 +213,9 @@ export function ArchitecturePresentation({
     onSelect(null);
     requestAnimationFrame(() =>
       workspace.current
-        ?.querySelector<HTMLElement>('[data-renderer="cytoscape"], iframe[title="draw.io diagram editor"]')
+        ?.querySelector<HTMLElement>(
+          '[data-renderer="cytoscape"], iframe[title="draw.io diagram editor"]',
+        )
         ?.focus({ preventScroll: true }),
     );
   };
@@ -221,21 +241,27 @@ export function ArchitecturePresentation({
               : "min-w-0"
         }
       >
-        <div className={dockOpen
-          ? `min-h-0 min-w-0 flex-1 ${mode === "diagram" ? "overflow-y-auto overscroll-contain" : "overflow-hidden"}`
-          : "min-w-0"}>
+        <div
+          className={
+            dockOpen
+              ? `min-h-0 min-w-0 flex-1 ${mode === "diagram" ? "overflow-y-auto overscroll-contain" : "overflow-hidden"}`
+              : "min-w-0"
+          }
+        >
           {mode === "graph" && !selectedId && !connection && (
             <div className="mb-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
               <p className="text-xs text-foreground">
-                Click any Service node on the graph to open the Component Inspection Drawer (source files, dependencies, evaluation warnings), or click any Edge arrow (A ↔ B) to inspect exact code and config connection evidence.
+                Click any Service node on the graph to open the Component Inspection Drawer (source
+                files, dependencies, evaluation warnings), or click any Edge arrow (A ↔ B) to
+                inspect exact code and config connection evidence.
               </p>
             </div>
           )}
           {mode === "graph" ? (
             <DependencyNetwork
-              key={model.id}
+              key={displayModel.id}
               fillHeight={dockOpen}
-              model={model}
+              model={displayModel}
               selectedId={activeRelationshipId}
               onSelect={(id) => {
                 setConnectionSelection(null);
@@ -275,8 +301,8 @@ export function ArchitecturePresentation({
             />
           ) : (
             <ArchitectureDiagrams
-              key={model.id}
-              model={model}
+              key={displayModel.id}
+              model={displayModel}
               selectedId={selectedId}
               systemName={systemName}
               guidedStatic={guidedStatic}
@@ -307,8 +333,8 @@ export function ArchitecturePresentation({
               docked={dockOpen}
               connection={connection}
               elements={projection.model.elements}
-              model={model}
-              projectId={model.projectId}
+              model={displayModel}
+              projectId={displayModel.projectId}
               onInspect={(id) => {
                 setDrilledSourceEdgeId(null);
                 onSelect(id);
@@ -322,15 +348,15 @@ export function ArchitecturePresentation({
           {selectedId && (
             <SelectionThreeE
               docked={dockOpen}
-              projectId={model.projectId}
+              projectId={displayModel.projectId}
               key={computeSelectionScopeKey({
-                model,
+                model: displayModel,
                 selectedId,
                 projectedEdge,
                 drilledSourceEdgeId,
                 sequenceContext: activeSequenceContext,
               })}
-              model={model}
+              model={displayModel}
               selectedId={selectedId}
               projectedEdge={projectedEdge}
               drilledSourceEdgeId={drilledSourceEdgeId}
