@@ -165,12 +165,14 @@ export function useStudioSession(sessionId: string) {
     resetCancel();
     resetCapture();
     frameIdsByObservedAtRef.current.clear();
+    captureFreezeRef.current = false;
   }, [sessionId, resetAction, resetPrediction, resetFinish, resetCancel, resetCapture]);
 
   const data = state.data;
   const latestObservedAtRef = useRef<string | undefined>(undefined);
   latestObservedAtRef.current = data?.telemetry?.observedAt;
   const frameIdsByObservedAtRef = useRef<Map<string, string>>(new Map());
+  const captureFreezeRef = useRef(false);
   const executionStatus = data?.executionStatus?.toUpperCase() ?? "";
   useEffect(() => {
     setHasSealedReceipt(Boolean(data?.receiptDigest));
@@ -370,6 +372,7 @@ export function useStudioSession(sessionId: string) {
           payload.telemetry,
         );
         if (!parsedTelemetry.success || !parsedTelemetry.data) return;
+        if (captureFreezeRef.current) return;
         const nextTelemetry = parsedTelemetry.data;
         if (typeof payload.frameId === "string" && nextTelemetry.observedAt) {
           const frameIds = frameIdsByObservedAtRef.current;
@@ -677,8 +680,15 @@ export function useStudioSession(sessionId: string) {
   ): Promise<boolean> {
     const finalExplanation = (options?.explanationOverride ?? explanation).trim();
     if (!data || !finalExplanation || capturePromiseRef.current) return false;
+    // LIVE-05: freeze the rendered frame while capturing so the screenshot, pinned telemetry
+    // frameId and evaluation all describe the same frame; SSE resumes in finally.
+    captureFreezeRef.current = true;
     setCapturing(true);
     setDownloadError(null);
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+      else resolve();
+    });
     let succeeded = false;
     const pinnedObservedAt = latestObservedAtRef.current ?? data.telemetry?.observedAt;
     const pinnedFrameId = pinnedObservedAt
@@ -732,6 +742,7 @@ export function useStudioSession(sessionId: string) {
         setDownloadError(normalizeError(error));
       } finally {
         capturePromiseRef.current = null;
+        captureFreezeRef.current = false;
         setCapturing(false);
       }
     })();
