@@ -64,8 +64,9 @@ export function InteractiveDiagramPreview({
     () => [...(versions.data ?? [])].sort((a, b) => b.revision - a.revision),
     [versions.data],
   );
-  const selectedVersion = orderedVersions.find((version) => version.id === modelId);
   const latestVersion = orderedVersions[0];
+  const selectedVersion =
+    orderedVersions.find((version) => version.id === modelId) ?? latestVersion;
   const isPrepared = Boolean(
     selectedVersion &&
     (preparedVersions.data ?? []).some(
@@ -74,10 +75,10 @@ export function InteractiveDiagramPreview({
   );
 
   useEffect(() => {
-    if (!latestVersion || modelId) return;
-    setModelId(latestVersion.id);
+    if (!selectedVersion || modelId) return;
+    setModelId(selectedVersion.id);
     setSelectedId(null);
-  }, [latestVersion, modelId]);
+  }, [modelId, selectedVersion]);
 
   useEffect(() => {
     if (!selectedVersion || !modelId || !onModelSelected) return;
