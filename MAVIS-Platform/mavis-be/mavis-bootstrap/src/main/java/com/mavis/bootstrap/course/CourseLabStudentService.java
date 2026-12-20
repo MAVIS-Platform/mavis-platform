@@ -9,6 +9,7 @@ import com.mavis.analyzer.runtime.dto.RuntimeSessionResponseDTO;
 import com.mavis.analyzer.runtime.service.RuntimePlanningService;
 import com.mavis.analyzer.runtime.service.RuntimeSessionService;
 import com.mavis.analyzer.runtime.service.RuntimeStudioService;
+import com.mavis.analyzer.runtime.util.SecretRedactor;
 import com.mavis.common.entity.Assignment;
 import com.mavis.common.entity.DiagramVersion;
 import com.mavis.common.entity.EvaluationFinding;
@@ -343,6 +344,7 @@ public class CourseLabStudentService {
                        rs.runner_receipt_json IS NOT NULL AS has_receipt,
                        rs.recovery_result_json::text AS recovery_result_json,
                        rs.runner_receipt_json #> '{outcome,diagnostics}' AS outcome_diagnostics,
+                       rs.runner_receipt_json -> 'outcome' -> 'scenario' AS outcome_scenario,
                        rs.runner_receipt_json #> '{outcome,trace,warnings}' AS trace_warnings,
                        rs.runner_receipt_json -> 'infrastructureActions' AS infrastructure_actions,
                        rs.studio_control -> 'actions' AS studio_actions
@@ -363,6 +365,7 @@ public class CourseLabStudentService {
         JsonNode scenarioConfig = readSummaryJson(rs.getString("scenario_config_json"));
         JsonNode recovery = readSummaryJson(rs.getString("recovery_result_json"));
         JsonNode outcomeDiagnostics = readSummaryJson(rs.getString("outcome_diagnostics"));
+        JsonNode outcomeScenario = readSummaryJson(rs.getString("outcome_scenario"));
         JsonNode warnings = readSummaryJson(rs.getString("trace_warnings"));
         JsonNode actualActions = readSummaryJson(rs.getString("infrastructure_actions"));
         JsonNode studioActions = readSummaryJson(rs.getString("studio_actions"));
@@ -397,6 +400,11 @@ public class CourseLabStudentService {
 
         String executionStatus = rs.getString("execution_status");
         String scenarioStatus = rs.getString("scenario_status");
+        // Keep the list DTO failureReason identical to the full session DTO: derive the first failed
+        // scenario step from the small pinned + outcome step slices before falling back to status.
+        if (failureReason == null) {
+            failureReason = deriveStepFailureReason(scenarioConfig, outcomeScenario);
+        }
         if (failureReason == null) {
             String exec = executionStatus == null ? "" : executionStatus.toUpperCase(Locale.ROOT);
             String scen = scenarioStatus == null ? "" : scenarioStatus.toUpperCase(Locale.ROOT);
@@ -408,7 +416,7 @@ public class CourseLabStudentService {
                         : "Runtime session exceeded the execution deadline.";
             } else if ("FAILED".equals(exec) || "FAILED".equals(scen)) {
                 failureReason = !diagnostics.isEmpty()
-                        ? diagnostics.get(0)
+                        ? humanizeSummaryDiagnostic(diagnostics.get(0))
                         : "Runtime execution failed before scenario verification completed.";
             }
         }
@@ -507,6 +515,98 @@ public class CourseLabStudentService {
             }
         }
         return false;
+    }
+
+    static String deriveStepFailureReason(JsonNode scenarioConfig, JsonNode outcomeScenario) {
+        if (outcomeScenario == null || !outcomeScenario.isObject()) return null;
+        JsonNode outcomeSteps = outcomeScenario.path("steps");
+        if (!outcomeSteps.isArray()) return null;
+        Map<String, JsonNode> pinned = new LinkedHashMap<>();
+        JsonNode defs = scenarioConfig == null ? null : scenarioConfig.path("scenario").path("steps");
+        if (defs != null && defs.isArray()) {
+            int defIdx = 1;
+            for (JsonNode def : defs) {
+                if (def != null && def.isObject()) {
+                    String id = summaryFirstNonBlank(summaryText(def, "id"), "step-" + defIdx);
+                    pinned.put(id, def);
+                }
+                defIdx++;
+            }
+        }
+        int idx = 1;
+        for (JsonNode out : outcomeSteps) {
+            if (out == null || !out.isObject()) continue;
+            String id = summaryFirstNonBlank(summaryText(out, "stepId"), summaryText(out, "id"));
+            if (id == null) id = "step-" + idx;
+            JsonNode def = pinned.get(id);
+            String rawStatus = summaryText(out, "status");
+            String stepStatus = rawStatus == null ? "" : rawStatus.trim().toUpperCase(Locale.ROOT);
+            if ("TIMEDOUT".equals(stepStatus) || "TIMEOUT".equals(stepStatus)) stepStatus = "TIMED_OUT";
+            String failure = null;
+            if ("FAILED".equals(stepStatus)) {
+                Integer statusCode = out.hasNonNull("statusCode") && out.get("statusCode").isInt()
+                        ? out.get("statusCode").asInt() : null;
+                boolean allowClientError = def != null && def.path("allowClientError").asBoolean(false);
+                Integer expectedStatus = def != null && def.path("expectedStatus").isInt()
+                        ? def.get("expectedStatus").asInt() : null;
+                if (statusCode != null) {
+                    failure = allowClientError
+                            ? "HTTP " + statusCode + " (expected 2xx-4xx)"
+                            : "HTTP " + statusCode + (expectedStatus != null ? " (expected " + expectedStatus + ")" : "");
+                } else {
+                    failure = "Request failed before receiving an HTTP response";
+                }
+            } else if ("TIMED_OUT".equals(stepStatus)) {
+                failure = "HTTP step timed out before response completed";
+            }
+            if (failure != null) {
+                String method = def != null ? summaryText(def, "method") : null;
+                String rawPath = def != null ? summaryText(def, "path") : null;
+                String path = rawPath != null ? SecretRedactor.redactString(rawPath) : null;
+                String service = def != null ? summaryText(def, "service") : null;
+                String label = (method != null ? method + " " : "")
+                        + (path != null ? path : (service != null ? service : id));
+                return "Step " + id + " (" + label + "): " + failure;
+            }
+            idx++;
+        }
+        return null;
+    }
+
+    private static String humanizeSummaryDiagnostic(String code) {
+        if (code == null || code.isBlank()) return "Runtime execution failed.";
+        String upper = code.toUpperCase(Locale.ROOT);
+        if (upper.startsWith("LOCAL_IMAGE_MISSING_") || upper.contains("IMAGE_NOT_FOUND")) {
+            return "Required Docker image is missing on the Runner host (" + code + "). Click Sync Docker to rebuild.";
+        }
+        if (upper.contains("OUT_OF_MEMORY")) {
+            return "A sandbox container ran out of memory during startup (" + code + ").";
+        }
+        if (upper.startsWith("CONTAINER_EXITED_") || upper.contains("CONTAINER_EXITED")) {
+            return "A sandbox container exited unexpectedly during startup (" + code + "). Inspect container logs below.";
+        }
+        if (upper.startsWith("CONTAINER_UNHEALTHY_") || upper.contains("CONTAINER_UNHEALTHY")) {
+            return "A sandbox container failed its Docker health check (" + code + "). Inspect container logs below.";
+        }
+        if (upper.contains("WAITUNTILREADY") || upper.contains("READINESS")) {
+            return "Container readiness probe did not become healthy before timeout (" + code + ").";
+        }
+        if (upper.startsWith("INSTRUMENTATION_")) {
+            return "OpenTelemetry instrumentation bundle is unavailable or mismatched on the Runner host (" + code + ").";
+        }
+        if (upper.contains("OCI_RUNTIME_UNAVAILABLE")) {
+            return "Configured kernel sandbox runtime (gVisor/runsc) is not installed on the Runner host (" + code + ").";
+        }
+        if (upper.contains("RUNNER_DISPATCH_TIMEOUT")) {
+            return "No Runner worker picked up the session before the dispatch timeout (" + code + ").";
+        }
+        if (upper.contains("PREPAREANDSTART") || upper.contains("COMPOSE") || upper.startsWith("DOCKER_UP_")) {
+            return "Sandbox container startup failed (" + code + ").";
+        }
+        if (upper.contains("RUNNER_UNAVAILABLE")) {
+            return "Runtime runner is unavailable on the host (" + code + ").";
+        }
+        return code;
     }
 
     private static String summaryText(JsonNode node, String field) {

@@ -673,4 +673,23 @@ class CourseLabStudentServiceTest {
         assertThat(topLevelTxCount.get()).isEqualTo(2);
         assertThat(imageCheckWasOutsideTx.get()).isTrue();
     }
+    @Test
+    void deriveStepFailureReasonMatchesFullDtoContract() {
+        ObjectMapper om = new ObjectMapper();
+        ObjectNode config = om.createObjectNode();
+        var steps = config.putObject("scenario").putArray("steps");
+        steps.addObject().put("id", "studio-baseline-0").put("method", "GET")
+                .put("path", "/api/v1/checkout/live-flow").put("expectedStatus", 200);
+        ObjectNode outcome = om.createObjectNode();
+        outcome.putArray("steps").addObject().put("stepId", "studio-baseline-0")
+                .put("status", "Failed").put("statusCode", 503);
+        assertThat(CourseLabStudentService.deriveStepFailureReason(config, outcome))
+                .isEqualTo("Step studio-baseline-0 (GET /api/v1/checkout/live-flow): HTTP 503 (expected 200)");
+
+        ObjectNode timedOut = om.createObjectNode();
+        timedOut.putArray("steps").addObject().put("stepId", "studio-baseline-0").put("status", "TimedOut");
+        assertThat(CourseLabStudentService.deriveStepFailureReason(config, timedOut))
+                .isEqualTo("Step studio-baseline-0 (GET /api/v1/checkout/live-flow): HTTP step timed out before response completed");
+    }
+
 }
