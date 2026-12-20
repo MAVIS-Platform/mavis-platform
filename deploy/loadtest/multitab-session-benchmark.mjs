@@ -9,11 +9,17 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const playwrightPath = path.resolve(process.cwd(), "MAVIS-Frontend/node_modules/playwright");
-const { chromium } = require(fs.existsSync(playwrightPath) ? playwrightPath : "playwright");
+const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const playwrightCandidates = [
+  path.resolve(process.cwd(), "MAVIS-Frontend/node_modules/playwright"),
+  path.resolve(scriptDir, "../../MAVIS-Frontend/node_modules/playwright"),
+];
+const resolvedPlaywright = playwrightCandidates.find((p) => fs.existsSync(p)) || "playwright";
+const { chromium } = require(resolvedPlaywright);
 
 function parseArgs(argv) {
   const opts = {
@@ -57,6 +63,7 @@ async function loginPage(page, baseUrl, email, password) {
 async function readMetrics(context, page) {
   try {
     const cdp = await context.newCDPSession(page);
+    await cdp.send("Performance.enable");
     const { metrics } = await cdp.send("Performance.getMetrics");
     const map = Object.fromEntries(metrics.map((m) => [m.name, m.value]));
     return {
@@ -93,6 +100,7 @@ async function main() {
     concurrentBurstRequests: 0,
     server5xxCount: 0,
     consoleErrorCount: 0,
+    postLogoutConsoleMessages: 0,
     memoryMetrics: null,
   };
 
@@ -139,13 +147,17 @@ async function main() {
     {
       const ctx = await browser.newContext();
       const pages = [];
+      let loggingOut = false;
       for (let i = 0; i < opts.tabs; i++) {
         const p = await ctx.newPage();
         p.on("response", (r) => {
           if (r.status() >= 500 && r.url().startsWith(opts.baseUrl)) results.server5xxCount++;
         });
         p.on("console", (m) => {
-          if (m.type() === "error") results.consoleErrorCount++;
+          if (m.type() === "error") {
+            if (loggingOut) results.postLogoutConsoleMessages++;
+            else results.consoleErrorCount++;
+          }
         });
         pages.push(p);
       }
@@ -186,6 +198,7 @@ async function main() {
       results.memoryMetrics = await readMetrics(ctx, pages[0]);
 
       // Measure cross-tab logout sync latency: signOut from Tab 1 + broadcast exact AuthSyncEvent
+      loggingOut = true;
       const t0 = performance.now();
       await pages[1].evaluate(async () => {
         await fetch("/api/mavis/signOut", { method: "POST", credentials: "include" });

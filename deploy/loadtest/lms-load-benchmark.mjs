@@ -23,6 +23,7 @@ function parseArgs(argv) {
     rampUpSec: 3,
     readOnly: false,
     allowProdReadonly: false,
+    publicOnly: false,
     timeoutMs: 10000,
     email: process.env.MAVIS_BENCH_EMAIL || "",
     password: process.env.MAVIS_BENCH_PASSWORD || "",
@@ -52,6 +53,7 @@ function parseArgs(argv) {
     else if (arg.startsWith("--out-md=")) opts.outMd = arg.slice(9);
     else if (arg === "--read-only") opts.readOnly = true;
     else if (arg === "--allow-prod-readonly") opts.allowProdReadonly = true;
+    else if (arg === "--public-only") opts.publicOnly = true;
     else if (arg === "--help" || arg === "-h") {
       console.log("Usage: node lms-load-benchmark.mjs --base-url <url> --concurrency <n> --duration <s> [--read-only] [--allow-prod-readonly] [--email <e> --password <p>] [--out-json <f>] [--out-md <f>]");
       process.exit(0);
@@ -113,7 +115,7 @@ function buildTargets(opts, cookie) {
         name: "GET /api/mavis/catalogCourses",
         weight: 3,
         method: "GET",
-        path: `/api/mavis/catalogCourses?input=${encodeURIComponent(JSON.stringify({ q: "" }))}`,
+        path: `/api/mavis/catalogCourses?input=${encodeURIComponent(JSON.stringify({ q: "", sort: "NEWEST", page: 0, size: 12 }))}`,
         headers: commonHeaders,
       },
       {
@@ -127,7 +129,7 @@ function buildTargets(opts, cookie) {
         name: "GET /api/mavis/notifications",
         weight: 2,
         method: "GET",
-        path: "/api/mavis/notifications",
+        path: `/api/mavis/notifications?input=${encodeURIComponent(JSON.stringify({ page: 0, size: 20, unreadOnly: false }))}`,
         headers: commonHeaders,
       },
       {
@@ -147,6 +149,10 @@ function buildTargets(opts, cookie) {
         headers: commonHeaders,
       });
     }
+  } else if (opts.publicOnly) {
+    targets.push(
+      { name: "GET /", weight: 2, method: "GET", path: "/", headers: {} },
+    );
   } else {
     targets.push(
       { name: "GET /api/mavis/session", weight: 1, method: "GET", path: "/api/mavis/session", headers: {} },
