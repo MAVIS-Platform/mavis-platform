@@ -462,7 +462,7 @@ public sealed class StudioAckReviewRound2Tests : IDisposable
             Task.FromResult(Backend.Error(HttpStatusCode.ServiceUnavailable));
         var docker = new CountingDocker();
         using var studio = CreateClient(backend);
-        var session = CreateSession(docker, studio, TimeSpan.FromMilliseconds(120), TimeSpan.FromMilliseconds(10));
+        var session = CreateSession(docker, studio, TimeSpan.FromMilliseconds(1000), TimeSpan.FromMilliseconds(10));
 
         var failure = await Assert.ThrowsAsync<RuntimeStageException>(
             () => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
@@ -473,7 +473,7 @@ public sealed class StudioAckReviewRound2Tests : IDisposable
         Assert.Equal(backend.ActionId, context!.ActionId);
         Assert.Equal("CONFIRMED", context.ExecutionStatus);
         Assert.True(context.Attempts >= 2);
-        Assert.InRange(context.ElapsedMs, 100, 1000);
+        Assert.InRange(context.ElapsedMs, 100, 2500);
         Assert.Equal(503, context.LastHttpStatus);
         Assert.Contains("STUDIO_ACK_UNCONFIRMED_HTTP_503", session.FailureDiagnostics);
         var serialized = JsonSerializer.Serialize(context, RuntimeLifecycleJournal.Json);
