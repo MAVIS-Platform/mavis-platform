@@ -960,6 +960,38 @@ public sealed class TraceTelemetryV2Tests
     }
 
     [Fact]
+    public async Task UnhealthyReplicaBlocksActionConfirmation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-healthy-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                Cpus: 1.0, ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("THROTTLE_CPU", "orders", CpuPercent: 50)]);
+            var docker = new FaultActionMockDocker { Health = "unhealthy" };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var observed = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(observed.Confirmed);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public async Task OptionalPostActionObservationFailureIsWarningNotActionFailure()
     {
         var root = Path.Combine(Path.GetTempPath(), "mavis-observation-" + Guid.NewGuid().ToString("N"));
@@ -1212,6 +1244,7 @@ public sealed class TraceTelemetryV2Tests
         public long? ReportNanoCpusOverride { get; set; }
         public string? ReportImageOverride { get; set; }
         public bool ReportEnvMissing { get; set; }
+        public string Health { get; set; } = "healthy";
         public int? FailWorkloadAfterCalls { get; set; }
         private int _workloadCalls;
         public List<IReadOnlyList<string>> Calls { get; } = [];
@@ -1272,7 +1305,7 @@ public sealed class TraceTelemetryV2Tests
                     }
                     return Task.FromResult(new DockerCommandResult(0, ""));
                 }
-                if (args.Contains("ps")) return Task.FromResult(new DockerCommandResult(0, $"orders-1|{_state}\n"));
+                if (args.Contains("ps")) return Task.FromResult(new DockerCommandResult(0, $"orders-1|{_state}|{Health}\n"));
                 if (args.Contains("pause")) { _state = "paused"; return Task.FromResult(new DockerCommandResult(0, "")); }
                 if (args.Contains("unpause")) { _state = "running"; return Task.FromResult(new DockerCommandResult(0, "")); }
             }

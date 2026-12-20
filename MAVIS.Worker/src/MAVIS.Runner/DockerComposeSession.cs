@@ -1261,6 +1261,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 "SWAP_VERSION" => after.running >= 1 && !string.IsNullOrEmpty(imageAfter),
                 _ => before.running > 0 && after.running == item.Replicas && before.running != after.running
             };
+            // 2B LIVE-07: a RUNNING replica reported unhealthy by its Docker healthcheck must block confirmation.
+            if (expected && after.unhealthy > 0) expected = false;
             var skipReadinessForScaleDown = action == "SCALE" && item.Replicas < before.running;
             if (expected && !skipReadinessForScaleDown && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
             {
@@ -1385,7 +1387,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         }
         return results;
 
-        static JsonObject Metrics((int total, int running, int paused, string[] runningIds, string[] pausedIds, string[] allIds) value, HttpScenarioOutcome? workload,
+        static JsonObject Metrics((int total, int running, int paused, string[] runningIds, string[] pausedIds, string[] allIds, int unhealthy) value, HttpScenarioOutcome? workload,
             int? cpuPercent, double? appliedCpus, int? targetRps, string? envKey, string? envValue, string? image, JsonNode? liveProbe)
         {
             var metrics = new JsonObject
@@ -1463,11 +1465,12 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         return false;
     }
 
-    private async Task<(int total, int running, int paused, string[] runningIds, string[] pausedIds, string[] allIds)> ReadServiceState(string service, CancellationToken ct)
+    private async Task<(int total, int running, int paused, string[] runningIds, string[] pausedIds, string[] allIds, int unhealthy)> ReadServiceState(string service, CancellationToken ct)
     {
-        var ps = await Require(["ps", "--all", "--format", "{{.ID}}|{{.State}}", service], ct);
+        var ps = await Require(["ps", "--all", "--format", "{{.ID}}|{{.State}}|{{.Health}}", service], ct);
         var total = 0;
         var paused = 0;
+        var unhealthy = 0;
         var runningIds = new List<string>();
         var pausedIds = new List<string>();
         var allIds = new List<string>();
@@ -1480,14 +1483,17 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             allIds.Add(id);
             var state = parts.Length > 1 ? parts[1].Trim() : "";
             if (state.Equals("running", StringComparison.OrdinalIgnoreCase))
+            {
                 runningIds.Add(id);
+                if (parts.Length > 2 && "unhealthy".Equals(parts[2].Trim(), StringComparison.OrdinalIgnoreCase)) unhealthy++;
+            }
             else if (state.Equals("paused", StringComparison.OrdinalIgnoreCase))
             {
                 paused++;
                 pausedIds.Add(id);
             }
         }
-        return (total, runningIds.Count, paused, runningIds.ToArray(), pausedIds.ToArray(), allIds.ToArray());
+        return (total, runningIds.Count, paused, runningIds.ToArray(), pausedIds.ToArray(), allIds.ToArray(), unhealthy);
     }
 
     /// <summary>
