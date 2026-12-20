@@ -293,11 +293,12 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                             if (pct is < 10 or >= 100 || !definition.Profile.Applications.ContainsKey(svc)) continue;
                             var state = await ReadServiceState(svc, effectiveCt);
                             if (state.runningIds.Length == 0) continue;
-                            var baseCpus = Volatile.Read(ref _currentBaseCpus);
-                            var applied = Math.Min(baseCpus, Math.Max(0.05, Math.Round(baseCpus * pct / 100.0, 2)));
-                            var cpuArg = applied.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                            var updated = await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(state.runningIds).ToArray(), _directory!, 15, effectiveCt);
-                            if (updated.ExitCode == 0) _activeCpuLimits[svc] = pct;
+                            var observation = await ApplyAndVerifyCpuQuotaAsync(svc, pct, state.runningIds, effectiveCt);
+                            if (!observation.Verified)
+                                throw new RuntimeStageException(observation.Error == "DOCKER_UPDATE_FAILED"
+                                    ? "DOCKER_UPDATE_FAILED" : "CPU_QUOTA_NOT_VERIFIED");
+                            _activeCpuLimits[svc] = pct;
+                            _cpuQuotaObservations[svc] = observation;
                         }
                     }
                     await CheckpointAsync("RUNNING", 2, effectiveCt);
@@ -1149,6 +1150,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             // Spring Boot + OTel javaagent + Kafka/RabbitMQ replicas can take ~65s under load to pass healthchecks cleanly.
             var actionWaitTimeout = ComposeOverrideBuilder.IsKernelSandboxedRuntime(IsolationRuntime) ? "150" : "120";
             double? appliedCpus = null;
+            CpuQuotaObservation? cpuObservation = null;
             int? rpsBefore = null;
             int? rpsAfter = null;
             string? appliedEnvKey = null;
@@ -1162,13 +1164,18 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             else if (action == "THROTTLE_CPU")
             {
                 if (before.runningIds.Length == 0) throw new RuntimeStageException("INFRASTRUCTURE_ACTION_UNCONFIRMED");
-                var baseCpus = Volatile.Read(ref _currentBaseCpus);
-                appliedCpus = Math.Min(baseCpus, Math.Max(0.05, Math.Round(baseCpus * item.CpuPercent!.Value / 100.0, 2)));
-                var cpuArg = appliedCpus.Value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                var updated = await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(before.runningIds).ToArray(), _directory!, 15, ct);
-                if (updated.ExitCode != 0) throw new RuntimeStageException("DOCKER_UPDATE_FAILED");
-                if (item.CpuPercent!.Value < 100) _activeCpuLimits[service] = item.CpuPercent.Value;
-                else _activeCpuLimits.TryRemove(service, out _);
+                cpuObservation = await ApplyAndVerifyCpuQuotaAsync(service, item.CpuPercent!.Value, before.runningIds, ct);
+                if (!cpuObservation.Verified)
+                    throw new RuntimeStageException(cpuObservation.Error == "DOCKER_UPDATE_FAILED"
+                        ? "DOCKER_UPDATE_FAILED" : "CPU_QUOTA_NOT_VERIFIED");
+                appliedCpus = cpuObservation.ExpectedCpus;
+                if (item.CpuPercent.Value < 100) {
+                    _activeCpuLimits[service] = item.CpuPercent.Value;
+                    _cpuQuotaObservations[service] = cpuObservation;
+                } else {
+                    _activeCpuLimits.TryRemove(service, out _);
+                    _cpuQuotaObservations.TryRemove(service, out _);
+                }
             }
             else if (action == "SET_LOAD")
             {
@@ -1268,13 +1275,17 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     expected = after.running >= 1;
                 }
             }
-            if (expected && action == "SCALE" && after.runningIds.Length > 0
-                && _activeCpuLimits.TryGetValue(service, out var persistedPct) && persistedPct < 100)
+            // 2A: SCALE adds containers (and SET_ENV/SWAP_VERSION recreate them) without the previous
+            // CPU quota; re-apply it and verify every running replica. A failed verification must not
+            // be reported as a confirmed action.
+            if (expected && after.runningIds.Length > 0
+                && _activeCpuLimits.TryGetValue(service, out var persistedPct) && persistedPct < 100
+                && action is "SCALE" or "SET_ENV" or "SWAP_VERSION")
             {
-                var scaleBaseCpus = Volatile.Read(ref _currentBaseCpus);
-                var reapplied = Math.Min(scaleBaseCpus, Math.Max(0.05, Math.Round(scaleBaseCpus * persistedPct / 100.0, 2)));
-                var cpuArg = reapplied.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(after.runningIds).ToArray(), _directory!, 15, ct);
+                cpuObservation = await ApplyAndVerifyCpuQuotaAsync(service, persistedPct, after.runningIds, ct);
+                _cpuQuotaObservations[service] = cpuObservation;
+                appliedCpus = cpuObservation.ExpectedCpus;
+                if (!cpuObservation.Verified) expected = false;
             }
             var performedAt = DateTimeOffset.UtcNow;
             results.Add(new(action, service, before.running, after.running,
@@ -1292,6 +1303,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (expected && definition.InteractiveStudio && _probeStream is not null && action is "SCALE" or "SET_LOAD" or "START" or "RESUME" or "THROTTLE_CPU")
                 warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct);
             results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
+            if (cpuObservation is not null) AnnotateCpuQuota(results[^1].MetricsAfter, cpuObservation);
             if (journalEntry is not null && journalActionId is not null)
             {
                 // No heartbeat may race the ACK_PENDING commit: stop and await the heartbeat task first.
@@ -1432,7 +1444,61 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         return (total, runningIds.Count, paused, runningIds.ToArray(), pausedIds.ToArray(), allIds.ToArray());
     }
 
-    private async Task<List<(string Service, int Total, int Running, string[] Ids)>> ReadAllServiceStatesAsync(CancellationToken ct)
+    /// <summary>
+    /// 2A: apply a CPU quota, then inspect every running replica and verify the effective limit.
+    /// Desired % is relative to the current base CPU; Docker stores the applied value as NanoCpus
+    /// (or CpuQuota/CpuPeriod on older cgroup configurations). Never report success from the update
+    /// exit code alone: recreate/scale can leave replicas without the limit.
+    /// </summary>
+    private async Task<CpuQuotaObservation> ApplyAndVerifyCpuQuotaAsync(string service, int desiredPercent,
+        string[] ids, CancellationToken ct)
+    {
+        var baseCpus = Volatile.Read(ref _currentBaseCpus);
+        var expectedCpus = Math.Min(baseCpus, Math.Max(0.05, Math.Round(baseCpus * desiredPercent / 100.0, 2)));
+        var cpuArg = expectedCpus.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
+        var updated = await docker.RunAsync(new[] { "update", "--cpus", cpuArg }.Concat(ids).ToArray(), _directory!, 15, ct);
+        if (updated.ExitCode != 0)
+            return new(desiredPercent, expectedCpus, null, null, false, "DOCKER_UPDATE_FAILED");
+        var inspected = await docker.RunAsync(new[] { "inspect", "--format",
+            "{{.HostConfig.NanoCpus}}|{{.HostConfig.CpuQuota}}|{{.HostConfig.CpuPeriod}}|{{.State.Running}}" }
+            .Concat(ids).ToArray(), _directory!, 15, ct);
+        if (inspected.ExitCode != 0)
+            return new(desiredPercent, expectedCpus, null, null, false, "CPU_QUOTA_INSPECT_FAILED");
+        var lines = inspected.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length != ids.Length)
+            return new(desiredPercent, expectedCpus, null, null, false, "CPU_QUOTA_INSPECT_INCOMPLETE");
+        double? firstObserved = null;
+        double? firstObservedPercent = null;
+        foreach (var line in lines)
+        {
+            var parts = line.Split('|');
+            if (parts.Length < 4
+                || !long.TryParse(parts[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var nanoCpus)
+                || !long.TryParse(parts[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var cpuQuota)
+                || !long.TryParse(parts[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var cpuPeriod)
+                || !bool.TryParse(parts[3], out var running) || !running)
+                return new(desiredPercent, expectedCpus, null, null, false, "CPU_QUOTA_INSPECT_UNREADABLE");
+            double? observed = nanoCpus > 0 ? nanoCpus / 1_000_000_000.0
+                : cpuQuota > 0 && cpuPeriod > 0 ? (double)cpuQuota / cpuPeriod : null;
+            if (observed is null)
+                return new(desiredPercent, expectedCpus, null, null, false, "CPU_QUOTA_NOT_OBSERVED");
+            var observedPercent = baseCpus > 0 ? Math.Round(observed.Value / baseCpus * 100.0, 1) : (double?)null;
+            firstObserved ??= observed;
+            firstObservedPercent ??= observedPercent;
+            if (Math.Abs(observed.Value - expectedCpus) > 0.011)
+                return new(desiredPercent, expectedCpus, observed, observedPercent, false, "CPU_QUOTA_MISMATCH");
+        }
+        return new(desiredPercent, expectedCpus, firstObserved, firstObservedPercent, true, null);
+    }
+
+    private static void AnnotateCpuQuota(JsonObject metrics, CpuQuotaObservation observation)
+    {
+        metrics["cpuQuotaDesiredPercent"] = observation.DesiredPercent;
+        if (observation.ObservedPercent is double observedPercent) metrics["cpuQuotaObservedPercent"] = observedPercent;
+        metrics["cpuQuotaVerified"] = observation.Verified;
+        if (observation.Error is not null) metrics["cpuQuotaError"] = observation.Error;
+    }
+     private async Task<List<(string Service, int Total, int Running, string[] Ids)>> ReadAllServiceStatesAsync(CancellationToken ct)
     {
         var ps = await Command(["ps", "--all", "--format", "{{.Service}}|{{.ID}}|{{.State}}"], ct);
         var totals = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -1483,6 +1549,9 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private readonly SemaphoreSlim _telemetryGate = new(1, 1);
     private readonly object _probeLock = new();
     private readonly ConcurrentDictionary<string, int> _activeCpuLimits = new(StringComparer.Ordinal);
+    private sealed record CpuQuotaObservation(int DesiredPercent, double ExpectedCpus, double? ObservedCpus,
+        double? ObservedPercent, bool Verified, string? Error);
+    private readonly ConcurrentDictionary<string, CpuQuotaObservation> _cpuQuotaObservations = new(StringComparer.Ordinal);
     private double _currentBaseCpus = Math.Clamp(double.IsFinite(definition.Profile.Cpus) ? definition.Profile.Cpus : 1.0, 0.05, 4.0);
     private readonly SemaphoreSlim _rebalanceGate = new(1, 1);
 
@@ -1515,6 +1584,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         catch { /* Best-effort elastic rebalance; never disrupt an active student session or teardown. */ }
         finally
         {
+            _cpuQuotaObservations.Clear();
             _rebalanceGate.Release();
         }
     }
@@ -1710,7 +1780,10 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             var logs = logResults[index];
             var text = RedactSecrets(logs.StandardOutput + (string.IsNullOrEmpty(logs.StandardError) ? "" : "\n" + logs.StandardError));
             var cpuQuotaPercent = _activeCpuLimits.GetValueOrDefault(state.Service, 100);
-            services.Add(new { service = state.Service, replicas = state.Total, runningReplicas = state.Running, cpuQuotaPercent, stats, logs = text[..Math.Min(text.Length, 4000)] });
+            var quotaObservation = _cpuQuotaObservations.TryGetValue(state.Service, out var observedQuota) ? observedQuota : null;
+            services.Add(new { service = state.Service, replicas = state.Total, runningReplicas = state.Running, cpuQuotaPercent,
+                cpuQuotaObservedPercent = quotaObservation?.ObservedPercent, cpuQuotaVerified = quotaObservation?.Verified,
+                cpuQuotaError = quotaObservation?.Error, stats, logs = text[..Math.Min(text.Length, 4000)] });
         }
         var publishCount = ++_telemetryPublishCount;
         // Refresh traces every frame during initial warmup (first 4 frames) so all edges converge together, then every 2nd frame.

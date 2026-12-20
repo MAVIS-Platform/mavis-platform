@@ -299,6 +299,10 @@ public sealed class TraceTelemetryV2Tests
             Assert.Equal("THROTTLE_CPU", results[0].Action);
             Assert.Equal(25, results[0].MetricsAfter["cpuPercent"]!.GetValue<int>());
             Assert.Equal(0.25, results[0].MetricsAfter["targetCpus"]!.GetValue<double>());
+            Assert.Equal(25, results[0].MetricsAfter["cpuQuotaDesiredPercent"]!.GetValue<int>());
+            Assert.Equal(25.0, results[0].MetricsAfter["cpuQuotaObservedPercent"]!.GetValue<double>());
+            Assert.True(results[0].MetricsAfter["cpuQuotaVerified"]!.GetValue<bool>());
+            Assert.Contains(docker.Calls, c => c[0] == "inspect");
             Assert.Contains(docker.Calls, c => c[0] == "update" && c.Contains("--cpus") && c.Contains("0.25"));
             Assert.Equal("PAUSE", results[1].Action);
             Assert.Equal(1, results[1].ReplicasBefore);
@@ -306,6 +310,38 @@ public sealed class TraceTelemetryV2Tests
             Assert.Equal("RESUME", results[2].Action);
             Assert.Equal(0, results[2].ReplicasBefore);
             Assert.Equal(1, results[2].ReplicasAfter);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task CpuQuotaMismatchAfterThrottleIsNotConfirmed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-cpu-mismatch-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                Cpus: 1.0, ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("THROTTLE_CPU", "orders", CpuPercent: 25)]);
+            var docker = new FaultActionMockDocker { ReportNanoCpusOverride = 500_000_000 };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("CPU_QUOTA_NOT_VERIFIED", error.Code);
+            Assert.Empty(session.ObservedInfrastructureActions);
+            Assert.Contains(docker.Calls, c => c[0] == "inspect");
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
@@ -713,6 +749,7 @@ public sealed class TraceTelemetryV2Tests
     private sealed class StartRecoveryStudioDocker(ILineStreamHandle stream, int initialRunning = 0) : IDockerCommands
     {
         private int _running = initialRunning;
+        private long _nanoCpus = 1_000_000_000;
         private readonly TaskCompletionSource _readinessChecked = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task ReadinessChecked => _readinessChecked.Task;
@@ -730,6 +767,18 @@ public sealed class TraceTelemetryV2Tests
                     return Task.FromResult(new DockerCommandResult(0,
                         fmt.Contains("{{.Service}}", StringComparison.Ordinal) ? $"payment|payment-1|{state}\n" : $"payment-1|{state}\n"));
                 }
+            }
+            if (args[0] == "update")
+            {
+                var idx = args.ToList().IndexOf("--cpus");
+                if (idx >= 0 && idx + 1 < args.Count && double.TryParse(args[idx + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cpus))
+                    _nanoCpus = (long)Math.Round(cpus * 1_000_000_000.0);
+                return Task.FromResult(new DockerCommandResult(0, ""));
+            }
+            if (args[0] == "inspect")
+            {
+                var line = $"{_nanoCpus}|0|0|{(_running > 0).ToString().ToLowerInvariant()}";
+                return Task.FromResult(new DockerCommandResult(0, string.Join("\n", Enumerable.Repeat(line, Math.Max(1, args.Count - 3)))));
             }
             return Task.FromResult(new DockerCommandResult(0, ""));
         }
@@ -986,11 +1035,29 @@ public sealed class TraceTelemetryV2Tests
     private sealed class FaultActionMockDocker : IDockerCommands
     {
         private string _state = "running";
+        private long _nanoCpus = 1_000_000_000;
+        public bool FailUpdates { get; set; }
+        public long? ReportNanoCpusOverride { get; set; }
         public List<IReadOnlyList<string>> Calls { get; } = [];
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
         {
             Calls.Add(args);
+            if (args[0] == "update")
+            {
+                if (FailUpdates) return Task.FromResult(new DockerCommandResult(1, "", "simulated update failure"));
+                var idx = args.ToList().IndexOf("--cpus");
+                if (idx >= 0 && idx + 1 < args.Count && double.TryParse(args[idx + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cpus))
+                    _nanoCpus = (long)Math.Round(cpus * 1_000_000_000.0);
+                return Task.FromResult(new DockerCommandResult(0, ""));
+            }
+            if (args[0] == "inspect")
+            {
+                var reported = ReportNanoCpusOverride ?? _nanoCpus;
+                var line = $"{reported}|0|0|{(_state == "running").ToString().ToLowerInvariant()}";
+                var count = Math.Max(1, args.Count - 3);
+                return Task.FromResult(new DockerCommandResult(0, string.Join("\n", Enumerable.Repeat(line, count))));
+            }
             if (args[0] == "compose")
             {
                 if (args.Contains("ps")) return Task.FromResult(new DockerCommandResult(0, $"orders-1|{_state}\n"));
