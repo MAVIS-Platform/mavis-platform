@@ -469,9 +469,15 @@ public class RuntimeStudioService {
         }
         if (control.withArray("actions").size() >= 32)
             throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_BUDGET_EXCEEDED", "Studio action limit reached.");
-        for (JsonNode action : control.withArray("actions"))
+        for (JsonNode action : control.withArray("actions")) {
+            // Automatic initial-CPU setup is dispatched by the Runner through the same action queue.
+            // It is hidden from the student action list, so it must not present as a dead-end 409: allow
+            // one user action to queue behind it. The Worker still executes sequentially (RUNNING setup
+            // command first, then the PENDING user action on a later poll).
+            if (action.path("systemSetup").asBoolean(false)) continue;
             if ("PENDING".equals(action.path("status").asText()) || "RUNNING".equals(action.path("status").asText()))
                 throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_IN_PROGRESS", "Wait for the current action to complete.");
+        }
         if (session.getConfirmedServiceMappings() == null || !session.getConfirmedServiceMappings().containsKey(request.service()) ||
             "mavis-collector".equals(request.service()))
             throw error(ErrorCode.BAD_REQUEST, "Service is outside the confirmed session scope.");

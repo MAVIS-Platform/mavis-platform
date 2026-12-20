@@ -940,6 +940,46 @@ class RuntimeStudioServiceTest {
     }
 
     @Test
+    void userActionQueuesBehindRunningInitialCpuSetupAndIsDispatchedAfterIt() {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+
+        ObjectNode scenario = (ObjectNode) session.getScenarioConfig();
+        scenario.putObject("exerciseCriteria").put("blindMode", true).put("maxActions", 4);
+        ObjectNode initialState = scenario.putObject("initialState");
+        initialState.putArray("stoppedServices");
+        initialState.putObject("cpuLimits").put("orders", 25);
+
+        // The Runner is busy applying the automatic initial CPU limit (systemSetup THROTTLE_CPU).
+        var poll1 = service.poll(id, session.getResourceProject());
+        UUID setupId = UUID.fromString(poll1.path("command").path("actionId").asText());
+        assertEquals("THROTTLE_CPU", poll1.path("command").path("action").asText());
+
+        // A student action arriving during that hidden setup action must queue, not hit STUDIO_ACTION_IN_PROGRESS.
+        UUID scaleId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(scaleId, "SCALE", "orders", 2));
+        var state = service.state(id);
+        assertEquals(1, state.path("actions").size(), "systemSetup must stay hidden; only the queued student action is shown");
+        assertEquals(scaleId.toString(), state.path("actions").get(0).path("actionId").asText());
+        assertEquals("PENDING", state.path("actions").get(0).path("status").asText());
+
+        // The Worker still receives the running setup action first, then the queued SCALE on the next poll.
+        var poll2 = service.poll(id, session.getResourceProject());
+        assertEquals(setupId.toString(), poll2.path("command").path("actionId").asText());
+        ObjectNode ackResult = mapper.createObjectNode()
+                .put("confirmed", true).put("action", "THROTTLE_CPU").put("service", "orders")
+                .put("replicasBefore", 1).put("replicasAfter", 1);
+        ackResult.putObject("metricsAfter").put("cpuPercent", 25);
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(setupId, id, session.getResourceProject(), "CONFIRMED", ackResult));
+        var poll3 = service.poll(id, session.getResourceProject());
+        assertEquals(scaleId.toString(), poll3.path("command").path("actionId").asText());
+        assertEquals("SCALE", poll3.path("command").path("action").asText());
+        assertEquals(2, poll3.path("command").path("replicas").asInt());
+    }
+
+    @Test
     void changeImpactEnforcesTargetScopeCompleteTargetsAndStructuredTiers() {
         var studentUser = com.mavis.common.entity.User.builder()
                 .id(UUID.randomUUID())
