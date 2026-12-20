@@ -290,7 +290,8 @@ test("Course setup opens each repository's single Interactive Diagram and Lab so
   assert.match(diagramPreview, /useApiMutation\("publishReference"(?:,\s*\{\s*suppressToast:\s*true\s*\})?\)/);
   assert.match(diagramPreview, /ArchitecturePresentation/);
   assert.match(diagramPreview, /function repositoryName/);
-  assert.match(diagramPreview, /setModelId\(selectedVersion\.id\)/);
+  assert.match(diagramPreview, /setModelId\(latestVersion\.id\)/);
+  assert.match(diagramPreview, /setModelId\(version\.modelId\)/);
   assert.doesNotMatch(diagramPreview, /Use in Update Course/);
   assert.doesNotMatch(diagramPreview, /Select a revision/);
   assert.doesNotMatch(
