@@ -689,6 +689,15 @@ public class RuntimeRunnerDispatcher {
             log.info("Bỏ qua khởi chạy MAVIS.Runner cho session {} vì phiên đã hủy/kết thúc trong lúc chuẩn bị host artifacts.", session.getId());
             return;
         }
+        if (runtimeQueueCoordinator != null) {
+            var lease = runtimeQueueCoordinator.issueRunnerLease(session.getId(), "local-dispatcher");
+            if (lease != null) {
+                session.setRunnerOwnerId(lease.ownerId());
+                session.setRunnerLeaseToken(lease.leaseToken());
+                session.setRunnerFenceToken(lease.fenceToken());
+                session.setRunnerLeaseExpiresAt(lease.expiresAt());
+            }
+        }
         String baseApiUrl = "http://127.0.0.1:" + serverPort;
 
         Optional<Path> freshDll = resolvePrebuiltRunnerDll(projPath, true);
@@ -804,6 +813,13 @@ public class RuntimeRunnerDispatcher {
         }
         pb.environment().put("MAVIS_RUNNER_ALLOW_LOCAL_POC", "1");
         pb.environment().put("MAVIS_RUNNER_SERVICE_KEY", runnerServiceKey);
+        if (session.getRunnerLeaseToken() != null && !session.getRunnerLeaseToken().isBlank()) {
+            pb.environment().put("MAVIS_RUNNER_OWNER_ID", session.getRunnerOwnerId() != null ? session.getRunnerOwnerId() : "local-dispatcher");
+            pb.environment().put("MAVIS_RUNNER_LEASE_TOKEN", session.getRunnerLeaseToken());
+            if (session.getRunnerFenceToken() != null) {
+                pb.environment().put("MAVIS_RUNNER_FENCE_TOKEN", String.valueOf(session.getRunnerFenceToken()));
+            }
+        }
         if (ociRuntime != null && !ociRuntime.isBlank()) {
             pb.environment().put("MAVIS_RUNNER_OCI_RUNTIME", ociRuntime.trim());
         }

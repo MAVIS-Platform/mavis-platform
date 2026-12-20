@@ -259,6 +259,15 @@ SELECT CASE
     THEN 'ready'
     ELSE 'missing' END;
 """),
+    "V60__Runner_Ownership_Fencing.sql": (60, """
+SELECT CASE
+    WHEN to_regclass('runtime_sessions') IS NULL THEN 'partial'
+    WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+          AND table_name = 'runtime_sessions'
+          AND column_name IN ('runner_owner_id','runner_lease_token','runner_fence_token','runner_lease_expires_at')) = 4
+    THEN 'ready'
+    ELSE 'missing' END;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'

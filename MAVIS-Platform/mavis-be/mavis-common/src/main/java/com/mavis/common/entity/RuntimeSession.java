@@ -134,6 +134,20 @@ public class RuntimeSession {
     @Column(name = "cancel_requested_at")
     private OffsetDateTime cancelRequestedAt;
 
+    /** Runner ownership fencing: only the holder of the current lease token may mutate this session. */
+    @Column(name = "runner_owner_id", length = 128)
+    private String runnerOwnerId;
+
+    @Column(name = "runner_lease_token", length = 128)
+    private String runnerLeaseToken;
+
+    @Builder.Default
+    @Column(name = "runner_fence_token", nullable = false)
+    private Long runnerFenceToken = 0L;
+
+    @Column(name = "runner_lease_expires_at")
+    private OffsetDateTime runnerLeaseExpiresAt;
+
     @Column(name = "receipt_digest", length = 128)
     private String receiptDigest;
 

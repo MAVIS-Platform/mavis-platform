@@ -83,6 +83,7 @@ public class RunnerReceiptIngestServiceImpl implements RunnerReceiptIngestServic
         // [CHẶNG 11]: Khóa bi quan RuntimeSession
         RuntimeSession session = runtimeSessionRepository.findLockedById(sessionId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiên thực nghiệm với ID: " + sessionId));
+        runnerServiceAuthGuard.requireReceiptRunnerLease(session);
         if (session.getRecoveryResultJson() != null) {
             throw new BusinessException(ErrorCode.CONFLICT, "Allocation was already recovered; late execution receipt rejected");
         }

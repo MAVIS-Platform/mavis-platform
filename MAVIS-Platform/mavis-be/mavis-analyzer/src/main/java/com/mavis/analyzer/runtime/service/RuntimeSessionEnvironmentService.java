@@ -4,6 +4,7 @@ import com.mavis.common.entity.RuntimeSession;
 import com.mavis.common.repository.RuntimeSessionRepository;
 import com.mavis.common.exception.*;
 import com.mavis.analyzer.runtime.security.RunnerServiceAuthGuard;
+import com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,8 @@ import java.util.*;
 @Service
 public class RuntimeSessionEnvironmentService {
  private final RuntimeSessionRepository sessions;private final RunnerServiceAuthGuard runner;private final ObjectMapper json;private final String key;
+ @org.springframework.beans.factory.annotation.Autowired(required = false)
+ private RuntimeQueueCoordinator queueCoordinator;
  public RuntimeSessionEnvironmentService(RuntimeSessionRepository sessions,RunnerServiceAuthGuard runner,ObjectMapper json,@Value("${mavis.runtime.environment-key:}") String key){this.sessions=sessions;this.runner=runner;this.json=json;this.key=(key!=null&&!key.isBlank())?key:(runner!=null&&runner.derivedEnvironmentKey()!=null?runner.derivedEnvironmentKey():"");}
  private BusinessException invalid(String message){return new BusinessException(ErrorCode.BAD_REQUEST,message);}
  private byte[] key(){try{byte[] bytes=Base64.getDecoder().decode(key);if(bytes.length!=32)throw new IllegalArgumentException();return bytes;}catch(Exception e){throw invalid("Protected runtime environment storage is not configured");}}
@@ -63,9 +66,11 @@ public class RuntimeSessionEnvironmentService {
   }catch(BusinessException e){throw e;}catch(Exception e){throw invalid("Could not protect runtime environment");}
  }
  public record EnvironmentView(UUID sessionId,String resourceProject,Map<String,String> values){}
- @Transactional(readOnly=true)
+ @Transactional
  public EnvironmentView readForRunner(UUID sessionId){
   runner.requireRunnerService();var session=sessions.findById(sessionId).orElseThrow(()->invalid("Session unavailable"));
+  runner.requireRunnerLease(session);
+  if(queueCoordinator!=null)queueCoordinator.renewRunnerLeaseIfNeeded(session);
   if(!Set.of("READY_FOR_DISPATCH","ALLOCATED","RUNNING").contains(session.getExecutionStatus()))throw invalid("Runtime environment is unavailable for this session state");
   if(session.getEnvironmentCiphertext()==null)return new EnvironmentView(sessionId,session.getResourceProject(),Map.of());
   try{

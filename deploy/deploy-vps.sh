@@ -384,6 +384,12 @@ if [ -e "$perf_indexes_migration" ]; then
   compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
     python3 "$schema_tool" "$perf_indexes_migration" /opt/mavis/db-backups/perf-indexes-before-v59.dump
 fi
+runner_ownership_migration="$incoming/V60__Runner_Ownership_Fencing.sql"
+if [ -e "$runner_ownership_migration" ]; then
+  test -f "$perf_indexes_migration" && test -f "$schema_tool" || { echo "Incomplete Runner Ownership schema package"; exit 1; }
+  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$runner_ownership_migration" /opt/mavis/db-backups/runner-ownership-before-v60.dump
+fi
 # Ensure persistent data volume upload and worker directories are writable by app user 1654:1654
 docker run --rm --mount source=mavis_data,target=/data alpine:3.20 sh -c "mkdir -p /data/uploads /data/worker-artifacts && chown -R 1654:1654 /data/uploads /data/worker-artifacts" >/dev/null 2>&1 || true
 drain_deadline=$((SECONDS + 360))

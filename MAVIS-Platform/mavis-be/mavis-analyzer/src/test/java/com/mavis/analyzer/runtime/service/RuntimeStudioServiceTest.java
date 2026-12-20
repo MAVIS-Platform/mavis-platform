@@ -1,8 +1,10 @@
 package com.mavis.analyzer.runtime.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.mavis.analyzer.runtime.security.RunnerServiceAuthGuard;
+import com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator;
 import com.mavis.common.entity.Project;
 import com.mavis.common.entity.RuntimeSession;
 import com.mavis.common.entity.SourceSnapshot;
@@ -121,6 +123,29 @@ class RuntimeStudioServiceTest {
         assertEquals(service.acknowledge(id, ack), service.acknowledge(id, ack));
         assertFalse(service.poll(id, session.getResourceProject()).has("command"));
         verify(runner, atLeastOnce()).requireRunnerService();
+    }
+
+    @Test void cancelStatusIsReadOnlyAndReflectsCancelWithoutDispatching() {
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "SCALE", "orders", 2));
+        var before = service.cancelStatus(id, session.getResourceProject());
+        assertEquals("RUNNING", before.path("executionStatus").asText());
+        assertFalse(before.path("cancelRequested").asBoolean());
+        assertEquals("PENDING", session.getStudioControl().path("actions").get(0).path("status").asText());
+        session.setExecutionStatus("CANCELLING");
+        session.setCancelRequestedAt(java.time.OffsetDateTime.now());
+        var cancelled = service.cancelStatus(id, session.getResourceProject());
+        assertTrue(cancelled.path("cancelRequested").asBoolean());
+        assertEquals("CANCELLING", cancelled.path("executionStatus").asText());
+        session.setExecutionStatus("FAILED");
+        assertTrue(service.cancelStatus(id, session.getResourceProject()).path("cancelRequested").asBoolean());
+        verify(runner, atLeast(3)).requireRunnerService();
+    }
+
+    @Test void cancelStatusRejectsRunnerAllocationMismatch() {
+        var failure = assertThrows(BusinessException.class,
+            () -> service.cancelStatus(id, "mavisrun-ffffffffffffffffffffffffffffffff"));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, failure.getErrorCode());
     }
 
     @Test void rejectsUnknownServiceAndTerminalSessions() {
@@ -331,6 +356,96 @@ class RuntimeStudioServiceTest {
 
         assertEquals("INTERRUPTED", actions.get(0).path("status").asText());
         assertEquals("RUNNING", actions.get(1).path("status").asText());
+    }
+
+    @Test void actionHeartbeatTracksSeparateLifecycleTimestampsFromUiHeartbeat() {
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        var polled = service.poll(id, session.getResourceProject());
+        assertTrue(polled.path("command").isObject());
+        ObjectNode control = (ObjectNode) session.getStudioControl();
+        control.put("lastUiActivityAt", "2026-01-01T00:00:00Z");
+        var action = control.withArray("actions").get(0);
+        assertFalse(action.path("requestedAt").asText().isBlank());
+        assertFalse(action.path("dispatchedAt").asText().isBlank());
+        assertEquals("RUNNING", action.path("status").asText());
+        assertTrue(action.path("startedAt").isMissingNode() || action.path("startedAt").isNull());
+
+        var hb = service.heartbeatAction(id, new RuntimeStudioService.ActionHeartbeatRequest(
+                id, session.getResourceProject(), actionId, "EXECUTING"));
+
+        assertTrue(hb.path("accepted").asBoolean());
+        assertEquals("RUNNING", hb.path("actionStatus").asText());
+        assertFalse(hb.path("cancelRequested").asBoolean());
+        control = (ObjectNode) session.getStudioControl();
+        var updated = control.withArray("actions").get(0);
+        assertFalse(updated.path("startedAt").asText().isBlank());
+        assertFalse(updated.path("lastHeartbeatAt").asText().isBlank());
+        assertEquals("2026-01-01T00:00:00Z", control.path("lastUiActivityAt").asText());
+        assertTrue(updated.path("startedAt").asText().compareTo(updated.path("lastHeartbeatAt").asText()) <= 0);
+        verify(runner, atLeastOnce()).requireRunnerLease(session);
+
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, session.getResourceProject(),
+                "CONFIRMED", mapper.valueToTree(Map.of(
+                        "action", "START", "service", "orders", "replicasBefore", 0, "replicasAfter", 1,
+                        "confirmed", true, "metricsBefore", Map.of("runningReplicas", 0), "metricsAfter", Map.of("runningReplicas", 1)))));
+        var completed = ((ObjectNode) session.getStudioControl()).withArray("actions").get(0);
+        assertEquals("CONFIRMED", completed.path("status").asText());
+        assertFalse(completed.path("completedAt").asText().isBlank());
+        assertFalse(completed.path("startedAt").asText().isBlank());
+    }
+
+    @Test void staleThresholdsSeparateDispatchWaitHeartbeatMissAndTotalCap() {
+        var now = java.time.OffsetDateTime.now();
+        var control = mapper.createObjectNode();
+        var actions = control.putArray("actions");
+        actions.addObject().put("actionId", UUID.randomUUID().toString()).put("status", "PENDING")
+                .put("requestedAt", now.minusSeconds(61).toString());
+        actions.addObject().put("actionId", UUID.randomUUID().toString()).put("status", "PENDING")
+                .put("requestedAt", now.minusSeconds(59).toString());
+        actions.addObject().put("actionId", UUID.randomUUID().toString()).put("status", "RUNNING")
+                .put("requestedAt", now.minusSeconds(100).toString())
+                .put("dispatchedAt", now.minusSeconds(90).toString())
+                .put("startedAt", now.minusSeconds(89).toString())
+                .put("lastHeartbeatAt", now.minusSeconds(46).toString());
+        actions.addObject().put("actionId", UUID.randomUUID().toString()).put("status", "RUNNING")
+                .put("requestedAt", now.minusSeconds(100).toString())
+                .put("lastHeartbeatAt", now.minusSeconds(5).toString());
+        actions.addObject().put("actionId", UUID.randomUUID().toString()).put("status", "RUNNING")
+                .put("requestedAt", now.minusSeconds(601).toString())
+                .put("lastHeartbeatAt", now.minusSeconds(1).toString());
+
+        assertTrue(RuntimeStudioService.expireStaleActions(control, now));
+
+        assertEquals("INTERRUPTED", actions.get(0).path("status").asText());
+        assertEquals("ACTION_DISPATCH_TIMEOUT", actions.get(0).path("errorCode").asText());
+        assertEquals("PENDING", actions.get(1).path("status").asText());
+        assertEquals("INTERRUPTED", actions.get(2).path("status").asText());
+        assertEquals("ACTION_HEARTBEAT_MISSED", actions.get(2).path("errorCode").asText());
+        assertEquals("RUNNING", actions.get(3).path("status").asText());
+        assertEquals("INTERRUPTED", actions.get(4).path("status").asText());
+        assertEquals("ACTION_TOTAL_DEADLINE_EXCEEDED", actions.get(4).path("errorCode").asText());
+    }
+
+    @Test void heartbeatExpiresStaleRunningActionAndTellsRunnerToCancel() {
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, session.getResourceProject());
+        ObjectNode action = (ObjectNode) ((ObjectNode) session.getStudioControl()).withArray("actions").get(0);
+        action.put("requestedAt", java.time.OffsetDateTime.now().minusSeconds(601).toString());
+        action.put("startedAt", java.time.OffsetDateTime.now().minusSeconds(600).toString());
+        action.put("lastHeartbeatAt", java.time.OffsetDateTime.now().toString());
+
+        var hb = service.heartbeatAction(id, new RuntimeStudioService.ActionHeartbeatRequest(
+                id, session.getResourceProject(), actionId, "EXECUTING"));
+
+        assertFalse(hb.path("accepted").asBoolean());
+        assertTrue(hb.path("cancelRequested").asBoolean());
+        assertEquals("INTERRUPTED", hb.path("actionStatus").asText());
+        ObjectNode savedAction = (ObjectNode) ((ObjectNode) session.getStudioControl()).withArray("actions").get(0);
+        assertEquals("INTERRUPTED", savedAction.path("status").asText());
+        assertEquals("ACTION_TOTAL_DEADLINE_EXCEEDED", savedAction.path("errorCode").asText());
+        assertFalse(savedAction.path("completedAt").asText().isBlank());
     }
 
     @Test void pollSkipsRowLockAndSaveWhenIdleOrAlreadyRunning() {
@@ -1119,5 +1234,865 @@ class RuntimeStudioServiceTest {
         var stoppedEx = assertThrows(BusinessException.class, () -> service.submit(id,
                 new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
         assertEquals("STUDIO_SESSION_NOT_RUNNING", stoppedEx.getStableCode());
+    }
+
+    // B05: Runner lease expiry, sliding renewal and the explicit renewal endpoint.
+    @Test void b05ExpiredLeaseIsRejectedAcrossStudioRunnerEndpointsWhileLegacyTokenBlankStillWorks() {
+        String lease = "lease-current";
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken(lease);
+        session.setRunnerFenceToken(5L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(1));
+        var guarded = studioWith(realRunnerGuard(lease, "worker-a", "5"), null);
+
+        assertOwnershipLost(() -> guarded.poll(id, resource));
+        assertOwnershipLost(() -> guarded.telemetry(id,
+                new RuntimeStudioService.TelemetryRequest(id, resource, mapper.createObjectNode())));
+        assertOwnershipLost(() -> guarded.heartbeatAction(id,
+                new RuntimeStudioService.ActionHeartbeatRequest(id, resource, UUID.randomUUID(), "EXECUTING")));
+        assertOwnershipLost(() -> guarded.acknowledge(id,
+                new RuntimeStudioService.AckRequest(UUID.randomUUID(), id, resource, "CONFIRMED", mapper.createObjectNode())));
+        assertOwnershipLost(() -> guarded.renewRunnerLease(id,
+                new RuntimeStudioService.RunnerLeaseRenewRequest(id, resource)));
+
+        // Legacy sessions without a lease token stay compatible.
+        session.setRunnerLeaseToken(null);
+        session.setRunnerOwnerId(null);
+        session.setRunnerFenceToken(0L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(1));
+        var legacy = studioWith(realRunnerGuard(null, null, null), null);
+        assertDoesNotThrow(() -> legacy.poll(id, resource));
+    }
+
+    @Test void b05SlidingRenewalExtendsSoonExpiringLeaseOnHealthyTraffic() {
+        var coordinator = newCoordinator();
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "queueCoordinator", coordinator);
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-current");
+        session.setRunnerFenceToken(5L);
+
+        java.time.OffsetDateTime soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        assertDoesNotThrow(() -> service.poll(id, resource));
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)), "poll must extend a lease within half TTL");
+
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        var hb = service.heartbeatAction(id,
+                new RuntimeStudioService.ActionHeartbeatRequest(id, resource, actionId, "EXECUTING"));
+        assertTrue(hb.path("accepted").asBoolean());
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)), "heartbeat must extend a lease within half TTL");
+
+        soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, resource,
+                mapper.createObjectNode().put("observedAt", "2026-12-20T00:00:00Z")));
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)), "telemetry must extend a lease within half TTL");
+
+        soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        service.cancelStatus(id, resource);
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)), "cancel-status must extend a lease within half TTL");
+
+        when(runner.requireAckRunnerLease(session)).thenReturn(true);
+        ObjectNode result = mapper.createObjectNode().put("confirmed", true).put("action", "START").put("service", "orders")
+                .put("replicasBefore", 0).put("replicasAfter", 1);
+        result.putObject("metricsBefore").put("runningReplicas", 0);
+        result.putObject("metricsAfter").put("runningReplicas", 1);
+        soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)), "acknowledge must extend a lease within half TTL");
+    }
+
+    @Test void b05LeaseRenewalEndpointExtendsExpiryAndValidatesIdentityForOwnedNonInteractiveSession() {
+        var coordinator = newCoordinator();
+        session.setScenarioConfig(mapper.createObjectNode()); // non-interactive Runner session
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-current");
+        session.setRunnerFenceToken(5L);
+        java.time.OffsetDateTime soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        String resource = session.getResourceProject();
+
+        var guarded = studioWith(realRunnerGuard("lease-current", "worker-a", "5"), coordinator);
+        var renewed = guarded.renewRunnerLease(id,
+                new RuntimeStudioService.RunnerLeaseRenewRequest(id, resource));
+        assertEquals(id.toString(), renewed.path("sessionId").asText());
+        assertEquals(resource, renewed.path("resourceProject").asText());
+        assertEquals(5L, renewed.path("runnerFenceToken").asLong());
+        assertTrue(java.time.OffsetDateTime.parse(renewed.path("leaseExpiresAt").asText()).isAfter(soon.plusSeconds(30)));
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)));
+        assertEquals("lease-current", session.getRunnerLeaseToken());
+        assertEquals("worker-a", session.getRunnerOwnerId());
+        assertEquals(5L, session.getRunnerFenceToken());
+
+        java.time.OffsetDateTime unchanged = session.getRunnerLeaseExpiresAt();
+        var wrongOwner = studioWith(realRunnerGuard("lease-current", "other-worker", "5"), coordinator);
+        assertOwnershipLost(() -> wrongOwner.renewRunnerLease(id,
+                new RuntimeStudioService.RunnerLeaseRenewRequest(id, resource)));
+        var wrongFence = studioWith(realRunnerGuard("lease-current", "worker-a", "6"), coordinator);
+        assertOwnershipLost(() -> wrongFence.renewRunnerLease(id,
+                new RuntimeStudioService.RunnerLeaseRenewRequest(id, resource)));
+        var rotatedOldToken = studioWith(realRunnerGuard("lease-old", "worker-a", "5"), coordinator);
+        assertOwnershipLost(() -> rotatedOldToken.renewRunnerLease(id,
+                new RuntimeStudioService.RunnerLeaseRenewRequest(id, resource)));
+        assertEquals(unchanged, session.getRunnerLeaseExpiresAt());
+
+        var mismatch = assertThrows(BusinessException.class, () -> guarded.renewRunnerLease(id,
+                new RuntimeStudioService.RunnerLeaseRenewRequest(UUID.randomUUID(), resource)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, mismatch.getErrorCode());
+
+        // Old v1 Runners that omit Owner/Fence headers may still renew with the current lease token.
+        java.time.OffsetDateTime beforeOldRunner = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(beforeOldRunner);
+        var oldRunner = studioWith(realRunnerGuard("lease-current", null, null), coordinator);
+        var again = oldRunner.renewRunnerLease(id, new RuntimeStudioService.RunnerLeaseRenewRequest(id, resource));
+        assertTrue(java.time.OffsetDateTime.parse(again.path("leaseExpiresAt").asText()).isAfter(beforeOldRunner.plusSeconds(30)));
+        assertEquals("lease-current", session.getRunnerLeaseToken());
+        assertEquals(5L, session.getRunnerFenceToken());
+    }
+
+    // E02 round 5: cleanup-authorization metadata must work for managed non-interactive sessions, without weakening
+    // the interactive-only business guard on Studio APIs.
+    @Test void e02_1NonInteractiveExpiredLease_AuthorizesAndPreservesExistingMetadata() {
+        session.setScenarioConfig(mapper.createObjectNode()); // explicitly non-interactive
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(7L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(5));
+        ObjectNode metadata = mapper.createObjectNode().put("retentionProbe", "keep-me");
+        metadata.putObject("custom").put("version", 3);
+        session.setStudioControl(metadata);
+        var maintenance = studioWith(realRunnerGuard(null, null, null), newCoordinator());
+
+        var result = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id,
+                session.getResourceProject(), "worker-a", 7L, null));
+        assertTrue(result.path("authorized").asBoolean());
+        assertEquals("LEASE_EXPIRED", result.path("reason").asText());
+        assertTrue(result.path("cleanupFenced").asBoolean());
+        assertEquals("keep-me", session.getStudioControl().path("retentionProbe").asText());
+        assertEquals(3, session.getStudioControl().path("custom").path("version").asInt());
+        assertTrue(session.getStudioControl().path("cleanupAuthorization").isObject());
+    }
+
+    @Test void e02_2NonInteractiveActiveLease_RefusesWithoutThrowingOrChangingMetadata() {
+        session.setScenarioConfig(mapper.createObjectNode());
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(7L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        ObjectNode metadata = mapper.createObjectNode().put("retentionProbe", "keep-me");
+        session.setStudioControl(metadata);
+        var maintenance = studioWith(realRunnerGuard(null, null, null), newCoordinator());
+
+        var result = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id,
+                session.getResourceProject(), "worker-b", 8L, null));
+        assertFalse(result.path("authorized").asBoolean());
+        assertEquals("OTHER_OWNER_LEASE_ACTIVE", result.path("reason").asText());
+        assertEquals("keep-me", session.getStudioControl().path("retentionProbe").asText());
+        assertFalse(session.getStudioControl().has("cleanupAuthorization"));
+        assertEquals("RUNNING", session.getExecutionStatus());
+    }
+
+    @Test void e02_3NonInteractiveTerminalSession_AuthorizesWithoutInteractiveGuard() {
+        session.setScenarioConfig(mapper.createObjectNode());
+        session.setExecutionStatus("COMPLETED");
+        session.setCompletedAt(java.time.OffsetDateTime.now());
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(7L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        session.setStudioControl(mapper.createObjectNode().put("retentionProbe", "keep-me"));
+        var maintenance = studioWith(realRunnerGuard(null, null, null), newCoordinator());
+
+        var result = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id,
+                session.getResourceProject(), "worker-b", 8L, null));
+        assertTrue(result.path("authorized").asBoolean());
+        assertEquals("SESSION_TERMINAL", result.path("reason").asText());
+        assertEquals("keep-me", session.getStudioControl().path("retentionProbe").asText());
+        assertTrue(session.getStudioControl().path("cleanupAuthorization").isObject());
+        assertEquals("COMPLETED", session.getExecutionStatus());
+    }
+
+    @Test void e02_4InteractiveStudioCleanupStillWorksAndInteractiveGuardRemains() {
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(9L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(5));
+        var maintenance = studioWith(realRunnerGuard(null, null, null), newCoordinator());
+
+        var authorized = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id,
+                session.getResourceProject(), "worker-a", 9L, null));
+        assertTrue(authorized.path("authorized").asBoolean());
+        assertEquals("LEASE_EXPIRED", authorized.path("reason").asText());
+        assertTrue(session.getStudioControl().path("cleanupAuthorization").isObject());
+
+        // Cleanup metadata is allowed, but the interactive-only Studio API guard is still enforced.
+        session.setScenarioConfig(mapper.createObjectNode().put("interactiveStudio", false));
+        var guard = assertThrows(BusinessException.class, () -> service.finish(id));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, guard.getErrorCode());
+        assertTrue(guard.getMessage().contains("does not support interactive Studio"));
+    }
+
+    @Test void e03_CleanupFenceSurvivesRepeatedAuthorizationAndBlocksLeaseUntilRecovery() {
+        session.setScenarioConfig(mapper.createObjectNode().put("interactiveStudio", true));
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(11L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(5));
+        var coordinator = newCoordinator();
+        var firstService = studioWith(realRunnerGuard(null, null, null), coordinator);
+        var request = new RuntimeStudioService.CleanupAuthorizationRequest(id, session.getResourceProject(), "worker-a", 11L, null);
+
+        var first = firstService.authorizeCleanup(id, request);
+        assertTrue(first.path("authorized").asBoolean());
+        String authorizedAt = session.getStudioControl().path("cleanupAuthorization").path("authorizedAt").asText();
+        assertFalse(authorizedAt.isBlank());
+
+        // Backend restart/retry: a fresh service instance sees the persisted fence and authorizes the idempotent retry.
+        var restartedService = new RuntimeStudioService(sessions, access, labs, realRunnerGuard(null, null, null), mapper);
+        var second = restartedService.authorizeCleanup(id, request);
+        assertTrue(second.path("authorized").asBoolean());
+        assertEquals("LEASE_EXPIRED", second.path("reason").asText());
+        assertEquals(authorizedAt, session.getStudioControl().path("cleanupAuthorization").path("authorizedAt").asText());
+        assertNull(newCoordinator().issueRunnerLease(id, "worker-new"));
+        assertEquals("lease-a", session.getRunnerLeaseToken());
+    }
+
+    // Final patch round 5: ACK ownership while a lease is active; maintenance outbox and committed results stay consistent.
+    @Test void finalPatchActiveLeaseHeaderlessMaintenanceAckSamePinnedGenerationAndCommittedConsistency() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(5L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        java.time.OffsetDateTime expiration = session.getRunnerLeaseExpiresAt();
+        assertEquals(5L, findAction(actionId).path("runnerFenceToken").asLong());
+        ObjectNode result = confirmedStartResult();
+        var maintenance = studioWith(realRunnerGuard(null, null, null), coordinator);
+
+        var acked = maintenance.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", acked.path("status").asText());
+        assertEquals(expiration, session.getRunnerLeaseExpiresAt());
+        String completedAt = findAction(actionId).path("completedAt").asText();
+
+        var replay = maintenance.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", replay.path("status").asText());
+        var conflict = assertThrows(BusinessException.class, () -> maintenance.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", confirmedStartResult().put("replicasAfter", 2))));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, conflict.getErrorCode());
+        assertEquals("CONFIRMED", findAction(actionId).path("status").asText());
+        assertEquals(1, findAction(actionId).path("result").path("replicasAfter").asInt());
+        assertEquals(completedAt, findAction(actionId).path("completedAt").asText());
+    }
+
+    @Test void finalPatchActiveLeaseHeaderlessLegacyUnpinnedAckRejectedButOwnerHeaderStillWorks() {
+        String resource = session.getResourceProject();
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource); // dispatched before any lease: legacy unpinned action
+        assertFalse(findAction(actionId).hasNonNull("runnerFenceToken"));
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(5L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        ObjectNode result = confirmedStartResult();
+        var maintenance = studioWith(realRunnerGuard(null, null, null), newCoordinator());
+
+        var rejected = assertThrows(BusinessException.class, () -> maintenance.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, rejected.getErrorCode());
+        assertEquals("STALE_ACTION_GENERATION", rejected.getStableCode());
+        assertEquals("RUNNING", findAction(actionId).path("status").asText());
+        assertTrue(findAction(actionId).path("result").isMissingNode() || findAction(actionId).path("result").isNull());
+
+        // A valid current lease header remains compatible for a legacy unpinned action.
+        var owner = studioWith(realRunnerGuard("lease-a", "worker-a", "5"), newCoordinator());
+        var acked = owner.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", acked.path("status").asText());
+        assertEquals("CONFIRMED", findAction(actionId).path("status").asText());
+    }
+
+    // E01 round 5: unresolved ACTION_RECOVERY_REQUIRED must be consistent across Finish/Submit/Capture/Poll.
+    @Test void e01_1ConfirmedPlusRecoveryRequired_FinishIsRejectedWithoutEvaluation() {
+        var recoveryId = PrepareConfirmedAndRecoveryAction();
+        ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria").put("exerciseType", "CHANGE_IMPACT");
+        var ex = assertThrows(BusinessException.class, () -> service.finish(id));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, ex.getErrorCode());
+        assertEquals("STUDIO_ACTION_RECOVERY_REQUIRED", ex.getStableCode());
+        assertFalse(session.getStudioControl().path("finishRequested").asBoolean());
+        assertFalse(session.getStudioControl().has("finalExerciseEvaluation"));
+        assertFalse(session.getStudioControl().has("snapshots"));
+        assertEquals("INTERRUPTED", findAction(recoveryId).path("status").asText());
+        assertEquals("ACTION_RECOVERY_REQUIRED", findAction(recoveryId).path("errorCode").asText());
+        assertEquals("RUNNING", session.getExecutionStatus());
+    }
+
+    @Test void e01_2SubmitWhileRecoveryRequired_IsRejectedWithoutAddingAction() {
+        PrepareConfirmedAndRecoveryAction();
+        int before = session.getStudioControl().withArray("actions").size();
+        var ex = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "START", "orders", null)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, ex.getErrorCode());
+        assertEquals("STUDIO_ACTION_RECOVERY_REQUIRED", ex.getStableCode());
+        assertEquals(before, session.getStudioControl().withArray("actions").size());
+    }
+
+    @Test void e01_4PollWhileRecoveryRequired_ReturnsNoCommandAndNotFinish() {
+        var recoveryId = PrepareConfirmedAndRecoveryAction();
+        var poll = studioWith(realRunnerGuard("lease-b", "worker-b", "102"), newCoordinator())
+                .poll(id, session.getResourceProject());
+        assertFalse(poll.path("finishRequested").asBoolean());
+        assertFalse(poll.path("cancelRequested").asBoolean());
+        assertFalse(poll.hasNonNull("command"));
+        assertEquals("INTERRUPTED", findAction(recoveryId).path("status").asText());
+        assertEquals("ACTION_RECOVERY_REQUIRED", findAction(recoveryId).path("errorCode").asText());
+        assertFalse(session.getStudioControl().path("finishRequested").asBoolean());
+    }
+
+    @Test void e01_5RecoveryAfterFinishRequest_WithdrawsFinishAndBlocksBothFinishAndSubmit() {
+        var actionId = UUID.randomUUID();
+        String resource = session.getResourceProject();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        service.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", confirmedStartResult()));
+        service.finish(id);
+        assertTrue(session.getStudioControl().path("finishRequested").asBoolean());
+        ((ObjectNode) session.getStudioControl()).putObject("finalExerciseEvaluation").put("autoScorePercent", 0);
+        String recoveryId = UUID.randomUUID().toString();
+        ObjectNode recovery = ((ObjectNode) session.getStudioControl()).withArray("actions").addObject()
+                .put("actionId", recoveryId).put("action", "START").put("service", "orders")
+                .put("status", "INTERRUPTED").put("errorCode", "ACTION_RECOVERY_REQUIRED")
+                .put("errorMessage", "stale generation; outcome unknown")
+                .put("requestedAt", java.time.OffsetDateTime.now().toString())
+                .put("completedAt", java.time.OffsetDateTime.now().toString());
+
+        // Even before poll withdraws the old finish request, a repeated Finish/Submit must return the stable error.
+        var finishBeforePoll = assertThrows(BusinessException.class, () -> service.finish(id));
+        assertEquals("STUDIO_ACTION_RECOVERY_REQUIRED", finishBeforePoll.getStableCode());
+        var stateBeforePoll = service.state(id);
+        assertFalse(stateBeforePoll.path("finishRequested").asBoolean()); // read-only view is already consistent
+        assertFalse(stateBeforePoll.has("finalExerciseEvaluation"));
+        assertTrue(session.getStudioControl().path("finishRequested").asBoolean()); // persisted flag cleared on next poll
+
+        var poll = service.poll(id, resource);
+        assertFalse(poll.path("finishRequested").asBoolean());
+        assertFalse(poll.hasNonNull("command"));
+        assertFalse(session.getStudioControl().path("finishRequested").asBoolean());
+        assertFalse(session.getStudioControl().has("finalExerciseEvaluation"));
+        assertEquals("INTERRUPTED", findAction(UUID.fromString(recoveryId)).path("status").asText());
+
+        var finishAfterPoll = assertThrows(BusinessException.class, () -> service.finish(id));
+        assertEquals("STUDIO_ACTION_RECOVERY_REQUIRED", finishAfterPoll.getStableCode());
+        var submitAfterPoll = assertThrows(BusinessException.class, () -> service.submit(id,
+                new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null)));
+        assertEquals("STUDIO_ACTION_RECOVERY_REQUIRED", submitAfterPoll.getStableCode());
+    }
+
+    @Test void e01_6CaptureIsRejectedDuringRecovery_StateAndTelemetryStillWork() {
+        var recoveryId = PrepareConfirmedAndRecoveryAction();
+        ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria").put("exerciseType", "CHANGE_IMPACT");
+
+        var capture = assertThrows(BusinessException.class, () -> service.capture(id,
+                new RuntimeStudioService.CaptureRequest("evidence while outcome unknown")));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, capture.getErrorCode());
+        assertEquals("STUDIO_ACTION_RECOVERY_REQUIRED", capture.getStableCode());
+        assertFalse(session.getStudioControl().has("snapshots"));
+        assertFalse(session.getStudioControl().has("finalExerciseEvaluation"));
+
+        var state = service.state(id);
+        assertEquals("INTERRUPTED", state.path("actions").get(1).path("status").asText());
+        var recoveryNode = state.path("actions").findValues("errorCode").stream()
+                .anyMatch(n -> "ACTION_RECOVERY_REQUIRED".equals(n.asText()));
+        assertTrue(recoveryNode);
+
+        var telemetry = mapper.createObjectNode().put("observedAt", java.time.OffsetDateTime.now().toString());
+        telemetry.putObject("metrics").put("errorRate", 0.0);
+        var ackTelemetry = service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), telemetry));
+        assertEquals(id.toString(), ackTelemetry.path("sessionId").asText());
+        assertEquals("INTERRUPTED", findAction(recoveryId).path("status").asText());
+        assertEquals("ACTION_RECOVERY_REQUIRED", findAction(recoveryId).path("errorCode").asText());
+    }
+
+    private UUID PrepareConfirmedAndRecoveryAction()
+    {
+        String resource = session.getResourceProject();
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(101L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        var coordinator = newCoordinator();
+        UUID confirmedId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(confirmedId, "START", "orders", null));
+        service.poll(id, resource);
+        studioWith(realRunnerGuard("lease-a", "worker-a", "101"), coordinator)
+                .acknowledge(id, new RuntimeStudioService.AckRequest(confirmedId, id, resource, "CONFIRMED", confirmedStartResult()));
+        assertEquals("CONFIRMED", findAction(confirmedId).path("status").asText());
+
+        UUID recoveryId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(recoveryId, "START", "orders", null));
+        service.poll(id, resource);
+        session.setRunnerOwnerId("worker-b");
+        session.setRunnerLeaseToken("lease-b");
+        session.setRunnerFenceToken(102L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        var recoveryPoll = studioWith(realRunnerGuard("lease-b", "worker-b", "102"), coordinator).poll(id, resource);
+        assertFalse(recoveryPoll.hasNonNull("command"));
+        assertEquals("INTERRUPTED", findAction(recoveryId).path("status").asText());
+        assertEquals("ACTION_RECOVERY_REQUIRED", findAction(recoveryId).path("errorCode").asText());
+        return recoveryId;
+    }
+
+    // D02/D04 round 4: stale execution generation must never reach Docker; cleanup authorization fences reallocation.
+    @Test void d02StaleGenerationPollDoesNotDispatchOrRepinAndMarksRecovery() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(101L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        var first = service.poll(id, resource);
+        assertTrue(first.hasNonNull("command"));
+        assertEquals(101L, findAction(actionId).path("runnerFenceToken").asLong());
+        assertFalse(findAction(actionId).hasNonNull("lastHeartbeatAt"));
+
+        session.setRunnerOwnerId("worker-b");
+        session.setRunnerLeaseToken("lease-b");
+        session.setRunnerFenceToken(102L);
+        var newRunner = studioWith(realRunnerGuard("lease-b", "worker-b", "102"), coordinator);
+        var stalePoll = newRunner.poll(id, resource);
+        assertFalse(stalePoll.hasNonNull("command"));
+        assertFalse(stalePoll.path("finishRequested").asBoolean());
+        assertFalse(stalePoll.path("cancelRequested").asBoolean());
+        var recovered = findAction(actionId);
+        assertEquals("INTERRUPTED", recovered.path("status").asText());
+        assertEquals("ACTION_RECOVERY_REQUIRED", recovered.path("errorCode").asText());
+        assertEquals(101L, recovered.path("runnerFenceToken").asLong());
+        assertEquals("worker-a", recovered.path("runnerOwnerId").asText());
+        assertTrue(recovered.hasNonNull("completedAt"));
+        assertFalse(recovered.path("status").asText().equals("FAILED"));
+        assertFalse(recovered.path("status").asText().equals("CONFIRMED"));
+
+        // A second poll (new Runner without any local journal) still cannot receive or repin the old action.
+        var second = newRunner.poll(id, resource);
+        assertFalse(second.hasNonNull("command"));
+        assertEquals(101L, findAction(actionId).path("runnerFenceToken").asLong());
+        assertEquals("ACTION_RECOVERY_REQUIRED", findAction(actionId).path("errorCode").asText());
+    }
+
+    @Test void d02StaleGenerationHeartbeatDoesNotRenewLastHeartbeatOrRepin() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(101L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        assertEquals("RUNNING", findAction(actionId).path("status").asText());
+        assertFalse(findAction(actionId).hasNonNull("lastHeartbeatAt"));
+
+        session.setRunnerOwnerId("worker-b");
+        session.setRunnerLeaseToken("lease-b");
+        session.setRunnerFenceToken(102L);
+        var newRunner = studioWith(realRunnerGuard("lease-b", "worker-b", "102"), coordinator);
+        var heartbeat = newRunner.heartbeatAction(id, new RuntimeStudioService.ActionHeartbeatRequest(id, resource, actionId, "EXECUTING"));
+        assertFalse(heartbeat.path("accepted").asBoolean());
+        assertEquals("INTERRUPTED", heartbeat.path("actionStatus").asText());
+        assertTrue(heartbeat.path("cancelRequested").asBoolean());
+        assertEquals("ACTION_RECOVERY_REQUIRED", heartbeat.path("errorCode").asText());
+        var recovered = findAction(actionId);
+        assertEquals("INTERRUPTED", recovered.path("status").asText());
+        assertEquals("ACTION_RECOVERY_REQUIRED", recovered.path("errorCode").asText());
+        assertFalse(recovered.hasNonNull("lastHeartbeatAt"));
+        assertFalse(recovered.hasNonNull("startedAt"));
+        assertEquals(101L, recovered.path("runnerFenceToken").asLong());
+        assertEquals("worker-a", recovered.path("runnerOwnerId").asText());
+
+        // Heartbeat after reconciliation must still be rejected without refreshing liveness.
+        var again = newRunner.heartbeatAction(id, new RuntimeStudioService.ActionHeartbeatRequest(id, resource, actionId, "ACK_PENDING"));
+        assertFalse(again.path("accepted").asBoolean());
+        assertTrue(again.path("cancelRequested").asBoolean());
+        assertFalse(findAction(actionId).hasNonNull("lastHeartbeatAt"));
+    }
+
+    @Test void d02MatchingGenerationPollAndHeartbeatContinueNormally() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(101L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        var owner = studioWith(realRunnerGuard("lease-a", "worker-a", "101"), coordinator);
+        var poll = owner.poll(id, resource);
+        assertTrue(poll.hasNonNull("command"));
+        assertEquals(101L, findAction(actionId).path("runnerFenceToken").asLong());
+        var heartbeat = owner.heartbeatAction(id, new RuntimeStudioService.ActionHeartbeatRequest(id, resource, actionId, "EXECUTING"));
+        assertTrue(heartbeat.path("accepted").asBoolean());
+        assertEquals("RUNNING", heartbeat.path("actionStatus").asText());
+        assertFalse(heartbeat.path("cancelRequested").asBoolean());
+        assertEquals("RUNNING", findAction(actionId).path("status").asText());
+        assertTrue(findAction(actionId).hasNonNull("startedAt"));
+        assertTrue(findAction(actionId).hasNonNull("lastHeartbeatAt"));
+        assertEquals(101L, findAction(actionId).path("runnerFenceToken").asLong());
+    }
+
+    @Test void d02LegacyUnpinnedActionKeepsPollAndAckCompatibilityWithoutRepin() {
+        String resource = session.getResourceProject();
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        var legacy = findAction(actionId);
+        assertEquals("RUNNING", legacy.path("status").asText());
+        assertFalse(legacy.hasNonNull("runnerFenceToken"));
+
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(101L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        var owner = studioWith(realRunnerGuard("lease-a", "worker-a", "101"), newCoordinator());
+        var poll = owner.poll(id, resource);
+        assertTrue(poll.hasNonNull("command"));
+        assertFalse(findAction(actionId).hasNonNull("runnerFenceToken"));
+        var heartbeat = owner.heartbeatAction(id, new RuntimeStudioService.ActionHeartbeatRequest(id, resource, actionId, "EXECUTING"));
+        assertTrue(heartbeat.path("accepted").asBoolean());
+        var acked = owner.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", confirmedStartResult()));
+        assertEquals("CONFIRMED", acked.path("status").asText());
+    }
+
+    @Test void d02CommittedAckIdempotencySurvivesOwnershipRotation() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(101L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        ObjectNode result = confirmedStartResult();
+        studioWith(realRunnerGuard("lease-a", "worker-a", "101"), coordinator)
+                .acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        String completedAt = findAction(actionId).path("completedAt").asText();
+
+        session.setRunnerOwnerId("worker-b");
+        session.setRunnerLeaseToken("lease-b");
+        session.setRunnerFenceToken(102L);
+        var newOwner = studioWith(realRunnerGuard("lease-b", "worker-b", "102"), coordinator);
+        var same = newOwner.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", same.path("status").asText());
+        assertEquals(completedAt, findAction(actionId).path("completedAt").asText());
+        var conflict = assertThrows(BusinessException.class, () -> newOwner.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "FAILED", null)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, conflict.getErrorCode());
+        assertEquals("CONFIRMED", findAction(actionId).path("status").asText());
+        assertEquals(completedAt, findAction(actionId).path("completedAt").asText());
+    }
+
+    @Test void d04CleanupAuthorizationFencesNewLeasesAndQueuedClaims() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId(null);
+        session.setRunnerLeaseToken(null);
+        session.setRunnerFenceToken(null);
+        var maintenance = studioWith(realRunnerGuard(null, null, null), coordinator);
+
+        var authorized = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id, resource,
+                null, null, null));
+        assertTrue(authorized.path("authorized").asBoolean());
+        assertEquals("NO_ACTIVE_LEASE", authorized.path("reason").asText());
+        assertTrue(authorized.path("cleanupFenced").asBoolean());
+        assertTrue(session.getStudioControl().path("cleanupAuthorization").isObject());
+        assertFalse(session.getStudioControl().path("cleanupAuthorization").path("authorizedAt").asText().isBlank());
+        assertNull(coordinator.issueRunnerLease(id, "worker-new"));
+        assertNull(session.getRunnerLeaseToken());
+
+        // A queued session authorized for cleanup leaves the claimable QUEUED state entirely.
+        session.setExecutionStatus("QUEUED");
+        session.setStudioControl(null);
+        var queued = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id, resource,
+                null, null, null));
+        assertTrue(queued.path("authorized").asBoolean());
+        assertEquals("CLEANUP_PENDING", session.getExecutionStatus());
+        assertNull(coordinator.issueRunnerLease(id, "worker-new"));
+    }
+
+    // C05: ownership generation, committed-result immutability and headerless maintenance ACK reconciliation.
+    @Test void c05StaleGenerationOutboxAckIsRejectedAndPreservesPendingAction() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(1L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        var actionBefore = findAction(actionId);
+        assertEquals("RUNNING", actionBefore.path("status").asText());
+        assertEquals(1L, actionBefore.path("runnerFenceToken").asLong());
+        assertEquals("worker-a", actionBefore.path("runnerOwnerId").asText());
+
+        // Ownership rotated to worker-b while the old Runner's ACK_PENDING journal still exists.
+        session.setRunnerOwnerId("worker-b");
+        session.setRunnerLeaseToken("lease-b");
+        session.setRunnerFenceToken(2L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        ObjectNode result = confirmedStartResult();
+        var maintenance = studioWith(realRunnerGuard(null, null, null), coordinator);
+        var stale = assertThrows(BusinessException.class, () -> maintenance.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, stale.getErrorCode());
+        assertEquals("STALE_ACTION_GENERATION", stale.getStableCode());
+        assertEquals("RUNNING", findAction(actionId).path("status").asText());
+        assertTrue(findAction(actionId).path("result").isMissingNode() || findAction(actionId).path("result").isNull());
+
+        var newOwner = studioWith(realRunnerGuard("lease-b", "worker-b", "2"), coordinator);
+        var staleHeader = assertThrows(BusinessException.class, () -> newOwner.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result)));
+        assertEquals("STALE_ACTION_GENERATION", staleHeader.getStableCode());
+        assertEquals("RUNNING", findAction(actionId).path("status").asText());
+    }
+
+    @Test void c05CommittedResultCannotBeOverwrittenByLateGenerationAndSameResultIsIdempotent() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(1L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        ObjectNode result = confirmedStartResult();
+        var ownerA = studioWith(realRunnerGuard("lease-a", "worker-a", "1"), coordinator);
+        ownerA.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        String completedAt = findAction(actionId).path("completedAt").asText();
+        assertEquals("CONFIRMED", findAction(actionId).path("status").asText());
+
+        session.setRunnerOwnerId("worker-b");
+        session.setRunnerLeaseToken("lease-b");
+        session.setRunnerFenceToken(2L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        ObjectNode different = confirmedStartResult().put("replicasAfter", 2);
+        var maintenance = studioWith(realRunnerGuard(null, null, null), coordinator);
+        var overwrite = assertThrows(BusinessException.class, () -> maintenance.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", different)));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, overwrite.getErrorCode());
+        assertEquals("CONFIRMED", findAction(actionId).path("status").asText());
+        assertEquals(1, findAction(actionId).path("result").path("replicasAfter").asInt());
+        assertEquals(completedAt, findAction(actionId).path("completedAt").asText());
+
+        var same = maintenance.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", same.path("status").asText());
+        assertEquals(completedAt, findAction(actionId).path("completedAt").asText());
+        assertEquals(1, findAction(actionId).path("result").path("replicasAfter").asInt());
+    }
+
+    @Test void c05OutboxAckRequiresSameExecutionGenerationAndTerminalSessionIsProtected() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(4L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        ObjectNode result = confirmedStartResult();
+
+        // Same generation, lease later expires: maintenance may replay the stored outcome.
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(5));
+        var maintenance = studioWith(realRunnerGuard(null, null, null), coordinator);
+        var acked = maintenance.acknowledge(id, new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", acked.path("status").asText());
+        assertEquals("CONFIRMED", findAction(actionId).path("status").asText());
+
+        // Another pending action under an active lease cannot be mutated from a headerless outbox once
+        // its session became terminal.
+        UUID pendingId = UUID.randomUUID();
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        service.submit(id, new RuntimeStudioService.ActionRequest(pendingId, "START", "orders", null));
+        service.poll(id, resource);
+        session.setCompletedAt(java.time.OffsetDateTime.now());
+        var terminal = assertThrows(BusinessException.class, () -> maintenance.acknowledge(id,
+                new RuntimeStudioService.AckRequest(pendingId, id, resource, "CONFIRMED", confirmedStartResult())));
+        assertEquals("SESSION_STATE_CONFLICT", terminal.getStableCode());
+        assertEquals("RUNNING", findAction(pendingId).path("status").asText());
+    }
+
+    @Test void c05CleanupAuthorizationHonorsActiveOwnerGenerationAndAllowsExpiryOrTerminal() {
+        var coordinator = newCoordinator();
+        String resource = session.getResourceProject();
+        session.setExecutionStatus("RUNNING");
+        session.setCompletedAt(null);
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-a");
+        session.setRunnerFenceToken(7L);
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        var maintenance = studioWith(realRunnerGuard(null, null, null), coordinator);
+        String hash = sha256Hex("lease-a");
+
+        var sameActive = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id, resource,
+                "worker-a", 7L, hash));
+        assertFalse(sameActive.path("authorized").asBoolean());
+        assertEquals("LEASE_ACTIVE_SAME_GENERATION", sameActive.path("reason").asText());
+        assertTrue(sameActive.path("leaseActive").asBoolean());
+
+        var otherActive = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id, resource,
+                "worker-b", 8L, sha256Hex("lease-b")));
+        assertFalse(otherActive.path("authorized").asBoolean());
+        assertEquals("OTHER_OWNER_LEASE_ACTIVE", otherActive.path("reason").asText());
+
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().minusSeconds(5));
+        var expired = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id, resource,
+                "worker-a", 7L, hash));
+        assertTrue(expired.path("authorized").asBoolean());
+        assertEquals("LEASE_EXPIRED", expired.path("reason").asText());
+        assertFalse(expired.path("leaseActive").asBoolean());
+
+        session.setRunnerLeaseExpiresAt(java.time.OffsetDateTime.now().plusSeconds(60));
+        session.setExecutionStatus("COMPLETED");
+        session.setCompletedAt(java.time.OffsetDateTime.now());
+        var terminal = maintenance.authorizeCleanup(id, new RuntimeStudioService.CleanupAuthorizationRequest(id, resource,
+                "worker-b", 8L, sha256Hex("lease-b")));
+        assertTrue(terminal.path("authorized").asBoolean());
+        assertEquals("SESSION_TERMINAL", terminal.path("reason").asText());
+    }
+
+    private JsonNode findAction(UUID actionId) {
+        var actions = session.getStudioControl().path("actions");
+        for (JsonNode node : actions) if (actionId.toString().equals(node.path("actionId").asText())) return node;
+        throw new AssertionError("Action not found: " + actionId);
+    }
+
+    private ObjectNode confirmedStartResult() {
+        ObjectNode result = mapper.createObjectNode().put("confirmed", true).put("action", "START").put("service", "orders")
+                .put("replicasBefore", 0).put("replicasAfter", 1);
+        result.putObject("metricsBefore").put("runningReplicas", 0);
+        result.putObject("metricsAfter").put("runningReplicas", 1);
+        return result;
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    @Test void b05OwnershipProbeWorksForNonInteractiveOwnedSessionAndRejectsExpiredLease() {
+        var coordinator = newCoordinator();
+        session.setScenarioConfig(mapper.createObjectNode()); // non-interactive Runner session
+        String resource = session.getResourceProject();
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-current");
+        session.setRunnerFenceToken(5L);
+        java.time.OffsetDateTime soon = java.time.OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        var guarded = studioWith(realRunnerGuard("lease-current", "worker-a", "5"), coordinator);
+
+        var owned = guarded.verifyRunnerOwnership(id, resource);
+        assertTrue(owned.path("owned").asBoolean());
+        assertEquals(id.toString(), owned.path("sessionId").asText());
+        assertEquals(resource, owned.path("resourceProject").asText());
+        assertTrue(session.getRunnerLeaseExpiresAt().isAfter(soon.plusSeconds(30)));
+
+        java.time.OffsetDateTime expired = java.time.OffsetDateTime.now().minusSeconds(5);
+        session.setRunnerLeaseExpiresAt(expired);
+        assertOwnershipLost(() -> guarded.verifyRunnerOwnership(id, resource));
+        var mismatch = assertThrows(BusinessException.class, () -> studioWith(realRunnerGuard("lease-current", "worker-a", "5"), coordinator)
+                .verifyRunnerOwnership(id, "mavisrun-ffffffffffffffffffffffffffffffff"));
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, mismatch.getErrorCode());
+    }
+
+    @Test void b05NoLeaseMaintenanceAckSucceedsWhileStaleLeaseHeaderIsRejected() {
+        String resource = session.getResourceProject();
+        UUID actionId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(actionId, "START", "orders", null));
+        service.poll(id, resource);
+        // The Runner held a lease that has since expired.
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-current");
+        session.setRunnerFenceToken(5L);
+        java.time.OffsetDateTime expired = java.time.OffsetDateTime.now().minusSeconds(5);
+        session.setRunnerLeaseExpiresAt(expired);
+        ObjectNode result = mapper.createObjectNode().put("confirmed", true).put("action", "START").put("service", "orders")
+                .put("replicasBefore", 0).put("replicasAfter", 1);
+        result.putObject("metricsBefore").put("runningReplicas", 0);
+        result.putObject("metricsAfter").put("runningReplicas", 1);
+
+        // A stale lease header on ACK is still rejected as ownership lost.
+        var staleLease = studioWith(realRunnerGuard("lease-current", "worker-a", "5"), newCoordinator());
+        assertOwnershipLost(() -> staleLease.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result)));
+
+        // Worker ACK_PENDING outbox replay after restart uses the base client without a lease header.
+        var maintenance = studioWith(realRunnerGuard(null, null, null), newCoordinator());
+        var acked = maintenance.acknowledge(id,
+                new RuntimeStudioService.AckRequest(actionId, id, resource, "CONFIRMED", result));
+        assertEquals("CONFIRMED", acked.path("status").asText());
+        assertEquals("CONFIRMED", ((ObjectNode) session.getStudioControl()).withArray("actions").get(0).path("status").asText());
+        assertEquals(expired, session.getRunnerLeaseExpiresAt());
+    }
+
+    private RuntimeQueueCoordinator newCoordinator() {
+        return new RuntimeQueueCoordinator(sessions,
+                mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class), mapper);
+    }
+
+    private RuntimeStudioService studioWith(RunnerServiceAuthGuard guard, RuntimeQueueCoordinator coordinator) {
+        var guarded = new RuntimeStudioService(sessions, access, labs, guard, mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(guarded, "queueCoordinator", coordinator);
+        return guarded;
+    }
+
+    private static RunnerServiceAuthGuard realRunnerGuard(String lease, String owner, String fence) {
+        var guard = new RunnerServiceAuthGuard(mock(AccessPolicyService.class));
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.test.util.ReflectionTestUtils.setField(guard, "httpServletRequest", request);
+        org.springframework.test.util.ReflectionTestUtils.setField(guard, "runnerServiceKey", "fixture-key");
+        request.addHeader("X-Mavis-Runner-Key", "fixture-key");
+        if (lease != null) request.addHeader("X-Mavis-Runner-Lease", lease);
+        if (owner != null) request.addHeader("X-Mavis-Runner-Owner", owner);
+        if (fence != null) request.addHeader("X-Mavis-Runner-Fence", fence);
+        return guard;
+    }
+
+    private static void assertOwnershipLost(org.junit.jupiter.api.function.Executable call) {
+        var ex = assertThrows(BusinessException.class, call);
+        assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, ex.getErrorCode());
+        assertEquals("RUNNER_OWNERSHIP_LOST", ex.getStableCode());
     }
 }

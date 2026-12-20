@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Text;
 using System.Text.Json;
@@ -15,12 +16,16 @@ public sealed record RuntimeRunDefinition(string SessionId, string ModelVersionI
 public sealed record RuntimeInfrastructureActionDefinition(string Action, string Service, int? Replicas = null, int? CpuPercent = null, int? TargetRps = null, string? EnvKey = null, string? EnvValue = null, string? TargetImage = null);
 public sealed record RuntimeInfrastructureActionResult(string Action, string Service, int ReplicasBefore, int ReplicasAfter,
     JsonObject MetricsBefore, JsonObject MetricsAfter, DateTimeOffset PerformedAt, bool Confirmed);
+public sealed record StudioAckFailureContext(string ActionId, string ExecutionStatus, int Attempts, long ElapsedMs, int? LastHttpStatus);
 
 /// <summary>Operator-invoked local PoC adapter. Not an internet-facing arbitrary repository execution service.</summary>
 public sealed class DockerComposeSession(RuntimeRunDefinition definition, string stateRoot, string collectorConfiguration,
     IDockerCommands docker, IReadOnlyDictionary<string, string>? secrets = null,
     IRuntimeLifecycleObserver? lifecycle = null, JavaRuntimeClient? studio = null,
-    string? ociRuntime = null, bool writableRootfsUnderKernelSandbox = true, Action? onRemoteCancel = null) : IRuntimeSessionBackend
+    string? ociRuntime = null, bool writableRootfsUnderKernelSandbox = true, Action? onRemoteCancel = null,
+    TimeSpan? studioAckDeliveryTimeout = null, TimeSpan? studioAckRetryDelay = null,
+    Func<int, TimeSpan>? studioAckJitter = null, TimeSpan? studioActionHeartbeatInterval = null,
+    bool standaloneLocalRun = false) : IRuntimeSessionBackend
 {
     public string ResourceProject { get; } = RuntimeAllocation.ProjectName(definition.ResourceProject);
     public bool InteractiveStudio => definition.InteractiveStudio;
@@ -38,6 +43,32 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private readonly Dictionary<string, string> _studioTraceSteps = new(StringComparer.Ordinal);
     private readonly List<RuntimeInfrastructureActionResult> _observedActions = [];
     private readonly List<string> _failureDiagnostics = [];
+    private static readonly TimeSpan DefaultStudioAckDeliveryTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan DefaultStudioAckRetryDelay = TimeSpan.FromMilliseconds(500);
+    private readonly TimeSpan _studioAckDeliveryTimeout = studioAckDeliveryTimeout is { } ackTimeout && ackTimeout > TimeSpan.Zero
+        ? ackTimeout : DefaultStudioAckDeliveryTimeout;
+    private readonly TimeSpan _studioAckRetryDelay = studioAckRetryDelay is { } ackRetryDelay && ackRetryDelay > TimeSpan.Zero
+        ? ackRetryDelay : DefaultStudioAckRetryDelay;
+    private readonly Func<int, TimeSpan> _studioAckJitter = studioAckJitter ?? DefaultAckJitter;
+    private static readonly TimeSpan DefaultStudioActionHeartbeatInterval = TimeSpan.FromSeconds(10);
+    private readonly TimeSpan _studioActionHeartbeatInterval = studioActionHeartbeatInterval is { } heartbeat && heartbeat > TimeSpan.Zero
+        ? heartbeat : DefaultStudioActionHeartbeatInterval;
+    private bool _ownershipLost;
+    private bool _ownershipUncertain;
+    public bool CleanupDeferred => _ownershipLost || _ownershipUncertain;
+    public void NotifyOwnershipLost() => MarkOwnershipLost();
+    private readonly HashSet<string> _observedActionJournalIds = new(StringComparer.Ordinal);
+    private sealed record StudioActionOutcome(string Status, RuntimeInfrastructureActionResult? Result, string? ErrorCode, string? ErrorMessage);
+    private sealed record PendingAcknowledgement(
+        string ActionId,
+        string Status,
+        RuntimeInfrastructureActionResult? Result,
+        string? ErrorCode,
+        string? ErrorMessage,
+        long StartedAtTimestamp,
+        int Attempts,
+        TimeSpan NextDelay,
+        int? LastHttpStatus);
     private IReadOnlyList<string> _composeServices = [];
     private Dictionary<string, string> _originalPinnedImages = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<string, string>> _actionEnvOverrides = new(StringComparer.Ordinal);
@@ -45,6 +76,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private bool _hasActionOverride;
     public IReadOnlyList<RuntimeInfrastructureActionResult> ObservedInfrastructureActions => _observedActions.AsReadOnly();
     public IReadOnlyList<string> FailureDiagnostics => _failureDiagnostics.AsReadOnly();
+    public StudioAckFailureContext? LastStudioAckFailure { get; private set; }
 
     public async Task PrepareAndStartAsync(CancellationToken ct)
     {
@@ -76,6 +108,9 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         _lease = new FileStream(leasePath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         _directory = RuntimeAllocation.Reserve(Path.GetFullPath(stateRoot), ResourceProject, definition);
         AllocationReserved = true;
+        // Only after Reserve truly succeeded. Managed runs never set standaloneLocalRun, so they never get a
+        // local-PoC recovery marker and remain protected by backend ownership checks.
+        if (standaloneLocalRun) RuntimeAllocation.MarkStandaloneLocalRun(Path.GetFullPath(stateRoot), ResourceProject);
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(_directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var collectorPath = Path.Combine(_directory, "collector.yaml");
         Stage = "OVERRIDE";
@@ -351,15 +386,28 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             var probeHandle = await StartLiveProbeAsync(probeName, telemetryStop.Token);
             _probeStream = probeHandle as ILineStreamHandle;
             var telemetryLoop = RunTelemetryLoopAsync(telemetryStop.Token);
+            PendingAcknowledgement? pendingAck = null;
+            LastStudioAckFailure = null;
             try {
                 var consecutivePollErrors = 0;
                 while (true) {
                     ct.ThrowIfCancellationRequested();
                     Stage = "STUDIO_LOOP";
+                    if (pendingAck is not null)
+                    {
+                        await DeliverPendingAcknowledgementAsync(pendingAck, ct);
+                        pendingAck = null;
+                        _forceTraceRefresh = true;
+                        await PublishStudioTelemetrySafeAsync(ct);
+                        continue;
+                    }
                     JavaRuntimeClient.StudioPoll command;
                     try {
                         command = await studio.NextStudioCommandAsync(definition.SessionId, ResourceProject, ct);
                         consecutivePollErrors = 0;
+                    } catch (RunnerOwnershipLostException) {
+                        MarkOwnershipLost();
+                        throw;
                     } catch (Exception) when (!ct.IsCancellationRequested && ++consecutivePollErrors <= 5) {
                         var retryDelayMs = Math.Min(1000 * (1 << (consecutivePollErrors - 1)), 8000);
                         await Task.Delay(retryDelayMs, ct);
@@ -371,42 +419,159 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                         ct.ThrowIfCancellationRequested();
                         throw new OperationCanceledException(ct);
                     }
-                    if (command.FinishRequested) return _observedActions.ToArray();
-                    if (command.Command is null) { await Task.Delay(400, ct); continue; }
-                    var item = command.Command;
-                    RuntimeInfrastructureActionResult? result = null;
-                    var status = "FAILED";
-                    string? errorCode = null;
-                    string? errorMessage = null;
-                    var resultCount = _observedActions.Count;
-                    try {
-                        await ExecuteActionsAsync([new(item.Action, item.Service, item.Replicas, item.CpuPercent, item.TargetRps, item.EnvKey, item.EnvValue, item.TargetImage)], ct);
-                        result = _observedActions.Last();
-                        status = result.Confirmed ? "CONFIRMED" : "FAILED";
-                        if (!result.Confirmed) {
-                            errorCode = "DOCKER_UPDATE_FAILED";
-                            errorMessage = "Studio infrastructure action completed without confirmation.";
+                    if (command.FinishRequested)
+                    {
+                        if (StudioActionJournal.Unresolved(stateRoot, ResourceProject, definition.SessionId).Count > 0)
+                            throw new RuntimeStageException("ACTION_RECOVERY_REQUIRED");
+                        var replayAck = StudioActionJournal.List(stateRoot, ResourceProject, definition.SessionId)
+                            .FirstOrDefault(entry => entry.Phase == StudioActionJournal.AckPending);
+                        if (replayAck is not null)
+                        {
+                            if (replayAck.Result is not null) AddObservedRecovered(replayAck.ActionId, replayAck.Result);
+                            pendingAck = new PendingAcknowledgement(replayAck.ActionId,
+                                replayAck.Status ?? (replayAck.Result?.Confirmed == true ? "CONFIRMED" : "FAILED"),
+                                replayAck.Result, replayAck.ErrorCode, replayAck.ErrorMessage,
+                                Stopwatch.GetTimestamp(), 0, TimeSpan.Zero, null);
+                            continue;
                         }
-                    } catch (RuntimeStageException ex) when (!ct.IsCancellationRequested) {
-                        result = _observedActions.Count > resultCount ? _observedActions.Last() : null;
-                        errorCode = ex.Code;
-                        errorMessage = ex.Code;
-                    } catch (Exception ex) when (!ct.IsCancellationRequested && (ex is OperationCanceledException || ex is TimeoutException)) {
-                        result = _observedActions.Count > resultCount ? _observedActions.Last() : null;
-                        errorCode = "ACTION_TIMEOUT";
-                        errorMessage = "Studio infrastructure action timed out.";
-                    } catch (Exception) when (!ct.IsCancellationRequested) {
-                        // Any single action failure (command timeout, bad probe output) is acknowledged, not fatal to the session.
-                        result = _observedActions.Count > resultCount ? _observedActions.Last() : null;
-                        errorCode = "DOCKER_ACTION_FAILED";
-                        errorMessage = "Studio infrastructure action failed on Runner.";
-                    } finally {
+                        return _observedActions.ToArray();
+                    }
+                    if (command.Command is null)
+                    {
+                        var replayAck = StudioActionJournal.List(stateRoot, ResourceProject, definition.SessionId)
+                            .FirstOrDefault(entry => entry.Phase == StudioActionJournal.AckPending);
+                        if (replayAck is not null)
+                        {
+                            if (replayAck.Result is not null) AddObservedRecovered(replayAck.ActionId, replayAck.Result);
+                            pendingAck = new PendingAcknowledgement(replayAck.ActionId,
+                                replayAck.Status ?? (replayAck.Result?.Confirmed == true ? "CONFIRMED" : "FAILED"),
+                                replayAck.Result, replayAck.ErrorCode, replayAck.ErrorMessage,
+                                Stopwatch.GetTimestamp(), 0, TimeSpan.Zero, null);
+                            continue;
+                        }
+                        await Task.Delay(400, ct);
+                        continue;
+                    }
+                    var item = command.Command;
+                    var outstandingAck = StudioActionJournal.List(stateRoot, ResourceProject, definition.SessionId)
+                        .FirstOrDefault(entry => entry.Phase == StudioActionJournal.AckPending && entry.ActionId != item.ActionId);
+                    if (outstandingAck is not null)
+                    {
+                        if (outstandingAck.Result is not null) AddObservedRecovered(outstandingAck.ActionId, outstandingAck.Result);
+                        pendingAck = new PendingAcknowledgement(outstandingAck.ActionId,
+                            outstandingAck.Status ?? (outstandingAck.Result?.Confirmed == true ? "CONFIRMED" : "FAILED"),
+                            outstandingAck.Result, outstandingAck.ErrorCode, outstandingAck.ErrorMessage,
+                            Stopwatch.GetTimestamp(), 0, TimeSpan.Zero, null);
+                        continue;
+                    }
+                    var itemDef = new RuntimeInfrastructureActionDefinition(item.Action, item.Service, item.Replicas,
+                        item.CpuPercent, item.TargetRps, item.EnvKey, item.EnvValue, item.TargetImage);
+                    var resultCount = _observedActions.Count;
+                    StudioActionOutcome outcome;
+                    try
+                    {
+                        if (_ownershipLost) throw new RuntimeStageException("RUNNER_OWNERSHIP_LOST");
+                        var existing = StudioActionJournal.TryRead(stateRoot, definition.SessionId, ResourceProject, item.ActionId);
+                        if (existing is not null)
+                        {
+                            outcome = await ReplayOrReconcileStudioActionAsync(item, itemDef, existing, ct);
+                        }
+                        else
+                        {
+                            if (StudioActionJournal.Unresolved(stateRoot, ResourceProject, definition.SessionId, excludingActionId: item.ActionId).Count > 0)
+                                throw new RuntimeStageException("ACTION_RECOVERY_REQUIRED");
+                            try
+                            {
+                                Stage = "INFRASTRUCTURE_" + (itemDef.Action ?? "").Trim().ToUpperInvariant();
+                                await ExecuteActionsAsync([itemDef], ct, item.ActionId, item.RequestedAt, DateTimeOffset.UtcNow);
+                                var executed = _observedActions.Last();
+                                outcome = new(executed.Confirmed ? "CONFIRMED" : "FAILED", executed,
+                                    executed.Confirmed ? null : "DOCKER_UPDATE_FAILED",
+                                    executed.Confirmed ? null : "Studio infrastructure action completed without confirmation.");
+                            }
+                            catch (RuntimeStageException ex) when (!ct.IsCancellationRequested)
+                            {
+                                var observed = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                                outcome = new("FAILED", observed, ex.Code, ex.Code);
+                            }
+                            catch (Exception ex) when (!ct.IsCancellationRequested && (ex is OperationCanceledException || ex is TimeoutException))
+                            {
+                                var observed = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                                outcome = new("FAILED", observed, "ACTION_TIMEOUT", "Studio infrastructure action timed out.");
+                            }
+                            catch (Exception) when (!ct.IsCancellationRequested)
+                            {
+                                // Any single action failure (command timeout, bad probe output) is acknowledged, not fatal to the session.
+                                var observed = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                                outcome = new("FAILED", observed, "DOCKER_ACTION_FAILED", "Studio infrastructure action failed on Runner.");
+                            }
+                        }
+                    }
+                    catch (RunnerOwnershipLostException)
+                    {
+                        MarkOwnershipLost();
+                        throw;
+                    }
+                    catch (RuntimeStageException ex) when (!ct.IsCancellationRequested)
+                    {
+                        // Reusing an actionId with different command content is a journal tampering/contract failure:
+                        // never rewrite the stored outcome or send a conflicting ACK.
+                        if (ex.Code == "STUDIO_ACTION_ID_CONFLICT") throw;
+                        var observed = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                        outcome = new("FAILED", observed, ex.Code, ex.Code);
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        var observed = _observedActions.Count > resultCount ? _observedActions.Last() : null;
+                        outcome = new("FAILED", observed, "DOCKER_ACTION_FAILED", "Studio infrastructure action failed on Runner.");
+                    }
+                    finally
+                    {
                         Stage = "STUDIO_LOOP";
                     }
-                    await AcknowledgeActionSafeAsync(item.ActionId, status, result, errorCode, errorMessage, ct);
-                    // Publish the post-action frame before polling the next command or finishRequested so no action's state is lost.
-                    _forceTraceRefresh = true;
-                    await PublishStudioTelemetrySafeAsync(ct);
+                    if (outcome.ErrorCode == "RUNNER_OWNERSHIP_LOST") _ownershipLost = true;
+                    if (_ownershipLost) throw new RuntimeStageException("RUNNER_OWNERSHIP_LOST");
+                    await PersistStudioActionOutcomeAsync(item.ActionId, outcome, ct);
+                    var result = outcome.Result;
+                    var status = outcome.Status;
+                    var errorCode = outcome.ErrorCode;
+                    var errorMessage = outcome.ErrorMessage;
+                    var startedAt = Stopwatch.GetTimestamp();
+                    var firstRemaining = _studioAckDeliveryTimeout - Stopwatch.GetElapsedTime(startedAt);
+                    if (firstRemaining <= TimeSpan.Zero)
+                    {
+                        RecordAckFailureContext(item.ActionId, status, null, contractRejected: false, attempts: 1, TimeSpan.Zero);
+                        throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+                    }
+                    var ack = await AcknowledgeWithinBudgetAsync(item.ActionId, status, result, errorCode, errorMessage, firstRemaining, ct);
+                    var firstElapsed = Stopwatch.GetElapsedTime(startedAt);
+                    if (ack is null)
+                    {
+                        RecordAckFailureContext(item.ActionId, status, null, contractRejected: false, attempts: 1, firstElapsed);
+                        throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+                    }
+                    if (ack.Delivered)
+                    {
+                        // Publish the post-action frame before polling the next command or finishRequested so no action's state is lost.
+                        TryMarkActionAcked(item.ActionId);
+                        _forceTraceRefresh = true;
+                        await PublishStudioTelemetrySafeAsync(ct);
+                    }
+                    else if (!ack.Retryable)
+                    {
+                        RecordAckFailureContext(item.ActionId, status, ack.HttpStatus, contractRejected: true, attempts: 1, firstElapsed);
+                        throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+                    }
+                    else if (firstElapsed >= _studioAckDeliveryTimeout)
+                    {
+                        RecordAckFailureContext(item.ActionId, status, ack.HttpStatus, contractRejected: false, attempts: 1, firstElapsed);
+                        throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+                    }
+                    else
+                    {
+                        pendingAck = new PendingAcknowledgement(item.ActionId, status, result, errorCode, errorMessage,
+                            startedAt, 1, AckRetryDelay(_studioAckRetryDelay, 1, ack.RetryAfter, _studioAckJitter), ack.HttpStatus);
+                    }
                 }
             } finally {
                 _probeStream = null;
@@ -427,35 +592,472 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         return await ExecuteActionsAsync(definition.InfrastructureActions ?? [], ct);
     }
 
-    private async Task AcknowledgeActionSafeAsync(string actionId, string status, RuntimeInfrastructureActionResult? result, string? errorCode, string? errorMessage, CancellationToken ct)
+    private async Task<JavaRuntimeClient.StudioAckResult> AcknowledgeActionSafeAsync(string actionId, string status,
+        RuntimeInfrastructureActionResult? result, string? errorCode, string? errorMessage, CancellationToken ct)
     {
-        if (studio is null) return;
-        for (var attempt = 0; attempt < 5; attempt++)
+        if (studio is null) return new JavaRuntimeClient.StudioAckResult(true, false, null, null);
+        return await studio.TryAcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, status, result,
+            errorCode, errorMessage, ct);
+    }
+
+    private async Task<JavaRuntimeClient.StudioAckResult?> AcknowledgeWithinBudgetAsync(
+        string actionId, string status, RuntimeInfrastructureActionResult? result, string? errorCode, string? errorMessage,
+        TimeSpan budget, CancellationToken ct)
+    {
+        using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        attemptCts.CancelAfter(budget);
+        var remoteSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watchStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var watcher = studio is null
+            ? Task.CompletedTask
+            : WatchStudioCancelDuringAttemptAsync(attemptCts, remoteSignal, watchStop.Token);
+        try
         {
+            JavaRuntimeClient.StudioAckResult ack;
             try
             {
-                await studio.AcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, status, result, errorCode, errorMessage, ct);
-                return;
+                ack = await WaitWithBudgetAsync(
+                    AcknowledgeActionSafeAsync(actionId, status, result, errorCode, errorMessage, attemptCts.Token),
+                    attemptCts.Token);
             }
-            catch (Exception) when (!ct.IsCancellationRequested && attempt < 4)
+            catch (RunnerOwnershipLostException)
             {
-                var delayMs = Math.Min(500 * (1 << attempt), 4000);
-                await Task.Delay(delayMs, ct);
+                MarkOwnershipLost();
+                throw;
             }
-            catch (Exception) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                if (status == "CONFIRMED")
+                if (_ownershipLost) throw new RunnerOwnershipLostException("Runner lease lost while acknowledging Studio action.", 409);
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                if (_ownershipLost) throw new RunnerOwnershipLostException("Runner lease lost while acknowledging Studio action.", 409);
+                if (remoteSignal.Task.IsCompletedSuccessfully)
                 {
-                    try { await studio.AcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, "FAILED", null, "ACK_DELIVERY_FAILED", "Runner failed to deliver action confirmation.", ct); }
-                    catch (Exception) when (!ct.IsCancellationRequested) { }
+                    onRemoteCancel?.Invoke();
+                    throw new OperationCanceledException(ct);
                 }
+                return null;
+            }
+            if (_ownershipLost) throw new RunnerOwnershipLostException("Runner lease lost while acknowledging Studio action.", 409);
+            if (remoteSignal.Task.IsCompletedSuccessfully)
+            {
+                onRemoteCancel?.Invoke();
+                throw new OperationCanceledException(ct);
+            }
+            return ack;
+        }
+        finally
+        {
+            watchStop.Cancel();
+            try { await watcher; } catch (OperationCanceledException) { } catch (Exception) { }
+        }
+    }
+
+    private async Task DeliverPendingAcknowledgementAsync(PendingAcknowledgement pending, CancellationToken ct)
+    {
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (_ownershipLost) throw new RunnerOwnershipLostException("Runner lease lost before pending ACK replay.", 409);
+            var elapsed = Stopwatch.GetElapsedTime(pending.StartedAtTimestamp);
+            var remaining = _studioAckDeliveryTimeout - elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                RecordAckFailureContext(pending.ActionId, pending.Status, pending.LastHttpStatus,
+                    contractRejected: false, attempts: pending.Attempts, elapsed);
+                throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+            }
+            if (pending.NextDelay >= remaining)
+            {
+                // The server-requested delay/backoff cannot fit before the ACK deadline. Never retry early:
+                // observe cancellation while waiting out the remaining budget, then fail at the deadline.
+                while (true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var left = _studioAckDeliveryTimeout - Stopwatch.GetElapsedTime(pending.StartedAtTimestamp);
+                    if (left <= TimeSpan.Zero) break;
+                    var cancelSeen = await WaitForRetryWindowWithCancelProbeAsync(left, ct);
+                    if (cancelSeen)
+                    {
+                        onRemoteCancel?.Invoke();
+                        throw new OperationCanceledException(ct);
+                    }
+                }
+                ct.ThrowIfCancellationRequested();
+                elapsed = Stopwatch.GetElapsedTime(pending.StartedAtTimestamp);
+                RecordAckFailureContext(pending.ActionId, pending.Status, pending.LastHttpStatus,
+                    contractRejected: false, attempts: pending.Attempts, elapsed);
+                throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+            }
+            var wait = pending.NextDelay;
+            if (wait > TimeSpan.Zero)
+            {
+                var waitStarted = Stopwatch.GetTimestamp();
+                var cancelled = await WaitForRetryWindowWithCancelProbeAsync(wait, ct);
+                if (cancelled)
+                {
+                    onRemoteCancel?.Invoke();
+                    throw new OperationCanceledException(ct);
+                }
+                // Monotonic floor: a timer that wakes a millisecond early must never retry before the
+                // server's Retry-After target or the computed backoff.
+                while (Stopwatch.GetElapsedTime(waitStarted) < wait)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var residual = wait - Stopwatch.GetElapsedTime(waitStarted);
+                    if (residual <= TimeSpan.Zero) break;
+                    await Task.Delay(residual, ct);
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            elapsed = Stopwatch.GetElapsedTime(pending.StartedAtTimestamp);
+            remaining = _studioAckDeliveryTimeout - elapsed;
+            if (remaining <= TimeSpan.Zero)
+            {
+                RecordAckFailureContext(pending.ActionId, pending.Status, pending.LastHttpStatus,
+                    contractRejected: false, attempts: pending.Attempts, elapsed);
+                throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+            }
+            var attemptsThisRound = pending.Attempts + 1;
+            var ack = await AcknowledgeWithinBudgetAsync(pending.ActionId, pending.Status, pending.Result,
+                pending.ErrorCode, pending.ErrorMessage, remaining, ct);
+            elapsed = Stopwatch.GetElapsedTime(pending.StartedAtTimestamp);
+            if (ack is null)
+            {
+                RecordAckFailureContext(pending.ActionId, pending.Status, pending.LastHttpStatus,
+                    contractRejected: false, attempts: attemptsThisRound, elapsed);
+                throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+            }
+            if (ack.Delivered)
+            {
+                TryMarkActionAcked(pending.ActionId);
                 return;
+            }
+            if (!ack.Retryable)
+            {
+                RecordAckFailureContext(pending.ActionId, pending.Status, ack.HttpStatus,
+                    contractRejected: true, attempts: attemptsThisRound, elapsed);
+                throw new RuntimeStageException("ACK_DELIVERY_FAILED");
+            }
+            pending = pending with
+            {
+                Attempts = attemptsThisRound,
+                NextDelay = AckRetryDelay(_studioAckRetryDelay, attemptsThisRound, ack.RetryAfter, _studioAckJitter),
+                LastHttpStatus = ack.HttpStatus
+            };
+            if (elapsed >= _studioAckDeliveryTimeout)
+            {
+                RecordAckFailureContext(pending.ActionId, pending.Status, pending.LastHttpStatus,
+                    contractRejected: false, attempts: pending.Attempts, elapsed);
+                throw new RuntimeStageException("ACK_DELIVERY_FAILED");
             }
         }
     }
 
+    private async Task<bool> WaitForRetryWindowWithCancelProbeAsync(TimeSpan wait, CancellationToken ct)
+    {
+        using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        waitCts.CancelAfter(wait);
+        var delayTask = Task.Delay(wait, waitCts.Token);
+        if (studio is not null)
+        {
+            var probeTask = studio.TryGetStudioCancelStatusAsync(definition.SessionId, ResourceProject, waitCts.Token);
+            try
+            {
+                var status = await WaitWithBudgetAsync(probeTask, waitCts.Token);
+                if (status is { CancelRequested: true })
+                {
+                    waitCts.Cancel();
+                    try { await delayTask; } catch (OperationCanceledException) { }
+                    return true;
+                }
+            }
+            catch (RunnerOwnershipLostException) { MarkOwnershipLost(); throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) { }
+        }
+        try { await delayTask; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) { }
+        return false;
+    }
+
+    private async Task WatchStudioCancelDuringAttemptAsync(CancellationTokenSource attemptCts,
+        TaskCompletionSource<bool> remoteSignal, CancellationToken monitorCt)
+    {
+        if (studio is null) return;
+        var pollInterval = TimeSpan.FromMilliseconds(500);
+        var requestTimeout = TimeSpan.FromSeconds(2);
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(50), monitorCt);
+            while (!monitorCt.IsCancellationRequested && !attemptCts.IsCancellationRequested)
+            {
+                try
+                {
+                    using var pollCts = CancellationTokenSource.CreateLinkedTokenSource(monitorCt, attemptCts.Token);
+                    pollCts.CancelAfter(requestTimeout);
+                    var status = await WaitWithBudgetAsync(
+                        studio.TryGetStudioCancelStatusAsync(definition.SessionId, ResourceProject, pollCts.Token),
+                        pollCts.Token);
+                    if (status is { CancelRequested: true })
+                    {
+                        remoteSignal.TrySetResult(true);
+                        attemptCts.Cancel();
+                        return;
+                    }
+                }
+                catch (RunnerOwnershipLostException)
+                {
+                    MarkOwnershipLost();
+                    attemptCts.Cancel();
+                    return;
+                }
+                catch (OperationCanceledException) when (monitorCt.IsCancellationRequested) { return; }
+                catch (Exception) { }
+                try { await Task.Delay(pollInterval, monitorCt); }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    private static async Task<T> WaitWithBudgetAsync<T>(Task<T> task, CancellationToken token)
+    {
+        try
+        {
+            return await task.WaitAsync(token);
+        }
+        catch (OperationCanceledException)
+        {
+            _ = task.ContinueWith(t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
+
+    private static TimeSpan AckRetryDelay(TimeSpan baseDelay, int failedAttempts, TimeSpan? serverRetryAfter = null,
+        Func<int, TimeSpan>? jitter = null)
+    {
+        if (baseDelay <= TimeSpan.Zero) return TimeSpan.FromMilliseconds(1);
+        var exponent = Math.Min(Math.Max(failedAttempts - 1, 0), 6);
+        var backoff = TimeSpan.FromMilliseconds(Math.Min(baseDelay.TotalMilliseconds * Math.Pow(2, exponent), 5000));
+        if (serverRetryAfter is { } requested && requested > backoff) backoff = requested;
+        var extra = TimeSpan.Zero;
+        try { extra = jitter?.Invoke(failedAttempts) ?? DefaultAckJitter(failedAttempts); }
+        catch (Exception) { extra = TimeSpan.Zero; }
+        if (extra < TimeSpan.Zero) extra = TimeSpan.Zero;
+        // Jitter is strictly additive: it can delay a retry after the server/backoff floor, never advance it.
+        var maxJitter = TimeSpan.FromMilliseconds(Math.Max(10, Math.Min(100, backoff.TotalMilliseconds * 0.1)));
+        if (extra > maxJitter) extra = maxJitter;
+        return backoff + extra;
+    }
+
+    private static TimeSpan DefaultAckJitter(int failedAttempts)
+    {
+        _ = failedAttempts;
+        return TimeSpan.FromMilliseconds(Random.Shared.Next(0, 11));
+    }
+
+    private void RecordAckFailureContext(string actionId, string status, int? httpStatus, bool contractRejected,
+        int attempts, TimeSpan elapsed)
+    {
+        var code = contractRejected
+            ? (httpStatus is >= 400 and < 500 ? "STUDIO_ACK_REJECTED_HTTP_" + httpStatus : "STUDIO_ACK_REJECTED_RESPONSE")
+            : (httpStatus is int statusCode ? "STUDIO_ACK_UNCONFIRMED_HTTP_" + statusCode : "STUDIO_ACK_UNCONFIRMED_NETWORK");
+        if (!_failureDiagnostics.Contains(code)) _failureDiagnostics.Add(code);
+        var context = new StudioAckFailureContext(actionId, status, attempts,
+            (long)Math.Max(0, Math.Round(elapsed.TotalMilliseconds, MidpointRounding.AwayFromZero)), httpStatus);
+        LastStudioAckFailure = context;
+        try
+        {
+            Console.Error.WriteLine("[studio-ack] " + JsonSerializer.Serialize(context, RuntimeLifecycleJournal.Json));
+        }
+        catch (Exception) { }
+    }
+
+    private async Task RunActionHeartbeatLoopAsync(StudioActionJournalEntry entry, CancellationToken stop)
+    {
+        if (studio is null || !studio.HasOwnership) return;
+        while (!stop.IsCancellationRequested)
+        {
+            try { await Task.Delay(_studioActionHeartbeatInterval, stop); }
+            catch (OperationCanceledException) { return; }
+            if (stop.IsCancellationRequested) return;
+            var result = await studio.TrySendActionHeartbeatAsync(definition.SessionId, ResourceProject,
+                entry.ActionId, StudioActionJournal.Executing, stop);
+            if (result is not null)
+            {
+                if (result.OwnershipLost)
+                {
+                    MarkOwnershipLost();
+                    return;
+                }
+                if (IsTransientHeartbeatFailure(result))
+                {
+                    // Network/5xx/timeout is not ownership loss; keep the action running and retry next tick.
+                    continue;
+                }
+                if (!result.Accepted || result.CancelRequested ||
+                    result.ActionStatus is "INTERRUPTED" or "CANCELLED" or "FAILED" or "CONFIRMED")
+                {
+                    try { onRemoteCancel?.Invoke(); } catch (Exception) { }
+                    return;
+                }
+            }
+            try { StudioActionJournal.MarkHeartbeat(stateRoot, definition.SessionId, ResourceProject, entry.ActionId, DateTimeOffset.UtcNow); }
+            catch (Exception) { /* heartbeat journal timestamp is best-effort; EXECUTING remains durable */ }
+        }
+    }
+
+    private static bool IsTransientHeartbeatFailure(JavaRuntimeClient.StudioActionHeartbeatResult result)
+    {
+        if (result.Accepted || result.OwnershipLost || result.CancelRequested) return false;
+        var failure = result.Failure ?? "";
+        if (failure is "network" or "io" or "timeout" or "invalid-json" or "response-budget" or "contract") return true;
+        if (failure.StartsWith("http-", StringComparison.Ordinal) &&
+            int.TryParse(failure["http-".Length..], out var status) &&
+            (status is 408 or 429 || status >= 500)) return true;
+        return false;
+    }
+
+    private void MarkOwnershipLost()
+    {
+        _ownershipLost = true;
+        try { onRemoteCancel?.Invoke(); } catch (Exception) { /* cancellation callback is best effort */ }
+    }
+
+    private void MarkCleanupDeferredByOwnership(string reason)
+    {
+        _ownershipUncertain = true;
+        try
+        {
+            // Malformed fence metadata must never prevent the deferred-cleanup marker from being persisted.
+            StudioActionJournal.TryParseFenceToken(studio?.FenceToken, out var fenceToken);
+            StudioActionJournal.MarkCleanupDeferred(stateRoot, ResourceProject, definition.SessionId, reason,
+                studio?.OwnerId, fenceToken, studio?.LeaseToken);
+        }
+        catch (Exception) { /* the durable journal remains the fallback recovery manifest */ }
+    }
+
+    /// <summary>
+    /// Verifies current ownership with a read-only guarded call immediately before any destructive action.
+    /// Explicit RUNNER_OWNERSHIP_LOST means fenced; network/5xx/timeout is "unknown" (never mislabeled as loss)
+    /// and also skips teardown so maintenance can reconcile safely.
+    /// </summary>
+    private async Task<bool> VerifyOwnershipForDestructiveAsync(CancellationToken ct, string purpose)
+    {
+        if (_ownershipLost || _ownershipUncertain) return false;
+        if (studio is null || !studio.HasOwnership) return true;
+        using var verifyCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        verifyCts.CancelAfter(TimeSpan.FromSeconds(5));
+        try
+        {
+            var owned = await studio.TryVerifyRunnerOwnershipAsync(definition.SessionId, ResourceProject, verifyCts.Token);
+            if (owned != true)
+            {
+                MarkCleanupDeferredByOwnership(purpose + "_UNVERIFIED");
+                return false;
+            }
+            return true;
+        }
+        catch (RunnerOwnershipLostException)
+        {
+            _ownershipLost = true;
+            MarkCleanupDeferredByOwnership(purpose + "_OWNERSHIP_LOST");
+            return false;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            MarkCleanupDeferredByOwnership(purpose + "_UNVERIFIED");
+            return false;
+        }
+        catch (Exception)
+        {
+            MarkCleanupDeferredByOwnership(purpose + "_UNVERIFIED");
+            return false;
+        }
+    }
+
+    private void MarkJournalRecoveryRequired(string actionId, string reason)
+    {
+        try
+        {
+            var evidence = new JsonObject { ["source"] = "runner", ["reason"] = reason };
+            StudioActionJournal.MarkRecoveryRequired(stateRoot, definition.SessionId, ResourceProject, actionId, reason, evidence);
+        }
+        catch (Exception) { /* keep the original EXECUTING journal if it cannot be updated */ }
+    }
+
+    private void TryMarkActionAcked(string actionId)
+    {
+        try { StudioActionJournal.MarkAcked(stateRoot, definition.SessionId, ResourceProject, actionId); }
+        catch (Exception) { /* journal remains ACK_PENDING; replay will resend the same ACK */ }
+    }
+
+    private void AddObservedRecovered(string actionId, RuntimeInfrastructureActionResult result)
+    {
+        if (_observedActionJournalIds.Add(actionId)) _observedActions.Add(result);
+    }
+
+    private async Task<StudioActionOutcome> ReplayOrReconcileStudioActionAsync(JavaRuntimeClient.StudioCommand command,
+        RuntimeInfrastructureActionDefinition item, StudioActionJournalEntry existing, CancellationToken ct)
+    {
+        if (existing.CommandFingerprint != StudioActionJournal.Fingerprint(item))
+            throw new RuntimeStageException("STUDIO_ACTION_ID_CONFLICT");
+        switch (existing.Phase)
+        {
+            case StudioActionJournal.Acked:
+            case StudioActionJournal.AckPending:
+                if (existing.Result is not null) AddObservedRecovered(command.ActionId, existing.Result);
+                return new(existing.Status ?? (existing.Result?.Confirmed == true ? "CONFIRMED" : "FAILED"),
+                    existing.Result, existing.ErrorCode, existing.ErrorMessage);
+            case StudioActionJournal.RecoveryRequired:
+                return new("FAILED", null, existing.ErrorCode ?? "ACTION_RECOVERY_REQUIRED",
+                    existing.ErrorMessage ?? "Studio action requires operator reconciliation; refusing to re-execute or confirm.");
+            case StudioActionJournal.Executing:
+                var reconciled = await StudioActionRecovery.ReconcileExecutingAsync(docker, stateRoot,
+                    _directory ?? Path.Combine(Path.GetFullPath(stateRoot), ResourceProject), existing, ct);
+                if (reconciled.Phase == StudioActionJournal.AckPending && reconciled.Result is not null)
+                {
+                    AddObservedRecovered(command.ActionId, reconciled.Result);
+                    return new("CONFIRMED", reconciled.Result, null, null);
+                }
+                return new("FAILED", null, "ACTION_RECOVERY_REQUIRED",
+                    "Studio action requires operator reconciliation; refusing to re-execute or confirm.");
+            default:
+                throw new RuntimeStageException("ACTION_JOURNAL_INVALID_PHASE");
+        }
+    }
+
+    private async Task PersistStudioActionOutcomeAsync(string actionId, StudioActionOutcome outcome, CancellationToken ct)
+    {
+        var existing = StudioActionJournal.TryRead(stateRoot, definition.SessionId, ResourceProject, actionId);
+        if (existing is null) return;
+        // Stored outcomes are immutable: ACK_PENDING/ACKED replay paths must never overwrite the original result.
+        if (existing.Phase is StudioActionJournal.AckPending or StudioActionJournal.Acked) return;
+        if (existing.Phase == StudioActionJournal.Executing && outcome.ErrorCode == "STUDIO_ACTION_ID_CONFLICT")
+        {
+            MarkJournalRecoveryRequired(actionId, "STUDIO_ACTION_ID_CONFLICT");
+            return;
+        }
+        try
+        {
+            StudioActionJournal.MarkAckPending(stateRoot, definition.SessionId, ResourceProject, actionId,
+                outcome.Result, outcome.Status, outcome.ErrorCode, outcome.ErrorMessage);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            throw new RuntimeStageException("ACTION_JOURNAL_UNAVAILABLE");
+        }
+        await Task.CompletedTask;
+    }
+
     private async Task<IReadOnlyList<RuntimeInfrastructureActionResult>> ExecuteActionsAsync(
-        IReadOnlyList<RuntimeInfrastructureActionDefinition> requested, CancellationToken ct)
+        IReadOnlyList<RuntimeInfrastructureActionDefinition> requested, CancellationToken ct,
+        string? journalActionId = null, DateTimeOffset? requestedAt = null, DateTimeOffset? dispatchedAt = null)
     {
         if (requested.Count == 0) return [];
         var results = _observedActions;
@@ -481,6 +1083,67 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
 
             Stage = "INFRASTRUCTURE_" + action;
             var before = await ReadServiceState(service, ct);
+            StudioActionJournalEntry? journalEntry = null;
+            CancellationTokenSource? hbStop = null;
+            Task? hbTask = null;
+            var hbStopped = false;
+            async Task StopActionHeartbeatAsync()
+            {
+                if (hbStop is null || hbStopped) return;
+                hbStopped = true;
+                hbStop.Cancel();
+                try { if (hbTask is not null) await hbTask; } catch (OperationCanceledException) { } catch (Exception) { }
+                hbStop.Dispose();
+                hbStop = null;
+            }
+            if (definition.InteractiveStudio && studio is not null && journalActionId is not null)
+            {
+                if (StudioActionJournal.TryRead(stateRoot, definition.SessionId, ResourceProject, journalActionId) is not null)
+                    throw new RuntimeStageException("ACTION_RECOVERY_REQUIRED");
+                var requestedValue = requestedAt ?? dispatchedAt ?? DateTimeOffset.UtcNow;
+                var dispatchedValue = dispatchedAt ?? requestedValue;
+                var beforeState = new StudioActionBeforeState(before.total, before.running, before.paused, before.runningIds,
+                    before.pausedIds, before.allIds);
+                try
+                {
+                    StudioActionJournal.TryParseFenceToken(studio.FenceToken, out var fenceToken);
+                    journalEntry = StudioActionJournal.CreateExecuting(stateRoot, definition.SessionId, ResourceProject,
+                        journalActionId, item, requestedValue, dispatchedValue, beforeState, studio.OwnerId, studio.LeaseToken, fenceToken);
+                }
+                catch (IOException) { throw new RuntimeStageException("ACTION_RECOVERY_REQUIRED"); }
+                catch (UnauthorizedAccessException) { throw new RuntimeStageException("ACTION_JOURNAL_UNAVAILABLE"); }
+                if (studio.HasOwnership)
+                {
+                    var fence = await studio.TrySendActionHeartbeatAsync(definition.SessionId, ResourceProject,
+                        journalActionId, StudioActionJournal.Executing, ct);
+                    if (fence is null || !fence.Accepted)
+                    {
+                        if (fence?.OwnershipLost == true)
+                        {
+                            _ownershipLost = true;
+                            onRemoteCancel?.Invoke();
+                            throw new RuntimeStageException("RUNNER_OWNERSHIP_LOST");
+                        }
+                        if (fence?.CancelRequested == true)
+                        {
+                            MarkJournalRecoveryRequired(journalActionId, "CANCELLED_BEFORE_SIDE_EFFECT");
+                            onRemoteCancel?.Invoke();
+                            throw new OperationCanceledException(ct);
+                        }
+                        throw new RuntimeStageException("RUNNER_OWNER_UNAVAILABLE");
+                    }
+                    if (fence.CancelRequested || fence.ActionStatus is "INTERRUPTED" or "CANCELLED" or "FAILED" or "CONFIRMED")
+                    {
+                        MarkJournalRecoveryRequired(journalActionId, "ACTION_STOPPED_BEFORE_SIDE_EFFECT");
+                        onRemoteCancel?.Invoke();
+                        throw new OperationCanceledException(ct);
+                    }
+                    hbStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    hbTask = RunActionHeartbeatLoopAsync(journalEntry, hbStop.Token);
+                }
+            }
+            try
+            {
             JsonNode? warmProbeBefore;
             lock (_probeLock) warmProbeBefore = _latestProbeNode?.DeepClone();
             // Spring Boot + OTel javaagent + Kafka/RabbitMQ replicas can take ~65s under load to pass healthchecks cleanly.
@@ -629,13 +1292,42 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (expected && definition.InteractiveStudio && _probeStream is not null && action is "SCALE" or "SET_LOAD" or "START" or "RESUME" or "THROTTLE_CPU")
                 warmProbeAfter = await WaitForWarmProbeAfterAsync(performedAt, action == "SET_LOAD" ? rpsAfter : null, ct);
             results[^1] = results[^1] with { MetricsAfter = Metrics(after, afterWorkload, item.CpuPercent, appliedCpus, rpsAfter, appliedEnvKey, appliedEnvVal is null ? null : RedactSecrets(appliedEnvVal), imageAfter, warmProbeAfter) };
+            if (journalEntry is not null && journalActionId is not null)
+            {
+                // No heartbeat may race the ACK_PENDING commit: stop and await the heartbeat task first.
+                await StopActionHeartbeatAsync();
+                try
+                {
+                    StudioActionJournal.MarkAckPending(stateRoot, definition.SessionId, ResourceProject, journalActionId,
+                        results[^1], expected ? "CONFIRMED" : "FAILED", expected ? null : "INFRASTRUCTURE_ACTION_UNCONFIRMED",
+                        expected ? null : "Infrastructure action post-condition was not confirmed.");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    throw new RuntimeStageException("ACTION_JOURNAL_UNAVAILABLE");
+                }
+                _observedActionJournalIds.Add(journalActionId);
+            }
             beforeWorkload = afterWorkload;
             _scenario = afterWorkload ?? _scenario;
             if (!expected) throw new RuntimeStageException("INFRASTRUCTURE_ACTION_UNCONFIRMED");
+            }
+            catch (OperationCanceledException)
+            {
+                await StopActionHeartbeatAsync();
+                if (journalEntry is not null && journalActionId is not null)
+                    MarkJournalRecoveryRequired(journalActionId,
+                        _ownershipLost ? "OWNERSHIP_LOST_DURING_EXECUTION" : "CANCELLED_DURING_EXECUTION");
+                throw;
+            }
+            finally
+            {
+                await StopActionHeartbeatAsync();
+            }
         }
         return results;
 
-        static JsonObject Metrics((int total, int running, int paused, string[] runningIds) value, HttpScenarioOutcome? workload,
+        static JsonObject Metrics((int total, int running, int paused, string[] runningIds, string[] pausedIds, string[] allIds) value, HttpScenarioOutcome? workload,
             int? cpuPercent, double? appliedCpus, int? targetRps, string? envKey, string? envValue, string? image, JsonNode? liveProbe)
         {
             var metrics = new JsonObject
@@ -713,25 +1405,31 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         return false;
     }
 
-    private async Task<(int total, int running, int paused, string[] runningIds)> ReadServiceState(string service, CancellationToken ct)
+    private async Task<(int total, int running, int paused, string[] runningIds, string[] pausedIds, string[] allIds)> ReadServiceState(string service, CancellationToken ct)
     {
         var ps = await Require(["ps", "--all", "--format", "{{.ID}}|{{.State}}", service], ct);
         var total = 0;
         var paused = 0;
         var runningIds = new List<string>();
+        var pausedIds = new List<string>();
+        var allIds = new List<string>();
         foreach (var rawLine in ps.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = rawLine.Split('|');
             var id = parts[0].Trim();
             if (string.IsNullOrEmpty(id)) continue;
             total++;
+            allIds.Add(id);
             var state = parts.Length > 1 ? parts[1].Trim() : "";
             if (state.Equals("running", StringComparison.OrdinalIgnoreCase))
                 runningIds.Add(id);
             else if (state.Equals("paused", StringComparison.OrdinalIgnoreCase))
+            {
                 paused++;
+                pausedIds.Add(id);
+            }
         }
-        return (total, runningIds.Count, paused, runningIds.ToArray());
+        return (total, runningIds.Count, paused, runningIds.ToArray(), pausedIds.ToArray(), allIds.ToArray());
     }
 
     private async Task<List<(string Service, int Total, int Running, string[] Ids)>> ReadAllServiceStatesAsync(CancellationToken ct)
@@ -933,6 +1631,11 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             try { await PublishStudioTelemetryAsync(ct); return true; }
             finally { _telemetryGate.Release(); }
         }
+        catch (RunnerOwnershipLostException)
+        {
+            MarkOwnershipLost();
+            throw;
+        }
         catch (Exception)
         {
             return false; // A missed telemetry frame must never fail the Studio session.
@@ -948,15 +1651,23 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             var delay = failures == 0 ? TelemetryInterval : TimeSpan.FromSeconds(Math.Min(15, 3 * failures));
             try { await Task.Delay(delay, ct); }
             catch (OperationCanceledException) { return; }
-            if (await PublishStudioTelemetrySafeAsync(ct)) failures = 0;
-            else if (ct.IsCancellationRequested) return;
-            else failures++;
+            try
+            {
+                if (await PublishStudioTelemetrySafeAsync(ct)) failures = 0;
+                else if (ct.IsCancellationRequested) return;
+                else failures++;
+            }
+            catch (RunnerOwnershipLostException) { return; }
+            catch (OperationCanceledException) { return; }
         }
     }
 
     public async Task<TraceCorrelationResult?> PreserveEvidenceAsync(CancellationToken ct)
     {
+        if (_ownershipLost) return null;
         if (!_resourcesMayExist || _directory is null) return null;
+        // Evidence preservation stops containers; verify current ownership first and never guess on network failure.
+        if (!await VerifyOwnershipForDestructiveAsync(ct, "EVIDENCE")) return null;
         await Task.Delay(1500, ct); // Bounded final drain; does not assert complete trace coverage.
         // Best-effort stops: a slow or failed stop must not skip copying the evidence already on disk.
         await Command(new[] { "stop", "--timeout", "5" }.Concat(definition.Profile.Applications.Keys).ToArray(), ct);
@@ -1101,6 +1812,11 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             {
                 await lifecycle.AcknowledgeAsync(notification, ct);
             }
+            catch (RunnerOwnershipLostException)
+            {
+                MarkOwnershipLost();
+                throw;
+            }
             catch (InvalidOperationException) when (definition.InteractiveStudio && studio is not null && !ct.IsCancellationRequested)
             {
                 // If Java rejected lifecycle-ack (HTTP 409) because the learner cancelled mid-boot, classify as Cancelled instead of Failed.
@@ -1128,9 +1844,22 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
 
     public async Task<bool> CleanupAsync(CancellationToken ct)
     {
+        if (_ownershipLost)
+        {
+            MarkCleanupDeferredByOwnership("CLEANUP_OWNERSHIP_LOST");
+            _lease?.Dispose();
+            _lease = null;
+            return false; // a fenced-out Runner must not mutate Docker or delete recovery evidence
+        }
         try
         {
             if (_directory is null) return true;
+            if (_resourcesMayExist && !await VerifyOwnershipForDestructiveAsync(ct, "CLEANUP"))
+            {
+                _lease?.Dispose();
+                _lease = null;
+                return false; // unknown or lost ownership: defer to journal-driven maintenance reconciliation
+            }
             if (_resourcesMayExist)
             {
                 var helpersRemoved = await ScenarioContainerCleanup.RemoveAsync(docker, _directory, ResourceProject, ct);
@@ -1151,6 +1880,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (!Path.GetFullPath(_directory).Equals(expected, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
                 throw new InvalidOperationException("Unexpected cleanup target.");
             Directory.Delete(_directory, recursive: true);
+            try { StudioActionJournal.ClearCleanupDeferred(stateRoot, ResourceProject); } catch (Exception) { }
             return true;
         }
         finally { _lease?.Dispose(); _lease = null; }

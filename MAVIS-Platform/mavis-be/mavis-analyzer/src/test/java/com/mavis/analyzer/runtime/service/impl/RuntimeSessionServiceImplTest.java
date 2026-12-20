@@ -427,6 +427,63 @@ class RuntimeSessionServiceImplTest {
     }
 
     @Test
+    @DisplayName("E01.3: stopSession vẫn cancel phiên RUNNING có ACTION_RECOVERY_REQUIRED, không đổi outcome thành FAILED")
+    void e01_3CancelWhileActionRecoveryRequiredStillWorks(@TempDir Path tempDir) {
+        org.springframework.test.util.ReflectionTestUtils.setField(runtimeSessionService, "runnerStateRoot", tempDir.toString());
+        UUID sessionId = UUID.randomUUID();
+        String resourceProject = "mavisrun-0123456789abcdef0123456789abcdef";
+        var control = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+        control.put("finishRequested", false);
+        var actions = control.putArray("actions");
+        actions.addObject().put("actionId", "confirmed-1").put("action", "START").put("service", "orders").put("status", "CONFIRMED");
+        actions.addObject().put("actionId", "recovery-1").put("action", "START").put("service", "orders")
+                .put("status", "INTERRUPTED").put("errorCode", "ACTION_RECOVERY_REQUIRED");
+        RuntimeSession session = RuntimeSession.builder().id(sessionId).project(project).resourceProject(resourceProject)
+                .scenarioStatus("RUNNING").executionStatus("RUNNING").studioControl(control).build();
+        when(runtimeSessionRepository.findLockedById(sessionId)).thenReturn(Optional.of(session));
+
+        RuntimeSessionResponseDTO stopped = runtimeSessionService.stopSession(sessionId);
+
+        assertThat(stopped.getExecutionStatus()).isEqualTo("CANCELLING");
+        assertThat(stopped.getCleanupStatus()).isEqualTo("STOP_REQUESTED");
+        assertThat(stopped.getCompletedAt()).isNull();
+        assertThat(session.getCancelRequestedAt()).isNotNull();
+        assertThat(Files.exists(tempDir.resolve(resourceProject).resolve("cancel.request"))).isTrue();
+        assertThat(session.getStudioControl().path("actions").get(0).path("status").asText()).isEqualTo("CONFIRMED");
+        assertThat(session.getStudioControl().path("actions").get(1).path("status").asText()).isEqualTo("INTERRUPTED");
+        assertThat(session.getStudioControl().path("actions").get(1).path("errorCode").asText()).isEqualTo("ACTION_RECOVERY_REQUIRED");
+    }
+
+    @Test
+    @DisplayName("E03: cancel CLEANUP_PENDING hoặc session RUNNING đã cleanup-fenced kết thúc CANCELLED, không chờ receipt Runner")
+    void e03CancelCleanupPendingOrFencedSessionFinalizesWithoutReceipt(@TempDir Path tempDir) {
+        org.springframework.test.util.ReflectionTestUtils.setField(runtimeSessionService, "runnerStateRoot", tempDir.toString());
+        for (String execution : java.util.List.of("CLEANUP_PENDING", "RUNNING")) {
+            UUID sessionId = UUID.randomUUID();
+            String resourceProject = "mavisrun-0123456789abcdef0123456789abcdef";
+            var control = new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode();
+            control.putObject("cleanupAuthorization").put("authorizedAt", "2026-12-20T00:00:00Z").put("reason", "LEASE_EXPIRED");
+            RuntimeSession session = RuntimeSession.builder().id(sessionId).project(project).resourceProject(resourceProject)
+                    .scenarioStatus("RUNNING").executionStatus(execution).studioControl(control).build();
+            when(runtimeSessionRepository.findLockedById(sessionId)).thenReturn(Optional.of(session));
+
+            RuntimeSessionResponseDTO stopped = runtimeSessionService.stopSession(sessionId);
+
+            assertThat(stopped.getExecutionStatus()).isEqualTo("CANCELLED");
+            assertThat(stopped.getScenarioStatus()).isEqualTo("CANCELLED");
+            assertThat(stopped.getCleanupStatus()).isEqualTo("STOP_REQUESTED");
+            assertThat(stopped.getCompletedAt()).isNotNull();
+            assertThat(session.getCancelRequestedAt()).isNotNull();
+            assertThat(session.getStudioControl().path("cleanupAuthorization").isObject()).isTrue();
+            assertThat(Files.exists(tempDir.resolve(resourceProject).resolve("cancel.request"))).isFalse();
+
+            RuntimeSessionResponseDTO again = runtimeSessionService.stopSession(sessionId);
+            assertThat(again.getExecutionStatus()).isEqualTo("CANCELLED");
+            assertThat(again.getCompletedAt()).isNotNull();
+        }
+    }
+
+    @Test
     @DisplayName("CHẶNG 11: stopSession Nhánh 2 ném INTERNAL_ERROR nếu runnerStateRoot chưa cấu hình")
     void testStopSession_Branch2_NoStateRoot_ThrowsInternalError() {
         org.springframework.test.util.ReflectionTestUtils.setField(runtimeSessionService, "runnerStateRoot", "");
@@ -996,5 +1053,117 @@ class RuntimeSessionServiceImplTest {
                     assertThat(ex.getErrorCode()).isEqualTo(ErrorCode.FORBIDDEN);
                     assertThat(ex.getStableCode()).isEqualTo("STUDENT_RUNTIME_CONFIG_FORBIDDEN");
                 });
+    }
+
+    // B05: lease expiry, legacy compatibility and sliding renewal on lifecycle/export paths.
+    @Test
+    void expiredRunnerLeaseIsRejectedForLifecycleAckAndRunDefinitionExport() {
+        UUID id = UUID.randomUUID();
+        String resource = "mavisrun-0123456789abcdef0123456789abcdef";
+        RuntimeSession session = RuntimeSession.builder().id(id).project(project).sourceSnapshot(snapshot)
+                .modelVersion(validModel).resourceProject(resource).executionStatus("READY_FOR_DISPATCH")
+                .scenarioStatus("APPROVED").runnerOwnerId("worker-a").runnerLeaseToken("lease-current")
+                .runnerFenceToken(5L).runnerLeaseExpiresAt(OffsetDateTime.now().minusSeconds(1)).build();
+        when(runtimeSessionRepository.findLockedById(id)).thenReturn(Optional.of(session));
+        when(runtimeSessionRepository.findById(id)).thenReturn(Optional.of(session));
+        installRealRunnerGuard("lease-current", "worker-a", "5");
+
+        var ack = RuntimeSessionLifecycleAckRequestDTO.builder().sessionId(id).resourceProject(resource)
+                .stage("ALLOCATED").observedAt(OffsetDateTime.now()).build();
+        var ackEx = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                () -> runtimeSessionService.acknowledgeLifecycle(id, ack));
+        assertThat(ackEx.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);
+        assertThat(ackEx.getStableCode()).isEqualTo("RUNNER_OWNERSHIP_LOST");
+
+        var exportEx = org.junit.jupiter.api.Assertions.assertThrows(BusinessException.class,
+                () -> runtimeSessionService.exportRunDefinition(id));
+        assertThat(exportEx.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);
+        assertThat(exportEx.getStableCode()).isEqualTo("RUNNER_OWNERSHIP_LOST");
+    }
+
+    @Test
+    void legacyLifecycleAckStillWorksAndValidLeaseAckSlidesExpiry() {
+        UUID id = UUID.randomUUID();
+        String resource = "mavisrun-0123456789abcdef0123456789abcdef";
+        RuntimeSession session = RuntimeSession.builder().id(id).project(project).sourceSnapshot(snapshot)
+                .modelVersion(validModel).resourceProject(resource).executionStatus("READY_FOR_DISPATCH")
+                .scenarioStatus("APPROVED").runnerLeaseExpiresAt(OffsetDateTime.now().minusSeconds(1)).build();
+        when(runtimeSessionRepository.findLockedById(id)).thenReturn(Optional.of(session));
+        installRealRunnerGuard(null, null, null);
+
+        var legacyAck = RuntimeSessionLifecycleAckRequestDTO.builder().sessionId(id).resourceProject(resource)
+                .stage("ALLOCATED").observedAt(OffsetDateTime.now()).build();
+        runtimeSessionService.acknowledgeLifecycle(id, legacyAck);
+        assertThat(session.getExecutionStatus()).isEqualTo("ALLOCATED");
+
+        session.setRunnerOwnerId("worker-a");
+        session.setRunnerLeaseToken("lease-current");
+        session.setRunnerFenceToken(5L);
+        OffsetDateTime soon = OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        installRealRunnerGuard("lease-current", "worker-a", "5");
+        var coordinator = new RuntimeQueueCoordinator(runtimeSessionRepository,
+                mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class), objectMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(runtimeSessionService, "runtimeQueueCoordinator", coordinator);
+
+        var runningAck = RuntimeSessionLifecycleAckRequestDTO.builder().sessionId(id).resourceProject(resource)
+                .stage("RUNNING").observedAt(OffsetDateTime.now()).build();
+        runtimeSessionService.acknowledgeLifecycle(id, runningAck);
+        assertThat(session.getRunnerLeaseExpiresAt()).isAfter(soon.plusSeconds(30));
+    }
+
+    @Test
+    void runDefinitionExportRenewsSoonExpiringLeaseForRunnerTransport(@TempDir Path tempDir) throws IOException {
+        String safeYaml = "services:\n  orders:\n    image: orders:1.0\n";
+        Path composeFile = tempDir.resolve("docker-compose.yml");
+        Files.writeString(composeFile, safeYaml);
+        snapshot.setStoragePath(composeFile.toString());
+
+        ObjectNode scenarioConfig = objectMapper.createObjectNode();
+        ObjectNode profile = scenarioConfig.putObject("profile");
+        profile.put("collectorImage", "otel/collector@sha256:1111222233334444555566667777888899990000111122223333444455556666");
+        profile.put("instrumentationVolume", "mavis-agents-v1");
+        ObjectNode apps = profile.putObject("applications");
+        apps.putObject("orders").put("runtime", "dotnet8").put("containerPort", 8080);
+        ObjectNode scenario = scenarioConfig.putObject("scenario");
+        ArrayNode steps = scenario.putArray("steps");
+        ObjectNode step = steps.addObject();
+        step.put("id", "step1");
+        step.put("service", "orders");
+
+        UUID sessionId = UUID.randomUUID();
+        String resourceProject = "mavisrun-0123456789abcdef0123456789abcdef";
+        OffsetDateTime soon = OffsetDateTime.now().plusSeconds(2);
+        RuntimeSession session = RuntimeSession.builder()
+                .id(sessionId).project(project).sourceSnapshot(snapshot).modelVersion(validModel)
+                .resourceProject(resourceProject).profileVersionId("sha256:profile")
+                .runConfigurationVersionId("sha256:runconfig").scenarioVersionId("sha256:scenario")
+                .scenarioConfig(scenarioConfig).confirmedServiceMappings(Map.of("orders", UUID.randomUUID().toString()))
+                .runnerOwnerId("worker-a").runnerLeaseToken("lease-current").runnerFenceToken(5L)
+                .runnerLeaseExpiresAt(soon).build();
+        when(runtimeSessionRepository.findById(sessionId)).thenReturn(Optional.of(session));
+        installRealRunnerGuard("lease-current", "worker-a", "5");
+        var coordinator = new RuntimeQueueCoordinator(runtimeSessionRepository,
+                mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class), objectMapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(runtimeSessionService, "runtimeQueueCoordinator", coordinator);
+
+        RunnerDefinitionExportDTO exported = runtimeSessionService.exportRunDefinition(sessionId);
+
+        assertThat(exported).isNotNull();
+        assertThat(session.getRunnerLeaseExpiresAt()).isAfter(soon.plusSeconds(30));
+    }
+
+    private org.springframework.mock.web.MockHttpServletRequest installRealRunnerGuard(
+            String leaseToken, String owner, String fence) {
+        var guard = new RunnerServiceAuthGuard(mock(AccessPolicyService.class));
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        org.springframework.test.util.ReflectionTestUtils.setField(guard, "httpServletRequest", request);
+        org.springframework.test.util.ReflectionTestUtils.setField(guard, "runnerServiceKey", "fixture-key");
+        request.addHeader("X-Mavis-Runner-Key", "fixture-key");
+        if (leaseToken != null) request.addHeader("X-Mavis-Runner-Lease", leaseToken);
+        if (owner != null) request.addHeader("X-Mavis-Runner-Owner", owner);
+        if (fence != null) request.addHeader("X-Mavis-Runner-Fence", fence);
+        org.springframework.test.util.ReflectionTestUtils.setField(runtimeSessionService, "runnerServiceAuthGuard", guard);
+        return request;
     }
 }

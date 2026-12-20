@@ -41,4 +41,30 @@ class SecurityConfigTest {
                     .andExpect(status().isForbidden());
         }
     }
+
+    @Test void studioCancelStatusIsPermittedForRunnerKeyTransport() throws Exception {
+        try (var context = new AnnotationConfigWebApplicationContext()) {
+            context.setServletContext(new MockServletContext());
+            context.register(SecurityConfig.class, TestConfig.class);
+            context.refresh();
+            var mvc = webAppContextSetup(context).apply(springSecurity()).build();
+            mvc.perform(get("/api/v1/analyzer/runtime/sessions/00000000-0000-0000-0000-000000000001/studio/cancel-status")
+                            .queryParam("resourceProject", "mavisrun-0123456789abcdef0123456789abcdef"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(post("/api/v1/analyzer/runtime/sessions/00000000-0000-0000-0000-000000000001/studio/action-heartbeat")
+                            .contentType("application/json").content("{}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(get("/api/v1/analyzer/runtime/sessions/00000000-0000-0000-0000-000000000001/studio/runner-ownership")
+                            .queryParam("resourceProject", "mavisrun-0123456789abcdef0123456789abcdef"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(post("/api/v1/analyzer/runtime/sessions/00000000-0000-0000-0000-000000000001/studio/cleanup-authorization")
+                            .contentType("application/json")
+                            .content("{\"sessionId\":\"00000000-0000-0000-0000-000000000001\",\"resourceProject\":\"mavisrun-0123456789abcdef0123456789abcdef\"}"))
+                    .andExpect(status().isNotFound());
+            mvc.perform(post("/api/v1/analyzer/runtime/sessions/00000000-0000-0000-0000-000000000001/studio/runner-lease/renew")
+                            .contentType("application/json")
+                            .content("{\"sessionId\":\"00000000-0000-0000-0000-000000000001\",\"resourceProject\":\"mavisrun-0123456789abcdef0123456789abcdef\"}"))
+                    .andExpect(status().isNotFound());
+        }
+    }
 }

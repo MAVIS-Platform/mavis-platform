@@ -1231,6 +1231,10 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
         return redactIfStudentCaller(response);
     }
 
+    private void renewRunnerLeaseIfNeeded(RuntimeSession session) {
+        if (runtimeQueueCoordinator != null) runtimeQueueCoordinator.renewRunnerLeaseIfNeeded(session);
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public RuntimeSessionLifecycleAckDTO acknowledgeLifecycle(UUID sessionId, RuntimeSessionLifecycleAckRequestDTO request) {
@@ -1253,6 +1257,8 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
         if (!sessionId.equals(request.getSessionId())) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Lifecycle session scope mismatch");
         }
+        runnerServiceAuthGuard.requireRunnerLease(session);
+        renewRunnerLeaseIfNeeded(session);
         String stage = request.getStage();
         if (!"ALLOCATED".equals(stage) && !"RUNNING".equals(stage)) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "Invalid lifecycle stage");
@@ -1330,6 +1336,38 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
             log.info("Phiên thực nghiệm {} đã kết thúc ở trạng thái {}. Trả về idempotent.", sessionId, executionStatus);
             clearTelemetryAfterCommit(sessionId);
             return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(session));
+        }
+
+        // Cleanup-authorized sessions have no active Runner lease left (expired/terminal/none). A cleanup fence
+        // (including CLEANUP_PENDING set for queued/ready sessions) must not trap the user behind a receipt that
+        // can never arrive: cancel finalizes the already orphaned session and leaves cleanup status explicit.
+        var cleanupControl = session.getStudioControl();
+        boolean cleanupAuthorized = cleanupControl != null && cleanupControl.path("cleanupAuthorization").isObject()
+                && !cleanupControl.path("cleanupAuthorization").path("authorizedAt").asText("").isBlank();
+        if ("CLEANUP_PENDING".equals(executionStatus) || cleanupAuthorized) {
+            OffsetDateTime now = OffsetDateTime.now();
+            session.setScenarioStatus("CANCELLED");
+            session.setExecutionStatus("CANCELLED");
+            session.setCleanupStatus("STOP_REQUESTED");
+            if (session.getCancelRequestedAt() == null) session.setCancelRequestedAt(now);
+            session.setCompletedAt(now);
+            RuntimeSession updated = runtimeSessionRepository.save(session);
+            clearTelemetryAfterCommit(sessionId);
+            if (runtimeQueueCoordinator != null) {
+                runtimeQueueCoordinator.clearSessionTracking(sessionId);
+                if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                    TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            runtimeQueueCoordinator.drainQueueIfCapacityAvailable();
+                        }
+                    });
+                } else {
+                    runtimeQueueCoordinator.drainQueueIfCapacityAvailable();
+                }
+            }
+            log.info("Phiên thực nghiệm {} đang chờ cleanup được hủy không cần receipt Runner.", sessionId);
+            return redactIfStudentCaller(RuntimeSessionResponseDTO.fromEntity(updated));
         }
 
         // [CHẶNG 11] Nhánh 1: Stop-before-start (NOT_STARTED, PENDING, APPROVED, QUEUED, READY_FOR_DISPATCH)
@@ -1442,12 +1480,14 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
     }
 
     @Override
-    @Transactional(readOnly = true)
+    @Transactional
     public RunnerDefinitionExportDTO exportRunDefinition(UUID sessionId) {
         RuntimeSession session = runtimeSessionRepository.findById(sessionId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Không tìm thấy phiên thực nghiệm với ID: " + sessionId));
 
         runnerServiceAuthGuard.checkRunnerOrProjectWriteAccess(session.getProject());
+        runnerServiceAuthGuard.requireRunnerLeaseIfRunnerTransport(session);
+        if (runnerServiceAuthGuard.isRunnerServiceKeyValid()) renewRunnerLeaseIfNeeded(session);
         validateAdministrativeLimits(session);
         requireCourseRuntime(session.getProject());
         requireGuidedRuntimeSource(session.getProject(), session.getSourceSnapshot(), session.getModelVersion());

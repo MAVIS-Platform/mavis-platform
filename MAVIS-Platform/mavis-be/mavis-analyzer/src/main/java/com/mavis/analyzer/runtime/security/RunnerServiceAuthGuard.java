@@ -1,6 +1,7 @@
 package com.mavis.analyzer.runtime.security;
 
 import com.mavis.common.entity.Project;
+import com.mavis.common.entity.RuntimeSession;
 import com.mavis.common.exception.BusinessException;
 import com.mavis.common.exception.ErrorCode;
 import com.mavis.common.security.AccessPolicyService;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.OffsetDateTime;
 
 /**
  * Execution callbacks require the dedicated Runner key. Read/export operations may also
@@ -140,5 +142,99 @@ public class RunnerServiceAuthGuard {
             return;
         }
         accessPolicyService.requireProjectReadAccess(project);
+    }
+
+    /**
+     * Fencing: once a session has a lease token, only the Runner presenting that exact, unexpired
+     * token may read Runner inputs or mutate Studio actions/receipts. Legacy sessions without a
+     * token remain source-compatible. Owner/Fence headers are optional for rolling-upgrade v1
+     * Runners but, when presented, must match the lease identity pinned on the session.
+     */
+    public boolean hasRunnerLease(RuntimeSession session) {
+        if (session == null) return false;
+        String required = session.getRunnerLeaseToken();
+        if (required != null && !required.isBlank()) {
+            String provided = currentHeader("X-Mavis-Runner-Lease");
+            if (provided == null || provided.isBlank()) return false;
+            if (!MessageDigest.isEqual(required.getBytes(StandardCharsets.UTF_8), provided.getBytes(StandardCharsets.UTF_8))) {
+                return false;
+            }
+            OffsetDateTime expiresAt = session.getRunnerLeaseExpiresAt();
+            if (expiresAt != null && !expiresAt.isAfter(OffsetDateTime.now())) {
+                return false;
+            }
+        }
+        // Old v1 Runners send only X-Mavis-Runner-Lease; new Runners send all three headers.
+        String presentedOwner = currentHeader("X-Mavis-Runner-Owner");
+        String pinnedOwner = session.getRunnerOwnerId();
+        if (presentedOwner != null && !presentedOwner.isBlank() && pinnedOwner != null && !pinnedOwner.isBlank()
+                && !MessageDigest.isEqual(pinnedOwner.getBytes(StandardCharsets.UTF_8), presentedOwner.getBytes(StandardCharsets.UTF_8))) {
+            return false;
+        }
+        String presentedFence = currentHeader("X-Mavis-Runner-Fence");
+        Long pinnedFence = session.getRunnerFenceToken();
+        if (presentedFence != null && !presentedFence.isBlank() && pinnedFence != null) {
+            try {
+                if (Long.parseLong(presentedFence.trim()) != pinnedFence) return false;
+            } catch (NumberFormatException malformedFence) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public void requireRunnerLease(RuntimeSession session) {
+        if (!hasRunnerLease(session)) throw runnerOwnershipLost();
+    }
+
+    private BusinessException runnerOwnershipLost() {
+        return new BusinessException(ErrorCode.CONFLICT, "RUNNER_OWNERSHIP_LOST",
+                "Runner lease no longer owns this runtime session.");
+    }
+
+    /** Read/export endpoints may be called by a project user; enforce the lease when a Runner key is used. */
+    public void requireRunnerLeaseIfRunnerTransport(RuntimeSession session) {
+        if (isRunnerServiceKeyValid()) requireRunnerLease(session);
+    }
+
+    public void requireRunnerLeaseUnlessInternal(RuntimeSession session) {
+        if (Boolean.TRUE.equals(INTERNAL_DISPATCH.get())) return;
+        requireRunnerService();
+        requireRunnerLease(session);
+    }
+
+    /**
+     * Receipt outbox delivery may be performed by operator/maintenance transports without a lease header
+     * after a Runner restart. Any presented lease is still verified (token, expiry, owner, fence), so a
+     * fenced or expired old Runner cannot submit.
+     */
+    public void requireReceiptRunnerLease(RuntimeSession session) {
+        if (Boolean.TRUE.equals(INTERNAL_DISPATCH.get()) || session == null) return;
+        String required = session.getRunnerLeaseToken();
+        if (required == null || required.isBlank()) return;
+        String provided = currentHeader("X-Mavis-Runner-Lease");
+        if (provided == null || provided.isBlank()) return;
+        if (!hasRunnerLease(session)) throw runnerOwnershipLost();
+    }
+
+    /**
+     * Studio ACK outbox maintenance after a Runner restart: an ACK delivered without a lease header is
+     * accepted as an operator/maintenance replay (the Runner key is still required). When a lease header
+     * is presented it must be the current, unexpired lease identity. Returns whether a lease was enforced.
+     */
+    public boolean requireAckRunnerLease(RuntimeSession session) {
+        if (Boolean.TRUE.equals(INTERNAL_DISPATCH.get()) || session == null) return false;
+        String provided = currentHeader("X-Mavis-Runner-Lease");
+        if (provided == null || provided.isBlank()) return false;
+        requireRunnerLease(session);
+        return true;
+    }
+
+    private String currentHeader(String name) {
+        try {
+            return httpServletRequest == null ? null : httpServletRequest.getHeader(name);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 }

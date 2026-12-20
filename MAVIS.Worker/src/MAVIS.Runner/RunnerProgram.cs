@@ -22,7 +22,10 @@ public static class RunnerProgram
                 using var shutdown = new CancellationTokenSource();
                 Console.CancelKeyPress += (_, e) => { e.Cancel = true; shutdown.Cancel(); };
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => shutdown.Cancel();
-                using var java = new JavaRuntimeClient(new Uri(args[1]), Environment.GetEnvironmentVariable("MAVIS_RUNNER_SERVICE_KEY") ?? "");
+                using var java = new JavaRuntimeClient(new Uri(args[1]), Environment.GetEnvironmentVariable("MAVIS_RUNNER_SERVICE_KEY") ?? "",
+                    ownerId: Environment.GetEnvironmentVariable("MAVIS_RUNNER_OWNER_ID"),
+                    leaseToken: Environment.GetEnvironmentVariable("MAVIS_RUNNER_LEASE_TOKEN"),
+                    fenceToken: Environment.GetEnvironmentVariable("MAVIS_RUNNER_FENCE_TOKEN"));
                 var concurrencyRaw = args.Length >= 5 ? args[4] : Environment.GetEnvironmentVariable("MAVIS_WORKER_CONCURRENCY");
                 var concurrency = ParseWorkerConcurrency(concurrencyRaw);
                 var workerId = Environment.GetEnvironmentVariable("MAVIS_WORKER_ID");
@@ -43,7 +46,10 @@ public static class RunnerProgram
             if (args[0] is "managed" or "deliver" or "deliver-pending" or "ack-lifecycle" or "managed-recover")
             {
                 if (Environment.GetEnvironmentVariable("MAVIS_RUNNER_ALLOW_LOCAL_POC") != "1") throw new ArgumentException();
-                using var java = new JavaRuntimeClient(new Uri(args[1]), Environment.GetEnvironmentVariable("MAVIS_RUNNER_SERVICE_KEY") ?? "");
+                using var java = new JavaRuntimeClient(new Uri(args[1]), Environment.GetEnvironmentVariable("MAVIS_RUNNER_SERVICE_KEY") ?? "",
+                    ownerId: Environment.GetEnvironmentVariable("MAVIS_RUNNER_OWNER_ID"),
+                    leaseToken: Environment.GetEnvironmentVariable("MAVIS_RUNNER_LEASE_TOKEN"),
+                    fenceToken: Environment.GetEnvironmentVariable("MAVIS_RUNNER_FENCE_TOKEN"));
                 if (args[0] == "managed-recover")
                 {
                     await ManagedRecovery.RecoverAsync(java,new DockerCommands(),args[2],args[3],cancellation.Token);
@@ -103,7 +109,13 @@ public static class RunnerProgram
             if (args[0] == "recover")
             {
                 if (Environment.GetEnvironmentVariable("MAVIS_RUNNER_ALLOW_LOCAL_POC") != "1") throw new ArgumentException();
-                var recovered = await SessionRecovery.RecoverAsync(args[1], args[2], new DockerCommands(), cancellation.Token);
+                // Managed projects carry allocation/journal/marker ownership metadata and must use managed-recover
+                // (backend authorization + lock). Only truly metadata-free legacy standalone projects keep this path.
+                var blocked = LegacyRecoverBlockReason(args[1], args[2]);
+                if (blocked != null) throw new InvalidOperationException(blocked);
+                var localMarker = RuntimeAllocation.ReadStandaloneLocalMarker(args[1], args[2]);
+                var recovered = await SessionRecovery.RecoverAsync(args[1], args[2], new DockerCommands(), cancellation.Token,
+                    managedAuthorizationVerified: localMarker.Exists);
                 Console.WriteLine(JsonSerializer.Serialize(new { resourceProject = args[2], cleanupStatus = recovered ? "Confirmed" : "Incomplete" }, jsonOptions));
                 return recovered ? 0 : 1;
             }
@@ -142,7 +154,8 @@ public static class RunnerProgram
                 var definition = RuntimeDefinitionReader.Read(await Read(args[1], 1_048_576));
                 if (definition.Profile is null || definition.Scenario is null || definition.ConfirmedServiceMappings is null || definition.ComposeYaml is null)
                     throw new ArgumentException("Required runtime inputs are missing.");
-                var backend = new DockerComposeSession(definition, args[3], await Read(args[2], 1_048_576), new DockerCommands());
+                var backend = new DockerComposeSession(definition, args[3], await Read(args[2], 1_048_576), new DockerCommands(),
+                    standaloneLocalRun: true);
                 Console.Error.WriteLine("MAVIS_SESSION_RESOURCE=" + backend.ResourceProject);
                 using var watcherStop = new CancellationTokenSource();
                 var watcher = WatchCancellation(Path.Combine(Path.GetFullPath(args[3]), backend.ResourceProject, "cancel.request"), cancellation, watcherStop.Token);
@@ -190,6 +203,22 @@ public static class RunnerProgram
             Console.Error.WriteLine("Input could not be processed; check the supported profile and input references.");
             return 2;
         }
+    }
+
+    /// <summary>Returns why legacy "recover" is refused, or null when the project is a metadata-free legacy
+    /// directory or has an explicit local-PoC run marker. Managed allocation metadata without that marker never
+    /// reaches local cleanup.</summary>
+    public static string? LegacyRecoverBlockReason(string stateRoot, string project)
+    {
+        var allocation = RuntimeAllocation.ReadAllocationManifest(stateRoot, project);
+        if (allocation.Error != null) return "Managed runtime allocation manifest is invalid; cleanup deferred.";
+        var localMarker = RuntimeAllocation.ReadStandaloneLocalMarker(stateRoot, project);
+        if (localMarker.Error != null) return "Local standalone recovery marker is invalid; cleanup deferred.";
+        if (StudioActionJournal.HasCleanupDeferred(stateRoot, project) || StudioActionJournal.List(stateRoot, project).Count > 0)
+            return "Managed runtime project requires managed-recover with backend cleanup authorization.";
+        if (allocation.Exists && !localMarker.Exists)
+            return "Managed runtime project requires managed-recover with backend cleanup authorization.";
+        return null;
     }
 
     public static int ParseWorkerConcurrency(string? raw)

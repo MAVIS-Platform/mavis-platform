@@ -167,6 +167,10 @@ public static class WorkerPoolLoop
                     ? claim.ResourceProject
                     : "mavisrun-" + sessionId.Replace("-", "", StringComparison.Ordinal).ToLowerInvariant();
                 activeProjects[sessionId] = resourceProject;
+                // Per-session transport carries the fencing lease issued by claim; the old worker's token is rejected.
+                var sessionJava = !string.IsNullOrWhiteSpace(claim.LeaseToken)
+                    ? java.WithOwnership(claim.OwnerId ?? workerId, claim.LeaseToken!, claim.FenceToken)
+                    : java;
 
                 var jobTask = Task.Run(async () =>
                 {
@@ -177,7 +181,7 @@ public static class WorkerPoolLoop
                         jobTimeout.CancelAfter(TimeSpan.FromSeconds(
                             RuntimeSessionLifecycle.ResolveInteractiveSessionMaxSeconds() + 300));
                         var adapter = new ManagedRuntimeAdapter(
-                            java, docker, effectiveRuntime, writableRootfsUnderKernelSandbox,
+                            sessionJava, docker, effectiveRuntime, writableRootfsUnderKernelSandbox,
                             async (definition, token) =>
                             {
                                 var normalized = await NormalizeDefinitionForWorkerAsync(
@@ -438,6 +442,8 @@ public static class WorkerPoolLoop
     {
         var now = utcNow ?? DateTimeOffset.UtcNow;
         var delivered = await DeliverPendingReceiptsAsync(java, stateRoot, ct);
+        try { StudioActionJournal.FinalizeAcknowledgedSessions(stateRoot); }
+        catch (Exception) { /* journal cleanup is retried on the next maintenance cycle */ }
 
         // 1. Reap orphaned mavisrun-* compose projects ONLY on a dedicated Runner VM host,
         // and never touch a project whose runner-<project>.lock lease is still held by another process.
@@ -458,16 +464,88 @@ public static class WorkerPoolLoop
             {
                 if (activeProjects.Contains(project)) continue;
                 if (IsProjectLeaseHeld(stateRoot, project)) continue;
-                var down = await docker.RunAsync(["compose", "-p", project, "down", "-v", "--remove-orphans"], stateRoot, 30, ct);
-                if (down.ExitCode == 0)
+                // Hold runner-<project>.lock across authorization, reconcile, teardown and fallback so an active
+                // Runner/another recovery cannot start halfway through. A busy lock means defer to that owner.
+                if (!SessionRecovery.TryAcquireProjectLease(stateRoot, project, out var projectLease)) continue;
+                try
                 {
-                    orphansReaped++;
+                    StudioActionReconciliationReport preparation;
+                    try
+                    {
+                        preparation = await StudioActionRecovery.PrepareOrphanTeardownAsync(java, docker, stateRoot, project, now, ct);
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"[worker] orphan preflight deferred project={project} error={ex.GetType().Name}");
+                        continue;
+                    }
+                    if (!preparation.AllowCleanup) continue; // hot journal/backend refuse: a Runner may still own this project
+                    // D04: revalidate immediately before destructing anything (reconcile may have taken time).
+                    if (!await StudioActionRecovery.RevalidateOrphanCleanupAsync(java, stateRoot, project, ct)) continue;
+                    var down = await docker.RunAsync(["compose", "-p", project, "down", "-v", "--remove-orphans"], stateRoot, 30, ct);
+                    if (down.ExitCode == 0)
+                    {
+                        orphansReaped++;
+                        StudioActionRecovery.CompleteOrphanCleanup(stateRoot, project);
+                    }
+                    else
+                    {
+                        // Fallback cleanup by compose project label if compose down fails (e.g. deleted compose dir).
+                        // Safety preflight already inspected/reconciled journals and retained recovery evidence.
+                        // D04: authorization may have changed while down was failing; revalidate before fallback too.
+                        if (!await StudioActionRecovery.RevalidateOrphanCleanupAsync(java, stateRoot, project, ct)) continue;
+                        var fallbackOk = await ForceRemoveOrphanProjectByLabelAsync(docker, stateRoot, project, ct);
+                        if (fallbackOk)
+                        {
+                            orphansReaped++;
+                            StudioActionRecovery.CompleteOrphanCleanup(stateRoot, project);
+                        }
+                    }
                 }
-                else
+                finally { projectLease?.Dispose(); }
+            }
+        }
+
+        // 1b. Retry ACK_PENDING delivery for journals whose Docker project was already reaped in an earlier
+        // cycle (delivery failed then). Hot journals or projects with a held lease stay untouched.
+        if (Directory.Exists(stateRoot))
+        {
+            var journalRoot = Path.Combine(stateRoot, "studio-actions");
+            if (Directory.Exists(journalRoot))
+            {
+                foreach (var projectDirectory in Directory.EnumerateDirectories(journalRoot))
                 {
-                    // Fallback cleanup by compose project label if compose down fails (e.g. deleted compose dir).
-                    var fallbackOk = await ForceRemoveOrphanProjectByLabelAsync(docker, stateRoot, project, ct);
-                    if (fallbackOk) orphansReaped++;
+                    var project = Path.GetFileName(projectDirectory);
+                    try
+                    {
+                        if (activeProjects.Contains(project) || IsProjectLeaseHeld(stateRoot, project)) continue;
+                        // Deferred cleanup is reconciled only through the backend-authorized orphan path.
+                        if (StudioActionJournal.HasCleanupDeferred(stateRoot, project)) continue;
+                        var entries = StudioActionJournal.List(stateRoot, project);
+                        if (entries.Count == 0 || entries.Any(entry => StudioActionRecovery.IsJournalActive(entry, now))) continue;
+                        // A corrupt manifest or manifest/journal session conflict means ownership is unknown: defer here too.
+                        var recoveryScope = StudioActionRecovery.ResolveRecoveryScope(stateRoot, project);
+                        if (recoveryScope.Error != null || recoveryScope.SessionId is null) continue;
+                        if (entries.Any(entry => !string.Equals(entry.SessionId, recoveryScope.SessionId, StringComparison.Ordinal))) continue;
+                        if (entries.Any(entry => entry.Phase == StudioActionJournal.AckPending))
+                            await StudioActionRecovery.DeliverPendingAcknowledgementsAsync(java, stateRoot, project, ct);
+                        var after = StudioActionJournal.List(stateRoot, project);
+                        if (after.Count > 0 && after.All(entry => entry.Phase == StudioActionJournal.Acked) &&
+                            !StudioActionJournal.HasCleanupDeferred(stateRoot, project))
+                        {
+                            var finalScope = StudioActionRecovery.ResolveRecoveryScope(stateRoot, project);
+                            if (finalScope.Error == null && finalScope.SessionId is not null &&
+                                after.All(entry => string.Equals(entry.SessionId, finalScope.SessionId, StringComparison.Ordinal)))
+                            {
+                                var authorization = await StudioActionRecovery.AuthorizeRecoveryScopeAsync(java, finalScope, project, ct);
+                                if (authorization.Known && authorization.Authorized)
+                                    StudioActionJournal.FinalizeSession(stateRoot, project);
+                            }
+                        }
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                    catch (Exception) { /* retain journal for the next maintenance cycle or operator recovery */ }
                 }
             }
         }
@@ -607,6 +685,8 @@ public static class WorkerPoolLoop
             // Preserve allocation and recovery manifests so interrupted sessions remain recoverable.
             if (name.StartsWith(".allocation-", StringComparison.OrdinalIgnoreCase) ||
                 name.StartsWith(".recovery-", StringComparison.OrdinalIgnoreCase)) continue;
+            // Action journals are finalized per receipt/ACK lifecycle; unresolved recovery entries must survive hygiene.
+            if (string.Equals(name, "studio-actions", StringComparison.OrdinalIgnoreCase)) continue;
             if (IsActiveEntry(name)) continue;
             try
             {

@@ -26,9 +26,10 @@ public class RuntimeWorkerController {
             Long hostDiskTotalMiB,
             Long hostDiskFreeMiB,
             Integer activeSessionsOnWorker,
-            Integer workerConcurrency) {
+            Integer workerConcurrency,
+            Boolean supportsRunnerLease) {
         public WorkerClaimRequest(String workerId, String isolationRuntime) {
-            this(workerId, isolationRuntime, null, null, null, null, null, null, null);
+            this(workerId, isolationRuntime, null, null, null, null, null, null, null, null);
         }
     }
 
@@ -51,7 +52,8 @@ public class RuntimeWorkerController {
                     request.workerConcurrency());
         }
         RuntimeQueueCoordinator.WorkerClaimResult claimed =
-                runtimeQueueCoordinator.claimNextQueuedForRemoteWorker(workerId, runtime);
+                runtimeQueueCoordinator.claimNextQueuedForRemoteWorker(workerId, runtime,
+                        request != null && Boolean.TRUE.equals(request.supportsRunnerLease()));
         return ApiResponse.success("Worker claim processed", claimed);
     }
 }

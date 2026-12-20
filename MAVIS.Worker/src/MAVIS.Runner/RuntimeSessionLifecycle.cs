@@ -108,6 +108,7 @@ public static class RuntimeSessionLifecycle
             status = ct.IsCancellationRequested ? "Cancelled" : "TimedOut";
             if (status == "TimedOut") diagnostics.Add("SESSION_TIMED_OUT_AT_" + backend.Stage);
         }
+        catch (RunnerOwnershipLostException) { status = "Failed"; diagnostics.Add("RUNNER_OWNERSHIP_LOST"); }
         catch (RuntimeStageException ex) { diagnostics.Add(ex.Code); }
         catch (Exception) { diagnostics.Add("SESSION_EXECUTION_FAILED_AT_" + backend.Stage); }
         finally

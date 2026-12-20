@@ -41,6 +41,9 @@ public class RuntimeStudioService {
     @org.springframework.beans.factory.annotation.Value("${mavis.runtime.studio-max-session-seconds:3600}")
     private int studioMaxSessionSeconds = 3600;
 
+    @org.springframework.beans.factory.annotation.Value("${mavis.runtime.runner-lease-seconds:120}")
+    private long runnerLeaseSeconds = 120;
+
     public record ActionRequest(@NotNull UUID actionId,
                                 @NotNull @Pattern(regexp="START|STOP|SCALE|PAUSE|RESUME|THROTTLE_CPU|SET_LOAD|SET_ENV|SWAP_VERSION") String action,
                                 @NotBlank @Size(max=128) String service,
@@ -76,8 +79,14 @@ public class RuntimeStudioService {
             this(actionId, sessionId, resourceProject, status, result, null, null);
         }
     }
+    public record ActionHeartbeatRequest(@NotNull UUID sessionId, @NotBlank String resourceProject,
+                                         @NotNull UUID actionId, @Pattern(regexp="EXECUTING|ACK_PENDING") String phase) {}
     public record TelemetryRequest(@NotNull UUID sessionId, @NotBlank String resourceProject,
                                    @NotNull JsonNode telemetry) {}
+    public record RunnerLeaseRenewRequest(@NotNull UUID sessionId, @NotBlank String resourceProject) {}
+    public record CleanupAuthorizationRequest(@NotNull UUID sessionId, @NotBlank String resourceProject,
+                                              @Size(max=128) String ownerId, Long fenceToken,
+                                              @Size(max=64) String leaseTokenHash) {}
     public record CaptureRequest(@NotBlank @Size(max=4000) String explanation,
         @Size(max=450000) String imageData, @Size(max=100) String observedAt,
         @Size(max=5000000) String videoData) {
@@ -121,8 +130,10 @@ public class RuntimeStudioService {
         if (queueCoordinator != null) queueCoordinator.recordRunnerActivity(id);
         RuntimeSession session = sessions.findById(id)
                 .orElseThrow(() -> error(ErrorCode.NOT_FOUND, "Runtime session not found."));
+        runner.requireRunnerLease(session);
         if (!id.equals(request.sessionId()) || !request.resourceProject().equals(session.getResourceProject()))
             throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        renewLeaseIfNeeded(session);
         if (session.getCancelRequestedAt() != null || session.getRunnerReceiptJson() != null ||
             !("RUNNING".equals(session.getExecutionStatus()) || "ALLOCATED".equals(session.getExecutionStatus())))
             return mapper.createObjectNode().put("sessionId", id.toString()).put("resourceProject", request.resourceProject());
@@ -147,6 +158,7 @@ public class RuntimeStudioService {
             entityManager.detach(session);
         }
         RuntimeSession lockedSession = locked(id);
+        runner.requireRunnerLease(lockedSession);
         if (!request.resourceProject().equals(lockedSession.getResourceProject()))
             throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
         if (lockedSession.getCancelRequestedAt() != null || lockedSession.getRunnerReceiptJson() != null ||
@@ -177,6 +189,7 @@ public class RuntimeStudioService {
         if (queueCoordinator != null) queueCoordinator.recordUiHeartbeat(id);
         ObjectNode control = control(session);
         expireStaleActions(control);
+        if (hasActionRecoveryRequired(control)) throw actionRecoveryRequired(control);
         StudioTelemetryHub.SessionSnapshot liveSnapshot = telemetryHub != null ? telemetryHub.latest(id).orElse(null) : null;
         JsonNode effectiveTelemetry = liveSnapshot != null ? liveSnapshot.latestTelemetry()
                 : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
@@ -366,6 +379,7 @@ public class RuntimeStudioService {
                 return view(session);
             }
         }
+        if (hasActionRecoveryRequired(control)) throw actionRecoveryRequired(control);
         requireRunning(session);
         var topology = PreparedStudioTopology.read(
             session.getScenarioConfig().path("profile"),
@@ -627,6 +641,7 @@ public class RuntimeStudioService {
         RuntimeSession session = locked(id);
         access.requireProjectWriteAccess(session.getProject());
         ObjectNode control = control(session);
+        if (hasActionRecoveryRequired(control)) throw actionRecoveryRequired(control);
         if (!control.path("finishRequested").asBoolean()) {
             requireRunning(session);
             expireStaleActions(control);
@@ -754,6 +769,34 @@ public class RuntimeStudioService {
         return view(session);
     }
 
+    /**
+     * Renews the current Runner lease (token/fence/owner stay unchanged). Works for interactive and
+     * non-interactive owned sessions; legacy token-less sessions are never modified.
+     */
+    @Transactional
+    public JsonNode renewRunnerLease(UUID id, RunnerLeaseRenewRequest request) {
+        runner.requireRunnerService();
+        if (queueCoordinator != null) queueCoordinator.recordRunnerActivity(id);
+        RuntimeSession session = locked(id);
+        runner.requireRunnerLease(session);
+        if (!id.equals(request.sessionId()) || request.resourceProject() == null
+                || !request.resourceProject().equals(session.getResourceProject()))
+            throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        OffsetDateTime expiresAt = renewRunnerLeaseNow(session);
+        if (expiresAt == null) {
+            // Legacy sessions have no lease to renew; they must not gain an expiry implicitly.
+            throw new BusinessException(ErrorCode.CONFLICT, "RUNNER_OWNERSHIP_LOST",
+                    "Runner lease no longer owns this runtime session.");
+        }
+        ObjectNode response = mapper.createObjectNode()
+                .put("sessionId", id.toString())
+                .put("resourceProject", session.getResourceProject())
+                .put("leaseExpiresAt", expiresAt.toString());
+        if (session.getRunnerFenceToken() == null) response.putNull("runnerFenceToken");
+        else response.put("runnerFenceToken", session.getRunnerFenceToken());
+        return response;
+    }
+
     @Transactional
     public JsonNode poll(UUID id, String resourceProject) {
         runner.requireRunnerService();
@@ -763,7 +806,13 @@ public class RuntimeStudioService {
         }
         RuntimeSession session = sessions.findById(id)
                 .orElseThrow(() -> error(ErrorCode.NOT_FOUND, "Runtime session not found."));
+        runner.requireRunnerLease(session);
         if (!resourceProject.equals(session.getResourceProject())) throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        if (cleanupFenced(session)) {
+            return mapper.createObjectNode().put("sessionId", id.toString()).put("resourceProject", resourceProject)
+                    .put("finishRequested", false).put("cancelRequested", true);
+        }
+        renewLeaseIfNeeded(session);
         if (session.getScenarioConfig() == null || !session.getScenarioConfig().path("interactiveStudio").asBoolean())
             throw error(ErrorCode.CONFLICT, "This session does not support interactive Studio.");
         ObjectNode response = mapper.createObjectNode().put("sessionId", id.toString()).put("resourceProject", resourceProject);
@@ -776,12 +825,16 @@ public class RuntimeStudioService {
         JsonNode existingControl = session.getStudioControl();
         JsonNode existingActions = existingControl != null ? existingControl.path("actions") : null;
         boolean hasPending = false;
-        OffsetDateTime staleCutoff = OffsetDateTime.now().minus(ACTION_STALE_AFTER);
+        OffsetDateTime nowForPoll = OffsetDateTime.now();
         if (existingActions != null && existingActions.isArray()) {
             for (JsonNode node : existingActions) {
                 String status = node.path("status").asText();
                 if ("RUNNING".equals(status)) {
-                    if (isActionStale(node, staleCutoff)) {
+                    if (actionPinnedGenerationStale((ObjectNode) node, session)) {
+                        hasPending = true;
+                        break;
+                    }
+                    if (staleActionReason(node, nowForPoll) != null) {
                         hasPending = true;
                         break;
                     }
@@ -794,6 +847,7 @@ public class RuntimeStudioService {
                 }
             }
         }
+        if (hasActionRecoveryRequired(existingControl)) hasPending = true;
         boolean finishRequestedNow = existingControl != null && existingControl.path("finishRequested").asBoolean();
         boolean hasInitialCpuSetup = !finishRequestedNow && nextPendingInitialCpuLimit(session, existingControl) != null;
         if (!hasPending && !hasInitialCpuSetup) {
@@ -806,6 +860,7 @@ public class RuntimeStudioService {
             entityManager.detach(session);
         }
         RuntimeSession lockedSession = locked(id);
+        runner.requireRunnerLease(lockedSession);
         if (!resourceProject.equals(lockedSession.getResourceProject())) throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
         if (lockedSession.getCancelRequestedAt() != null) {
             return response.put("finishRequested", true).put("cancelRequested", true);
@@ -815,11 +870,20 @@ public class RuntimeStudioService {
         }
         ObjectNode control = control(lockedSession);
         boolean expired = expireStaleActions(control);
+        OffsetDateTime nowForClaim = OffsetDateTime.now();
+        boolean staleGeneration = false;
         for (JsonNode node : control.withArray("actions")) {
             String status = node.path("status").asText();
+            if (actionPinnedGenerationStale((ObjectNode) node, lockedSession)) {
+                reconcileStaleGeneration((ObjectNode) node, nowForClaim);
+                staleGeneration = true;
+                continue;
+            }
             if ("PENDING".equals(status)) {
                 ObjectNode action = (ObjectNode) node;
                 action.put("status", "RUNNING");
+                action.put("dispatchedAt", nowForClaim.toString());
+                pinActionGeneration(action, lockedSession);
                 save(lockedSession, control);
                 if (expired) {
                     notifyStateAfterCommit(lockedSession);
@@ -836,6 +900,23 @@ public class RuntimeStudioService {
                 return response;
             }
         }
+        if (staleGeneration || hasActionRecoveryRequired(control)) {
+            // Never re-dispatch or repin an action owned by an older execution generation. Preserve the
+            // unknown outcome as INTERRUPTED/ACTION_RECOVERY_REQUIRED and leave the session for reconciliation.
+            // If a finish had already been requested, withdraw it atomically: Finish must never be accepted and
+            // then silently ignored by poll while an uncertain action blocks sealing. Cancel remains available.
+            boolean finishWithdrawn = control.path("finishRequested").asBoolean();
+            if (finishWithdrawn) {
+                control.put("finishRequested", false);
+                // A final evaluation from an earlier finish request is no longer authoritative once recovery is pending.
+                control.remove("finalExerciseEvaluation");
+            }
+            if (staleGeneration || finishWithdrawn) {
+                save(lockedSession, control);
+                notifyStateAfterCommit(lockedSession);
+            }
+            return response.put("finishRequested", false).put("cancelRequested", false);
+        }
         if (!control.path("finishRequested").asBoolean()) {
             java.util.Map.Entry<String, Integer> pendingCpu = nextPendingInitialCpuLimit(lockedSession, control);
             if (pendingCpu != null) {
@@ -848,6 +929,7 @@ public class RuntimeStudioService {
                         .put("systemSetup", true)
                         .put("status", "RUNNING")
                         .put("requestedAt", OffsetDateTime.now().toString());
+                pinActionGeneration(setupAction, lockedSession);
                 control.withArray("actions").add(setupAction);
                 save(lockedSession, control);
                 response.put("finishRequested", false).put("cancelRequested", false).set("command", sanitizeRunnerCommand(setupAction));
@@ -866,8 +948,11 @@ public class RuntimeStudioService {
         runner.requireRunnerService();
         if (queueCoordinator != null) queueCoordinator.recordRunnerActivity(id);
         RuntimeSession session = locked(id);
+        // ACK outbox maintenance may omit the lease header after a Runner restart; a presented lease must be current.
+        boolean leaseVerified = runner.requireAckRunnerLease(session);
         if (!id.equals(request.sessionId()) || !request.resourceProject().equals(session.getResourceProject()))
             throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        if (leaseVerified) renewLeaseIfNeeded(session);
         ObjectNode control = control(session);
         for (JsonNode node : control.withArray("actions")) {
             if (request.actionId().toString().equals(node.path("actionId").asText())) {
@@ -881,6 +966,22 @@ public class RuntimeStudioService {
                 }
                 // A late ack for an action expired as INTERRUPTED still records the real outcome instead of failing the runner.
                 if (!Set.of("RUNNING", "INTERRUPTED").contains(action.path("status").asText())) throw error(ErrorCode.CONFLICT, "Action has not been dispatched.");
+                boolean sessionHasLease = session.getRunnerLeaseToken() != null && !session.getRunnerLeaseToken().isBlank();
+                if (sessionHasLease && action.hasNonNull("runnerFenceToken") && !actionGenerationMatchesSession(action, session)) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "STALE_ACTION_GENERATION",
+                            "Action ownership generation no longer matches the session; preserve the outbox journal for reconciliation.");
+                }
+                if (!leaseVerified && sessionHasLease && isTerminalSession(session)) {
+                    throw new BusinessException(ErrorCode.CONFLICT, "SESSION_STATE_CONFLICT",
+                            "Session is already terminal; headerless outbox ACK cannot mutate it.");
+                }
+                if (!leaseVerified && sessionHasLease && !action.hasNonNull("runnerFenceToken") && hasActiveLease(session)) {
+                    // Active owner exists and this legacy action has no pinned generation proving it belongs to that
+                    // execution. Headerless maintenance replay is only safe for a matching pinned generation (or an
+                    // expired/no lease); otherwise preserve the pending action and require the current lease header.
+                    throw new BusinessException(ErrorCode.CONFLICT, "STALE_ACTION_GENERATION",
+                            "Legacy unpinned action cannot be acknowledged without the active lease header.");
+                }
                 if (request.result() != null && request.result().toString().length() > 65536) throw error(ErrorCode.BAD_REQUEST, "Action result exceeds budget.");
                 if ("CONFIRMED".equals(request.status()) && (request.result() == null ||
                     !request.result().path("confirmed").asBoolean() ||
@@ -905,35 +1006,387 @@ public class RuntimeStudioService {
         throw error(ErrorCode.NOT_FOUND, "Unknown Studio action.");
     }
 
+    /** Action-level liveness heartbeat, separate from UI activity and from ACK delivery. */
+    @Transactional
+    public JsonNode heartbeatAction(UUID id, ActionHeartbeatRequest request) {
+        runner.requireRunnerService();
+        if (queueCoordinator != null) queueCoordinator.recordRunnerActivity(id);
+        RuntimeSession session = locked(id);
+        runner.requireRunnerLease(session);
+        if (!id.equals(request.sessionId()) || !request.resourceProject().equals(session.getResourceProject()))
+            throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        ObjectNode control = control(session);
+        ObjectNode action = null;
+        for (JsonNode node : control.withArray("actions")) {
+            if (request.actionId().toString().equals(node.path("actionId").asText())) {
+                action = (ObjectNode) node;
+                break;
+            }
+        }
+        if (action == null) throw error(ErrorCode.NOT_FOUND, "Unknown Studio action.");
+        OffsetDateTime now = OffsetDateTime.now();
+        String status = action.path("status").asText();
+        if (actionPinnedGenerationStale(action, session)) {
+            boolean mutated = reconcileStaleGeneration(action, now);
+            if (mutated) {
+                save(session, control);
+                notifyStateAfterCommit(session);
+            }
+            return mapper.createObjectNode()
+                    .put("sessionId", id.toString())
+                    .put("resourceProject", request.resourceProject())
+                    .put("actionId", request.actionId().toString())
+                    .put("accepted", false)
+                    .put("actionStatus", action.path("status").asText())
+                    .put("cancelRequested", true)
+                    .put("errorCode", action.path("errorCode").asText("ACTION_RECOVERY_REQUIRED"));
+        }
+        if (cleanupFenced(session)) {
+            return mapper.createObjectNode()
+                    .put("sessionId", id.toString())
+                    .put("resourceProject", request.resourceProject())
+                    .put("actionId", request.actionId().toString())
+                    .put("accepted", false)
+                    .put("actionStatus", status)
+                    .put("cancelRequested", true);
+        }
+        renewLeaseIfNeeded(session);
+        boolean cancelRequested = session.getCancelRequestedAt() != null || !"RUNNING".equals(session.getExecutionStatus());
+        boolean changed = false;
+        boolean expired = false;
+        if ("PENDING".equals(status) || "RUNNING".equals(status)) {
+            String reason = staleActionReason(action, now);
+            if (reason != null) {
+                action.put("status", "INTERRUPTED");
+                action.put("completedAt", now.toString());
+                if (!action.hasNonNull("errorCode")) action.put("errorCode", reason);
+                status = "INTERRUPTED";
+                cancelRequested = true;
+                expired = true;
+                changed = true;
+            } else {
+                if ("PENDING".equals(status)) {
+                    action.put("status", "RUNNING");
+                    pinActionGeneration(action, session);
+                    status = "RUNNING";
+                    changed = true;
+                }
+                if (!action.hasNonNull("dispatchedAt")) {
+                    action.put("dispatchedAt", now.toString());
+                    changed = true;
+                }
+                if ("EXECUTING".equalsIgnoreCase(request.phase()) && !action.hasNonNull("startedAt")) {
+                    action.put("startedAt", now.toString());
+                    changed = true;
+                }
+                action.put("lastHeartbeatAt", now.toString());
+                changed = true;
+            }
+        } else if ("INTERRUPTED".equals(status)) {
+            cancelRequested = true;
+        }
+        if (changed) {
+            save(session, control);
+            if (expired) notifyStateAfterCommit(session);
+        }
+        boolean accepted = ("RUNNING".equals(status) || "PENDING".equals(status)) && !cancelRequested;
+        return mapper.createObjectNode()
+                .put("sessionId", id.toString())
+                .put("resourceProject", request.resourceProject())
+                .put("actionId", request.actionId().toString())
+                .put("accepted", accepted)
+                .put("actionStatus", status)
+                .put("cancelRequested", cancelRequested);
+    }
+
+    /** Runner-key cancellation status used while an ACK is pending; never dispatches actions, only slides the lease. */
+    @Transactional
+    public JsonNode cancelStatus(UUID id, String resourceProject) {
+        runner.requireRunnerService();
+        if (queueCoordinator != null) {
+            queueCoordinator.recordWorkerPoll();
+            queueCoordinator.recordRunnerActivity(id);
+        }
+        RuntimeSession session = sessions.findById(id)
+                .orElseThrow(() -> error(ErrorCode.NOT_FOUND, "Runtime session not found."));
+        runner.requireRunnerLease(session);
+        if (!resourceProject.equals(session.getResourceProject()))
+            throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        renewLeaseIfNeeded(session);
+        if (session.getScenarioConfig() == null || !session.getScenarioConfig().path("interactiveStudio").asBoolean())
+            throw error(ErrorCode.CONFLICT, "This session does not support interactive Studio.");
+        String executionStatus = session.getExecutionStatus() == null
+                ? "UNKNOWN" : session.getExecutionStatus().toUpperCase(Locale.ROOT);
+        boolean cancelRequested = session.getCancelRequestedAt() != null
+                || "CANCELLING".equals(executionStatus)
+                || Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT").contains(executionStatus);
+        return mapper.createObjectNode()
+                .put("sessionId", id.toString())
+                .put("resourceProject", resourceProject)
+                .put("cancelRequested", cancelRequested)
+                .put("executionStatus", executionStatus);
+    }
+
+    /**
+     * Read-only ownership probe valid for every owned Runner session (interactive or non-interactive) before
+     * destructive cleanup. It only slides a valid lease and never dispatches work or changes session state.
+     */
+    @Transactional
+    public JsonNode verifyRunnerOwnership(UUID id, String resourceProject) {
+        runner.requireRunnerService();
+        if (queueCoordinator != null) {
+            queueCoordinator.recordWorkerPoll();
+            queueCoordinator.recordRunnerActivity(id);
+        }
+        RuntimeSession session = sessions.findById(id)
+                .orElseThrow(() -> error(ErrorCode.NOT_FOUND, "Runtime session not found."));
+        runner.requireRunnerLease(session);
+        if (resourceProject == null || !resourceProject.equals(session.getResourceProject()))
+            throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        renewLeaseIfNeeded(session);
+        String executionStatus = session.getExecutionStatus() == null
+                ? "UNKNOWN" : session.getExecutionStatus().toUpperCase(Locale.ROOT);
+        boolean cancelRequested = session.getCancelRequestedAt() != null
+                || "CANCELLING".equals(executionStatus)
+                || Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT").contains(executionStatus);
+        return mapper.createObjectNode()
+                .put("sessionId", id.toString())
+                .put("resourceProject", resourceProject)
+                .put("owned", true)
+                .put("cancelRequested", cancelRequested)
+                .put("executionStatus", executionStatus);
+    }
+
+    /**
+     * Pin the ownership generation that was current when an action was dispatched. Actions dispatched before a
+     * lease existed remain generation-less legacy actions for rolling compatibility.
+     */
+    private static void pinActionGeneration(ObjectNode action, RuntimeSession session) {
+        if (session.getRunnerLeaseToken() == null || session.getRunnerLeaseToken().isBlank()) return;
+        if (session.getRunnerOwnerId() != null) action.put("runnerOwnerId", session.getRunnerOwnerId());
+        action.put("runnerFenceToken", session.getRunnerFenceToken() == null ? 0L : session.getRunnerFenceToken());
+    }
+
+    private static boolean actionPinnedGenerationStale(ObjectNode action, RuntimeSession session) {
+        if (!action.hasNonNull("runnerFenceToken")) return false; // legacy action: retain rolling contract
+        if (session.getRunnerLeaseToken() == null || session.getRunnerLeaseToken().isBlank()) return false;
+        return !actionGenerationMatchesSession(action, session);
+    }
+
+    private static boolean reconcileStaleGeneration(ObjectNode action, OffsetDateTime now) {
+        String status = action.path("status").asText();
+        if (!Set.of("PENDING", "RUNNING").contains(status)) return false;
+        action.put("status", "INTERRUPTED");
+        action.put("completedAt", now.toString());
+        action.put("errorCode", "ACTION_RECOVERY_REQUIRED");
+        action.put("errorMessage", "Action ownership generation changed; execution was not re-dispatched and its outcome requires reconciliation.");
+        return true;
+    }
+
+    private static boolean hasActionRecoveryRequired(JsonNode control) {
+        if (control == null) return false;
+        for (JsonNode action : control.withArray("actions"))
+            if ("INTERRUPTED".equals(action.path("status").asText()) &&
+                "ACTION_RECOVERY_REQUIRED".equals(action.path("errorCode").asText())) return true;
+        return false;
+    }
+
+    private static BusinessException actionRecoveryRequired(JsonNode control) {
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        for (JsonNode action : control.withArray("actions"))
+            if ("INTERRUPTED".equals(action.path("status").asText()) &&
+                "ACTION_RECOVERY_REQUIRED".equals(action.path("errorCode").asText()))
+                ids.add(action.path("actionId").asText(""));
+        return new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_RECOVERY_REQUIRED",
+                "An interrupted action has an unknown outcome. Reconcile or cancel the session before continuing.")
+                .withDetails(java.util.Map.of("actionIds", ids));
+    }
+
+    private static boolean cleanupFenced(RuntimeSession session) {
+        JsonNode control = session.getStudioControl();
+        return control != null && control.path("cleanupAuthorization").isObject()
+                && !control.path("cleanupAuthorization").path("authorizedAt").asText("").isBlank();
+    }
+
+    private static boolean actionGenerationMatchesSession(ObjectNode action, RuntimeSession session) {
+        long actionFence = action.path("runnerFenceToken").asLong(-1L);
+        long sessionFence = session.getRunnerFenceToken() == null ? 0L : session.getRunnerFenceToken();
+        String actionOwner = action.hasNonNull("runnerOwnerId") ? action.path("runnerOwnerId").asText() : null;
+        return actionFence == sessionFence && java.util.Objects.equals(actionOwner, session.getRunnerOwnerId());
+    }
+
+    private static boolean hasActiveLease(RuntimeSession session) {
+        if (session.getRunnerLeaseToken() == null || session.getRunnerLeaseToken().isBlank()) return false;
+        OffsetDateTime expiresAt = session.getRunnerLeaseExpiresAt();
+        return expiresAt == null || expiresAt.isAfter(OffsetDateTime.now());
+    }
+
+    private static boolean isTerminalSession(RuntimeSession session) {
+        if (session.getCompletedAt() != null || session.getRunnerReceiptJson() != null) return true;
+        String status = session.getExecutionStatus() == null ? "" : session.getExecutionStatus().toUpperCase(Locale.ROOT);
+        return Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT").contains(status);
+    }
+
+    /**
+     * Maintenance/outbox teardown authorization. Never authorizes while an active lease is owned by another (or
+     * the recorded same) generation; does not use local journal timeouts. Once the session is terminal, or its
+     * lease is absent/expired, the orphan may be reconciled and cleaned. Backend unavailability is handled by the
+     * caller, which keeps the deferred marker and retries later.
+     */
+    @Transactional
+    public JsonNode authorizeCleanup(UUID id, CleanupAuthorizationRequest request) {
+        runner.requireRunnerService();
+        RuntimeSession session = sessions.findLockedById(id)
+                .orElseThrow(() -> error(ErrorCode.NOT_FOUND, "Runtime session not found."));
+        if (!id.equals(request.sessionId()) || request.resourceProject() == null ||
+                !request.resourceProject().equals(session.getResourceProject())) {
+            throw error(ErrorCode.CONFLICT, "Runner allocation mismatch.");
+        }
+        OffsetDateTime now = OffsetDateTime.now();
+        String currentToken = session.getRunnerLeaseToken();
+        String currentOwner = session.getRunnerOwnerId();
+        Long currentFence = session.getRunnerFenceToken();
+        OffsetDateTime expiresAt = session.getRunnerLeaseExpiresAt();
+        boolean hasLeaseIdentity = currentToken != null && !currentToken.isBlank();
+        boolean leaseActive = hasLeaseIdentity && (expiresAt == null || expiresAt.isAfter(now));
+        boolean sameOwner = request.ownerId() != null && request.ownerId().equals(currentOwner);
+        boolean sameFence = request.fenceToken() != null && currentFence != null && request.fenceToken().equals(currentFence);
+        boolean sameHash = request.leaseTokenHash() == null ||
+                (hasLeaseIdentity && sha256Hex(currentToken).equalsIgnoreCase(request.leaseTokenHash()));
+        boolean sameGeneration = sameOwner && sameFence && sameHash;
+        boolean terminal = isTerminalSession(session);
+
+        boolean authorized;
+        String reason;
+        if (terminal) {
+            authorized = true;
+            reason = "SESSION_TERMINAL";
+        } else if (!leaseActive) {
+            authorized = true;
+            reason = hasLeaseIdentity ? "LEASE_EXPIRED" : "NO_ACTIVE_LEASE";
+        } else if (sameGeneration) {
+            authorized = false;
+            reason = "LEASE_ACTIVE_SAME_GENERATION";
+        } else {
+            authorized = false;
+            reason = "OTHER_OWNER_LEASE_ACTIVE";
+        }
+        if (authorized) {
+            // Durable reallocation fence: authorization is only granted when there is no active owner, and from
+            // this point the row lock + cleanupAuthorization marker deny any new lease/claim until recovery ends.
+            ObjectNode control = cleanupControl(session);
+            ObjectNode fence = control.path("cleanupAuthorization").isObject()
+                    ? (ObjectNode) control.path("cleanupAuthorization") : control.putObject("cleanupAuthorization");
+            if (!fence.hasNonNull("authorizedAt") || fence.path("authorizedAt").asText("").isBlank())
+                fence.put("authorizedAt", now.toString());
+            fence.put("reason", reason);
+            fence.put("sessionId", id.toString());
+            String exec = session.getExecutionStatus() == null ? "" : session.getExecutionStatus().toUpperCase(Locale.ROOT);
+            if (Set.of("QUEUED", "READY_FOR_DISPATCH").contains(exec)) session.setExecutionStatus("CLEANUP_PENDING");
+            save(session, control);
+        }
+        ObjectNode response = mapper.createObjectNode()
+                .put("sessionId", id.toString())
+                .put("resourceProject", session.getResourceProject())
+                .put("authorized", authorized)
+                .put("reason", reason)
+                .put("executionStatus", session.getExecutionStatus() == null ? "UNKNOWN" : session.getExecutionStatus().toUpperCase(Locale.ROOT))
+                .put("leaseActive", leaseActive)
+                .put("cleanupFenced", authorized);
+        if (currentOwner == null) response.putNull("currentOwnerId"); else response.put("currentOwnerId", currentOwner);
+        if (currentFence == null) response.putNull("currentFenceToken"); else response.put("currentFenceToken", currentFence);
+        if (expiresAt == null) response.putNull("currentLeaseExpiresAt"); else response.put("currentLeaseExpiresAt", expiresAt.toString());
+        return response;
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 unavailable", impossible);
+        }
+    }
+
     private RuntimeSession locked(UUID id) {
         return sessions.findLockedById(id).orElseThrow(() -> error(ErrorCode.NOT_FOUND, "Runtime session not found."));
     }
 
-    /** Longest legitimate action: compose wait (60s) + readiness (60s) + workload replay (150s), plus margin. */
-    private static final java.time.Duration ACTION_STALE_AFTER = java.time.Duration.ofSeconds(300);
-
-    private static boolean isActionStale(JsonNode node, OffsetDateTime cutoff) {
-        String st = node.path("status").asText();
-        if (!"RUNNING".equals(st) && !"PENDING".equals(st)) return false;
-        try {
-            return OffsetDateTime.parse(node.path("requestedAt").asText()).isBefore(cutoff);
-        } catch (java.time.format.DateTimeParseException ignored) {
-            // Unparseable legacy timestamp: leave the action as is.
-            return false;
+    /** Sliding lease renewal that avoids a session write on every 400 ms Studio poll. */
+    private void renewLeaseIfNeeded(RuntimeSession session) {
+        if (queueCoordinator != null) {
+            queueCoordinator.renewRunnerLeaseIfNeeded(session);
+            return;
         }
+        // Unit-constructed service without a coordinator: mirror the coordinator threshold and TTL.
+        if (session == null || session.getRunnerLeaseToken() == null || session.getRunnerLeaseToken().isBlank()) return;
+        long ttlSeconds = Math.max(30L, runnerLeaseSeconds);
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime expiresAt = session.getRunnerLeaseExpiresAt();
+        if (expiresAt != null && expiresAt.isAfter(now.plusSeconds(ttlSeconds / 2))) return;
+        session.setRunnerLeaseExpiresAt(now.plusSeconds(ttlSeconds));
+        sessions.save(session);
     }
 
-    /** A runner that died mid-action or before polling never acks; expire both PENDING and RUNNING so UI never deadlocks. */
+    /** Extends the validated lease without rotating its identity; legacy token-less sessions return null. */
+    private OffsetDateTime renewRunnerLeaseNow(RuntimeSession session) {
+        if (queueCoordinator != null) return queueCoordinator.renewRunnerLease(session);
+        if (session.getRunnerLeaseToken() == null || session.getRunnerLeaseToken().isBlank()) return null;
+        OffsetDateTime expiresAt = OffsetDateTime.now().plusSeconds(Math.max(30L, runnerLeaseSeconds));
+        session.setRunnerLeaseExpiresAt(expiresAt);
+        sessions.save(session);
+        return expiresAt;
+    }
+
+    // GÓI 1B: action-specific liveness thresholds (separate from UI heartbeat). Heartbeats are sent every 10s.
+    private static final long ACTION_DISPATCH_WAIT_SECONDS = 60;
+    private static final long ACTION_HEARTBEAT_MISS_SECONDS = 45;
+    private static final long ACTION_MAX_TOTAL_SECONDS = 600;
+
+    /** A PENDING command that no Runner picked up in 60s is stale; a RUNNING action missing heartbeat for 45s
+     * or exceeding the 600s total ceiling is INTERRUPTED regardless of UI activity. */
     static boolean expireStaleActions(ObjectNode control) {
-        OffsetDateTime cutoff = OffsetDateTime.now().minus(ACTION_STALE_AFTER);
+        return expireStaleActions(control, OffsetDateTime.now());
+    }
+
+    static boolean expireStaleActions(ObjectNode control, OffsetDateTime now) {
         boolean changed = false;
         for (JsonNode node : control.withArray("actions")) {
-            if (isActionStale(node, cutoff)) {
-                ((ObjectNode) node).put("status", "INTERRUPTED");
+            if (!(node instanceof ObjectNode action)) continue;
+            String reason = staleActionReason(action, now);
+            if (reason != null) {
+                action.put("status", "INTERRUPTED");
+                action.put("completedAt", now.toString());
+                if (!action.hasNonNull("errorCode")) action.put("errorCode", reason);
                 changed = true;
             }
         }
         return changed;
+    }
+
+    private static String staleActionReason(JsonNode action, OffsetDateTime now) {
+        String status = action.path("status").asText();
+        if (!"PENDING".equals(status) && !"RUNNING".equals(status)) return null;
+        OffsetDateTime requested;
+        try { requested = OffsetDateTime.parse(action.path("requestedAt").asText()); }
+        catch (Exception ignored) { return null; }
+        if (!now.isBefore(requested.plusSeconds(ACTION_MAX_TOTAL_SECONDS))) return "ACTION_TOTAL_DEADLINE_EXCEEDED";
+        if ("PENDING".equals(status)) {
+            return now.isAfter(requested.plusSeconds(ACTION_DISPATCH_WAIT_SECONDS)) ? "ACTION_DISPATCH_TIMEOUT" : null;
+        }
+        OffsetDateTime heartbeat = parseTimestamp(action.path("lastHeartbeatAt").asText(null));
+        if (heartbeat != null) {
+            return now.isAfter(heartbeat.plusSeconds(ACTION_HEARTBEAT_MISS_SECONDS)) ? "ACTION_HEARTBEAT_MISSED" : null;
+        }
+        OffsetDateTime started = parseTimestamp(action.path("startedAt").asText(null));
+        if (started == null) started = parseTimestamp(action.path("dispatchedAt").asText(null));
+        if (started == null) started = requested;
+        return now.isAfter(started.plusSeconds(ACTION_HEARTBEAT_MISS_SECONDS)) ? "ACTION_HEARTBEAT_MISSED" : null;
+    }
+
+    private static OffsetDateTime parseTimestamp(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        try { return OffsetDateTime.parse(raw); } catch (Exception ignored) { return null; }
     }
     private ObjectNode control(RuntimeSession session) {
         if (session.getScenarioConfig() == null || !session.getScenarioConfig().path("interactiveStudio").asBoolean())
@@ -942,6 +1395,13 @@ public class RuntimeStudioService {
         ObjectNode object = mapper.createObjectNode().put("finishRequested", false);
         object.putArray("actions");
         return object;
+    }
+
+    /** Cleanup authorization metadata is valid for every owned session (including non-interactive managed
+     * runtimes). It bypasses only the interactive Studio API guard and preserves existing studioControl JSON. */
+    private ObjectNode cleanupControl(RuntimeSession session) {
+        if (session.getStudioControl() instanceof ObjectNode object) return object.deepCopy();
+        return mapper.createObjectNode();
     }
     private JsonNode view(RuntimeSession session) {
         return view(session, isStudentActor());
@@ -952,6 +1412,12 @@ public class RuntimeStudioService {
         ObjectNode result = interactive ? control(session) : mapper.createObjectNode().put("finishRequested", false);
         if (!result.has("finishRequested") || !result.get("finishRequested").isBoolean()) result.put("finishRequested", false);
         if (!result.has("actions") || !result.get("actions").isArray()) result.putArray("actions");
+        // Read-only view never claims "finishing" or exposes a stale final evaluation while an uncertain action
+        // still blocks sealing. Persisted state is withdrawn on the next Runner poll.
+        if (hasActionRecoveryRequired(result)) {
+            result.put("finishRequested", false);
+            result.remove("finalExerciseEvaluation");
+        }
         for(JsonNode snapshot:result.withArray("snapshots"))
             ((ObjectNode)snapshot).remove(java.util.List.of("telemetry","actions","imageData","videoData"));
         String execution = session.getExecutionStatus() == null ? "UNKNOWN" : session.getExecutionStatus();

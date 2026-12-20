@@ -35,9 +35,19 @@ public sealed class ManagedRuntimeAdapter(JavaRuntimeClient java, IDockerCommand
         onSessionCreated?.Invoke(backend);
         using var stopWatcher = new CancellationTokenSource();
         var watcher = WatchAsync(Path.Combine(stateRoot, backend.ResourceProject, "cancel.request"), cancellation, stopWatcher.Token);
+        using var leaseLoopStop = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+        var leaseLoop = RunLeaseRenewalLoopAsync(java, sessionId, backend, leaseLoopStop.Token);
         RuntimeSessionOutcome outcome;
         try { outcome = await RuntimeSessionLifecycle.RunAsync(backend, definition.Profile.TimeoutSeconds, cancellation.Token); }
-        finally { stopWatcher.Cancel(); try { await watcher; } catch (OperationCanceledException) { } }
+        finally
+        {
+            stopWatcher.Cancel();
+            leaseLoopStop.Cancel();
+            try { await watcher; } catch (OperationCanceledException) { }
+            try { await leaseLoop; } catch (OperationCanceledException) { }
+        }
+        if (backend.CleanupDeferred)
+            throw new RuntimeStageException("OWNERSHIP_RECONCILIATION_REQUIRED");
         if (!backend.AllocationReserved)
         {
             var diagnostic = outcome.Diagnostics.FirstOrDefault();
@@ -51,6 +61,8 @@ public sealed class ManagedRuntimeAdapter(JavaRuntimeClient java, IDockerCommand
         // Caller cancellation must not erase receipt; use a fresh bounded delivery window after teardown.
         using var delivery = new CancellationTokenSource(TimeSpan.FromMinutes(2));
         await new RuntimeReceiptDelivery(java).DeliverAsync(stateRoot, backend.ResourceProject, delivery.Token);
+        try { StudioActionJournal.FinalizeSession(stateRoot, backend.ResourceProject); }
+        catch (Exception) { /* ACKED journals are retained for retry/finalization if cleanup fails */ }
         return outcome;
     }
 
@@ -62,6 +74,35 @@ public sealed class ManagedRuntimeAdapter(JavaRuntimeClient java, IDockerCommand
             infrastructureActions = outcome.InfrastructureActions ?? [], outcome,
             imageSourceCorrespondence = backend.ImageSourceCorrespondenceVerified ? "Verified" : "Unverified",
             profileAcceptance = definition.Profile.ApprovedForLocalPoc && backend.SandboxEnforcementConfirmed ? "Verified" : "Unverified" }, RuntimeLifecycleJournal.Json);
+
+    /// <summary>
+    /// Renews the session lease while it is idle or running non-Studio work. Transient network failures are
+    /// retried and never classified as ownership loss; only an explicit backend 409 stable code is.
+    /// </summary>
+    private static async Task RunLeaseRenewalLoopAsync(JavaRuntimeClient java, string sessionId, DockerComposeSession backend,
+        CancellationToken stopping)
+    {
+        if (!java.HasOwnership) return;
+        var interval = TimeSpan.FromSeconds(20);
+        while (!stopping.IsCancellationRequested)
+        {
+            try { await Task.Delay(interval, stopping); }
+            catch (OperationCanceledException) { return; }
+            try
+            {
+                var result = await java.TryRenewRunnerLeaseAsync(sessionId, backend.ResourceProject, stopping);
+                if (result.Unsupported) return; // older backend: no lease expiry enforcement, keep legacy behavior
+                if (!result.Renewed) continue; // transient failure: next tick tries again before TTL expiry
+            }
+            catch (RunnerOwnershipLostException)
+            {
+                backend.NotifyOwnershipLost();
+                return;
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception) { /* keep retrying; ownership verification before destructive actions is authoritative */ }
+        }
+    }
 
     private static async Task WatchAsync(string marker, CancellationTokenSource cancellation, CancellationToken stopping)
     {

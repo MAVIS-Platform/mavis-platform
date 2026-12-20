@@ -110,6 +110,9 @@ public class RuntimeQueueCoordinator {
     @Value("${mavis.runtime.alert-queue-wait-seconds:60}")
     private long alertQueueWaitSeconds = 60;
 
+    @Value("${mavis.runtime.runner-lease-seconds:120}")
+    private long runnerLeaseSeconds = 120;
+
     private final ConcurrentHashMap<UUID, Instant> uiHeartbeats = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Instant> runnerHeartbeats = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, Instant> dispatchTimestamps = new ConcurrentHashMap<>();
@@ -199,15 +202,23 @@ public class RuntimeQueueCoordinator {
         }
     }
 
-    public record WorkerClaimResult(boolean claimed, UUID sessionId, String resourceProject) {
+    public record WorkerClaimResult(boolean claimed, UUID sessionId, String resourceProject,
+                                    String ownerId, String leaseToken, Long fenceToken, OffsetDateTime leaseExpiresAt) {
         public static WorkerClaimResult empty() {
-            return new WorkerClaimResult(false, null, null);
+            return new WorkerClaimResult(false, null, null, null, null, null, null);
         }
 
         public static WorkerClaimResult claimed(UUID sessionId, String resourceProject) {
-            return new WorkerClaimResult(true, sessionId, resourceProject);
+            return new WorkerClaimResult(true, sessionId, resourceProject, null, null, null, null);
+        }
+
+        public static WorkerClaimResult claimed(UUID sessionId, String resourceProject, String ownerId,
+                                                String leaseToken, Long fenceToken, OffsetDateTime leaseExpiresAt) {
+            return new WorkerClaimResult(true, sessionId, resourceProject, ownerId, leaseToken, fenceToken, leaseExpiresAt);
         }
     }
+
+    public record RunnerLease(UUID sessionId, String ownerId, String leaseToken, long fenceToken, OffsetDateTime expiresAt) {}
 
     public boolean isRemoteWorkerMode() {
         return "REMOTE_WORKER".equalsIgnoreCase(runnerMode != null ? runnerMode.trim() : "");
@@ -341,6 +352,11 @@ public class RuntimeQueueCoordinator {
 
     /** Atomically claims the oldest QUEUED session for a remote Worker VPS (or local drain). */
     public WorkerClaimResult claimNextQueuedForRemoteWorker(String workerId, String isolationRuntime) {
+        return claimNextQueuedForRemoteWorker(workerId, isolationRuntime, true);
+    }
+
+    /** Capability-gated claim: rollout-old Workers keep working without a lease; lease-aware Workers get fencing. */
+    public WorkerClaimResult claimNextQueuedForRemoteWorker(String workerId, String isolationRuntime, boolean supportsRunnerLease) {
         String safeWorker = (workerId == null || workerId.isBlank()) ? "remote-worker" : workerId.trim();
         String safeRuntime = (isolationRuntime == null || isolationRuntime.isBlank()) ? "runc" : isolationRuntime.trim();
         if (!"local-dispatcher".equals(safeWorker)) {
@@ -352,13 +368,97 @@ public class RuntimeQueueCoordinator {
             if (locked == null) {
                 return WorkerClaimResult.empty();
             }
+            if (cleanupFenced(locked)) {
+                // Cleanup ownership was authorized; never hand this session to a new owner.
+                locked.setExecutionStatus("CLEANUP_PENDING");
+                runtimeSessionRepository.save(locked);
+                return WorkerClaimResult.empty();
+            }
             locked.setExecutionStatus("READY_FOR_DISPATCH");
+            RunnerLease lease = supportsRunnerLease ? assignRunnerLease(locked, safeWorker) : null;
             runtimeSessionRepository.save(locked);
             dispatchTimestamps.put(locked.getId(), Instant.now());
-            log.info("Worker {} ({}) claimed queued runtime session {}", safeWorker, safeRuntime, locked.getId());
-            return WorkerClaimResult.claimed(locked.getId(), locked.getResourceProject());
+            log.info("Worker {} ({}) claimed queued runtime session {} fence={}", safeWorker, safeRuntime, locked.getId(),
+                    lease == null ? "none" : lease.fenceToken());
+            return lease == null
+                    ? WorkerClaimResult.claimed(locked.getId(), locked.getResourceProject())
+                    : WorkerClaimResult.claimed(locked.getId(), locked.getResourceProject(), lease.ownerId(), lease.leaseToken(),
+                            lease.fenceToken(), lease.expiresAt());
         });
         return result != null ? result : WorkerClaimResult.empty();
+    }
+
+    /** Issues a fresh fencing lease for a local dispatcher/delegated execution; old tokens become invalid. */
+    public RunnerLease issueRunnerLease(UUID sessionId, String ownerId) {
+        if (sessionId == null) return null;
+        String owner = ownerId == null || ownerId.isBlank() ? "local-dispatcher" : ownerId.trim();
+        if (owner.length() > 128) owner = owner.substring(0, 128);
+        final String finalOwner = owner;
+        return runInTransaction(() -> {
+            RuntimeSession locked = runtimeSessionRepository.findLockedById(sessionId).orElse(null);
+            if (locked == null || locked.getCompletedAt() != null || locked.getRunnerReceiptJson() != null) return null;
+            if (cleanupFenced(locked)) return null;
+            String exec = locked.getExecutionStatus() == null ? "" : locked.getExecutionStatus().toUpperCase(Locale.ROOT);
+            if (TERMINAL_STATUSES.contains(exec)) return null;
+            RunnerLease lease = assignRunnerLease(locked, finalOwner);
+            runtimeSessionRepository.save(locked);
+            log.info("Issued runner lease for session {} owner={} fence={}", sessionId, finalOwner, lease.fenceToken());
+            return lease;
+        });
+    }
+
+    private static boolean cleanupFenced(RuntimeSession session) {
+        JsonNode control = session.getStudioControl();
+        return control != null && control.path("cleanupAuthorization").isObject()
+                && !control.path("cleanupAuthorization").path("authorizedAt").asText("").isBlank();
+    }
+
+    private RunnerLease assignRunnerLease(RuntimeSession session, String ownerId) {
+        long fence = (session.getRunnerFenceToken() == null ? 0L : session.getRunnerFenceToken()) + 1L;
+        String token = (UUID.randomUUID().toString() + UUID.randomUUID().toString()).replace("-", "");
+        OffsetDateTime expiresAt = OffsetDateTime.now().plusSeconds(leaseTtlSeconds());
+        session.setRunnerOwnerId(ownerId);
+        session.setRunnerLeaseToken(token);
+        session.setRunnerFenceToken(fence);
+        session.setRunnerLeaseExpiresAt(expiresAt);
+        return new RunnerLease(session.getId(), ownerId, token, fence, expiresAt);
+    }
+
+    private long leaseTtlSeconds() {
+        return Math.max(30L, runnerLeaseSeconds);
+    }
+
+    /**
+     * Extends an already-validated lease by one TTL without rotating its owner, token or fence.
+     * The caller must hold the row lock and have verified the current lease. Legacy sessions with
+     * no lease token are never modified and return null.
+     */
+    public OffsetDateTime renewRunnerLease(RuntimeSession session) {
+        if (session == null) return null;
+        String token = session.getRunnerLeaseToken();
+        if (token == null || token.isBlank()) return null;
+        OffsetDateTime expiresAt = OffsetDateTime.now().plusSeconds(leaseTtlSeconds());
+        session.setRunnerLeaseExpiresAt(expiresAt);
+        runtimeSessionRepository.save(session);
+        return expiresAt;
+    }
+
+    /**
+     * Sliding renewal for healthy traffic: writes only when the expiry is missing or at most half
+     * the TTL remains, so a 400 ms Studio poll does not rewrite the session on every tick.
+     * Legacy sessions with no lease token are left untouched.
+     */
+    public boolean renewRunnerLeaseIfNeeded(RuntimeSession session) {
+        if (session == null) return false;
+        String token = session.getRunnerLeaseToken();
+        if (token == null || token.isBlank()) return false;
+        long ttlSeconds = leaseTtlSeconds();
+        OffsetDateTime now = OffsetDateTime.now();
+        OffsetDateTime expiresAt = session.getRunnerLeaseExpiresAt();
+        if (expiresAt != null && expiresAt.isAfter(now.plusSeconds(ttlSeconds / 2))) return false;
+        session.setRunnerLeaseExpiresAt(now.plusSeconds(ttlSeconds));
+        runtimeSessionRepository.save(session);
+        return true;
     }
 
     private final Object drainLock = new Object();

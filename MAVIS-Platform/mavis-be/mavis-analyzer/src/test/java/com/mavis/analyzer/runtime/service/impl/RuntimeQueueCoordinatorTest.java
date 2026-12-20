@@ -77,6 +77,56 @@ class RuntimeQueueCoordinatorTest {
     }
 
     @Test
+    void claimIssuesFencedLeaseAndRotationInvalidatesPreviousOwnerToken() {
+        UUID id = UUID.randomUUID();
+        RuntimeSession queued = RuntimeSession.builder()
+                .id(id)
+                .executionStatus("QUEUED")
+                .resourceProject("mavisrun-" + "c".repeat(32))
+                .build();
+        when(repository.lockOldestQueued()).thenReturn(Optional.of(queued), Optional.empty());
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var claimed = coordinator.claimNextQueuedForRemoteWorker("worker-a", "runc");
+
+        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.ownerId()).isEqualTo("worker-a");
+        assertThat(claimed.leaseToken()).isNotBlank().hasSize(64).isEqualTo(queued.getRunnerLeaseToken());
+        assertThat(claimed.fenceToken()).isEqualTo(1L);
+        assertThat(queued.getRunnerOwnerId()).isEqualTo("worker-a");
+        assertThat(queued.getRunnerFenceToken()).isEqualTo(1L);
+        assertThat(queued.getRunnerLeaseExpiresAt()).isNotNull();
+        // A second claimer cannot obtain the same session.
+        assertThat(coordinator.claimNextQueuedForRemoteWorker("worker-b", "runc").claimed()).isFalse();
+        // Re-issuing a lease (local dispatcher / recovery delegation) fences the old token and bumps the fence.
+        when(repository.findLockedById(id)).thenReturn(Optional.of(queued));
+        var rotated = coordinator.issueRunnerLease(id, "worker-b");
+        assertThat(rotated.fenceToken()).isEqualTo(2L);
+        assertThat(rotated.ownerId()).isEqualTo("worker-b");
+        assertThat(rotated.leaseToken()).isNotEqualTo(claimed.leaseToken());
+        assertThat(queued.getRunnerOwnerId()).isEqualTo("worker-b");
+        assertThat(queued.getRunnerLeaseToken()).isEqualTo(rotated.leaseToken());
+    }
+
+    @Test
+    void legacyWorkerWithoutLeaseCapabilityCanStillClaimWithoutOwnershipToken() {
+        UUID id = UUID.randomUUID();
+        RuntimeSession queued = RuntimeSession.builder()
+                .id(id).executionStatus("QUEUED")
+                .resourceProject("mavisrun-" + "d".repeat(32)).build();
+        when(repository.lockOldestQueued()).thenReturn(Optional.of(queued));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var claimed = coordinator.claimNextQueuedForRemoteWorker("legacy-worker", "runc", false);
+
+        assertThat(claimed.claimed()).isTrue();
+        assertThat(claimed.leaseToken()).isNull();
+        assertThat(claimed.fenceToken()).isNull();
+        assertThat(queued.getRunnerLeaseToken()).isNull();
+        assertThat(queued.getExecutionStatus()).isEqualTo("READY_FOR_DISPATCH");
+    }
+
+    @Test
     void drainQueuePromotesQueuedSessionsWhenSlotsOpenAndSkipsInRemoteWorkerMode() {
         UUID firstId = UUID.randomUUID();
         RuntimeSession queued = RuntimeSession.builder().id(firstId).executionStatus("QUEUED").resourceProject("mavisrun-" + "b".repeat(32)).build();
@@ -651,5 +701,84 @@ class RuntimeQueueCoordinatorTest {
         coordinator.recordRunnerActivity(id);
         coordinator.clearSessionTracking(id);
         verify(hub).clear(id);
+    }
+
+    @Test
+    void renewRunnerLeaseExtendsExpiryWithoutRotatingOwnerTokenOrFence() {
+        UUID id = UUID.randomUUID();
+        OffsetDateTime old = OffsetDateTime.now().plusSeconds(2);
+        RuntimeSession session = RuntimeSession.builder().id(id).executionStatus("RUNNING")
+                .runnerOwnerId("worker-a").runnerLeaseToken("lease-current").runnerFenceToken(4L)
+                .runnerLeaseExpiresAt(old).build();
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        OffsetDateTime renewed = coordinator.renewRunnerLease(session);
+
+        assertThat(renewed).isNotNull().isAfter(old.plusSeconds(60));
+        assertThat(session.getRunnerLeaseExpiresAt()).isEqualTo(renewed);
+        assertThat(session.getRunnerLeaseToken()).isEqualTo("lease-current");
+        assertThat(session.getRunnerOwnerId()).isEqualTo("worker-a");
+        assertThat(session.getRunnerFenceToken()).isEqualTo(4L);
+        verify(repository).save(session);
+    }
+
+    @Test
+    void legacySessionWithoutLeaseTokenIsNeverModifiedByRenewal() {
+        RuntimeSession legacy = RuntimeSession.builder().id(UUID.randomUUID()).executionStatus("RUNNING")
+                .runnerLeaseExpiresAt(OffsetDateTime.now().plusSeconds(2)).build();
+        assertThat(coordinator.renewRunnerLease(legacy)).isNull();
+        assertThat(coordinator.renewRunnerLeaseIfNeeded(legacy)).isFalse();
+        assertThat(legacy.getRunnerLeaseExpiresAt()).isNotNull();
+        verify(repository, never()).save(any());
+    }
+
+    @Test
+    void slidingRenewalWritesOnlyWhenExpiryIsMissingOrWithinHalfTtl() {
+        UUID id = UUID.randomUUID();
+        RuntimeSession session = RuntimeSession.builder().id(id).executionStatus("RUNNING")
+                .runnerOwnerId("worker-a").runnerLeaseToken("lease-current").runnerFenceToken(4L)
+                .runnerLeaseExpiresAt(OffsetDateTime.now().plusSeconds(100)).build();
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        OffsetDateTime far = session.getRunnerLeaseExpiresAt();
+        assertThat(coordinator.renewRunnerLeaseIfNeeded(session)).isFalse();
+        assertThat(session.getRunnerLeaseExpiresAt()).isEqualTo(far);
+        verify(repository, never()).save(any());
+
+        OffsetDateTime soon = OffsetDateTime.now().plusSeconds(2);
+        session.setRunnerLeaseExpiresAt(soon);
+        assertThat(coordinator.renewRunnerLeaseIfNeeded(session)).isTrue();
+        assertThat(session.getRunnerLeaseExpiresAt()).isAfter(soon.plusSeconds(60));
+        verify(repository, times(1)).save(session);
+
+        session.setRunnerLeaseExpiresAt(null);
+        assertThat(coordinator.renewRunnerLeaseIfNeeded(session)).isTrue();
+        assertThat(session.getRunnerLeaseExpiresAt()).isAfter(OffsetDateTime.now().plusSeconds(60));
+        verify(repository, times(2)).save(session);
+    }
+    @Test
+    void cleanupAuthorizationFenceDeniesNewClaimsAndLeaseIssuance() {
+        UUID id = UUID.randomUUID();
+        RuntimeSession session = RuntimeSession.builder()
+                .id(id)
+                .executionStatus("QUEUED")
+                .resourceProject("mavisrun-" + "d".repeat(32))
+                .build();
+        var control = mapper.createObjectNode();
+        control.putObject("cleanupAuthorization").put("authorizedAt", "2026-12-20T00:00:00Z").put("reason", "LEASE_EXPIRED");
+        session.setStudioControl(control);
+        when(repository.lockOldestQueued()).thenReturn(Optional.of(session));
+        when(repository.findLockedById(id)).thenReturn(Optional.of(session));
+        when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        var claimed = coordinator.claimNextQueuedForRemoteWorker("worker-new", "runc");
+        assertThat(claimed.claimed()).isFalse();
+        assertThat(session.getExecutionStatus()).isEqualTo("CLEANUP_PENDING");
+        assertThat(session.getRunnerLeaseToken()).isNull();
+        verify(repository).save(session);
+
+        assertThat(coordinator.issueRunnerLease(id, "worker-new")).isNull();
+        assertThat(session.getRunnerLeaseToken()).isNull();
+        assertThat(session.getRunnerFenceToken()).isEqualTo(0L);
     }
 }

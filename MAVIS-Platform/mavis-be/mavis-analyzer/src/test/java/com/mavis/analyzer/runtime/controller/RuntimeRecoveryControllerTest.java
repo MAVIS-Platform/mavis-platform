@@ -56,4 +56,26 @@ class RuntimeRecoveryControllerTest {
   assertThrows(BusinessException.class,()->controller.recover(id,invalid));
   verify(repo,times(1)).save(session);
  }
+ @Test void e03CleanupFenceSurvivesRecoveryResultCommitAndTerminalizes() {
+  var repo=mock(RuntimeSessionRepository.class);var access=mock(RunnerServiceAuthGuard.class);
+  var json=new ObjectMapper().findAndRegisterModules();
+  var controller=new RuntimeRecoveryController(repo,access,json);
+  UUID id=UUID.randomUUID(),model=UUID.randomUUID(),source=UUID.randomUUID();
+  var control=json.createObjectNode();
+  control.putObject("cleanupAuthorization").put("authorizedAt","2026-12-20T00:00:00Z").put("reason","LEASE_EXPIRED").put("sessionId",id.toString());
+  control.put("retentionProbe","keep-me");
+  var session=RuntimeSession.builder().id(id).project(Project.builder().id(UUID.randomUUID()).build())
+   .modelVersion(ModelVersion.builder().id(model).build()).sourceSnapshot(SourceSnapshot.builder().id(source).build())
+   .profileVersionId("p").runConfigurationVersionId("c").scenarioVersionId("v").resourceProject("allocation")
+   .executionStatus("RUNNING").studioControl(control).build();
+  when(repo.findLockedById(id)).thenReturn(Optional.of(session));
+  var result=new RuntimeRecoveryController.Result(id.toString(),model.toString(),source.toString(),"p","c","v","allocation","c".repeat(32),"Confirmed","2026-12-20T01:02:03.120Z");
+  var ack=controller.recover(id,result);
+  assertEquals("COMMITTED",ack.getData().persistenceStatus());
+  assertEquals("FAILED",session.getExecutionStatus());
+  assertEquals("CONFIRMED",session.getCleanupStatus());
+  assertNotNull(session.getCompletedAt());
+  assertEquals("keep-me",session.getStudioControl().path("retentionProbe").asText());
+  assertTrue(session.getStudioControl().path("cleanupAuthorization").isObject());
+ }
 }

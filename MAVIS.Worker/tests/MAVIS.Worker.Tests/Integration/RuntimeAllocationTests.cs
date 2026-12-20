@@ -19,6 +19,24 @@ public sealed class RuntimeAllocationTests : IDisposable
         }
     }
 
+    private sealed class ZeroDocker : IDockerCommands
+    {
+        public int Calls;
+        public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string directory, int timeout, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(new DockerCommandResult(0, ""));
+        }
+    }
+
+    private static void ReleaseProcessLease(DockerComposeSession backend)
+    {
+        var field = typeof(DockerComposeSession).GetField("_lease",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        (field.GetValue(backend) as FileStream)?.Dispose();
+        field.SetValue(backend, null);
+    }
+
     private static RuntimeRunDefinition Definition(string? project = Project)
     {
         var digest = new string('a', 64);
@@ -147,6 +165,103 @@ public sealed class RuntimeAllocationTests : IDisposable
         Assert.False(backend.AllocationReserved);
         Assert.Empty(Directory.GetFileSystemEntries(target));
         Assert.Equal(0, docker.Calls);
+    }
+
+    [Fact]
+    public async Task FinalPatch_LocalStandaloneMarkerIsWrittenAfterReserveAndCrashRecoverSucceeds()
+    {
+        var docker = new NoEngine();
+        var backend = new DockerComposeSession(Definition(), root, "receivers: {}", docker, standaloneLocalRun: true);
+        var markerPath = Path.Combine(root, ".standalone-" + Project + ".json");
+        try
+        {
+            Assert.False(File.Exists(markerPath));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => backend.PrepareAndStartAsync(default));
+            Assert.True(backend.AllocationReserved);
+            Assert.True(File.Exists(markerPath));
+            var marker = RuntimeAllocation.ReadStandaloneLocalMarker(root, Project);
+            Assert.True(marker.Exists);
+            Assert.Null(marker.Error);
+            Assert.Null(RunnerProgram.LegacyRecoverBlockReason(root, Project));
+            Assert.True(File.Exists(Path.Combine(root, Project, "compose.yaml")));
+
+            // Simulate process death: OS closes the project lease; no cleanup runs. Actual allocation -> crash -> recover.
+            ReleaseProcessLease(backend);
+            var recovery = new ZeroDocker();
+            Assert.True(await SessionRecovery.RecoverAsync(root, Project, recovery,
+                managedAuthorizationVerified: marker.Exists));
+            Assert.False(Directory.Exists(Path.Combine(root, Project)));
+            Assert.True(recovery.Calls > 0);
+        }
+        finally
+        {
+            ReleaseProcessLease(backend);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FinalPatch_ManagedAllocationWithoutLocalFlagWritesNoMarkerAndLegacyRecoverIsRefused()
+    {
+        var backend = new DockerComposeSession(Definition(), root, "receivers: {}", new NoEngine());
+        var markerPath = Path.Combine(root, ".standalone-" + Project + ".json");
+        try
+        {
+            Assert.False(File.Exists(markerPath));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => backend.PrepareAndStartAsync(default));
+            Assert.True(backend.AllocationReserved);
+            Assert.False(File.Exists(markerPath));
+            Assert.NotNull(RunnerProgram.LegacyRecoverBlockReason(root, Project));
+
+            ReleaseProcessLease(backend);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                SessionRecovery.RecoverAsync(root, Project, new ZeroDocker()));
+            Assert.True(Directory.Exists(Path.Combine(root, Project)));
+        }
+        finally
+        {
+            ReleaseProcessLease(backend);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task FinalPatch_LocalStandaloneMarkerIsNotWrittenWhenReserveFails()
+    {
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(Path.Combine(root, Project));
+        var markerPath = Path.Combine(root, ".standalone-" + Project + ".json");
+        var backend = new DockerComposeSession(Definition(), root, "receivers: {}", new NoEngine(), standaloneLocalRun: true);
+        try
+        {
+            await Assert.ThrowsAsync<IOException>(() => backend.PrepareAndStartAsync(default));
+            Assert.False(backend.AllocationReserved);
+            Assert.False(File.Exists(markerPath));
+            Assert.False(RuntimeAllocation.ReadStandaloneLocalMarker(root, Project).Exists);
+        }
+        finally { await backend.CleanupAsync(default); }
+    }
+
+    [Fact]
+    public async Task FinalPatch_MalformedLocalMarkerAfterActualAllocationIsRefused()
+    {
+        var backend = new DockerComposeSession(Definition(), root, "receivers: {}", new NoEngine(), standaloneLocalRun: true);
+        var markerPath = Path.Combine(root, ".standalone-" + Project + ".json");
+        try
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => backend.PrepareAndStartAsync(default));
+            Assert.True(File.Exists(markerPath));
+            File.WriteAllText(markerPath, "{not-json");
+            var marker = RuntimeAllocation.ReadStandaloneLocalMarker(root, Project);
+            Assert.True(marker.Exists);
+            Assert.NotNull(marker.Error);
+            Assert.NotNull(RunnerProgram.LegacyRecoverBlockReason(root, Project));
+        }
+        finally
+        {
+            ReleaseProcessLease(backend);
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
     }
 
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }

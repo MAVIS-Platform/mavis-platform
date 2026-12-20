@@ -54,8 +54,26 @@ public class RuntimeStudioController {
     @GetMapping("/commands") public ApiResponse<JsonNode> poll(@PathVariable UUID sessionId, @RequestParam String resourceProject) {
         return ApiResponse.success("Studio command", studio.poll(sessionId, resourceProject));
     }
+    @PostMapping("/runner-lease/renew") public ApiResponse<JsonNode> renewRunnerLease(@PathVariable UUID sessionId,
+            @Valid @RequestBody RuntimeStudioService.RunnerLeaseRenewRequest request) {
+        return ApiResponse.success("Studio Runner lease renewed", studio.renewRunnerLease(sessionId, request));
+    }
+    @GetMapping("/cancel-status") public ApiResponse<JsonNode> cancelStatus(@PathVariable UUID sessionId, @RequestParam String resourceProject) {
+        return ApiResponse.success("Studio cancel status", studio.cancelStatus(sessionId, resourceProject));
+    }
+    @GetMapping("/runner-ownership") public ApiResponse<JsonNode> verifyRunnerOwnership(@PathVariable UUID sessionId, @RequestParam String resourceProject) {
+        return ApiResponse.success("Studio Runner ownership", studio.verifyRunnerOwnership(sessionId, resourceProject));
+    }
+    @PostMapping("/cleanup-authorization") public ApiResponse<JsonNode> authorizeCleanup(@PathVariable UUID sessionId,
+            @Valid @RequestBody RuntimeStudioService.CleanupAuthorizationRequest request) {
+        return ApiResponse.success("Studio cleanup authorization", studio.authorizeCleanup(sessionId, request));
+    }
     @PostMapping("/ack") public ApiResponse<JsonNode> acknowledge(@PathVariable UUID sessionId,
             @Valid @RequestBody RuntimeStudioService.AckRequest request) {
         return ApiResponse.success("Studio action acknowledged", studio.acknowledge(sessionId, request));
+    }
+    @PostMapping("/action-heartbeat") public ApiResponse<JsonNode> heartbeatAction(@PathVariable UUID sessionId,
+            @Valid @RequestBody RuntimeStudioService.ActionHeartbeatRequest request) {
+        return ApiResponse.success("Studio action heartbeat", studio.heartbeatAction(sessionId, request));
     }
 }

@@ -100,6 +100,7 @@ class MigrationTest(unittest.TestCase):
             ("V57__Quiz_Pass_Threshold_Gte_70.sql", 57, "mavis_deployment_schema_versions"),
             ("V58__Course_Lab_List.sql", 58, "course_lab_list_entries"),
             ("V59__Performance_Indexes_And_Trigger_Fix.sql", 59, "idx_runtime_sessions_active_status"),
+            ("V60__Runner_Ownership_Fencing.sql", 60, "runner_lease_token"),
         ):
             registered, probe = module.MIGRATIONS[filename]
             self.assertEqual(registered, version)
