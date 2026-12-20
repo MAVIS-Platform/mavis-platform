@@ -141,6 +141,9 @@ public class RuntimeStudioService {
         if (!request.telemetry().isObject() || request.telemetry().toString().length() > 524288)
             throw error(ErrorCode.BAD_REQUEST, "Telemetry exceeds the session budget.");
         JsonNode redacted = com.mavis.analyzer.runtime.util.SecretRedactor.redactJson(request.telemetry());
+        int actionRevision = session.getStudioControl() != null && session.getStudioControl().path("actions").isArray()
+                ? session.getStudioControl().withArray("actions").size() : 0;
+        if (redacted instanceof ObjectNode redactedObject) redactedObject.put("actionRevision", actionRevision);
         applyCpuQuotas(redacted, activeCpuQuotaByService(session.getStudioControl()));
         String nowIso = OffsetDateTime.now().toString();
         if (telemetryHub != null) {

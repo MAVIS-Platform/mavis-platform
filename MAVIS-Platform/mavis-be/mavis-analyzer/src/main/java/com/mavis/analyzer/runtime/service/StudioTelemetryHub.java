@@ -219,6 +219,7 @@ public class StudioTelemetryHub {
         payload.set("frame", compactFrame);
         if (compactFrame.hasNonNull("frameId")) payload.put("frameId", compactFrame.path("frameId").asText());
         if (compactFrame.hasNonNull("sequence")) payload.put("sequence", compactFrame.path("sequence").asLong());
+        if (compactFrame.hasNonNull("actionRevision")) payload.put("actionRevision", compactFrame.path("actionRevision").asInt());
         if (executionStatus != null && !executionStatus.isBlank()) {
             payload.put("executionStatus", executionStatus);
         }
@@ -535,6 +536,7 @@ public class StudioTelemetryHub {
         }
         frame.put("spanCount", spanCount);
         frame.put("errorSpanCount", errorSpanCount);
+        if (telemetry.has("actionRevision")) frame.put("actionRevision", telemetry.path("actionRevision").asInt());
         if (telemetry.hasNonNull("probe")) {
             frame.set("probe", telemetry.get("probe").deepCopy());
         }
