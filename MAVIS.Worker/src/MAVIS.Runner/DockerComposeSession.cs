@@ -1159,6 +1159,11 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             string? appliedEnvVal = null;
             string? imageBefore = null;
             string? imageAfter = null;
+            bool envHadPrevious = false;
+            string? envPrevious = null;
+            bool imageHadPrevious = false;
+            string? imagePrevious = null;
+            string? rollbackStatus = null;
             if (action == "STOP") await Require(["stop", "--timeout", "5", service], ct);
             else if (action == "START") await Require(["start", service], ct);
             else if (action == "PAUSE") await Require(["pause", service], ct);
@@ -1194,7 +1199,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 appliedEnvVal = item.EnvValue!;
                 if (!_actionEnvOverrides.TryGetValue(service, out var envMap))
                     _actionEnvOverrides[service] = envMap = new Dictionary<string, string>(StringComparer.Ordinal);
-                var hadPrevEnv = envMap.TryGetValue(appliedEnvKey, out var prevEnvVal);
+                envHadPrevious = envMap.TryGetValue(appliedEnvKey, out var prevEnvVal);
+                envPrevious = prevEnvVal;
                 envMap[appliedEnvKey] = appliedEnvVal;
                 await WriteActionOverrideAsync(ct);
                 try
@@ -1204,7 +1210,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 }
                 catch
                 {
-                    if (hadPrevEnv) envMap[appliedEnvKey] = prevEnvVal!;
+                    if (envHadPrevious) envMap[appliedEnvKey] = envPrevious!;
                     else envMap.Remove(appliedEnvKey);
                     await WriteActionOverrideAsync(CancellationToken.None);
                     throw;
@@ -1214,7 +1220,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             {
                 imageBefore = _actionImageOverrides.GetValueOrDefault(service) ?? _originalPinnedImages.GetValueOrDefault(service) ?? "";
                 imageAfter = item.TargetImage!.Trim();
-                var hadPrevImage = _actionImageOverrides.TryGetValue(service, out var prevImgVal);
+                imageHadPrevious = _actionImageOverrides.TryGetValue(service, out var prevImgVal);
+                imagePrevious = prevImgVal;
                 _actionImageOverrides[service] = imageAfter;
                 await WriteActionOverrideAsync(ct);
                 try
@@ -1224,7 +1231,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 }
                 catch
                 {
-                    if (hadPrevImage) _actionImageOverrides[service] = prevImgVal!;
+                    if (imageHadPrevious) _actionImageOverrides[service] = imagePrevious!;
                     else _actionImageOverrides.Remove(service);
                     await WriteActionOverrideAsync(CancellationToken.None);
                     throw;
@@ -1264,8 +1271,10 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             // 2B LIVE-07: a RUNNING replica reported unhealthy by its Docker healthcheck must block confirmation.
             if (expected && after.unhealthy > 0) expected = false;
             var skipReadinessForScaleDown = action == "SCALE" && item.Replicas < before.running;
+            var readinessChecked = false;
             if (expected && !skipReadinessForScaleDown && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
             {
+                readinessChecked = true;
                 expected = await WaitForServiceReadyAsync(service, ct);
                 if (expected && action == "SCALE")
                 {
@@ -1278,6 +1287,31 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     after = await ReadServiceState(service, ct);
                     expected = after.running >= 1;
                 }
+            }
+            // 2B LIVE-06: if the new SET_ENV/SWAP_VERSION config failed readiness, restore the previous
+            // override and recreate the previous version; never leave the service on the failed config.
+            if (readinessChecked && !expected && action is "SET_ENV" or "SWAP_VERSION")
+            {
+                try
+                {
+                    if (action == "SET_ENV" && appliedEnvKey is not null && _actionEnvOverrides.TryGetValue(service, out var restoreEnv))
+                    {
+                        if (envHadPrevious) restoreEnv[appliedEnvKey] = envPrevious!;
+                        else restoreEnv.Remove(appliedEnvKey);
+                    }
+                    else if (action == "SWAP_VERSION")
+                    {
+                        if (imageHadPrevious) _actionImageOverrides[service] = imagePrevious!;
+                        else _actionImageOverrides.Remove(service);
+                    }
+                    await WriteActionOverrideAsync(CancellationToken.None);
+                    await Require(["up", "--detach", "--no-deps", "--force-recreate", "--no-build", "--pull", "never",
+                        "--wait", "--wait-timeout", actionWaitTimeout, "--scale", $"{service}={Math.Max(1, before.running)}", service], CancellationToken.None);
+                    rollbackStatus = await WaitForServiceReadyAsync(service, ct) ? "RESTORED" : "RESTORE_NOT_READY";
+                    after = await ReadServiceState(service, ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { rollbackStatus = "ROLLBACK_FAILED"; }
             }
             // 2A: SCALE adds containers (and SET_ENV/SWAP_VERSION recreate them) without the previous
             // CPU quota; re-apply it and verify every running replica. A failed verification must not
@@ -1346,6 +1380,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             }
             if (imageObservation is not null) AnnotateImage(results[^1].MetricsAfter, imageObservation);
             if (envObservation is not null) AnnotateEnv(results[^1].MetricsAfter, envObservation);
+            if (rollbackStatus is not null) results[^1].MetricsAfter["rollbackStatus"] = rollbackStatus;
             if (observationWarnings.Count > 0)
             {
                 var warningArray = new JsonArray();
@@ -1438,6 +1473,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         }
     }
 
+    private int _readinessTimeoutSeconds = 60;
+
     private async Task<bool> WaitForServiceReadyAsync(string service, CancellationToken ct)
     {
         var app = definition.Profile.Applications[service];
@@ -1447,7 +1484,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         // A restarted JVM can legitimately need more than 30 seconds to become ready on a
         // CPU-limited runner. Treating that warm-up as an infrastructure-action failure makes
         // STOP -> START flaky even though Docker has started the service successfully.
-        var readinessSeconds = 60;
+        var readinessSeconds = _readinessTimeoutSeconds;
         readinessDeadline.CancelAfter(TimeSpan.FromSeconds(readinessSeconds));
         while (!readinessDeadline.IsCancellationRequested)
         {

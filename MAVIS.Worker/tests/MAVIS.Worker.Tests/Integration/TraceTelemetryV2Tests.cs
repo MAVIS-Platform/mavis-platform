@@ -1029,6 +1029,48 @@ public sealed class TraceTelemetryV2Tests
     }
 
     [Fact]
+    public async Task SetEnvReadinessFailureRestoresPreviousOverride()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-rollback-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var v1 = "orders@sha256:" + digest;
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest,
+                AllowedEnvKeys: new Dictionary<string, IReadOnlyList<string>> { ["orders"] = ["FEATURE_FAST_CHECKOUT"] });
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: {v1}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project,
+                InfrastructureActions: [new("SET_ENV", "orders", EnvKey: "FEATURE_FAST_CHECKOUT", EnvValue: "true$1")]);
+            var docker = new FaultActionMockDocker { FailReadinessCalls = 1 };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+            typeof(DockerComposeSession).GetField("_originalPinnedImages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, new Dictionary<string, string> { ["orders"] = v1 });
+            typeof(DockerComposeSession).GetField("_readinessTimeoutSeconds", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, 1);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var action = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(action.Confirmed);
+            Assert.Equal("RESTORED", action.MetricsAfter["rollbackStatus"]!.GetValue<string>());
+            var overrideText = await File.ReadAllTextAsync(Path.Combine(dir, "action-override.json"));
+            Assert.DoesNotContain("FEATURE_FAST_CHECKOUT", overrideText);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public async Task SetEnvAndSwapVersionEnforceAllowlistsAndWriteActionOverrideFile()
     {
         var root = Path.Combine(Path.GetTempPath(), "mavis-envswap-" + Guid.NewGuid().ToString("N"));
@@ -1247,6 +1289,8 @@ public sealed class TraceTelemetryV2Tests
         public string Health { get; set; } = "healthy";
         public int? FailWorkloadAfterCalls { get; set; }
         private int _workloadCalls;
+        public int FailReadinessCalls { get; set; }
+        private int _readinessFailures;
         public List<IReadOnlyList<string>> Calls { get; } = [];
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
@@ -1317,6 +1361,14 @@ public sealed class TraceTelemetryV2Tests
             _workloadCalls++;
             if (FailWorkloadAfterCalls is int threshold && _workloadCalls > threshold)
                 return Task.FromResult(new DockerCommandResult(1, "", "simulated observation failure"));
+            if (_readinessFailures < FailReadinessCalls)
+            {
+                _readinessFailures++;
+                var failed = new HttpScenarioOutcome("s1", "Failed",
+                    [new HttpStepOutcome("ready", "Failed", 503, new string('1', 32), new string('2', 16), 4)]);
+                var fjson = System.Text.Json.JsonSerializer.Serialize(failed, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+                return Task.FromResult(new DockerCommandResult(0, fjson));
+            }
             var outcome = new HttpScenarioOutcome("s1", "Passed",
                 [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 4)]);
             var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
