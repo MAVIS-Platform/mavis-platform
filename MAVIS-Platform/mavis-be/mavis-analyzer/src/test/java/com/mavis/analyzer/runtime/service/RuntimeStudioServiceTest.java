@@ -1016,6 +1016,31 @@ class RuntimeStudioServiceTest {
     }
 
     @Test
+    void pollDoesNotSeedInitialCpuSetupWhileAUserActionIsRunning() {
+        var studentRole = com.mavis.common.entity.Role.builder().code("STUDENT").build();
+        var studentUser = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).role(studentRole).build();
+        session.setTriggeredBy(studentUser);
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+        ObjectNode scenario = (ObjectNode) session.getScenarioConfig();
+        scenario.putObject("exerciseCriteria").put("blindMode", true).put("maxActions", 4);
+
+        UUID scaleId = UUID.randomUUID();
+        service.submit(id, new RuntimeStudioService.ActionRequest(scaleId, "SCALE", "orders", 2));
+        var poll1 = service.poll(id, session.getResourceProject());
+        assertEquals(scaleId.toString(), poll1.path("command").path("actionId").asText());
+
+        // Initial CPU config appears only after the user action is already RUNNING (legacy/partial state).
+        ObjectNode initialState = scenario.putObject("initialState");
+        initialState.putArray("stoppedServices");
+        initialState.putObject("cpuLimits").put("orders", 25);
+
+        // A RUNNING user action must never be replaced by a newly seeded setup command.
+        var poll2 = service.poll(id, session.getResourceProject());
+        assertEquals(scaleId.toString(), poll2.path("command").path("actionId").asText());
+        assertEquals("SCALE", poll2.path("command").path("action").asText());
+    }
+
+    @Test
     void changeImpactEnforcesTargetScopeCompleteTargetsAndStructuredTiers() {
         var studentUser = com.mavis.common.entity.User.builder()
                 .id(UUID.randomUUID())

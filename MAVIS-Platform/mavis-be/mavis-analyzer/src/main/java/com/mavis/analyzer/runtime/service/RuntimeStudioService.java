@@ -886,8 +886,9 @@ public class RuntimeStudioService {
         boolean hasStaleGeneration = false;
         for (JsonNode node : control.withArray("actions")) {
             if (actionPinnedGenerationStale((ObjectNode) node, lockedSession)) { hasStaleGeneration = true; break; }
-            if (node.path("systemSetup").asBoolean(false)
-                    && ("PENDING".equals(node.path("status").asText()) || "RUNNING".equals(node.path("status").asText())))
+            // Never seed setup while any action (user or setup) is RUNNING: the Worker can execute only one command.
+            if ("RUNNING".equals(node.path("status").asText())
+                    || (node.path("systemSetup").asBoolean(false) && "PENDING".equals(node.path("status").asText())))
                 hasActiveSetup = true;
         }
         if (!control.path("finishRequested").asBoolean() && !hasActiveSetup && !hasStaleGeneration && !hasActionRecoveryRequired(control)) {
