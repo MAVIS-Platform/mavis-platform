@@ -253,12 +253,37 @@ export function computeTrafficPacketDynamics(rps?: number | null): {
   return { packetCount: 8, speedSec: 0.52 };
 }
 
+const MAX_EDGE_PACKETS = 8;
+
 type AnimatedPacket = {
   edgeKey: string;
   mesh: THREE.Object3D;
   curve: THREE.QuadraticBezierCurve3;
   speed: number;
   phase: number;
+  coreMat: THREE.MeshBasicMaterial;
+  haloMat?: THREE.SpriteMaterial | undefined;
+};
+
+type NodeMaterialSet = {
+  coreMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+  edgeMat: THREE.LineBasicMaterial;
+  chassisMat: THREE.MeshPhysicalMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  floorGlowMat: THREE.MeshBasicMaterial;
+  ledMat: THREE.MeshStandardMaterial;
+  frontFillMat: THREE.MeshStandardMaterial;
+  cpuFillMat: THREE.MeshStandardMaterial;
+};
+
+type FrontTelemetryBarHandle = {
+  trackW: number;
+  trackCenterX: number;
+  frontFill: THREE.Mesh;
+  cpuFill: THREE.Mesh;
+  frontFillMat: THREE.MeshStandardMaterial;
+  cpuFillMat: THREE.MeshStandardMaterial;
 };
 
 export type StudioDrawLabels2DOptions = {
@@ -297,6 +322,10 @@ type EdgeRig = {
     | undefined;
   curve?: THREE.QuadraticBezierCurve3 | undefined;
   isSevered?: boolean | undefined;
+  conduitMat?: THREE.MeshPhysicalMaterial | undefined;
+  lineMat?: THREE.LineDashedMaterial | undefined;
+  arrowBasicMat?: THREE.MeshBasicMaterial | undefined;
+  packetPool?: AnimatedPacket[] | undefined;
 };
 
 export function compute3DEdgeAnchors(
@@ -379,7 +408,7 @@ type AnimatedNodeRig = {
   active: boolean;
   halo?: THREE.Mesh | undefined;
   replicaPods: THREE.Object3D[];
-  rotors: Array<{ obj: THREE.Object3D; axis: "x" | "y" | "z"; speed: number }>;
+  rotors: Array<{ obj: THREE.Object3D; axis: "x" | "y" | "z"; speed: number; baseSpeed: number }>;
   hoverCores: Array<{ obj: THREE.Object3D; baseY: number; amp: number; speed: number }>;
   pulseMaterials: Array<{
     mat: THREE.MeshStandardMaterial;
@@ -392,6 +421,7 @@ type AnimatedNodeRig = {
     minX: number;
     maxX: number;
     speed: number;
+    baseSpeed: number;
     phase: number;
   }>;
   smokeParticles: Array<{
@@ -404,6 +434,16 @@ type AnimatedNodeRig = {
     phase: number;
   }>;
   stasisRing?: THREE.Object3D | undefined;
+  coreMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+  edgeMat: THREE.LineBasicMaterial;
+  chassisMat: THREE.MeshPhysicalMaterial;
+  ledMat: THREE.MeshStandardMaterial;
+  floorGlowMat: THREE.MeshBasicMaterial;
+  topPlateCanvas: HTMLCanvasElement;
+  topPlateTex: THREE.CanvasTexture;
+  topPlateSig: string;
+  telemetryBars: FrontTelemetryBarHandle[];
   labelSprite: THREE.Sprite;
   labelPin: THREE.Line;
   labelPriority: number;
@@ -783,40 +823,58 @@ function createRoundedSlabGeo(
  * Shows Studio role labels («gateway», «service», «database», «broker»), crisp technical
  * schematic glyph, and real Docker RAM/lifecycle readout — zero decorative polygons.
  */
-function createTopPlateTexture(
-  T: ThreeModule,
+function computeTopPlateSig(node: StudioThreeNode, styleId: StudioStyleId): string {
+  const ramBucket = node.ramPct != null ? Math.round(node.ramPct / 5) : "";
+  const quotaBucket = node.cpuQuotaUtilPct != null ? Math.round(node.cpuQuotaUtilPct / 5) : "";
+  return `${styleId}|${node.isStopped ? 1 : 0}${node.isPaused ? 1 : 0}${node.isCritical ? 1 : 0}${node.isWarning ? 1 : 0}${node.isSelected ? 1 : 0}${node.isDropTarget ? 1 : 0}|${node.replicas}|${node.cpuThrottlePct ?? ""}|${ramBucket}|${quotaBucket}|${node.palette.accent}|${node.palette.stroke}`;
+}
+
+function drawTopPlateCanvas(
+  canvas: HTMLCanvasElement,
   node: StudioThreeNode,
   styleId: StudioStyleId,
-  maxAnisotropy = 8,
-): THREE.CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 512;
-  canvas.height = 352;
+): void {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return new T.CanvasTexture(canvas);
+  if (!ctx) return;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.scale(2, 2);
 
   const isDark = styleId === "control";
   const isPop = styleId === "pop";
+  const selectColor = node.isDropTarget ? "#10b981" : isDark ? "#38bdf8" : "#0284c7";
   const strokeCol = node.isCritical
     ? "#e11d48"
     : node.isWarning
       ? "#d97706"
-      : node.palette.stroke;
+      : node.isSelected || node.isDropTarget
+        ? selectColor
+        : node.palette.stroke;
   const accentCol = node.isCritical
     ? "#f43f5e"
     : node.isWarning
       ? "#f59e0b"
-      : node.palette.accent;
+      : node.isSelected || node.isDropTarget
+        ? selectColor
+        : node.palette.accent;
   const textCol = isDark ? "#e2e8f0" : "#0f172a";
   const mutedCol = isDark ? "#94a3b8" : "#64748b";
 
   // Subtle recessed engineering faceplate
-  ctx.fillStyle = isDark ? "#0f172a" : isPop ? "#fffdf8" : "#f8fafc";
+  ctx.fillStyle =
+    node.isSelected || node.isDropTarget
+      ? isDark
+        ? "#10233d"
+        : "#f0f9ff"
+      : isDark
+        ? "#0f172a"
+        : isPop
+          ? "#fffdf8"
+          : "#f8fafc";
   drawRoundedRect(ctx, 4, 4, 248, 168, 14);
   ctx.fill();
   ctx.strokeStyle = strokeCol;
-  ctx.lineWidth = isPop ? 3.5 : 2;
+  ctx.lineWidth = node.isSelected || node.isDropTarget ? 5 : isPop ? 3.5 : 2;
   ctx.stroke();
 
   // Corner CAD registration ticks
@@ -1019,13 +1077,24 @@ function createTopPlateTexture(
     234,
     144,
   );
+}
 
+function createTopPlateTexture(
+  T: ThreeModule,
+  node: StudioThreeNode,
+  styleId: StudioStyleId,
+  maxAnisotropy = 8,
+): { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; sig: string } {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 352;
+  drawTopPlateCanvas(canvas, node, styleId);
   const texture = new T.CanvasTexture(canvas);
   texture.colorSpace = T.SRGBColorSpace;
   texture.minFilter = T.LinearMipmapLinearFilter;
   texture.magFilter = T.LinearFilter;
   texture.anisotropy = maxAnisotropy;
-  return texture;
+  return { canvas, texture, sig: computeTopPlateSig(node, styleId) };
 }
 
 type ZoneRig = {
@@ -1046,6 +1115,10 @@ type DeckRig = {
   baseD: number;
   deckH: number;
   gridLine: THREE.LineSegments | null;
+  lastMinX: number;
+  lastMaxX: number;
+  lastMinZ: number;
+  lastMaxZ: number;
 };
 
 function buildZoneGeometries(T: ThreeModule, width: number, depth: number) {
@@ -1196,65 +1269,17 @@ function createZonePlateGroup(
   };
 }
 
-function attachFrontTelemetryBar(
-  T: ThreeModule,
-  parent: THREE.Group,
+function updateFrontTelemetryBar(
+  bar: FrontTelemetryBarHandle,
   node: StudioThreeNode,
-  panelW: number,
-  panelY: number,
-  frontZ: number,
-  isDark: boolean,
-) {
-  // Sleek machined telemetry bezel slot on front wall of container/gateway
-  const bezel = new T.Mesh(
-    new T.BoxGeometry(panelW, 0.082, 0.016),
-    new T.MeshStandardMaterial({
-      color: new T.Color(isDark ? "#020617" : "#0f172a"),
-      roughness: 0.35,
-      metalness: 0.45,
-    }),
-  );
-  bezel.position.set(0, panelY, frontZ);
-  bezel.userData = { serviceId: node.id };
-  parent.add(bezel);
-
-  // Status LED dot on left of bezel
-  const ledColor = node.isStopped
-    ? "#f43f5e"
-    : node.isPaused || node.isWarning
-      ? "#f59e0b"
-      : "#10b981";
-  const led = new T.Mesh(
-    new T.BoxGeometry(0.038, 0.038, 0.02),
-    new T.MeshStandardMaterial({
-      color: new T.Color(ledColor),
-      emissive: new T.Color(ledColor),
-      emissiveIntensity: isDark ? 1.2 : 0.8,
-      roughness: 0.2,
-    }),
-  );
-  led.position.set(-panelW / 2 + 0.048, panelY, frontZ + 0.004);
-  led.userData = { serviceId: node.id };
-  parent.add(led);
-
-  // Data-driven RAM utilization bar inside front bezel (CodeCity / live Docker memory mapping)
-  const trackW = Math.max(0.14, panelW - 0.15);
-  const trackCenterX = 0.038;
-  const track = new T.Mesh(
-    new T.BoxGeometry(trackW, 0.028, 0.014),
-    new T.MeshBasicMaterial({ color: new T.Color("#334155") }),
-  );
-  track.position.set(trackCenterX, panelY - 0.01, frontZ + 0.005);
-  track.userData = { serviceId: node.id };
-  parent.add(track);
-
+): void {
   const isCpuThrottledFront =
     !node.isStopped && node.cpuThrottlePct != null && node.cpuThrottlePct < 100;
   const frontStripPct = isCpuThrottledFront
     ? (node.cpuQuotaUtilPct ?? node.cpuThrottlePct ?? null)
     : (node.ramPct ?? (node.isStopped ? 0 : null));
   if (frontStripPct !== null && frontStripPct > 0) {
-    const fillW = Math.max(0.03, (trackW * Math.min(100, frontStripPct)) / 100);
+    const fillW = Math.max(0.03, (bar.trackW * Math.min(100, frontStripPct)) / 100);
     const stripColor = isCpuThrottledFront
       ? frontStripPct >= 85
         ? "#f43f5e"
@@ -1264,42 +1289,337 @@ function attachFrontTelemetryBar(
         : frontStripPct >= 70
           ? "#f59e0b"
           : "#10b981";
-    const fill = new T.Mesh(
-      new T.BoxGeometry(fillW, 0.03, 0.018),
-      new T.MeshStandardMaterial({
-        color: new T.Color(stripColor),
-        emissive: new T.Color(stripColor),
-        emissiveIntensity: isDark ? 0.95 : 0.6,
-        roughness: 0.25,
-      }),
-    );
-    fill.position.set(trackCenterX - trackW / 2 + fillW / 2, panelY - 0.01, frontZ + 0.008);
-    fill.userData = { serviceId: node.id };
-    parent.add(fill);
+    bar.frontFill.visible = true;
+    bar.frontFill.scale.x = fillW;
+    bar.frontFill.position.x = bar.trackCenterX - bar.trackW / 2 + fillW / 2;
+    bar.frontFillMat.color.set(stripColor);
+    bar.frontFillMat.emissive.set(stripColor);
+  } else {
+    bar.frontFill.visible = false;
   }
 
-  // Upper micro-strip for CPU load / cgroup throttle indicator
   const cpuRatio = node.cpuThrottlePct
     ? node.cpuThrottlePct / 100
     : node.cpuPct != null
       ? Math.max(0.08, Math.min(1, node.cpuPct / 100))
       : 0;
   if (!node.isStopped && cpuRatio > 0) {
-    const cpuFillW = Math.max(0.03, trackW * cpuRatio);
+    const cpuFillW = Math.max(0.03, bar.trackW * cpuRatio);
     const cpuColor = node.cpuThrottlePct ? "#f59e0b" : "#38bdf8";
-    const cpuFill = new T.Mesh(
-      new T.BoxGeometry(cpuFillW, 0.014, 0.018),
-      new T.MeshStandardMaterial({
-        color: new T.Color(cpuColor),
-        emissive: new T.Color(cpuColor),
-        emissiveIntensity: 0.7,
-        roughness: 0.3,
-      }),
-    );
-    cpuFill.position.set(trackCenterX - trackW / 2 + cpuFillW / 2, panelY + 0.02, frontZ + 0.008);
-    cpuFill.userData = { serviceId: node.id };
-    parent.add(cpuFill);
+    bar.cpuFill.visible = true;
+    bar.cpuFill.scale.x = cpuFillW;
+    bar.cpuFill.position.x = bar.trackCenterX - bar.trackW / 2 + cpuFillW / 2;
+    bar.cpuFillMat.color.set(cpuColor);
+    bar.cpuFillMat.emissive.set(cpuColor);
+  } else {
+    bar.cpuFill.visible = false;
   }
+}
+
+function attachFrontTelemetryBar(
+  T: ThreeModule,
+  parent: THREE.Group,
+  node: StudioThreeNode,
+  panelW: number,
+  panelY: number,
+  frontZ: number,
+  bezelMat: THREE.Material,
+  trackMat: THREE.Material,
+  ledMat: THREE.MeshStandardMaterial,
+  frontFillMat: THREE.MeshStandardMaterial,
+  cpuFillMat: THREE.MeshStandardMaterial,
+): FrontTelemetryBarHandle {
+  // Sleek machined telemetry bezel slot on front wall of container/gateway
+  const bezel = new T.Mesh(new T.BoxGeometry(panelW, 0.082, 0.016), bezelMat);
+  bezel.position.set(0, panelY, frontZ);
+  bezel.userData = { serviceId: node.id };
+  parent.add(bezel);
+
+  // Status LED dot on left of bezel
+  const led = new T.Mesh(new T.BoxGeometry(0.038, 0.038, 0.02), ledMat);
+  led.position.set(-panelW / 2 + 0.048, panelY, frontZ + 0.004);
+  led.userData = { serviceId: node.id };
+  parent.add(led);
+
+  // Data-driven RAM utilization bar inside front bezel (CodeCity / live Docker memory mapping)
+  const trackW = Math.max(0.14, panelW - 0.15);
+  const trackCenterX = 0.038;
+  const track = new T.Mesh(new T.BoxGeometry(trackW, 0.028, 0.014), trackMat);
+  track.position.set(trackCenterX, panelY - 0.01, frontZ + 0.005);
+  track.userData = { serviceId: node.id };
+  parent.add(track);
+
+  // Unit-width bars updated in-place via scale.x & position.x (zero geometry/material churn on live SSE)
+  const frontFill = new T.Mesh(new T.BoxGeometry(1, 0.03, 0.018), frontFillMat);
+  frontFill.position.set(trackCenterX, panelY - 0.01, frontZ + 0.008);
+  frontFill.userData = { serviceId: node.id };
+  parent.add(frontFill);
+
+  const cpuFill = new T.Mesh(new T.BoxGeometry(1, 0.014, 0.018), cpuFillMat);
+  cpuFill.position.set(trackCenterX, panelY + 0.02, frontZ + 0.008);
+  cpuFill.userData = { serviceId: node.id };
+  parent.add(cpuFill);
+
+  const handle: FrontTelemetryBarHandle = {
+    trackW,
+    trackCenterX,
+    frontFill,
+    cpuFill,
+    frontFillMat,
+    cpuFillMat,
+  };
+  updateFrontTelemetryBar(handle, node);
+  return handle;
+}
+
+function updateTubeGeometryInPlace(
+  geometry: THREE.BufferGeometry,
+  curve: THREE.QuadraticBezierCurve3,
+  tubularSegments: number,
+  radius: number,
+  radialSegments: number,
+): boolean {
+  const expectedVerts = (tubularSegments + 1) * (radialSegments + 1);
+  const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const normAttr = geometry.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  if (!posAttr || !normAttr || posAttr.count !== expectedVerts || normAttr.count !== expectedVerts) {
+    return false;
+  }
+  const frames = curve.computeFrenetFrames(tubularSegments, false);
+  const posArr = posAttr.array as Float32Array;
+  const normArr = normAttr.array as Float32Array;
+  const p = curve.v0.clone();
+  let ptr = 0;
+  for (let i = 0; i <= tubularSegments; i++) {
+    curve.getPointAt(i / tubularSegments, p);
+    const N = frames.normals[i]!;
+    const B = frames.binormals[i]!;
+    for (let j = 0; j <= radialSegments; j++) {
+      const v = (j / radialSegments) * Math.PI * 2;
+      const sin = Math.sin(v);
+      const cos = -Math.cos(v);
+      const nx = cos * N.x + sin * B.x;
+      const ny = cos * N.y + sin * B.y;
+      const nz = cos * N.z + sin * B.z;
+      normArr[ptr] = nx;
+      normArr[ptr + 1] = ny;
+      normArr[ptr + 2] = nz;
+      posArr[ptr] = p.x + radius * nx;
+      posArr[ptr + 1] = p.y + radius * ny;
+      posArr[ptr + 2] = p.z + radius * nz;
+      ptr += 3;
+    }
+  }
+  posAttr.needsUpdate = true;
+  normAttr.needsUpdate = true;
+  geometry.computeBoundingSphere();
+  return true;
+}
+
+function updateCurveLineGeometryInPlace(
+  geometry: THREE.BufferGeometry,
+  curve: THREE.QuadraticBezierCurve3,
+  divisions: number,
+): boolean {
+  const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!posAttr || posAttr.count !== divisions + 1) return false;
+  const pts = curve.getPoints(divisions);
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i]!;
+    posAttr.setXYZ(i, pt.x, pt.y, pt.z);
+  }
+  posAttr.needsUpdate = true;
+  geometry.computeBoundingSphere();
+  return true;
+}
+
+function getPooledMaterial<M extends THREE.Material>(
+  pool: Map<string, THREE.Material>,
+  key: string,
+  create: () => M,
+): M {
+  const existing = pool.get(key);
+  if (existing) return existing as M;
+  const created = create();
+  created.userData["__pooled"] = true;
+  pool.set(key, created);
+  return created;
+}
+
+function getNodeMaterialSet(
+  T: ThreeModule,
+  pool: Map<string, NodeMaterialSet>,
+  nodeId: string,
+  isDark: boolean,
+): NodeMaterialSet {
+  const existing = pool.get(nodeId);
+  if (existing) return existing;
+  const mark = <M extends THREE.Material>(m: M): M => {
+    m.userData["__pooled"] = true;
+    return m;
+  };
+  const set: NodeMaterialSet = {
+    coreMat: mark(new T.MeshStandardMaterial({ roughness: 0.18, metalness: 0.2 })),
+    accentMat: mark(new T.MeshStandardMaterial({ roughness: 0.24, metalness: isDark ? 0.48 : 0.24 })),
+    edgeMat: mark(new T.LineBasicMaterial({ transparent: true, opacity: 0.8 })),
+    chassisMat: mark(new T.MeshPhysicalMaterial({ clearcoat: 0.65, clearcoatRoughness: 0.16 })),
+    haloMat: mark(new T.MeshBasicMaterial({ side: T.DoubleSide, transparent: true, opacity: 0.36 })),
+    floorGlowMat: mark(new T.MeshBasicMaterial({ transparent: true, depthWrite: false })),
+    ledMat: mark(new T.MeshStandardMaterial({ roughness: 0.2 })),
+    frontFillMat: mark(new T.MeshStandardMaterial({ roughness: 0.25, emissiveIntensity: isDark ? 0.95 : 0.6 })),
+    cpuFillMat: mark(new T.MeshStandardMaterial({ roughness: 0.3, emissiveIntensity: 0.7 })),
+  };
+  pool.set(nodeId, set);
+  return set;
+}
+
+function applyNodeVisualStateInPlace(
+  node: StudioThreeNode,
+  styleId: StudioStyleId,
+  mats: NodeMaterialSet,
+  isDrop: boolean,
+  pulseMaterials?: AnimatedNodeRig["pulseMaterials"],
+): void {
+  const isDark = styleId === "control";
+  const isPop = styleId === "pop";
+  const isBlueprint = styleId === "blueprint";
+  const isSelected = Boolean(node.isSelected);
+  const isFaulted = Boolean(node.isStopped || node.isPaused || node.isCritical || node.isWarning || node.cpuThrottlePct);
+  const selectHex = isDrop ? "#10b981" : isDark ? "#38bdf8" : "#0284c7";
+  const coreHex = node.isStopped
+    ? "#f43f5e"
+    : node.isPaused || node.cpuThrottlePct
+      ? "#f59e0b"
+      : node.isCritical
+        ? "#f43f5e"
+        : node.isWarning
+          ? "#f59e0b"
+          : isSelected || isDrop
+            ? selectHex
+            : node.palette.accent;
+
+  mats.chassisMat.color.set(
+    node.isStopped
+      ? isDark
+        ? "#1e293b"
+        : "#cbd5e1"
+      : isPop
+        ? node.palette.cardFill
+        : isDark
+          ? "#131e36"
+          : isBlueprint
+            ? "#eff6ff"
+            : "#f8fbff",
+  );
+  mats.chassisMat.roughness = isPop ? 0.34 : isDark ? 0.24 : isBlueprint ? 0.42 : 0.24;
+  mats.chassisMat.metalness = isDark ? 0.52 : isPop ? 0.06 : isBlueprint ? 0.16 : 0.16;
+  mats.chassisMat.clearcoat = isBlueprint ? 0.35 : 0.65;
+  mats.chassisMat.emissive.set(
+    isSelected || isDrop
+      ? selectHex
+      : isDark
+        ? node.palette.iconBg
+        : node.isCritical
+          ? "#4c0519"
+          : "#000000",
+  );
+  mats.chassisMat.emissiveIntensity =
+    isSelected || isDrop
+      ? isDark
+        ? 0.42
+        : 0.22
+      : isDark
+        ? 0.18
+        : node.isCritical
+          ? 0.12
+          : 0;
+  mats.chassisMat.transparent = isBlueprint;
+  mats.chassisMat.opacity = isBlueprint ? 0.92 : 1;
+
+  mats.coreMat.color.set(node.isStopped ? (isDark ? "#334155" : "#94a3b8") : coreHex);
+  mats.coreMat.emissive.set(node.isStopped ? "#7f1d1d" : coreHex);
+  const coreBase = node.isStopped
+    ? 0.18
+    : isSelected || isDrop
+      ? isDark
+        ? 1.95
+        : 1.35
+      : isDark
+        ? 1.45
+        : isPop
+          ? 0.78
+          : 0.9;
+  mats.coreMat.emissiveIntensity = node.isStopped ? 0.18 : coreBase;
+  if (pulseMaterials && pulseMaterials[0] && pulseMaterials[0].mat === mats.coreMat) {
+    pulseMaterials[0].baseIntensity = coreBase;
+    pulseMaterials[0].amp = node.isPaused ? 0.12 : isDark ? 0.45 : 0.28;
+    pulseMaterials[0].speed = node.cpuThrottlePct ? 5.2 : 2.4;
+  }
+
+  mats.accentMat.color.set(coreHex);
+  mats.accentMat.metalness = isDark ? 0.48 : 0.24;
+  mats.accentMat.emissive.set(coreHex);
+  mats.accentMat.emissiveIntensity = node.isStopped
+    ? 0.12
+    : isSelected || isDrop
+      ? isDark
+        ? 1.35
+        : 0.85
+      : isDark
+        ? 0.85
+        : node.isCritical || node.isWarning
+          ? 0.45
+          : 0.28;
+
+  mats.edgeMat.color.set(
+    isSelected || isDrop
+      ? selectHex
+      : isPop
+        ? "#0f172a"
+        : styleId === "daylight" && !node.isCritical && !node.isWarning
+          ? "#334155"
+          : node.palette.stroke,
+  );
+  mats.edgeMat.opacity =
+    isSelected || isDrop ? 1 : isPop ? 0.96 : isDark ? 0.82 : isBlueprint ? 0.9 : 0.78;
+
+  const ledColor = node.isStopped
+    ? "#f43f5e"
+    : node.isPaused || node.isWarning
+      ? "#f59e0b"
+      : "#10b981";
+  mats.ledMat.color.set(ledColor);
+  mats.ledMat.emissive.set(ledColor);
+  mats.ledMat.emissiveIntensity = isDark ? 1.2 : 0.8;
+
+  mats.floorGlowMat.color.set(coreHex);
+  mats.floorGlowMat.opacity =
+    isSelected || isDrop
+      ? isDark
+        ? 0.56
+        : 0.34
+      : isFaulted
+        ? isDark
+          ? 0.42
+          : 0.24
+        : isDark
+          ? 0.34
+          : isPop
+            ? 0.16
+            : 0.18;
+
+  mats.frontFillMat.emissiveIntensity = isDark ? 0.95 : 0.6;
+  const haloColor = node.isCritical
+    ? "#f43f5e"
+    : node.isWarning
+      ? "#f59e0b"
+      : isDrop
+        ? "#10b981"
+        : isDark
+          ? "#38bdf8"
+          : "#0284c7";
+  mats.haloMat.color.set(haloColor);
+  mats.haloMat.opacity = isSelected || isDrop ? 0.82 : 0.36;
 }
 
 function addOutlinedMesh(
@@ -1339,6 +1659,8 @@ function buildServiceRig(
   node: StudioThreeNode,
   styleId: StudioStyleId,
   sharedTex: SharedStageTextures | null,
+  sharedPool: Map<string, THREE.Material>,
+  nodeMats: NodeMaterialSet,
   maxAnisotropy = 4,
 ): AnimatedNodeRig {
   const group = new T.Group();
@@ -1357,118 +1679,97 @@ function buildServiceRig(
   const pulseMaterials: AnimatedNodeRig["pulseMaterials"] = [];
   const streamCapsules: AnimatedNodeRig["streamCapsules"] = [];
   const smokeParticles: AnimatedNodeRig["smokeParticles"] = [];
+  const telemetryBars: FrontTelemetryBarHandle[] = [];
   let stasisRing: THREE.Object3D | undefined;
-
-  // Determine luminous core accent color from live health / throttle / role palette
-  const coreHex = node.isStopped
-    ? "#f43f5e"
-    : node.isPaused || node.cpuThrottlePct
-      ? "#f59e0b"
-      : node.isCritical
-        ? "#f43f5e"
-        : node.isWarning
-          ? "#f59e0b"
-          : node.palette.accent;
 
   const isAlive = !node.isStopped && !node.isPaused;
   const loadFactor =
     node.cpuPct != null ? Math.max(0.6, Math.min(2.4, 0.75 + node.cpuPct / 55)) : 1.0;
   const rotorSpeedScale = node.isStopped || node.isPaused ? 0 : node.cpuThrottlePct ? 0.35 : loadFactor;
 
-  // Curated Studio PBR Materials (respond smoothly to RoomEnvironment IBL reflections)
-  const metalMat = new T.MeshPhysicalMaterial({
-    color: new T.Color(isDark ? "#334155" : isBlueprint ? "#bfdbfe" : isPop ? "#334155" : "#cbd5e1"),
-    roughness: isDark ? 0.24 : isPop ? 0.34 : 0.22,
-    metalness: isPop ? 0.38 : isBlueprint ? 0.45 : 0.78,
-    clearcoat: isDark ? 0.5 : 0.35,
-    clearcoatRoughness: 0.2,
-  });
+  // Curated Studio PBR Materials: structural metals/glass are shared & immutable; node accent/highlight materials are dedicated per node.id and pooled across rebuilds.
+  const metalMat = getPooledMaterial(
+    sharedPool,
+    `metal:${styleId}`,
+    () =>
+      new T.MeshPhysicalMaterial({
+        color: new T.Color(isDark ? "#334155" : isBlueprint ? "#bfdbfe" : isPop ? "#334155" : "#cbd5e1"),
+        roughness: isDark ? 0.24 : isPop ? 0.34 : 0.22,
+        metalness: isPop ? 0.38 : isBlueprint ? 0.45 : 0.78,
+        clearcoat: isDark ? 0.5 : 0.35,
+        clearcoatRoughness: 0.2,
+      }),
+  );
 
-  const darkMetalMat = new T.MeshPhysicalMaterial({
-    color: new T.Color(isDark ? "#0f172a" : isBlueprint ? "#1e3a8a" : "#1e293b"),
-    roughness: 0.32,
-    metalness: 0.65,
-    clearcoat: 0.4,
-  });
+  const darkMetalMat = getPooledMaterial(
+    sharedPool,
+    `darkMetal:${styleId}`,
+    () =>
+      new T.MeshPhysicalMaterial({
+        color: new T.Color(isDark ? "#0f172a" : isBlueprint ? "#1e3a8a" : "#1e293b"),
+        roughness: 0.32,
+        metalness: 0.65,
+        clearcoat: 0.4,
+      }),
+  );
 
-  const plinthMat = new T.MeshPhysicalMaterial({
-    color: new T.Color(isDark ? "#172033" : isBlueprint ? "#dbeafe" : isPop ? "#fffdf7" : "#dbe6f3"),
-    roughness: isDark ? 0.36 : isPop ? 0.4 : 0.32,
-    metalness: isDark ? 0.38 : isPop ? 0.08 : 0.18,
-    clearcoat: isDark ? 0.45 : 0.48,
-    clearcoatRoughness: 0.24,
-  });
+  const plinthMat = getPooledMaterial(
+    sharedPool,
+    `plinth:${styleId}`,
+    () =>
+      new T.MeshPhysicalMaterial({
+        color: new T.Color(isDark ? "#172033" : isBlueprint ? "#dbeafe" : isPop ? "#fffdf7" : "#dbe6f3"),
+        roughness: isDark ? 0.36 : isPop ? 0.4 : 0.32,
+        metalness: isDark ? 0.38 : isPop ? 0.08 : 0.18,
+        clearcoat: isDark ? 0.45 : 0.48,
+        clearcoatRoughness: 0.24,
+      }),
+  );
 
-  const chassisMat = new T.MeshPhysicalMaterial({
-    color: new T.Color(
-      node.isStopped
-        ? isDark
-          ? "#1e293b"
-          : "#cbd5e1"
-        : isPop
-          ? node.palette.cardFill
-          : isDark
-            ? "#131e36"
-            : isBlueprint
-              ? "#eff6ff"
-              : "#f8fbff",
-    ),
-    roughness: isPop ? 0.34 : isDark ? 0.24 : isBlueprint ? 0.42 : 0.24,
-    metalness: isDark ? 0.52 : isPop ? 0.06 : isBlueprint ? 0.16 : 0.16,
-    clearcoat: isBlueprint ? 0.35 : 0.65,
-    clearcoatRoughness: 0.16,
-    emissive: new T.Color(isDark ? node.palette.iconBg : node.isCritical ? "#4c0519" : "#000000"),
-    emissiveIntensity: isDark ? 0.18 : node.isCritical ? 0.12 : 0,
-    transparent: isBlueprint,
-    opacity: isBlueprint ? 0.92 : 1,
-  });
+  const glassColor = isDark ? "#93c5fd" : isBlueprint ? "#bfdbfe" : isPop ? node.palette.iconBg : "#e0f2fe";
+  const glassMat = getPooledMaterial(
+    sharedPool,
+    `glass:${styleId}:${glassColor}`,
+    () =>
+      new T.MeshPhysicalMaterial({
+        color: new T.Color(glassColor),
+        roughness: 0.08,
+        metalness: 0.06,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.06,
+        transparent: true,
+        opacity: isDark ? 0.28 : isBlueprint ? 0.32 : isPop ? 0.34 : 0.3,
+        depthWrite: false,
+      }),
+  );
 
-  const glassMat = new T.MeshPhysicalMaterial({
-    color: new T.Color(isDark ? "#93c5fd" : isBlueprint ? "#bfdbfe" : isPop ? node.palette.iconBg : "#e0f2fe"),
-    roughness: 0.08,
-    metalness: 0.06,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    transparent: true,
-    opacity: isDark ? 0.28 : isBlueprint ? 0.32 : isPop ? 0.34 : 0.3,
-    depthWrite: false,
-  });
+  const bezelMat = getPooledMaterial(
+    sharedPool,
+    `bezel:${isDark ? 1 : 0}`,
+    () =>
+      new T.MeshStandardMaterial({
+        color: new T.Color(isDark ? "#020617" : "#0f172a"),
+        roughness: 0.35,
+        metalness: 0.45,
+      }),
+  );
+  const trackMat = getPooledMaterial(
+    sharedPool,
+    "track",
+    () => new T.MeshBasicMaterial({ color: new T.Color("#334155") }),
+  );
 
-  const coreMat = new T.MeshStandardMaterial({
-    color: new T.Color(node.isStopped ? (isDark ? "#334155" : "#94a3b8") : coreHex),
-    emissive: new T.Color(node.isStopped ? "#7f1d1d" : coreHex),
-    emissiveIntensity: node.isStopped ? 0.18 : isDark ? 1.55 : isPop ? 0.85 : 0.95,
-    roughness: 0.18,
-    metalness: 0.2,
-  });
+  const { chassisMat, coreMat, accentMat, edgeMat, haloMat, floorGlowMat, ledMat, frontFillMat, cpuFillMat } = nodeMats;
+  applyNodeVisualStateInPlace(node, styleId, nodeMats, Boolean(node.isDropTarget));
+
   if (!node.isStopped) {
     pulseMaterials.push({
       mat: coreMat,
-      baseIntensity: isDark ? 1.45 : isPop ? 0.78 : 0.9,
+      baseIntensity: node.isSelected || node.isDropTarget ? (isDark ? 1.95 : 1.35) : isDark ? 1.45 : isPop ? 0.78 : 0.9,
       amp: node.isPaused ? 0.12 : isDark ? 0.45 : 0.28,
       speed: node.cpuThrottlePct ? 5.2 : 2.4,
     });
   }
-
-  const accentMat = new T.MeshStandardMaterial({
-    color: new T.Color(coreHex),
-    roughness: 0.24,
-    metalness: isDark ? 0.48 : 0.24,
-    emissive: new T.Color(coreHex),
-    emissiveIntensity: node.isStopped ? 0.12 : isDark ? 0.85 : node.isCritical || node.isWarning ? 0.45 : 0.28,
-  });
-
-  const edgeMat = new T.LineBasicMaterial({
-    color: new T.Color(
-      isPop
-        ? "#0f172a"
-        : styleId === "daylight" && !node.isCritical && !node.isWarning
-          ? "#334155"
-          : node.palette.stroke,
-    ),
-    transparent: !isPop,
-    opacity: isPop ? 0.96 : isDark ? 0.82 : isBlueprint ? 0.9 : 0.78,
-  });
 
   const sculptureGroup = new T.Group();
   group.add(sculptureGroup);
@@ -1478,14 +1779,20 @@ function buildServiceRig(
   const plinthH = 0.095;
   const plinthD = 0.92;
   if (sharedTex) {
+    const aoMat = getPooledMaterial(
+      sharedPool,
+      `ao:${styleId}`,
+      () =>
+        new T.MeshBasicMaterial({
+          map: sharedTex.contactShadow,
+          transparent: true,
+          opacity: isDark ? 0.78 : isPop ? 0.35 : 0.52,
+          depthWrite: false,
+        }),
+    );
     const aoMesh = new T.Mesh(
       new T.PlaneGeometry(plinthW + 0.56, plinthD + 0.52),
-      new T.MeshBasicMaterial({
-        map: sharedTex.contactShadow,
-        transparent: true,
-        opacity: isDark ? 0.78 : isPop ? 0.35 : 0.52,
-        depthWrite: false,
-      }),
+      aoMat,
     );
     aoMesh.rotation.x = -Math.PI / 2;
     aoMesh.position.y = 0.004;
@@ -1493,16 +1800,12 @@ function buildServiceRig(
     group.add(aoMesh);
 
     if (!node.isStopped) {
+      floorGlowMat.map = sharedTex.softGlow;
+      floorGlowMat.blending = isDark ? T.AdditiveBlending : T.NormalBlending;
+      floorGlowMat.needsUpdate = true;
       const floorGlow = new T.Mesh(
         new T.PlaneGeometry(plinthW + 0.72, plinthD + 0.64),
-        new T.MeshBasicMaterial({
-          map: sharedTex.softGlow,
-          color: new T.Color(coreHex),
-          transparent: true,
-          opacity: isDark ? 0.34 : isPop ? 0.16 : 0.18,
-          blending: isDark ? T.AdditiveBlending : T.NormalBlending,
-          depthWrite: false,
-        }),
+        floorGlowMat,
       );
       floorGlow.rotation.x = -Math.PI / 2;
       floorGlow.position.y = 0.006;
@@ -1550,9 +1853,9 @@ function buildServiceRig(
   sculptureGroup.add(rail);
 
   let topY = 0.72;
-  const topTex = createTopPlateTexture(T, node, styleId, maxAnisotropy);
+  const { canvas: topPlateCanvas, texture: topPlateTex, sig: topPlateSig } = createTopPlateTexture(T, node, styleId, maxAnisotropy);
   const topPlateMat = new T.MeshBasicMaterial({
-    map: topTex,
+    map: topPlateTex,
     polygonOffset: true,
     polygonOffsetFactor: -1,
   });
@@ -1588,7 +1891,9 @@ function buildServiceRig(
     sculptureGroup.add(lectern);
 
     if (!node.isStopped) {
-      attachFrontTelemetryBar(T, sculptureGroup, node, 0.74, plinthH * 0.56, plinthD / 2 + 0.012, isDark);
+      telemetryBars.push(
+        attachFrontTelemetryBar(T, sculptureGroup, node, 0.74, plinthH * 0.56, plinthD / 2 + 0.012, bezelMat, trackMat, ledMat, frontFillMat, cpuFillMat),
+      );
     }
     topY = plinthH + uprightH + 0.095;
   } else if (visualArchetype === "DATABASE") {
@@ -1661,7 +1966,9 @@ function buildServiceRig(
     sculptureGroup.add(topDisk);
 
     if (!node.isStopped) {
-      attachFrontTelemetryBar(T, sculptureGroup, node, 0.72, plinthH * 0.62, plinthD / 2 + 0.012, isDark);
+      telemetryBars.push(
+        attachFrontTelemetryBar(T, sculptureGroup, node, 0.72, plinthH * 0.62, plinthD / 2 + 0.012, bezelMat, trackMat, ledMat, frontFillMat, cpuFillMat),
+      );
     }
     topY = stackTop + 0.08;
   } else if (visualArchetype === "QUEUE") {
@@ -1706,11 +2013,13 @@ function buildServiceRig(
       cap.userData = { serviceId: node.id };
       sculptureGroup.add(cap);
       if (isAlive) {
+        const baseSpeed = 0.42;
         streamCapsules.push({
           obj: cap,
           minX: -0.36,
           maxX: 0.36,
-          speed: 0.42 * rotorSpeedScale,
+          speed: baseSpeed * rotorSpeedScale,
+          baseSpeed,
           phase: i / 3,
         });
       }
@@ -1732,7 +2041,9 @@ function buildServiceRig(
       sculptureGroup.add(glowRing);
     }
     if (!node.isStopped) {
-      attachFrontTelemetryBar(T, sculptureGroup, node, 0.72, plinthH * 0.62, plinthD / 2 + 0.012, isDark);
+      telemetryBars.push(
+        attachFrontTelemetryBar(T, sculptureGroup, node, 0.72, plinthH * 0.62, plinthD / 2 + 0.012, bezelMat, trackMat, ledMat, frontFillMat, cpuFillMat),
+      );
     }
     topY = pipeY + 0.28;
   } else if (visualArchetype === "WORKER") {
@@ -1763,7 +2074,7 @@ function buildServiceRig(
     intakePrism.userData = { serviceId: node.id };
     sculptureGroup.add(intakePrism);
     if (isAlive) {
-      rotors.push({ obj: intakePrism, axis: "y", speed: -2.0 * rotorSpeedScale });
+      rotors.push({ obj: intakePrism, axis: "y", speed: -2.0 * rotorSpeedScale, baseSpeed: -2.0 });
       hoverCores.push({ obj: intakePrism, baseY: prismBaseY, amp: 0.028, speed: 3.1 });
     }
 
@@ -1798,7 +2109,9 @@ function buildServiceRig(
     }
 
     if (!node.isStopped) {
-      attachFrontTelemetryBar(T, sculptureGroup, node, 0.84, plinthH * 0.62, plinthD / 2 + 0.012, isDark);
+      telemetryBars.push(
+        attachFrontTelemetryBar(T, sculptureGroup, node, 0.84, plinthH * 0.62, plinthD / 2 + 0.012, bezelMat, trackMat, ledMat, frontFillMat, cpuFillMat),
+      );
     }
     topY = Math.max(processorTop + 0.07, prismBaseY + 0.13);
   } else {
@@ -1928,7 +2241,8 @@ function buildServiceRig(
       rotor.position.set(turbineX, topSurfaceY + 0.016, turbineZ);
       sculptureGroup.add(rotor);
       if (isAlive) {
-        rotors.push({ obj: rotor, axis: "y", speed: (2.6 + i * 0.35) * rotorSpeedScale });
+        const baseSpeed = 2.6 + i * 0.35;
+        rotors.push({ obj: rotor, axis: "y", speed: baseSpeed * rotorSpeedScale, baseSpeed });
       }
 
       // E. Crisp engineering top nameplate mounted cleanly beside the turbine (1x) or on front rim (2x/3x)
@@ -1953,14 +2267,20 @@ function buildServiceRig(
       if (!node.isStopped) {
         const gaugeHolder = new T.Group();
         gaugeHolder.position.set(px, 0, 0);
-        attachFrontTelemetryBar(
-          T,
-          gaugeHolder,
-          node,
-          Math.max(0.22, podW - 0.08),
-          plinthH + lowerH * 0.65,
-          podD / 2 + 0.004,
-          isDark,
+        telemetryBars.push(
+          attachFrontTelemetryBar(
+            T,
+            gaugeHolder,
+            node,
+            Math.max(0.22, podW - 0.08),
+            plinthH + lowerH * 0.65,
+            podD / 2 + 0.004,
+            bezelMat,
+            trackMat,
+            ledMat,
+            frontFillMat,
+            cpuFillMat,
+          ),
         );
         sculptureGroup.add(gaugeHolder);
       }
@@ -1973,19 +2293,22 @@ function buildServiceRig(
   if (node.isPaused) {
     const stasisH = Math.max(0.48, topY - plinthH + 0.08);
     const domeGeo = new T.CylinderGeometry(0.64, 0.68, stasisH, 6, 1, false);
-    const domeFill = new T.Mesh(
-      domeGeo,
-      new T.MeshPhysicalMaterial({
-        color: new T.Color("#f59e0b"),
-        emissive: new T.Color("#d97706"),
-        emissiveIntensity: 0.22,
-        roughness: 0.12,
-        clearcoat: 1.0,
-        transparent: true,
-        opacity: 0.14,
-        depthWrite: false,
-      }),
+    const stasisDomeMat = getPooledMaterial(
+      sharedPool,
+      "stasisDome",
+      () =>
+        new T.MeshPhysicalMaterial({
+          color: new T.Color("#f59e0b"),
+          emissive: new T.Color("#d97706"),
+          emissiveIntensity: 0.22,
+          roughness: 0.12,
+          clearcoat: 1.0,
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+        }),
     );
+    const domeFill = new T.Mesh(domeGeo, stasisDomeMat);
     domeFill.position.set(0, plinthH + stasisH / 2, 0);
     domeFill.userData = { serviceId: node.id };
     domeFill.add(
@@ -2050,15 +2373,6 @@ function buildServiceRig(
 
   // Always allocate the lightweight halo mesh so selection/drop-target toggles update in-place
   // with zero scene rebuild or GLSL shader recompilation.
-  const haloColor = node.isCritical
-    ? "#f43f5e"
-    : node.isWarning
-      ? "#f59e0b"
-      : node.isDropTarget
-        ? "#10b981"
-        : styleId === "control"
-          ? "#38bdf8"
-          : "#0284c7";
   const outerW = plinthW + 0.18;
   const outerD = plinthD + 0.18;
   const innerW = plinthW + 0.06;
@@ -2083,12 +2397,6 @@ function buildServiceRig(
   outerShape.holes.push(hole);
 
   const haloGeo = new T.ShapeGeometry(outerShape, 8);
-  const haloMat = new T.MeshBasicMaterial({
-    color: new T.Color(haloColor),
-    side: T.DoubleSide,
-    transparent: true,
-    opacity: node.isSelected || node.isDropTarget ? 0.72 : 0.36,
-  });
   const halo: THREE.Mesh = new T.Mesh(haloGeo, haloMat);
   halo.rotation.x = -Math.PI / 2;
   halo.position.y = 0.016;
@@ -2157,6 +2465,16 @@ function buildServiceRig(
     streamCapsules,
     smokeParticles,
     stasisRing,
+    coreMat,
+    accentMat,
+    edgeMat,
+    chassisMat,
+    ledMat,
+    floorGlowMat,
+    topPlateCanvas,
+    topPlateTex,
+    topPlateSig,
+    telemetryBars,
     labelSprite,
     labelPin,
     labelPriority,
@@ -2601,6 +2919,7 @@ function disposeObjectTree(T: ThreeModule, obj: THREE.Object3D) {
     }
     const mat = meshLike.material;
     const disposeMat = (m: THREE.Material) => {
+      if (m.userData?.["__pooled"]) return;
       const spriteMat = m as THREE.SpriteMaterial;
       if (spriteMat.map && !spriteMat.map.userData?.["__shared"]) {
         spriteMat.map.dispose();
@@ -2674,6 +2993,14 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   } | null>(null);
   const envTargetRef = useRef<THREE.WebGLRenderTarget | null>(null);
   const sharedTexRef = useRef<SharedStageTextures | null>(null);
+  const sharedMaterialPoolRef = useRef<Map<string, THREE.Material>>(new Map());
+  const nodeMaterialPoolRef = useRef<Map<string, NodeMaterialSet>>(new Map());
+  const edgeMaterialPoolRef = useRef<Map<string, THREE.Material>>(new Map());
+  const pendingNodeDragRef = useRef<{ serviceId: string; wx: number; wz: number } | null>(null);
+  const upVecRef = useRef<THREE.Vector3 | null>(null);
+  const updateLiveNodeAndEdgesRef = useRef<
+    (serviceId: string, wx: number, wz: number, options?: { updateShadows?: boolean }) => void
+  >(() => {});
   const packetsRef = useRef<AnimatedPacket[]>([]);
   const nodeRigsRef = useRef<AnimatedNodeRig[]>([]);
   const edgeRigsRef = useRef<EdgeRig[]>([]);
@@ -3288,9 +3615,19 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           perspCam.lookAt(lookX, 0.32, lookZ);
           perspCam.updateMatrixWorld();
 
+          // Flush any rAF-coalesced 3D node drag move before computing camera & rendering (1 update per frame, zero pointermove thrash)
+          const pendingDrag = pendingNodeDragRef.current;
+          if (pendingDrag) {
+            pendingNodeDragRef.current = null;
+            updateLiveNodeAndEdgesRef.current(pendingDrag.serviceId, pendingDrag.wx, pendingDrag.wz, {
+              updateShadows: false,
+            });
+          }
+
           // Living 60fps diorama animations (zero per-frame allocations)
           const tSec = now * 0.001;
           for (const pkt of packetsRef.current) {
+            if (!pkt.mesh.visible) continue;
             const u = (tSec * pkt.speed + pkt.phase) % 1;
             pkt.curve.getPoint(u, pkt.mesh.position);
           }
@@ -3427,6 +3764,24 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       if (threeRef.current && contentGroupRef.current) {
         disposeObjectTree(threeRef.current, contentGroupRef.current);
       }
+      for (const mat of sharedMaterialPoolRef.current.values()) mat.dispose();
+      sharedMaterialPoolRef.current.clear();
+      for (const set of nodeMaterialPoolRef.current.values()) {
+        set.coreMat.dispose();
+        set.accentMat.dispose();
+        set.edgeMat.dispose();
+        set.chassisMat.dispose();
+        set.haloMat.dispose();
+        set.floorGlowMat.dispose();
+        set.ledMat.dispose();
+        set.frontFillMat.dispose();
+        set.cpuFillMat.dispose();
+      }
+      nodeMaterialPoolRef.current.clear();
+      for (const mat of edgeMaterialPoolRef.current.values()) mat.dispose();
+      edgeMaterialPoolRef.current.clear();
+      pendingNodeDragRef.current = null;
+      upVecRef.current = null;
       envTargetRef.current?.dispose();
       envTargetRef.current = null;
       if (sharedTexRef.current) {
@@ -3458,20 +3813,20 @@ export const StudioThreeStage = memo(function StudioThreeStage({
     const lights = lightsRef.current;
     if (!engineReady || !T || !contentGroup || !lights) return;
 
+    // Rebuild ONLY on structural topology/style/replica/pause/stop changes — never on position, telemetry metrics, selection, or packet RPS.
     const sceneSignature = [
       styleId,
-      `${deckBounds.minX},${deckBounds.maxX},${deckBounds.minZ},${deckBounds.maxZ}`,
       nodes
         .map(
           (n) =>
-            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 25) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 25) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 25) : ""}|${n.badgeOverride ?? ""}`,
+            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}|${n.cpuThrottlePct ?? ""}|${n.badgeOverride ?? ""}`,
         )
         .sort()
         .join(";"),
       edges
         .map(
           (e) =>
-            `${e.from}>${e.to}|${e.kind}|${e.color}|${e.dashed ? 1 : 0}${e.isAsync ? 1 : 0}${e.isSevered ? 1 : 0}${e.isDegraded ? 1 : 0}|${e.rps != null && e.rps > 0 ? computeTrafficPacketDynamics(e.rps).packetCount : 0}`,
+            `${e.from}>${e.to}|${e.kind}|${e.dashed ? 1 : 0}${e.isAsync ? 1 : 0}`,
         )
         .sort()
         .join(";"),
@@ -3557,19 +3912,30 @@ export const StudioThreeStage = memo(function StudioThreeStage({
     deckGroup.position.set(deckCx, 0, deckCz);
 
     const maxAnisotropy = Math.min(16, rendererRef.current?.capabilities.getMaxAnisotropy() ?? 8);
-    const deckTopMat = new T.MeshPhysicalMaterial({
-      color: new T.Color(styleId === "control" ? "#070c18" : styleCfg.deckTopFill),
-      roughness: styleId === "control" ? 0.64 : styleId === "pop" ? 0.55 : 0.48,
-      metalness: styleId === "control" ? 0.16 : 0.06,
-      clearcoat: styleId === "control" ? 0.2 : styleId === "daylight" ? 0.38 : 0.18,
-      clearcoatRoughness: styleId === "control" ? 0.45 : 0.32,
-      envMapIntensity: styleId === "control" ? 0.32 : 0.8,
-    });
-    const deckSkirtMat = new T.MeshPhysicalMaterial({
-      color: new T.Color(styleId === "control" ? "#0f172a" : styleId === "blueprint" ? "#93c5fd" : styleId === "pop" ? "#0f172a" : "#cbd5e1"),
-      roughness: styleId === "control" ? 0.28 : 0.45,
-      metalness: styleId === "control" ? 0.65 : 0.28,
-    });
+    const sharedPool = sharedMaterialPoolRef.current;
+    const deckTopMat = getPooledMaterial(
+      sharedPool,
+      `deckTop:${styleId}`,
+      () =>
+        new T.MeshPhysicalMaterial({
+          color: new T.Color(styleId === "control" ? "#070c18" : styleCfg.deckTopFill),
+          roughness: styleId === "control" ? 0.64 : styleId === "pop" ? 0.55 : 0.48,
+          metalness: styleId === "control" ? 0.16 : 0.06,
+          clearcoat: styleId === "control" ? 0.2 : styleId === "daylight" ? 0.38 : 0.18,
+          clearcoatRoughness: styleId === "control" ? 0.45 : 0.32,
+          envMapIntensity: styleId === "control" ? 0.32 : 0.8,
+        }),
+    );
+    const deckSkirtMat = getPooledMaterial(
+      sharedPool,
+      `deckSkirt:${styleId}`,
+      () =>
+        new T.MeshPhysicalMaterial({
+          color: new T.Color(styleId === "control" ? "#0f172a" : styleId === "blueprint" ? "#93c5fd" : styleId === "pop" ? "#0f172a" : "#cbd5e1"),
+          roughness: styleId === "control" ? 0.28 : 0.45,
+          metalness: styleId === "control" ? 0.65 : 0.28,
+        }),
+    );
 
     const upperDeckGeo = createRoundedSlabGeo(
       T,
@@ -3623,6 +3989,10 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       baseD: deckD,
       deckH,
       gridLine,
+      lastMinX: minX,
+      lastMaxX: maxX,
+      lastMinZ: minZ,
+      lastMaxZ: maxZ,
     };
 
     // Dynamic Architectural Trust Zones (UML 2.5 Deployment Environment / C4 System Boundary / CodeCity Districts)
@@ -3690,7 +4060,8 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         dropHoverService === node.id
           ? { ...positionedNode, isDropTarget: true }
           : positionedNode;
-      const rig = buildServiceRig(T, effectiveNode, styleId, sharedTexRef.current, maxAnisotropy);
+      const nodeMats = getNodeMaterialSet(T, nodeMaterialPoolRef.current, node.id, styleId === "control");
+      const rig = buildServiceRig(T, effectiveNode, styleId, sharedTexRef.current, sharedPool, nodeMats, maxAnisotropy);
       const use2DOverlay = Boolean(labelCanvasRef.current);
       rig.labelSprite.visible = !use2DOverlay && showNodeTagsRef.current;
       rig.labelPin.visible = !use2DOverlay && showNodeTagsRef.current;
@@ -3725,24 +4096,39 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         );
         const lineGeo = new T.BufferGeometry().setFromPoints(staticCurve.getPoints(20));
         const staticOpacity = edge.isSevered ? 0.95 : isLight ? 0.74 : 0.84;
-        const lineMat = new T.LineDashedMaterial({
-          color: new T.Color(edge.color),
-          dashSize: 0.16,
-          gapSize: 0.1,
-          transparent: true,
-          opacity: staticOpacity,
-        });
+        const edgeKey = `${edge.from}->${edge.to}`;
+        const lineMat = getPooledMaterial(
+          edgeMaterialPoolRef.current,
+          `static-line:${edgeKey}`,
+          () =>
+            new T.LineDashedMaterial({
+              color: new T.Color(edge.color),
+              dashSize: 0.16,
+              gapSize: 0.1,
+              transparent: true,
+              opacity: staticOpacity,
+            }),
+        );
+        lineMat.color.set(edge.color);
+        lineMat.opacity = staticOpacity;
         const line = new T.Line(lineGeo, lineMat);
         line.computeLineDistances();
         line.userData["edgeHit"] = { id: edge.id, from: edge.from, to: edge.to };
         contentGroup.add(line);
 
         const tipGeo = new T.ConeGeometry(0.072, 0.19, 8);
-        const tipMat = new T.MeshBasicMaterial({
-          color: new T.Color(edge.color),
-          transparent: true,
-          opacity: staticOpacity,
-        });
+        const tipMat = getPooledMaterial(
+          edgeMaterialPoolRef.current,
+          `static-tip:${edgeKey}`,
+          () =>
+            new T.MeshBasicMaterial({
+              color: new T.Color(edge.color),
+              transparent: true,
+              opacity: staticOpacity,
+            }),
+        );
+        tipMat.color.set(edge.color);
+        tipMat.opacity = staticOpacity;
         const tipMesh = new T.Mesh(tipGeo, tipMat);
         const tipPos = staticCurve.getPoint(0.93);
         const tipTan = staticCurve.getTangent(0.93).normalize();
@@ -3761,6 +4147,8 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           line,
           arrowMesh: tipMesh,
           curve: staticCurve,
+          lineMat,
+          arrowBasicMat: tipMat,
         });
         continue;
       }
@@ -3780,15 +4168,24 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           ? Math.min(0.052, Math.max(0.028, 0.024 + Math.log2(rpsVal + 1) * 0.0095))
           : 0.027;
 
-      const conduitMat = new T.MeshPhysicalMaterial({
-        color: new T.Color(edge.color),
-        emissive: new T.Color(edge.color),
-        emissiveIntensity: styleId === "control" ? 0.72 : 0.28,
-        roughness: 0.16,
-        metalness: 0.22,
-        clearcoat: 0.9,
-        clearcoatRoughness: 0.1,
-      });
+      const edgeKey = `${edge.from}->${edge.to}`;
+      const conduitMat = getPooledMaterial(
+        edgeMaterialPoolRef.current,
+        `obs:${edgeKey}`,
+        () =>
+          new T.MeshPhysicalMaterial({
+            color: new T.Color(edge.color),
+            emissive: new T.Color(edge.color),
+            emissiveIntensity: styleId === "control" ? 0.72 : 0.28,
+            roughness: 0.16,
+            metalness: 0.22,
+            clearcoat: 0.9,
+            clearcoatRoughness: 0.1,
+          }),
+      );
+      conduitMat.color.set(edge.color);
+      conduitMat.emissive.set(edge.color);
+      conduitMat.emissiveIntensity = styleId === "control" ? 0.72 : 0.28;
 
       // Hardware Port Socket Collars at source & destination Service Boundary rims
       const portGeo = new T.CylinderGeometry(0.068, 0.075, 0.05, 14);
@@ -3801,22 +4198,29 @@ export const StudioThreeStage = memo(function StudioThreeStage({
 
       let tubeMesh: THREE.Mesh | undefined;
       let asyncLine: THREE.Line | undefined;
+      let asyncLineMat: THREE.LineDashedMaterial | undefined;
       if (isAsync) {
         // UML Async Event/Message connector: dashed elevated arch
-        const pts = curve.getPoints(32);
+        const pts = curve.getPoints(28);
         const asyncGeo = new T.BufferGeometry().setFromPoints(pts);
-        const asyncMat = new T.LineDashedMaterial({
-          color: new T.Color(edge.color),
-          dashSize: 0.18,
-          gapSize: 0.12,
-        });
-        asyncLine = new T.Line(asyncGeo, asyncMat);
+        asyncLineMat = getPooledMaterial(
+          edgeMaterialPoolRef.current,
+          `async-line:${edgeKey}`,
+          () =>
+            new T.LineDashedMaterial({
+              color: new T.Color(edge.color),
+              dashSize: 0.18,
+              gapSize: 0.12,
+            }),
+        );
+        asyncLineMat.color.set(edge.color);
+        asyncLine = new T.Line(asyncGeo, asyncLineMat);
         asyncLine.computeLineDistances();
         asyncLine.userData["edgeHit"] = { id: edge.id, from: edge.from, to: edge.to };
         contentGroup.add(asyncLine);
       } else {
-        // UML Sync HTTP/gRPC connector: solid continuous conduit
-        const tubeGeo = new T.TubeGeometry(curve, 28, tubeRadius, 10, false);
+        // UML Sync HTTP/gRPC connector: solid continuous conduit (fixed 24x8 segments for in-place drag deformation)
+        const tubeGeo = new T.TubeGeometry(curve, 24, tubeRadius, 8, false);
         tubeMesh = new T.Mesh(tubeGeo, conduitMat);
         tubeMesh.userData["edgeHit"] = { id: edge.id, from: edge.from, to: edge.to };
         contentGroup.add(tubeMesh);
@@ -3833,61 +4237,64 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       arrowMesh.quaternion.setFromUnitVectors(upVec, arrowTan);
       contentGroup.add(arrowMesh);
 
-      // Mid-span Fault Break Ring when severed (HTTP 5xx / Circuit Open / Container Down)
-      let breakRing: THREE.Mesh | undefined;
-      if (edge.isSevered) {
-        breakRing = new T.Mesh(new T.TorusGeometry(0.105, 0.022, 8, 18), conduitMat);
-        breakRing.position.copy(curve.getPoint(0.5));
-        breakRing.quaternion.setFromUnitVectors(upVec, curve.getTangent(0.5).normalize());
-        contentGroup.add(breakRing);
-      }
+      // Pre-allocate Mid-span Fault Break Ring so severed transitions toggle visibility in-place (0 rebuilds)
+      const breakRing = new T.Mesh(new T.TorusGeometry(0.105, 0.022, 8, 18), conduitMat);
+      breakRing.position.copy(curve.getPoint(0.5));
+      breakRing.quaternion.setFromUnitVectors(upVec, curve.getTangent(0.5).normalize());
+      breakRing.visible = Boolean(edge.isSevered);
+      contentGroup.add(breakRing);
 
-      // Animate luminous traffic packets ONLY on live Docker-observed edges with real RPS (never on static Docker-OFF blueprints)
+      // Pre-allocate pooled traffic packets per observed edge so live RPS changes toggle visibility/speed in-place
+      const pktColor = edge.isSevered
+        ? "#f43f5e"
+        : edge.isDegraded
+          ? "#f59e0b"
+          : styleId === "control"
+            ? "#34d399"
+            : "#10b981";
+      const pktRadius = Math.max(0.054, tubeRadius * 1.6);
+      let activeCount = 0;
+      let pktSpeed = 1 / 2.6;
       if (edge.rps != null && edge.rps > 0) {
-        const pktColor = edge.isSevered
-          ? "#f43f5e"
-          : edge.isDegraded
-            ? "#f59e0b"
-            : styleId === "control"
-              ? "#34d399"
-              : "#10b981";
         const { packetCount: rpsPackets, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
-        const pktCount = edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets;
-        const pktRadius = Math.max(0.054, tubeRadius * 1.6);
-        const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
-        const edgeKey = `${edge.from}->${edge.to}`;
-        const basePhase = prevPhaseByEdge.get(edgeKey) ?? ((edgeKey.length * 0.19) % 1);
-        for (let p = 0; p < pktCount; p++) {
-          const pktGroup = new T.Group();
-          const coreSphere = new T.Mesh(
-            new T.SphereGeometry(pktRadius, 12, 12),
-            new T.MeshBasicMaterial({ color: new T.Color(styleId === "control" ? "#ffffff" : pktColor) }),
-          );
-          pktGroup.add(coreSphere);
-          if (sharedTexRef.current) {
-            const haloSprite = new T.Sprite(
-              new T.SpriteMaterial({
-                map: sharedTexRef.current.softGlow,
-                color: new T.Color(pktColor),
-                transparent: true,
-                opacity: styleId === "control" ? 0.95 : 0.72,
-                blending: T.AdditiveBlending,
-                depthWrite: false,
-              }),
-            );
-            const hs = pktRadius * 5.2;
-            haloSprite.scale.set(hs, hs, 1);
-            pktGroup.add(haloSprite);
-          }
-          contentGroup.add(pktGroup);
-          packetsRef.current.push({
-            edgeKey,
-            mesh: pktGroup,
-            curve,
-            speed: pktSpeed,
-            phase: (basePhase + p / pktCount) % 1,
+        activeCount = edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets;
+        pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
+      }
+      const basePhase = prevPhaseByEdge.get(edgeKey) ?? ((edgeKey.length * 0.19) % 1);
+      const packetPool: AnimatedPacket[] = [];
+      for (let p = 0; p < MAX_EDGE_PACKETS; p++) {
+        const pktGroup = new T.Group();
+        const coreMat = new T.MeshBasicMaterial({ color: new T.Color(styleId === "control" ? "#ffffff" : pktColor) });
+        const coreSphere = new T.Mesh(new T.SphereGeometry(pktRadius, 10, 10), coreMat);
+        pktGroup.add(coreSphere);
+        let haloMat: THREE.SpriteMaterial | undefined;
+        if (sharedTexRef.current) {
+          haloMat = new T.SpriteMaterial({
+            map: sharedTexRef.current.softGlow,
+            color: new T.Color(pktColor),
+            transparent: true,
+            opacity: styleId === "control" ? 0.95 : 0.72,
+            blending: T.AdditiveBlending,
+            depthWrite: false,
           });
+          const haloSprite = new T.Sprite(haloMat);
+          const hs = pktRadius * 5.2;
+          haloSprite.scale.set(hs, hs, 1);
+          pktGroup.add(haloSprite);
         }
+        pktGroup.visible = p < activeCount;
+        contentGroup.add(pktGroup);
+        const pktEntry: AnimatedPacket = {
+          edgeKey,
+          mesh: pktGroup,
+          curve,
+          speed: pktSpeed,
+          phase: (basePhase + p / Math.max(1, activeCount)) % 1,
+          coreMat,
+          haloMat,
+        };
+        packetPool.push(pktEntry);
+        packetsRef.current.push(pktEntry);
       }
 
       // Floating Traffic Metric Badge at Cleared Apex
@@ -3924,6 +4331,9 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           : undefined,
         curve,
         isSevered: edge.isSevered,
+        conduitMat,
+        lineMat: asyncLineMat,
+        packetPool,
       });
     }
     if (rendererRef.current) {
@@ -3933,31 +4343,65 @@ export const StudioThreeStage = memo(function StudioThreeStage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [engineReady, nodes, edges, deckBounds, styleId]);
 
-  // Update selection / drop-target halos and 2D pill metadata in-place (zero disposal or shader recompile).
+  // Update positions, selection/drop highlights, telemetry bars, rotor speeds, top plates, and edge traffic in-place (zero rebuild or shader recompile).
   useEffect(() => {
     if (!engineReady || nodeRigsRef.current.length === 0) return;
     const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const isLight = !STUDIO_STYLES[styleId].isDark;
+    const isDark = styleId === "control";
+    let anyLabelDirty = false;
+    let movedAny = false;
+    const activeDragId = dragRef.current?.mode === "NODE" ? dragRef.current.serviceId : null;
     for (const rig of nodeRigsRef.current) {
       const node = nodeById.get(rig.id);
       if (!node) continue;
+      if (rig.id !== activeDragId) {
+        const curPos = liveNodePosRef.current.get(rig.id);
+        if (!curPos || Math.abs(curPos.wx - node.wx) > 0.01 || Math.abs(curPos.wz - node.wz) > 0.01) {
+          updateLiveNodeAndEdgesRef.current(rig.id, node.wx, node.wz, { updateShadows: false });
+          movedAny = true;
+        }
+      }
       const isDrop = dropHoverService === node.id || node.isDropTarget;
+      const effectiveNode = isDrop === node.isDropTarget ? node : { ...node, isDropTarget: isDrop };
+      const nodeMats = nodeMaterialPoolRef.current.get(node.id);
+      if (nodeMats) {
+        applyNodeVisualStateInPlace(effectiveNode, styleId, nodeMats, isDrop, rig.pulseMaterials);
+      }
+      const nextTopSig = computeTopPlateSig(effectiveNode, styleId);
+      if (nextTopSig !== rig.topPlateSig) {
+        drawTopPlateCanvas(rig.topPlateCanvas, effectiveNode, styleId);
+        rig.topPlateTex.needsUpdate = true;
+        rig.topPlateSig = nextTopSig;
+      }
+      for (const bar of rig.telemetryBars) {
+        updateFrontTelemetryBar(bar, effectiveNode);
+      }
+      const loadFactor =
+        node.cpuPct != null ? Math.max(0.6, Math.min(2.4, 0.75 + node.cpuPct / 55)) : 1.0;
+      const rotorSpeedScale = node.isStopped || node.isPaused ? 0 : node.cpuThrottlePct ? 0.35 : loadFactor;
+      for (const rotor of rig.rotors) {
+        rotor.speed = rotor.baseSpeed * rotorSpeedScale;
+      }
+      for (const sc of rig.streamCapsules) {
+        sc.speed = sc.baseSpeed * rotorSpeedScale;
+      }
       const visible = Boolean(node.isSelected || isDrop || node.isCritical || node.isWarning);
       if (rig.halo) {
         rig.halo.visible = visible;
-        const mat = rig.halo.material as THREE.MeshBasicMaterial;
-        const haloColor = node.isCritical
-          ? "#f43f5e"
-          : node.isWarning
-            ? "#f59e0b"
-            : isDrop
-              ? "#10b981"
-              : styleId === "control"
-                ? "#38bdf8"
-                : "#0284c7";
-        mat.color.set(haloColor);
-        mat.opacity = node.isSelected || isDrop ? 0.72 : 0.36;
+      }
+      if (
+        rig.labelMeta.isSelected !== node.isSelected ||
+        rig.labelMeta.isCritical !== node.isCritical ||
+        rig.labelMeta.isWarning !== node.isWarning ||
+        rig.labelMeta.pillBg !== node.palette.pillBg ||
+        rig.labelMeta.pillStroke !== node.palette.pillStroke
+      ) {
+        anyLabelDirty = true;
       }
       rig.labelMeta.isSelected = node.isSelected;
+      rig.labelMeta.isCritical = node.isCritical;
+      rig.labelMeta.isWarning = node.isWarning;
       rig.labelMeta.pillBg = node.palette.pillBg;
       rig.labelMeta.pillStroke = node.palette.pillStroke;
       rig.labelMeta.pillChipBg = node.palette.pillChipBg;
@@ -3971,8 +4415,84 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             ? 1
             : 0;
     }
-    labelsDirtyRef.current = true;
-  }, [engineReady, nodes, dropHoverService, styleId]);
+
+    const edgeByKey = new Map(edges.map((e) => [`${e.from}>${e.to}|${e.kind}`, e]));
+    for (const edgeRig of edgeRigsRef.current) {
+      const edge = edgeByKey.get(`${edgeRig.from}>${edgeRig.to}|${edgeRig.kind}`);
+      if (!edge) continue;
+      if (edgeRig.kind === "static") {
+        const staticOpacity = edge.isSevered ? 0.95 : isLight ? 0.74 : 0.84;
+        if (edgeRig.lineMat) {
+          edgeRig.lineMat.color.set(edge.color);
+          edgeRig.lineMat.opacity = staticOpacity;
+        }
+        if (edgeRig.arrowBasicMat) {
+          edgeRig.arrowBasicMat.color.set(edge.color);
+          edgeRig.arrowBasicMat.opacity = staticOpacity;
+        }
+      } else {
+        edgeRig.isSevered = edge.isSevered;
+        if (edgeRig.conduitMat) {
+          edgeRig.conduitMat.color.set(edge.color);
+          edgeRig.conduitMat.emissive.set(edge.color);
+          edgeRig.conduitMat.emissiveIntensity = isDark ? 0.72 : 0.28;
+        }
+        if (edgeRig.lineMat) {
+          edgeRig.lineMat.color.set(edge.color);
+        }
+        if (edgeRig.breakRing) {
+          edgeRig.breakRing.visible = Boolean(edge.isSevered);
+        }
+        if (edgeRig.packetPool) {
+          const pktColor = edge.isSevered
+            ? "#f43f5e"
+            : edge.isDegraded
+              ? "#f59e0b"
+              : isDark
+                ? "#34d399"
+                : "#10b981";
+          const hasRps = edge.rps != null && edge.rps > 0;
+          const { packetCount: rpsPackets, speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edge.rps);
+          const activeCount = hasRps ? (edge.isSevered ? Math.min(2, rpsPackets) : rpsPackets) : 0;
+          const pktSpeed = 1 / Math.max(0.45, edge.speedSec ?? rpsSpeedSec);
+          for (let p = 0; p < edgeRig.packetPool.length; p++) {
+            const pkt = edgeRig.packetPool[p]!;
+            pkt.mesh.visible = p < activeCount;
+            pkt.speed = pktSpeed;
+            pkt.coreMat.color.set(isDark ? "#ffffff" : pktColor);
+            if (pkt.haloMat) {
+              pkt.haloMat.color.set(pktColor);
+              pkt.haloMat.opacity = isDark ? 0.95 : 0.72;
+            }
+          }
+        }
+        const nextBadge = edge.label
+          ? {
+              label: edge.label,
+              color: edge.color,
+              isSevered: Boolean(edge.isSevered),
+              isDegraded: Boolean(edge.isDegraded),
+            }
+          : undefined;
+        if (
+          edgeRig.badgeMeta?.label !== nextBadge?.label ||
+          edgeRig.badgeMeta?.color !== nextBadge?.color ||
+          edgeRig.badgeMeta?.isSevered !== nextBadge?.isSevered ||
+          edgeRig.badgeMeta?.isDegraded !== nextBadge?.isDegraded
+        ) {
+          edgeRig.badgeMeta = nextBadge;
+          anyLabelDirty = true;
+        }
+      }
+    }
+
+    if (movedAny && rendererRef.current) {
+      rendererRef.current.shadowMap.needsUpdate = true;
+    }
+    if (anyLabelDirty || movedAny) {
+      labelsDirtyRef.current = true;
+    }
+  }, [engineReady, nodes, edges, dropHoverService, styleId]);
 
   useEffect(() => {
     const use2DOverlay = Boolean(labelCanvasRef.current);
@@ -4089,20 +4609,31 @@ export const StudioThreeStage = memo(function StudioThreeStage({
     return { wx: hit.x / WORLD_SCALE, wz: hit.z / WORLD_SCALE };
   }
 
-  function updateLiveNodeAndEdges(serviceId: string, wx: number, wz: number) {
+  function updateLiveNodeAndEdges(
+    serviceId: string,
+    wx: number,
+    wz: number,
+    options?: { updateShadows?: boolean },
+  ) {
     const T = threeRef.current;
     if (!T) return;
+    const prevPos = liveNodePosRef.current.get(serviceId);
+    const oldX = (prevPos?.wx ?? wx) * WORLD_SCALE;
+    const oldZ = (prevPos?.wz ?? wz) * WORLD_SCALE;
+    const newX = wx * WORLD_SCALE;
+    const newZ = wz * WORLD_SCALE;
     liveNodePosRef.current.set(serviceId, { wx, wz });
     const rig = nodeRigsRef.current.find((item) => item.id === serviceId);
     if (rig) {
-      rig.group.position.set(wx * WORLD_SCALE, 0, wz * WORLD_SCALE);
+      rig.group.position.set(newX, 0, newZ);
     }
     const allLiveNodes = [...liveNodePosRef.current.entries()].map(([id, pos]) => ({
       id,
       wx: pos.wx,
       wz: pos.wz,
     }));
-    const up = new T.Vector3(0, 1, 0);
+    const up = upVecRef.current ?? (upVecRef.current = new T.Vector3(0, 1, 0));
+    const pad = 1.6;
     for (const edge of edgeRigsRef.current) {
       const a = liveNodePosRef.current.get(edge.from);
       const b = liveNodePosRef.current.get(edge.to);
@@ -4111,6 +4642,15 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       const az = a.wz * WORLD_SCALE;
       const bx = b.wx * WORLD_SCALE;
       const bz = b.wz * WORLD_SCALE;
+      if (edge.from !== serviceId && edge.to !== serviceId) {
+        const eMinX = Math.min(ax, bx) - pad;
+        const eMaxX = Math.max(ax, bx) + pad;
+        const eMinZ = Math.min(az, bz) - pad;
+        const eMaxZ = Math.max(az, bz) + pad;
+        const oldIn = oldX >= eMinX && oldX <= eMaxX && oldZ >= eMinZ && oldZ <= eMaxZ;
+        const newIn = newX >= eMinX && newX <= eMaxX && newZ >= eMinZ && newZ <= eMaxZ;
+        if (!oldIn && !newIn) continue;
+      }
       const anchor = compute3DEdgeAnchors(
         ax,
         az,
@@ -4133,9 +4673,10 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         staticCurve.v1.set(anchor.midX, 0.14, anchor.midZ);
         staticCurve.v2.set(anchor.ex, 0.055, anchor.ez);
         edge.curve = staticCurve;
-        const pts = staticCurve.getPoints(20);
-        edge.line.geometry.dispose();
-        edge.line.geometry = new T.BufferGeometry().setFromPoints(pts);
+        if (!updateCurveLineGeometryInPlace(edge.line.geometry, staticCurve, 20)) {
+          edge.line.geometry.dispose();
+          edge.line.geometry = new T.BufferGeometry().setFromPoints(staticCurve.getPoints(20));
+        }
         edge.line.computeLineDistances();
         if (edge.arrowMesh) {
           edge.arrowMesh.position.copy(staticCurve.getPoint(0.93));
@@ -4152,14 +4693,16 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         if (edge.startPort) edge.startPort.position.set(anchor.sx, portY - 0.015, anchor.sz);
         if (edge.endPort) edge.endPort.position.set(anchor.ex, portY - 0.015, anchor.ez);
         if (edge.isAsync && edge.line) {
-          const nextGeo = new T.BufferGeometry().setFromPoints(edge.curve.getPoints(28));
-          edge.line.geometry.dispose();
-          edge.line.geometry = nextGeo;
+          if (!updateCurveLineGeometryInPlace(edge.line.geometry, edge.curve, 28)) {
+            edge.line.geometry.dispose();
+            edge.line.geometry = new T.BufferGeometry().setFromPoints(edge.curve.getPoints(28));
+          }
           edge.line.computeLineDistances();
         } else if (edge.tubeMesh) {
-          const nextGeo = new T.TubeGeometry(edge.curve, 24, edge.tubeRadius, 8, false);
-          edge.tubeMesh.geometry.dispose();
-          edge.tubeMesh.geometry = nextGeo;
+          if (!updateTubeGeometryInPlace(edge.tubeMesh.geometry, edge.curve, 24, edge.tubeRadius, 8)) {
+            edge.tubeMesh.geometry.dispose();
+            edge.tubeMesh.geometry = new T.TubeGeometry(edge.curve, 24, edge.tubeRadius, 8, false);
+          }
         }
         if (edge.arrowMesh) {
           edge.arrowMesh.position.copy(edge.curve.getPoint(0.91));
@@ -4188,10 +4731,19 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       const deckD = Math.max(3.6, maxZ - minZ);
       deck.mesh.scale.set(deckW / deck.baseW, 1, deckD / deck.baseD);
       deck.mesh.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-      if (deck.gridLine) {
+      const boundsChanged =
+        Math.abs(minX - deck.lastMinX) > 0.01 ||
+        Math.abs(maxX - deck.lastMaxX) > 0.01 ||
+        Math.abs(minZ - deck.lastMinZ) > 0.01 ||
+        Math.abs(maxZ - deck.lastMaxZ) > 0.01;
+      if (boundsChanged && deck.gridLine) {
         const nextGridGeo = buildDeckGridGeometry(T, minX, maxX, minZ, maxZ);
         deck.gridLine.geometry.dispose();
         deck.gridLine.geometry = nextGridGeo;
+        deck.lastMinX = minX;
+        deck.lastMaxX = maxX;
+        deck.lastMinZ = minZ;
+        deck.lastMaxZ = maxZ;
       }
     }
 
@@ -4222,10 +4774,12 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       }
     }
 
-    if (rendererRef.current) {
+    labelsDirtyRef.current = true;
+    if (options?.updateShadows && rendererRef.current) {
       rendererRef.current.shadowMap.needsUpdate = true;
     }
   }
+  updateLiveNodeAndEdgesRef.current = updateLiveNodeAndEdges;
 
   return (
     <>
@@ -4372,7 +4926,7 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             const nextWz = Math.max(-420, Math.min(420, floor.wz + drag.grabOffsetZ));
             drag.currentWx = nextWx;
             drag.currentWz = nextWz;
-            updateLiveNodeAndEdges(drag.serviceId, nextWx, nextWz);
+            pendingNodeDragRef.current = { serviceId: drag.serviceId, wx: nextWx, wz: nextWz };
           } else {
             const cosY = Math.cos(liveCamRef.current.yaw);
             const sinY = Math.sin(liveCamRef.current.yaw);
@@ -4398,6 +4952,15 @@ export const StudioThreeStage = memo(function StudioThreeStage({
               pitch: targetCamRef.current.pitch,
             });
           } else if (drag.mode === "NODE") {
+            const pendingDrag = pendingNodeDragRef.current;
+            pendingNodeDragRef.current = null;
+            if (pendingDrag && pendingDrag.serviceId === drag.serviceId) {
+              updateLiveNodeAndEdges(pendingDrag.serviceId, pendingDrag.wx, pendingDrag.wz, {
+                updateShadows: true,
+              });
+            } else if (drag.moved && rendererRef.current) {
+              rendererRef.current.shadowMap.needsUpdate = true;
+            }
             if (!drag.moved) {
               callbacksRef.current.onSelect(drag.serviceId);
             } else {

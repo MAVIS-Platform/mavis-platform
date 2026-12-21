@@ -2119,6 +2119,114 @@ export const StudioObservability = memo(function StudioObservability({
     t,
   ]);
 
+  const svgExportDataRef = useRef({ threeNodes, threeEdges, isLight });
+  svgExportDataRef.current = { threeNodes, threeEdges, isLight };
+  useEffect(() => {
+    const svgEl = svg.current as
+      | (SVGSVGElement & {
+          __mavisPopulateSvgOverlay?: (
+            target: Element,
+            options?: { focusServices?: readonly string[] | undefined },
+          ) => { minX: number; minY: number; maxX: number; maxY: number } | null;
+        })
+      | null;
+    if (!svgEl) return;
+    svgEl.__mavisPopulateSvgOverlay = (target, options) => {
+      const { threeNodes: nodes, threeEdges: edges, isLight: light } = svgExportDataRef.current;
+      if (nodes.length === 0) return null;
+      const ns = "http://www.w3.org/2000/svg";
+      const make = (tag: string, attrs: Record<string, string>) => {
+        const el = document.createElementNS(ns, tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        return el;
+      };
+      const posById = new Map<string, { x: number; y: number }>();
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      const cardW = 148;
+      const cardH = 54;
+      const focusSet =
+        options?.focusServices && options.focusServices.length > 0
+          ? new Set(options.focusServices)
+          : null;
+      for (const n of nodes) {
+        const cx = 600 + n.wx * 1.35;
+        const cy = 330 + n.wz * 1.35;
+        posById.set(n.id, { x: cx, y: cy });
+        if (!focusSet || focusSet.has(n.id)) {
+          minX = Math.min(minX, cx - cardW / 2);
+          maxX = Math.max(maxX, cx + cardW / 2);
+          minY = Math.min(minY, cy - cardH / 2);
+          maxY = Math.max(maxY, cy + cardH / 2);
+        }
+      }
+      for (const e of edges) {
+        const a = posById.get(e.from);
+        const b = posById.get(e.to);
+        if (!a || !b) continue;
+        const mx = (a.x + b.x) / 2;
+        const my = (a.y + b.y) / 2 - 22;
+        const attrs: Record<string, string> = {
+          d: `M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`,
+          fill: "none",
+          stroke: e.color || (light ? "#64748b" : "#94a3b8"),
+          "stroke-width": e.isSevered ? "2.6" : "2",
+        };
+        if (e.dashed || e.isAsync) attrs["stroke-dasharray"] = "6 4";
+        target.appendChild(make("path", attrs));
+      }
+      for (const n of nodes) {
+        const pos = posById.get(n.id)!;
+        const g = make("g", { "data-studio-node": n.id });
+        const stroke = n.isCritical
+          ? "#e11d48"
+          : n.isWarning
+            ? "#d97706"
+            : n.isSelected
+              ? "#0284c7"
+              : n.palette.stroke;
+        g.appendChild(
+          make("rect", {
+            x: String(pos.x - cardW / 2),
+            y: String(pos.y - cardH / 2),
+            width: String(cardW),
+            height: String(cardH),
+            rx: "10",
+            fill: light ? "#ffffff" : "#0f172a",
+            stroke,
+            "stroke-width": n.isSelected || n.isCritical ? "2.5" : "1.5",
+          }),
+        );
+        const title = make("text", {
+          x: String(pos.x),
+          y: String(pos.y - 3),
+          "text-anchor": "middle",
+          "font-size": "12",
+          "font-weight": "700",
+          fill: light ? "#0f172a" : "#f8fafc",
+        });
+        title.textContent = n.label.length > 18 ? `${n.label.slice(0, 16)}…` : n.label;
+        g.appendChild(title);
+        const sub = make("text", {
+          x: String(pos.x),
+          y: String(pos.y + 15),
+          "text-anchor": "middle",
+          "font-size": "10",
+          fill: light ? "#475569" : "#94a3b8",
+        });
+        sub.textContent = n.badgeOverride || (n.isStopped ? "0x" : n.isPaused ? "PAUSED" : `×${n.replicas}`);
+        g.appendChild(sub);
+        target.appendChild(g);
+      }
+      return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : null;
+    };
+    return () => {
+      delete svgEl.__mavisPopulateSvgOverlay;
+    };
+  }, []);
+
   function nodeAt(clientX: number, clientY: number) {
     const node = document.elementFromPoint(clientX, clientY)?.closest("[data-studio-node]");
     return node && svg.current?.contains(node) ? node.getAttribute("data-studio-node") : null;
@@ -4646,9 +4754,19 @@ export function serializeStudioGraph(
 ): string {
   const clone = svg.cloneNode(true) as SVGSVGElement;
   const overlayClone = clone.querySelector("[data-studio-svg-overlay]");
+  let populatedBounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
   if (overlayClone) {
     overlayClone.removeAttribute("opacity");
     overlayClone.removeAttribute("style");
+    if (overlayClone.querySelectorAll("[data-studio-node]").length === 0) {
+      const typedSvg = svg as SVGSVGElement & {
+        __mavisPopulateSvgOverlay?: (
+          target: Element,
+          options?: { focusServices?: readonly string[] | undefined },
+        ) => { minX: number; minY: number; maxX: number; maxY: number } | null;
+      };
+      populatedBounds = typedSvg.__mavisPopulateSvgOverlay?.(overlayClone, { focusServices }) ?? null;
+    }
   }
   const styles = getComputedStyle(svg);
   clone.setAttribute(
@@ -4677,9 +4795,18 @@ export function serializeStudioGraph(
                   "[data-studio-background], [data-studio-link-preview], [data-studio-cut-wire]",
                 ),
             );
-      const boxes = targetElements
-        .map((child) => child.getBBox())
-        .filter((box) => box.width || box.height);
+      const boxes = populatedBounds
+        ? [
+            {
+              x: populatedBounds.minX,
+              y: populatedBounds.minY,
+              width: populatedBounds.maxX - populatedBounds.minX,
+              height: populatedBounds.maxY - populatedBounds.minY,
+            },
+          ]
+        : targetElements
+            .map((child) => child.getBBox())
+            .filter((box) => box.width || box.height);
       if (boxes.length) {
         const padding = focusedElements.length > 0 ? 96 : 36;
         const topExtra = focusedElements.length > 0 ? 48 : 0;
