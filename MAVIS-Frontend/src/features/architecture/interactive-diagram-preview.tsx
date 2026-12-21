@@ -3,9 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Download,
-  GitBranch,
-  Maximize2,
   Network,
   PanelsTopLeft,
   Pencil,
@@ -59,7 +56,6 @@ export function InteractiveDiagramPreview({
   const [view, setView] = useState<PreviewView>("CONTAINER");
   const [searchQuery, setSearchQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
-  const workspaceRef = useRef<HTMLDivElement>(null);
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
   const [scenarioEditing, setScenarioEditing] = useState(false);
   const publishedOnSelection = useRef(new Set<string>());
@@ -157,32 +153,12 @@ export function InteractiveDiagramPreview({
     return { elements, connections };
   }, [model.data, searchQuery]);
 
-  const exportSvg = () => {
-    const svg = workspaceRef.current?.querySelector<SVGSVGElement>(
-      'svg[aria-label="Architecture diagram SVG preview"]',
-    );
-    if (!svg) return;
-    const payload = new XMLSerializer().serializeToString(svg);
-    const url = URL.createObjectURL(new Blob([payload], { type: "image/svg+xml" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `${selectedProject ? repositoryName(selectedProject) : "interactive-diagram"}.svg`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-  const toggleFullscreen = async () => {
-    if (!workspaceRef.current) return;
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await workspaceRef.current.requestFullscreen?.();
-  };
-
   const content = projects.isPending ? (
     <LoadingState />
   ) : projects.isError ? (
     <ErrorState error={projects.error} onRetry={() => void projects.refetch()} />
   ) : (
     <section
-      ref={workspaceRef}
       className="flex min-h-[min(760px,calc(100svh-112px))] flex-col overflow-hidden bg-background"
       aria-labelledby="interactive-diagram-title"
     >
@@ -244,21 +220,6 @@ export function InteractiveDiagramPreview({
               </div>
             ) : null}
           </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {!scenarioEditing ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setRepositoryDialogOpen(true)}
-            >
-              <GitBranch className="mr-1.5 size-3.5" />
-              {projectId
-                ? t("Change repository", "Đổi repository")
-                : t("Add repository", "Thêm repository")}
-            </Button>
-          ) : null}
         </div>
       </header>
 
@@ -398,23 +359,6 @@ export function InteractiveDiagramPreview({
               <div className="flex-1" />
             )}
             <div className="flex shrink-0 items-center gap-1.5">
-              {!scenarioEditing && view !== "GRAPH" ? (
-                <Button type="button" size="sm" variant="outline" onClick={exportSvg}>
-                  <Download className="mr-1.5 size-3.5" />
-                  {t("Export SVG", "Xuất SVG")}
-                </Button>
-              ) : null}
-              {!scenarioEditing ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => void toggleFullscreen()}
-                >
-                  <Maximize2 className="mr-1.5 size-3.5" />
-                  {t("Fullscreen", "Toàn màn hình")}
-                </Button>
-              ) : null}
               {!scenarioEditing ? (
                 <Button
                   type="button"
