@@ -4187,11 +4187,9 @@ export function StudioThreeStage({
         data-tour={engineReady ? "studio-services-graph" : undefined}
         className="pointer-events-none absolute"
       />
-      {rightPanelInsetPx > 0 && (
-        <div className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-fuchsia-600 px-2 py-0.5 text-[11px] font-bold text-white">
-          INSET:{rightPanelInsetPx}
-        </div>
-      )}
+      <div className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-fuchsia-600 px-2 py-0.5 text-[11px] font-bold text-white">
+        INSET:{rightPanelInsetPx}
+      </div>
       <canvas
         key={webglRecoveryEpoch}
         ref={canvasRef}
