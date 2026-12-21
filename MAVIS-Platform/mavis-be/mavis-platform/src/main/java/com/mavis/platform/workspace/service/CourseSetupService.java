@@ -485,17 +485,23 @@ public class CourseSetupService {
                 .filter(a -> a.getWorkspace() != null && workspaceId.equals(a.getWorkspace().getId()))
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Lab not found"));
 
-        ModelVersion refModel = resolveCourseReferenceModel(workspaceId);
-        if (refModel == null) {
-            refModel = lab.getReferenceModel();
-        }
-        com.mavis.common.entity.LabStudioExercise exercise = null;
-        if (labStudioExercises != null) {
-            exercise = labStudioExercises.findByAssignmentId(lab.getId()).orElse(null);
-            if (refModel == null && exercise != null && exercise.getRuntimeModelId() != null) {
-                refModel = models.findById(exercise.getRuntimeModelId()).orElse(refModel);
-            }
-        }
+        com.mavis.common.entity.LabStudioExercise exercise = null;
+        if (labStudioExercises != null) {
+            exercise = labStudioExercises.findByAssignmentId(lab.getId()).orElse(null);
+        }
+        // Prefer this lab's own exercise runtime model over the workspace course reference:
+        // a lab may pin a different runtime repo than the workspace seed (e.g. hypermesh),
+        // and its prepared topology must be built from that runtime model.
+        ModelVersion refModel = null;
+        if (exercise != null && exercise.getRuntimeModelId() != null) {
+            refModel = models.findById(exercise.getRuntimeModelId()).orElse(null);
+        }
+        if (refModel == null) {
+            refModel = resolveCourseReferenceModel(workspaceId);
+        }
+        if (refModel == null) {
+            refModel = lab.getReferenceModel();
+        }
         if (refModel != null && (lab.getReferenceModel() == null
                 || !refModel.getId().equals(lab.getReferenceModel().getId()))) {
             lab.setReferenceModel(refModel);

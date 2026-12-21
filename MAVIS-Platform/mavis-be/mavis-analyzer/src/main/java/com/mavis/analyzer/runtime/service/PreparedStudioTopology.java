@@ -32,13 +32,14 @@ public final class PreparedStudioTopology {
                 .put("initiallyStopped", item.path("initiallyStopped").asBoolean(false));
         }
         var connections = result.putArray("connections");
-        var controllers = new HashSet<String>();
         var pairs = new HashSet<String>();
         for (var item : input.path("connections")) {
             String from = name(item, "from", blockNames);
             String to = name(item, "to", blockNames);
             String controller = name(item, "controllerService", services);
-            if (from.equals(to) || blockNames.contains(controller) || !controllers.add(controller) ||
+            // A dedicated gateway/controller may carry many connections (e.g. api-gateway
+            // routing many pairs); uniqueness is required per (from,to) pair, not per controller.
+            if (from.equals(to) || blockNames.contains(controller) ||
                 !pairs.add(from + "->" + to)) throw invalid();
             connections.addObject().put("from", from).put("to", to)
                 .put("controllerService", controller).put("protocol", text(item, "protocol", 32))
