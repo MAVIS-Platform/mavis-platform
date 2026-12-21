@@ -3772,8 +3772,8 @@ export function LiveStudioWorkbench({
                 showNodeTags={showNodeTags}
                 showEdgeTags={showEdgeTags}
                 rightPanelInsetPx={
-                  showRight && rightCardMode === "service" && rightOffset.x === 0 && rightOffset.y === 0
-                    ? rightWidth + 32
+                  showRight && rightCardMode === "service"
+                    ? Math.max(0, rightWidth + 32 - rightOffset.x)
                     : 0
                 }
                 nodeNames={nodeNames}
