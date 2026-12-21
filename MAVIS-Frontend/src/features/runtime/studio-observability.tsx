@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -1130,7 +1130,7 @@ export type StudioAuthorHighlights = {
   scalableServices?: ReadonlySet<string>;
 };
 
-export function StudioObservability({
+export const StudioObservability = memo(function StudioObservability({
   data,
   selected,
   onSelect,
@@ -1264,7 +1264,7 @@ export function StudioObservability({
   const reference = useApiQuery(
     "model",
     { modelId: data.modelVersionId ?? "", projectId: data.projectId ?? "" },
-    { enabled: Boolean(data.modelVersionId && data.projectId) },
+    { enabled: Boolean(data.modelVersionId && data.projectId), staleTime: 120_000 },
   );
   const telemetry = data.telemetry;
   const activeWire = selectedWire && (telemetry?.interactions.some((edge) =>
@@ -1278,7 +1278,7 @@ export function StudioObservability({
   const workerImpact = useApiQuery(
     "impact",
     { modelId: data.modelVersionId ?? "", targetId: modelId ?? "" },
-    { enabled: Boolean(data.modelVersionId && modelId) },
+    { enabled: Boolean(data.modelVersionId && modelId), staleTime: 120_000 },
   );
   const impact = useMemo(
     () =>
@@ -2181,6 +2181,47 @@ export function StudioObservability({
     onQuickAction({ action: "SCALE", service: targetService, replicas: nextReplicas });
   }
 
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const selectedRef = useRef(selected);
+  selectedRef.current = selected;
+  const onSoundRef = useRef(onSound);
+  onSoundRef.current = onSound;
+  const onDropAuthorChipRef = useRef(onDropAuthorChip);
+  onDropAuthorChipRef.current = onDropAuthorChip;
+  const draggedToolRef = useRef(draggedTool);
+  draggedToolRef.current = draggedTool;
+  const applyPaletteToolRef = useRef(applyPaletteToolToService);
+  applyPaletteToolRef.current = applyPaletteToolToService;
+
+  const handleThreeMoveNode = useCallback((svc: string, deltaWx: number, deltaWz: number) => {
+    const key = `3D:${svc}`;
+    setCustomOffsets((prev) => {
+      const cur = prev[key] ?? { x: 0, y: 0 };
+      return {
+        ...prev,
+        [key]: {
+          x: Math.round(cur.x + deltaWx),
+          y: Math.round(cur.y + deltaWz),
+        },
+      };
+    });
+  }, []);
+  const handleThreeSelect = useCallback((svc: string) => {
+    if (svc && svc !== selectedRef.current) onSoundRef.current?.("select");
+    onSelectRef.current(svc);
+  }, []);
+  const handleThreeDropTool = useCallback((toolId: string, targetService: string) => {
+    if (toolId.startsWith("author-") && onDropAuthorChipRef.current) {
+      onDropAuthorChipRef.current(toolId, targetService);
+      setDraggedTool(null);
+      return;
+    }
+    const tool = PALETTE_ITEMS.find((item) => item.id === toolId) ?? draggedToolRef.current ?? null;
+    if (tool) applyPaletteToolRef.current(tool, targetService);
+    setDraggedTool(null);
+  }, []);
+
   async function downloadGraph(png = false) {
     if (!svg.current) return;
     try {
@@ -2648,34 +2689,10 @@ export function StudioObservability({
             onCameraChange={setCamera}
             onZoomChange={setZoom}
             onPanChange={setPan}
-            onMoveNode={(svc, deltaWx, deltaWz) => {
-              const key = `3D:${svc}`;
-              setCustomOffsets((prev) => {
-                const cur = prev[key] ?? { x: 0, y: 0 };
-                return {
-                  ...prev,
-                  [key]: {
-                    x: Math.round(cur.x + deltaWx),
-                    y: Math.round(cur.y + deltaWz),
-                  },
-                };
-              });
-            }}
-            onSelect={(svc) => {
-              if (svc && svc !== selected) onSound?.("select");
-              onSelect(svc);
-            }}
+            onMoveNode={handleThreeMoveNode}
+            onSelect={handleThreeSelect}
             {...(onSelectEdge ? { onSelectEdge } : {})}
-            onDropTool={(toolId, targetService) => {
-              if (toolId.startsWith("author-") && onDropAuthorChip) {
-                onDropAuthorChip(toolId, targetService);
-                setDraggedTool(null);
-                return;
-              }
-              const tool = PALETTE_ITEMS.find((item) => item.id === toolId) ?? draggedTool ?? null;
-              if (tool) applyPaletteToolToService(tool, targetService);
-              setDraggedTool(null);
-            }}
+            onDropTool={handleThreeDropTool}
             onReadyChange={handleWebglReadyChange}
             rightPanelInsetPx={rightPanelInsetPx}
           />
@@ -2683,6 +2700,7 @@ export function StudioObservability({
         <svg
           ref={svg}
           data-studio-graph="true"
+          data-no-translate
           xmlns="http://www.w3.org/2000/svg"
           viewBox="0 0 1200 660"
           className={
@@ -2914,6 +2932,8 @@ export function StudioObservability({
             opacity={webglActive ? 0 : 1}
             style={webglActive ? { pointerEvents: "none" } : undefined}
           >
+          {!webglActive && (
+          <>
           {/* 3D Top-Down Turntable Architecture Platform Deck (SVG fallback when WebGL is inactive) */}
           {view === "3D" &&
             (() => {
@@ -3941,6 +3961,8 @@ export function StudioObservability({
                 pointerEvents="none"
               />;
             })()}
+          </>
+          )}
           </g>
           </g>
         </svg>
@@ -4245,7 +4267,7 @@ export function StudioObservability({
       )}
     </div>
   );
-}
+});
 
 const SNAPSHOT_MAX_DATA_URL_CHARS = 440_000;
 const SNAPSHOT_MAX_EDGES = [1600, 1280, 960, 720] as const;

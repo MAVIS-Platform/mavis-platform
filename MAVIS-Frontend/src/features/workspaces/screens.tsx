@@ -1,4 +1,5 @@
 "use client";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
@@ -36,11 +37,21 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { CreateWorkspace, WorkspaceControls } from "./manage";
 import { CourseClassCode, useCourseAuthoring, useWorkspaceGradebook } from "./course-access";
 import { ReferenceManagement } from "./reference-manage";
-import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
 import { CourseWorkspaceShell } from "@/features/courses/course-workspace-shell";
 import { Courses, CourseRoadmap as CourseRoadmapScreen } from "@/features/courses/screens";
 import { CourseOutline } from "@/features/courses/course-outline";
 import { CourseBuilder } from "@/features/courses/course-builder";
+
+const InteractiveDiagramPreview = dynamic(
+  () =>
+    import("@/features/architecture/interactive-diagram-preview").then(
+      (mod) => mod.InteractiveDiagramPreview,
+    ),
+  {
+    ssr: false,
+    loading: () => <div className="h-48 animate-pulse rounded-xl border bg-muted/30" />,
+  },
+);
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
   decodePlainTextEntities,

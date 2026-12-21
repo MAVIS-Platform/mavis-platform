@@ -874,11 +874,19 @@ export function LiveStudioWorkbench({
     axis: ResizeAxis,
     startEvent: ReactPointerEvent<HTMLDivElement>,
   ) {
+    if (startEvent.button !== 0) return;
     startEvent.preventDefault();
     startEvent.stopPropagation();
     resizeCleanupRef.current?.();
     const startX = startEvent.clientX;
     const startY = startEvent.clientY;
+    const captureTarget = startEvent.currentTarget;
+    const pointerId = startEvent.pointerId;
+    try {
+      captureTarget.setPointerCapture?.(pointerId);
+    } catch {
+      // ignore synthetic events without active pointerId
+    }
     const initialLeft = showLeft ? leftWidth : 0;
     const initialRight = rightCardRef.current?.getBoundingClientRect().width ?? rightWidth;
     const initialRightHeight = rightCardRef.current?.getBoundingClientRect().height ?? rightHeight ?? 480;
@@ -886,7 +894,7 @@ export function LiveStudioWorkbench({
     const initialMissionHeight = missionCardRef.current?.getBoundingClientRect().height ?? missionHeight ?? 240;
     const initialBottom = bottomCollapsed ? 36 : bottomHeight;
 
-    setResizingAxis(axis);
+    setResizingAxis((prev) => (prev === axis ? prev : axis));
     document.body.style.userSelect = "none";
     if (graphRef.current) graphRef.current.style.pointerEvents = "none";
     const resizedCard =
@@ -927,6 +935,11 @@ export function LiveStudioWorkbench({
       const dy = moveEvent.clientY - startY;
       const maxCardW = Math.max(360, Math.min(820, window.innerWidth - 96));
       const maxCardH = Math.max(260, window.innerHeight - 104);
+      const missionStageH =
+        (missionCardRef.current?.offsetParent as HTMLElement | null)?.clientHeight ?? window.innerHeight;
+      const missionTopPx = Math.max(16, 16 + missionOffset.y);
+      const missionBottomClearance = bottomCollapsed ? 28 : bottomHeight + 24;
+      const maxMissionH = Math.max(200, Math.min(maxCardH, missionStageH - missionTopPx - missionBottomClearance));
       const applyLiveZoom = (el: HTMLDivElement | null, z: number) => {
         if (el) (el.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(z);
       };
@@ -976,7 +989,7 @@ export function LiveStudioWorkbench({
         nextMissionWidth = Math.max(210, Math.min(Math.min(560, maxCardW), Math.round(initialMissionWidth + dx)));
         if (missionCardRef.current) missionCardRef.current.style.width = `${nextMissionWidth}px`;
         if (axis === "mission-corner") {
-          nextMissionHeight = Math.max(140, Math.min(maxCardH, Math.round(initialMissionHeight + dy)));
+          nextMissionHeight = Math.max(140, Math.min(maxMissionH, Math.round(initialMissionHeight + dy)));
           if (missionCardRef.current) missionCardRef.current.style.height = `${nextMissionHeight}px`;
         }
         applyLiveZoom(
@@ -991,7 +1004,7 @@ export function LiveStudioWorkbench({
           }),
         );
       } else if (axis === "mission-height") {
-        nextMissionHeight = Math.max(140, Math.min(maxCardH, Math.round(initialMissionHeight + dy)));
+        nextMissionHeight = Math.max(140, Math.min(maxMissionH, Math.round(initialMissionHeight + dy)));
         if (missionCardRef.current) missionCardRef.current.style.height = `${nextMissionHeight}px`;
         applyLiveZoom(
           missionCardContentRef.current,
@@ -1035,6 +1048,11 @@ export function LiveStudioWorkbench({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
+      try {
+        captureTarget.releasePointerCapture?.(pointerId);
+      } catch {
+        // ignore if already released
+      }
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
       if (graphRef.current) graphRef.current.style.pointerEvents = "";
@@ -1088,6 +1106,13 @@ export function LiveStudioWorkbench({
     const parentRect = (card?.offsetParent as HTMLElement | null)?.getBoundingClientRect();
     const startX = startEvent.clientX;
     const startY = startEvent.clientY;
+    const captureTarget = startEvent.currentTarget;
+    const pointerId = startEvent.pointerId;
+    try {
+      captureTarget.setPointerCapture?.(pointerId);
+    } catch {
+      // ignore synthetic events without active pointerId
+    }
     const initial = panel === "right" ? rightOffset : missionOffset;
     const pw = parentRect?.width ?? window.innerWidth;
     const ph = parentRect?.height ?? window.innerHeight;
@@ -1144,6 +1169,11 @@ export function LiveStudioWorkbench({
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
+      try {
+        captureTarget.releasePointerCapture?.(pointerId);
+      } catch {
+        // ignore if already released
+      }
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
       if (graphRef.current) graphRef.current.style.pointerEvents = "";
@@ -2912,6 +2942,100 @@ export function LiveStudioWorkbench({
       isDirectBlindOutageRecovery ||
       isDirectBlindCpuTuning,
   );
+  const observabilityHandlersRef = useRef({
+    onSelect: (svc: string) => {
+      // Clicking the already-selected service toggles deselection cleanly.
+      const nextSvc = svc && svc === canvasSelected ? "" : svc;
+      studio.setService(nextSvc);
+      setSelectedAuthorWire(null);
+      if (nextSvc) {
+        if (!authoring) setSetupPanel("service");
+        else {
+          applyGoalTargetService(nextSvc);
+          if (setupPanel === "mission") setSetupPanel("presets");
+          setBuilderStep("canvas");
+        }
+        setRightCardMode("service");
+        setShowRight(true);
+      }
+    },
+    onDropAuthorChip: (chipId: string, svc: string) => {
+      studio.setService(svc);
+      setSelectedAuthorWire(null);
+      setSetupPanel("presets");
+      setBuilderStep("canvas");
+      setRightCardMode("service");
+      setShowRight(true);
+      authoring?.onApplyBlockChip?.(chipId as AuthorBlockChipId, svc);
+    },
+    onSelectEdge: (edge: { id: string; from: string; to: string }) => {
+      setSelectedAuthorWire({ from: edge.from, to: edge.to });
+      setSetupPanel("presets");
+      setBuilderStep("canvas");
+      setRightCardMode("service");
+      setShowRight(true);
+    },
+    onConnect: connect,
+    onDisconnect: disconnect,
+    onQuickAction: quickAction,
+  });
+  observabilityHandlersRef.current = {
+    onSelect: (svc: string) => {
+      const nextSvc = svc && svc === canvasSelected ? "" : svc;
+      studio.setService(nextSvc);
+      setSelectedAuthorWire(null);
+      if (nextSvc) {
+        if (!authoring) setSetupPanel("service");
+        else {
+          applyGoalTargetService(nextSvc);
+          if (setupPanel === "mission") setSetupPanel("presets");
+          setBuilderStep("canvas");
+        }
+        setRightCardMode("service");
+        setShowRight(true);
+      }
+    },
+    onDropAuthorChip: (chipId: string, svc: string) => {
+      studio.setService(svc);
+      setSelectedAuthorWire(null);
+      setSetupPanel("presets");
+      setBuilderStep("canvas");
+      setRightCardMode("service");
+      setShowRight(true);
+      authoring?.onApplyBlockChip?.(chipId as AuthorBlockChipId, svc);
+    },
+    onSelectEdge: (edge: { id: string; from: string; to: string }) => {
+      setSelectedAuthorWire({ from: edge.from, to: edge.to });
+      setSetupPanel("presets");
+      setBuilderStep("canvas");
+      setRightCardMode("service");
+      setShowRight(true);
+    },
+    onConnect: connect,
+    onDisconnect: disconnect,
+    onQuickAction: quickAction,
+  };
+  const handleObservabilitySelect = useCallback((svc: string) => {
+    observabilityHandlersRef.current.onSelect(svc);
+  }, []);
+  const handleObservabilityDropAuthorChip = useCallback((chipId: string, svc: string) => {
+    observabilityHandlersRef.current.onDropAuthorChip(chipId, svc);
+  }, []);
+  const handleObservabilitySelectEdge = useCallback((edge: { id: string; from: string; to: string }) => {
+    observabilityHandlersRef.current.onSelectEdge(edge);
+  }, []);
+  const handleObservabilityConnect = useCallback((from: string, to: string) => {
+    observabilityHandlersRef.current.onConnect(from, to);
+  }, []);
+  const handleObservabilityDisconnect = useCallback((from: string, to: string) => {
+    observabilityHandlersRef.current.onDisconnect(from, to);
+  }, []);
+  const handleObservabilityQuickAction = useCallback((command: StudioQuickAction) => {
+    observabilityHandlersRef.current.onQuickAction(command);
+  }, []);
+  const hasAuthorBlockChip = Boolean(authoring?.onApplyBlockChip);
+  const hasAuthoring = Boolean(authoring);
+
   const canvasData: Studio = useMemo(() => {
     if (!isBlindDiagnosisActive) return data;
     return {
@@ -3748,22 +3872,7 @@ export function LiveStudioWorkbench({
               <StudioObservability
                 data={canvasData}
                 selected={canvasSelected}
-                onSelect={(svc) => {
-                  // Clicking the already-selected service toggles deselection cleanly.
-                  const nextSvc = svc && svc === canvasSelected ? "" : svc;
-                  studio.setService(nextSvc);
-                  setSelectedAuthorWire(null);
-                  if (nextSvc) {
-                    if (!authoring) setSetupPanel("service");
-                    else {
-                      applyGoalTargetService(nextSvc);
-                      if (setupPanel === "mission") setSetupPanel("presets");
-                      setBuilderStep("canvas");
-                    }
-                    setRightCardMode("service");
-                    setShowRight(true);
-                  }
-                }}
+                onSelect={handleObservabilitySelect}
                 busy={isPreviewMode ? false : busy}
                 canvasOnly
                 defaultView="3D"
@@ -3779,33 +3888,11 @@ export function LiveStudioWorkbench({
                 nodeNames={nodeNames}
                 {...(configuredEdges && configuredEdges.length > 0 ? { configuredEdges } : {})}
                 {...(authorHighlights ? { authorHighlights } : {})}
-                {...(authoring?.onApplyBlockChip
-                  ? {
-                      onDropAuthorChip: (chipId: string, svc: string) => {
-                        studio.setService(svc);
-                        setSelectedAuthorWire(null);
-                        setSetupPanel("presets");
-                        setBuilderStep("canvas");
-                        setRightCardMode("service");
-                        setShowRight(true);
-                        authoring.onApplyBlockChip?.(chipId as AuthorBlockChipId, svc);
-                      },
-                    }
-                  : {})}
-                {...(authoring
-                  ? {
-                      onSelectEdge: (edge: { id: string; from: string; to: string }) => {
-                        setSelectedAuthorWire({ from: edge.from, to: edge.to });
-                        setSetupPanel("presets");
-                        setBuilderStep("canvas");
-                        setRightCardMode("service");
-                        setShowRight(true);
-                      },
-                    }
-                  : {})}
-                onConnect={connect}
-                onDisconnect={disconnect}
-                onQuickAction={quickAction}
+                {...(hasAuthorBlockChip ? { onDropAuthorChip: handleObservabilityDropAuthorChip } : {})}
+                {...(hasAuthoring ? { onSelectEdge: handleObservabilitySelectEdge } : {})}
+                onConnect={handleObservabilityConnect}
+                onDisconnect={handleObservabilityDisconnect}
+                onQuickAction={handleObservabilityQuickAction}
               />
             ) : isBooting ? (
               <div
@@ -4017,12 +4104,12 @@ export function LiveStudioWorkbench({
                 ref={missionCardRef}
                 data-tour="studio-mission"
                 aria-label={t("Lab Mission", "Mục tiêu Lab")}
-                onPointerDown={() => setFrontPanel("mission")}
+                onPointerDown={() => setFrontPanel((prev) => (prev === "mission" ? prev : "mission"))}
                 style={{
                   left: 70 + missionOffset.x,
                   top: 16 + missionOffset.y,
                   width: missionWidth,
-                  maxHeight: `calc(100% - ${Math.max(16, 16 + missionOffset.y) + 172}px)`,
+                  maxHeight: `calc(100% - ${Math.max(16, 16 + missionOffset.y) + (bottomCollapsed ? 28 : bottomHeight + 24)}px)`,
                   ...(missionHeight != null && !missionCollapsed ? { height: missionHeight } : {}),
                 }}
                 className={`pointer-events-auto absolute flex max-h-[calc(100%-2rem)] max-w-[calc(100%-1rem)] flex-col overflow-hidden ${
@@ -4393,6 +4480,7 @@ export function LiveStudioWorkbench({
                     <div
                       role="separator"
                       tabIndex={0}
+                      data-testid="studio-mission-resize-height"
                       aria-orientation="horizontal"
                       aria-label="Resize mission height"
                       aria-valuenow={missionHeight ?? 240}
@@ -4400,7 +4488,10 @@ export function LiveStudioWorkbench({
                       aria-valuemax={640}
                       title={t("Drag to resize height · Double-click to reset", "Kéo để chỉnh chiều cao · Nhấp đúp để đặt lại")}
                       onPointerDown={(event) => startResize("mission-height", event)}
-                      onDoubleClick={() => setMissionHeight(null)}
+                      onDoubleClick={() => {
+                        if (missionCardRef.current) missionCardRef.current.style.height = "";
+                        setMissionHeight(null);
+                      }}
                       onKeyDown={(event) => {
                         if (event.key === "ArrowDown") {
                           event.preventDefault();
@@ -4410,7 +4501,7 @@ export function LiveStudioWorkbench({
                           setMissionHeight((h) => Math.max(140, (h ?? 240) - 20));
                         }
                       }}
-                      className="group absolute inset-x-2 bottom-0 z-10 flex h-2 cursor-row-resize items-end justify-center"
+                      className="group absolute inset-x-2 bottom-0 z-30 flex h-3 cursor-row-resize touch-none select-none items-end justify-center"
                     >
                       <span
                         className={`h-0.5 w-10 rounded-full transition-colors ${
@@ -4425,10 +4516,14 @@ export function LiveStudioWorkbench({
                       title={t("Drag corner to resize · Double-click to reset", "Kéo góc để chỉnh kích thước · Nhấp đúp để đặt lại")}
                       onPointerDown={(event) => startResize("mission-corner", event)}
                       onDoubleClick={() => {
+                        if (missionCardRef.current) {
+                          missionCardRef.current.style.width = "";
+                          missionCardRef.current.style.height = "";
+                        }
                         setMissionWidth(278);
                         setMissionHeight(null);
                       }}
-                      className="absolute right-0 bottom-0 z-20 size-3.5 cursor-nwse-resize"
+                      className="absolute right-0 bottom-0 z-40 size-3.5 cursor-nwse-resize touch-none select-none"
                     />
                   </>
                 )}
@@ -5646,24 +5741,26 @@ export function LiveStudioWorkbench({
             );
           })()}
 
-          <div className={tab === "logs" ? "flex h-full min-h-0 flex-1 flex-col" : "hidden"}>
-            <LiveTerminalConsole
-              data={terminalData}
-              projectName={projectName}
-              isPreviewMode={isPreviewMode && !lastSessionFailed}
-              isBooting={isBooting}
-              waiting={waiting}
-              statusLabel={statusLabel}
-              systemError={terminalSystemError}
-              diagnosticLines={failedDiagnostics}
-              selectedTraceId={inspectedTraceId}
-              onSelectTrace={setInspectedTraceId}
-              faultedServices={isBlindDiagnosisActive ? [] : faultedServices}
-              staticEdges={staticEdgesForBlast}
-              isLight={isLight}
-              studioStyle={studioStyle}
-            />
-          </div>
+          {!bottomCollapsed && tab === "logs" && (
+            <div className="flex h-full min-h-0 flex-1 flex-col">
+              <LiveTerminalConsole
+                data={terminalData}
+                projectName={projectName}
+                isPreviewMode={isPreviewMode && !lastSessionFailed}
+                isBooting={isBooting}
+                waiting={waiting}
+                statusLabel={statusLabel}
+                systemError={terminalSystemError}
+                diagnosticLines={failedDiagnostics}
+                selectedTraceId={inspectedTraceId}
+                onSelectTrace={setInspectedTraceId}
+                faultedServices={isBlindDiagnosisActive ? [] : faultedServices}
+                staticEdges={staticEdgesForBlast}
+                isLight={isLight}
+                studioStyle={studioStyle}
+              />
+            </div>
+          )}
 
           {tab === "snapshots" && (
             <section aria-label="Snapshots and runtime recording" className="space-y-3">

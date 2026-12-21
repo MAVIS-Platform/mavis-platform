@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type * as THREE from "three";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { STUDIO_STYLES, type StudioNodeVisualPalette, type StudioStyleId } from "./studio-styles";
@@ -2046,54 +2046,53 @@ function buildServiceRig(
     }
   }
 
-  // Rounded Chamfered Selection / Drop-Target / Fault Boundary Halo around Pedestal
-  let halo: THREE.Mesh | undefined;
-  if (node.isSelected || node.isDropTarget || node.isCritical || node.isWarning) {
-    const haloColor = node.isCritical
-      ? "#f43f5e"
-      : node.isWarning
-        ? "#f59e0b"
-        : node.isDropTarget
-          ? "#10b981"
-          : styleId === "control"
-            ? "#38bdf8"
-            : "#0284c7";
-    const outerW = plinthW + 0.18;
-    const outerD = plinthD + 0.18;
-    const innerW = plinthW + 0.06;
-    const innerD = plinthD + 0.06;
-    const makeRoundedPath = (w: number, d: number, r: number) => {
-      const hw = w / 2;
-      const hd = d / 2;
-      const p = new T.Shape();
-      p.moveTo(-hw + r, -hd);
-      p.lineTo(hw - r, -hd);
-      p.quadraticCurveTo(hw, -hd, hw, -hd + r);
-      p.lineTo(hw, hd - r);
-      p.quadraticCurveTo(hw, hd, hw - r, hd);
-      p.lineTo(-hw + r, hd);
-      p.quadraticCurveTo(-hw, hd, -hw, hd - r);
-      p.lineTo(-hw, -hd + r);
-      p.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
-      return p;
-    };
-    const outerShape = makeRoundedPath(outerW, outerD, 0.16);
-    const hole = makeRoundedPath(innerW, innerD, 0.12);
-    outerShape.holes.push(hole);
+  // Always allocate the lightweight halo mesh so selection/drop-target toggles update in-place
+  // with zero scene rebuild or GLSL shader recompilation.
+  const haloColor = node.isCritical
+    ? "#f43f5e"
+    : node.isWarning
+      ? "#f59e0b"
+      : node.isDropTarget
+        ? "#10b981"
+        : styleId === "control"
+          ? "#38bdf8"
+          : "#0284c7";
+  const outerW = plinthW + 0.18;
+  const outerD = plinthD + 0.18;
+  const innerW = plinthW + 0.06;
+  const innerD = plinthD + 0.06;
+  const makeRoundedPath = (w: number, d: number, r: number) => {
+    const hw = w / 2;
+    const hd = d / 2;
+    const p = new T.Shape();
+    p.moveTo(-hw + r, -hd);
+    p.lineTo(hw - r, -hd);
+    p.quadraticCurveTo(hw, -hd, hw, -hd + r);
+    p.lineTo(hw, hd - r);
+    p.quadraticCurveTo(hw, hd, hw - r, hd);
+    p.lineTo(-hw + r, hd);
+    p.quadraticCurveTo(-hw, hd, -hw, hd - r);
+    p.lineTo(-hw, -hd + r);
+    p.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
+    return p;
+  };
+  const outerShape = makeRoundedPath(outerW, outerD, 0.16);
+  const hole = makeRoundedPath(innerW, innerD, 0.12);
+  outerShape.holes.push(hole);
 
-    const haloGeo = new T.ShapeGeometry(outerShape, 8);
-    const haloMat = new T.MeshBasicMaterial({
-      color: new T.Color(haloColor),
-      side: T.DoubleSide,
-      transparent: true,
-      opacity: node.isSelected || node.isDropTarget ? 0.72 : 0.36,
-    });
-    halo = new T.Mesh(haloGeo, haloMat);
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.016;
-    halo.userData = { serviceId: node.id };
-    group.add(halo);
-  }
+  const haloGeo = new T.ShapeGeometry(outerShape, 8);
+  const haloMat = new T.MeshBasicMaterial({
+    color: new T.Color(haloColor),
+    side: T.DoubleSide,
+    transparent: true,
+    opacity: node.isSelected || node.isDropTarget ? 0.72 : 0.36,
+  });
+  const halo: THREE.Mesh = new T.Mesh(haloGeo, haloMat);
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 0.016;
+  halo.visible = Boolean(node.isSelected || node.isDropTarget || node.isCritical || node.isWarning);
+  halo.userData = { serviceId: node.id };
+  group.add(halo);
 
   // Crisp 3D Floating Service Pill Sprite + subtle vertical anchor pin tying label to its exact block
   const labelSprite = createNodeLabelSprite(T, node, styleId, maxAnisotropy);
@@ -2614,7 +2613,7 @@ function disposeObjectTree(T: ThreeModule, obj: THREE.Object3D) {
   });
 }
 
-export function StudioThreeStage({
+export const StudioThreeStage = memo(function StudioThreeStage({
   nodes,
   edges,
   deckBounds,
@@ -2648,6 +2647,8 @@ export function StudioThreeStage({
   const tourBoxRef = useRef<HTMLDivElement>(null);
   const hoveredServiceRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef("");
+  const labelsDirtyRef = useRef(true);
+  const lastLabelPaintMsRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [dropHoverService, setDropHoverService] = useState<string | null>(null);
   const [engineReady, setEngineReady] = useState(false);
@@ -2803,9 +2804,11 @@ export function StudioThreeStage({
           return;
         }
 
-        // Minimum 1.5x supersampling eliminates soft/aliased 3D edges even on standard 100%-DPI monitors.
-        const livePixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2);
+        // Cap pixel ratio at 1.5x to keep integrated GPUs/laptops crisp without fill-rate stalls.
+        const livePixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 1.5);
         renderer.setPixelRatio(livePixelRatio);
+        // Disable synchronous GLSL shader log readbacks in production (eliminates 1-2s driver stalls).
+        renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";
         renderer.shadowMap.enabled = true;
         renderer.shadowMap.type = T.PCFSoftShadowMap;
         renderer.shadowMap.autoUpdate = false;
@@ -2843,7 +2846,7 @@ export function StudioThreeStage({
         const syncLabelCanvasSize = (w: number, h: number) => {
           const lc = labelCanvasRef.current;
           if (!lc) return;
-          const labelDpr = Math.min(Math.max(window.devicePixelRatio || 1, 2), 3);
+          const labelDpr = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
           const nextW = Math.max(1, Math.round(w * labelDpr));
           const nextH = Math.max(1, Math.round(h * labelDpr));
           if (lc.width !== nextW) lc.width = nextW;
@@ -2859,8 +2862,8 @@ export function StudioThreeStage({
         const key = new T.DirectionalLight(0xffffff, 1.42);
         key.position.set(6.5, 11, 7.5);
         key.castShadow = true;
-        key.shadow.mapSize.width = 2048;
-        key.shadow.mapSize.height = 2048;
+        key.shadow.mapSize.width = 1024;
+        key.shadow.mapSize.height = 1024;
         key.shadow.camera.near = 1;
         key.shadow.camera.far = 32;
         key.shadow.camera.left = -7.5;
@@ -2898,9 +2901,12 @@ export function StudioThreeStage({
             syncLabelCanvasSize(w, h);
             perspCam.aspect = w / h;
             perspCam.updateProjectionMatrix();
+            labelsDirtyRef.current = true;
             if (!contextLost && !renderer.getContext().isContextLost()) {
               renderer.render(scene, perspCam);
               paintLive2DLabels(liveCamRef.current.zoom);
+              labelsDirtyRef.current = false;
+              lastLabelPaintMsRef.current = performance.now();
             }
           });
         });
@@ -3221,6 +3227,7 @@ export function StudioThreeStage({
         const animate = (now: number) => {
           if (cancelled) return;
           rafId = requestAnimationFrame(animate);
+          if (typeof document !== "undefined" && document.hidden) return;
           const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
           lastTime = now;
 
@@ -3318,18 +3325,31 @@ export function StudioThreeStage({
           }
           layoutLabelsForCamera(live.yaw, clampedPitch, live.zoom);
 
-          if (!contextLost && !renderer.getContext().isContextLost()) {
-            renderer.render(scene, perspCam);
-            paintLive2DLabels(live.zoom);
-          }
-
-          // Update invisible projected bounding box for Guided Tour step 2 only once camera has settled (zero layout reflow during zoom/orbit)
           const isCameraSettling =
             Math.abs(target.zoom - live.zoom) > 0.004 ||
             Math.abs(target.yaw - live.yaw) > 0.002 ||
             Math.abs(target.pitch - live.pitch) > 0.002 ||
             Math.abs(target.panX - live.panX) > 0.5 ||
             Math.abs(target.panY - live.panY) > 0.5;
+          const isInsetSettling = Math.abs(insetTarget - smoothedInsetRef.current) > 0.5;
+          const shouldPaintLabels =
+            labelsDirtyRef.current ||
+            isCameraSettling ||
+            isInsetSettling ||
+            Boolean(dragRef.current) ||
+            isWheeling ||
+            now - lastLabelPaintMsRef.current >= 150;
+
+          if (!contextLost && !renderer.getContext().isContextLost()) {
+            renderer.render(scene, perspCam);
+            if (shouldPaintLabels) {
+              paintLive2DLabels(live.zoom);
+              labelsDirtyRef.current = false;
+              lastLabelPaintMsRef.current = now;
+            }
+          }
+
+          // Update invisible projected bounding box for Guided Tour step 2 only once camera has settled (zero layout reflow during zoom/orbit)
           const tourBox = tourBoxRef.current;
           const rigs = nodeRigsRef.current;
           if (tourBox && rigs.length > 0 && !dragRef.current && !isWheeling && !isCameraSettling) {
@@ -3430,12 +3450,11 @@ export function StudioThreeStage({
 
     const sceneSignature = [
       styleId,
-      dropHoverService ?? "",
       `${deckBounds.minX},${deckBounds.maxX},${deckBounds.minZ},${deckBounds.maxZ}`,
       nodes
         .map(
           (n) =>
-            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}${n.isSelected ? 1 : 0}${n.isDropTarget ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 25) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 25) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 25) : ""}|${n.badgeOverride ?? ""}|${n.palette.accent}`,
+            `${n.id}|${n.label}|${n.archetype}|${n.tier ?? ""}|${n.wx}|${n.wz}|${n.replicas}|${n.isStopped ? 1 : 0}${n.isPaused ? 1 : 0}${n.isCritical ? 1 : 0}${n.isWarning ? 1 : 0}|${n.cpuPct != null ? Math.round(n.cpuPct / 25) : ""}|${n.ramPct != null ? Math.round(n.ramPct / 25) : ""}|${n.cpuThrottlePct ?? ""}|${n.cpuQuotaUtilPct != null ? Math.round(n.cpuQuotaUtilPct / 25) : ""}|${n.badgeOverride ?? ""}`,
         )
         .sort()
         .join(";"),
@@ -3900,7 +3919,50 @@ export function StudioThreeStage({
     if (rendererRef.current) {
       rendererRef.current.shadowMap.needsUpdate = true;
     }
-  }, [engineReady, nodes, edges, deckBounds, styleId, dropHoverService]);
+    labelsDirtyRef.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [engineReady, nodes, edges, deckBounds, styleId]);
+
+  // Update selection / drop-target halos and 2D pill metadata in-place (zero disposal or shader recompile).
+  useEffect(() => {
+    if (!engineReady || nodeRigsRef.current.length === 0) return;
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    for (const rig of nodeRigsRef.current) {
+      const node = nodeById.get(rig.id);
+      if (!node) continue;
+      const isDrop = dropHoverService === node.id || node.isDropTarget;
+      const visible = Boolean(node.isSelected || isDrop || node.isCritical || node.isWarning);
+      if (rig.halo) {
+        rig.halo.visible = visible;
+        const mat = rig.halo.material as THREE.MeshBasicMaterial;
+        const haloColor = node.isCritical
+          ? "#f43f5e"
+          : node.isWarning
+            ? "#f59e0b"
+            : isDrop
+              ? "#10b981"
+              : styleId === "control"
+                ? "#38bdf8"
+                : "#0284c7";
+        mat.color.set(haloColor);
+        mat.opacity = node.isSelected || isDrop ? 0.72 : 0.36;
+      }
+      rig.labelMeta.isSelected = node.isSelected;
+      rig.labelMeta.pillBg = node.palette.pillBg;
+      rig.labelMeta.pillStroke = node.palette.pillStroke;
+      rig.labelMeta.pillChipBg = node.palette.pillChipBg;
+      rig.labelMeta.pillTextFill = node.palette.pillTextFill;
+      rig.labelMeta.pillCountFill = node.palette.pillCountFill;
+      rig.labelPriority = node.isSelected
+        ? 3
+        : node.isCritical
+          ? 2
+          : node.isWarning
+            ? 1
+            : 0;
+    }
+    labelsDirtyRef.current = true;
+  }, [engineReady, nodes, dropHoverService, styleId]);
 
   useEffect(() => {
     const use2DOverlay = Boolean(labelCanvasRef.current);
@@ -3913,6 +3975,7 @@ export function StudioThreeStage({
         edge.badgeSprite.visible = !use2DOverlay && showEdgeTags;
       }
     }
+    labelsDirtyRef.current = true;
   }, [engineReady, showNodeTags, showEdgeTags]);
 
   function raycastServiceAt(clientX: number, clientY: number): string | null {
@@ -4182,6 +4245,7 @@ export function StudioThreeStage({
       )}
       <div
         ref={containerRef}
+        data-no-translate
         className={`absolute inset-0 z-10 overflow-hidden transition-opacity duration-200 ${
           engineReady ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
@@ -4191,7 +4255,6 @@ export function StudioThreeStage({
         data-tour={engineReady ? "studio-services-graph" : undefined}
         className="pointer-events-none absolute"
       />
-
       <canvas
         key={webglRecoveryEpoch}
         ref={canvasRef}
@@ -4393,4 +4456,4 @@ export function StudioThreeStage({
     </div>
     </>
   );
-}
+});

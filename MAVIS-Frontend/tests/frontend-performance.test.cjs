@@ -545,6 +545,8 @@ test("performance: DOM translation visits changed subtrees, restores English, an
   const notify = (records) => observer.callback(records);
   AutoDomTranslator({ locale: "vi" });
   const cleanup = effect();
+  assert.equal(visited, 0, "initial full-body sweep is deferred to the next animation frame");
+  flush();
   assert.equal(visited, 1000);
   visited = 0;
   const target = body.children[0].children[0];
@@ -580,6 +582,7 @@ test("performance: DOM translation visits changed subtrees, restores English, an
   assert.equal(observer.active, false);
   AutoDomTranslator({ locale: "en" });
   effect();
+  flush();
   assert.equal(target.nodeValue, "New password");
   assert.equal(body.children[1].children[0].nodeValue, "Password");
   assert.equal(added.getAttribute("title"), "Confirm password");

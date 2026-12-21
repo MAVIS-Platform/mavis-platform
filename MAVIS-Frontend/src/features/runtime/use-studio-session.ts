@@ -358,6 +358,55 @@ export function useStudioSession(sessionId: string) {
         setSseRetryNonce((n) => n + 1);
       }
     };
+    let telemetryFlushTimer: number | null = null;
+    let pendingTelemetryPayload: {
+      telemetry: NonNullable<StudioState["telemetry"]>;
+      telemetryReceivedAt?: string | undefined;
+      executionStatus?: string | undefined;
+      frames: Array<NonNullable<StudioState["telemetryHistory"]>[number]>;
+    } | null = null;
+    const flushPendingTelemetry = () => {
+      telemetryFlushTimer = null;
+      const pending = pendingTelemetryPayload;
+      pendingTelemetryPayload = null;
+      if (!pending || disposed) return;
+      let shouldSyncState = false;
+      queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], (prev) => {
+        if (!prev) return prev;
+        const previousObservedAt = prev.telemetry?.observedAt;
+        const nextObservedAt = pending.telemetry.observedAt;
+        if (!shouldAcceptTelemetryFrame(previousObservedAt, nextObservedAt)) return prev;
+        const nextHistory =
+          pending.frames.length > 0
+            ? [...(prev.telemetryHistory ?? []), ...pending.frames].slice(-60)
+            : prev.telemetryHistory;
+        const nextStatus =
+          typeof pending.executionStatus === "string" && pending.executionStatus.trim()
+            ? pending.executionStatus.trim()
+            : prev.executionStatus;
+        if (
+          nextStatus !== prev.executionStatus ||
+          ((prev.executionStatus === "ALLOCATED" ||
+            prev.executionStatus === "QUEUED" ||
+            prev.executionStatus === "READY_FOR_DISPATCH") &&
+            pending.telemetry.services.some((svc) => svc.runningReplicas > 0))
+        ) {
+          shouldSyncState = true;
+        }
+        return {
+          ...prev,
+          executionStatus: nextStatus,
+          telemetry: pending.telemetry,
+          ...(pending.telemetryReceivedAt
+            ? { telemetryReceivedAt: pending.telemetryReceivedAt }
+            : {}),
+          ...(nextHistory ? { telemetryHistory: nextHistory } : {}),
+        };
+      });
+      if (shouldSyncState) {
+        void queryClient.invalidateQueries({ queryKey: ["api", "studioState", { sessionId }] });
+      }
+    };
     const onTelemetry = (event: MessageEvent<string>) => {
       try {
         const payload = JSON.parse(event.data) as {
@@ -382,41 +431,39 @@ export function useStudioSession(sessionId: string) {
         const parsedFrame = payload.frame
           ? contracts.studioState.output.shape.telemetryHistory.unwrap().element.safeParse(payload.frame)
           : null;
-        let shouldSyncState = false;
-        queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], (prev) => {
-          if (!prev) return prev;
-          const previousObservedAt = prev.telemetry?.observedAt;
-          const nextObservedAt = nextTelemetry.observedAt;
-          if (!shouldAcceptTelemetryFrame(previousObservedAt, nextObservedAt)) return prev;
-          const nextHistory =
-            parsedFrame?.success
-              ? [...(prev.telemetryHistory ?? []).slice(-59), parsedFrame.data]
-              : prev.telemetryHistory;
-          const nextStatus =
-            typeof payload.executionStatus === "string" && payload.executionStatus.trim()
-              ? payload.executionStatus.trim()
-              : prev.executionStatus;
-          if (
-            nextStatus !== prev.executionStatus ||
-            ((prev.executionStatus === "ALLOCATED" ||
-              prev.executionStatus === "QUEUED" ||
-              prev.executionStatus === "READY_FOR_DISPATCH") &&
-              nextTelemetry.services.some((svc) => svc.runningReplicas > 0))
-          ) {
-            shouldSyncState = true;
-          }
-          return {
-            ...prev,
-            executionStatus: nextStatus,
+        if (!pendingTelemetryPayload) {
+          pendingTelemetryPayload = {
             telemetry: nextTelemetry,
-            ...(payload.telemetryReceivedAt
-              ? { telemetryReceivedAt: payload.telemetryReceivedAt }
-              : {}),
-            ...(nextHistory ? { telemetryHistory: nextHistory } : {}),
+            telemetryReceivedAt: payload.telemetryReceivedAt,
+            executionStatus: payload.executionStatus,
+            frames: parsedFrame?.success ? [parsedFrame.data] : [],
           };
-        });
-        if (shouldSyncState) {
-          void queryClient.invalidateQueries({ queryKey: ["api", "studioState", { sessionId }] });
+        } else {
+          if (shouldAcceptTelemetryFrame(pendingTelemetryPayload.telemetry.observedAt, nextTelemetry.observedAt)) {
+            pendingTelemetryPayload.telemetry = nextTelemetry;
+            if (payload.telemetryReceivedAt) {
+              pendingTelemetryPayload.telemetryReceivedAt = payload.telemetryReceivedAt;
+            }
+          }
+          if (payload.executionStatus) {
+            pendingTelemetryPayload.executionStatus = payload.executionStatus;
+          }
+          if (parsedFrame?.success) {
+            pendingTelemetryPayload.frames.push(parsedFrame.data);
+          }
+        }
+        const statusChanged =
+          typeof payload.executionStatus === "string" &&
+          payload.executionStatus.trim() &&
+          payload.executionStatus.trim() !== executionStatus;
+        if (statusChanged) {
+          if (telemetryFlushTimer !== null) {
+            window.clearTimeout(telemetryFlushTimer);
+            telemetryFlushTimer = null;
+          }
+          flushPendingTelemetry();
+        } else if (telemetryFlushTimer === null) {
+          telemetryFlushTimer = window.setTimeout(flushPendingTelemetry, 200);
         }
       } catch {
         // Ignore malformed frame; fallback polling keeps state consistent.
@@ -458,6 +505,11 @@ export function useStudioSession(sessionId: string) {
     return () => {
       disposed = true;
       clearTimers();
+      if (telemetryFlushTimer !== null) {
+        window.clearTimeout(telemetryFlushTimer);
+        telemetryFlushTimer = null;
+      }
+      pendingTelemetryPayload = null;
       if (typeof document !== "undefined") {
         document.removeEventListener("visibilitychange", onVisibilityResume);
       }

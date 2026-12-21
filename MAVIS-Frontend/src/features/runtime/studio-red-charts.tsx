@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import type { Response } from "@/lib/api/contracts";
 import { useLocale } from "@/lib/i18n/locale-context";
 
@@ -456,7 +457,7 @@ function SvgSeriesCard({
   );
 }
 
-export function StudioRedCharts({
+export const StudioRedCharts = memo(function StudioRedCharts({
   history,
   actions,
   serviceGraph,
@@ -675,9 +676,9 @@ export function StudioRedCharts({
       })()}
     </div>
   );
-}
+});
 
-export function TraceWaterfallPanel({
+export const TraceWaterfallPanel = memo(function TraceWaterfallPanel({
   spans,
   interactions,
   faultedServices,
@@ -790,4 +791,4 @@ export function TraceWaterfallPanel({
       </div>
     </div>
   );
-}
+});

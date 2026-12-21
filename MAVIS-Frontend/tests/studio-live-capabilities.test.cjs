@@ -950,8 +950,8 @@ test("3D WebGL stage uses right-drag orbit, left-drag block movement, and camera
   assert.ok(stageSrc.includes("onMoveNode"), "3D stage must persist dragged block offset via onMoveNode");
   // Scene rebuild effect must NOT depend on hoveredService (prevents lag on mouse hover)
   assert.ok(
-    stageSrc.includes("[engineReady, nodes, edges, deckBounds, styleId, dropHoverService]"),
-    "Three.js scene rebuild must not re-run on hoveredService",
+    stageSrc.includes("[engineReady, nodes, edges, deckBounds, styleId]"),
+    "Three.js scene rebuild must not re-run on hoveredService or dropHoverService",
   );
   // Camera-independent worldPoints keeps orbit at 60fps without rebuilding WebGL meshes
   const threeNodesBlock = obsSrc.slice(
@@ -2284,7 +2284,7 @@ test("Studio crisp 3D labels, MSSV snapshot watermark, WebP encoding, and struct
   );
   assert.ok(stage.includes("LinearMipmapLinearFilter"));
   assert.ok(stage.includes("Math.min(1.75, camDepth / 11.4)"));
-  assert.ok(stage.includes("Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2)"));
+  assert.ok(stage.includes("Math.min(Math.max(window.devicePixelRatio || 1, 1), 1.5)"));
   assert.ok(obs.includes("stampSnapshotWatermark"));
   assert.ok(obs.includes('toDataURL("image/webp", 0.92)'));
   assert.ok(evidence.includes("data:image/webp;base64,"));
@@ -2565,9 +2565,9 @@ test("3D Sharpness Overhaul + Remaining UX Fixes: 2D vector tags, 1.5x SSAA, 1.5
     "utf8",
   );
 
-  // Layer 1 & 2: supersampled WebGL + 2048 shadows + calibrated contrast + pixel-exact 2D vector label overlay
-  assert.ok(stage.includes("Math.min(Math.max(window.devicePixelRatio || 1, 1.5), 2)"));
-  assert.ok(stage.includes("key.shadow.mapSize.width = 2048"));
+  // Layer 1 & 2: capped DPR WebGL + 1024 shadows + calibrated contrast + pixel-exact 2D vector label overlay
+  assert.ok(stage.includes("Math.min(Math.max(window.devicePixelRatio || 1, 1), 1.5)"));
+  assert.ok(stage.includes("key.shadow.mapSize.width = 1024"));
   assert.ok(stage.includes("toneMapped: false"));
   assert.ok(stage.includes("data-studio-label-canvas"));
   assert.ok(stage.includes("renderSharp2DLabels"));
@@ -4552,4 +4552,78 @@ test("Smart scenario endpoint auto-picker uses greedy set cover to cover all rea
   );
   assert.ok(workbenchSrc.includes('data-testid="studio-probe-coverage-badge"'));
   assert.ok(workbenchSrc.includes('data-testid="studio-auto-cover-apis-btn"'));
+});
+
+test("Studio 3D perf invariants: click selection never triggers shader rebuild, hidden tab skips render, and debug probe is gone", () => {
+  const threeSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"),
+    "utf8",
+  );
+  // Extract sceneSignature block
+  const sigMatch = threeSrc.match(/const sceneSignature = \[([\s\S]*?)\]\.join\("#"\);/);
+  assert.ok(sigMatch, "sceneSignature array must exist");
+  const sigBlock = sigMatch[1];
+  assert.ok(!sigBlock.includes("isSelected"), "sceneSignature must not include isSelected (prevents full rebuild/shader recompile on click)");
+  assert.ok(!sigBlock.includes("isDropTarget"), "sceneSignature must not include isDropTarget");
+  assert.ok(!sigBlock.includes("dropHoverService"), "sceneSignature must not include dropHoverService");
+  assert.ok(!sigBlock.includes("palette.accent"), "sceneSignature must not include palette.accent");
+
+  // Disable synchronous GLSL log readbacks in production
+  assert.ok(threeSrc.includes('renderer.debug.checkShaderErrors = process.env.NODE_ENV !== "production";'));
+  // Pause WebGL/2D work when tab is hidden
+  assert.ok(threeSrc.includes("if (typeof document !== \"undefined\" && document.hidden) return;"));
+  // In-place halo update without full disposal
+  assert.ok(threeSrc.includes("rig.halo.visible = visible;"));
+  // Debug probe removed & teammate panel-inset fitScale/effDist preserved
+  assert.ok(!threeSrc.includes("INSET:{rightPanelInsetPx}"));
+  assert.ok(threeSrc.includes("const fitScale =") && threeSrc.includes("effDist = dist * fitScale;"));
+});
+
+test("StudioObservability memoizes stage, caches model/impact queries, and skips hidden SVG tree in WebGL mode", () => {
+  const obsSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
+    "utf8",
+  );
+  assert.ok(obsSrc.includes("export const StudioObservability = memo("));
+  assert.ok(obsSrc.includes("staleTime: 120_000"));
+  assert.ok(obsSrc.includes("{!webglActive && ("));
+  assert.ok(obsSrc.includes("onMoveNode={handleThreeMoveNode}"));
+  assert.ok(obsSrc.includes("onSelect={handleThreeSelect}"));
+  assert.ok(obsSrc.includes("onDropTool={handleThreeDropTool}"));
+  assert.ok(obsSrc.includes("data-no-translate"));
+});
+
+test("Lab Mission height resize uses pointer capture, dynamic maxHeight, dblclick style reset, and stable callbacks", () => {
+  const wbSrc = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  assert.ok(wbSrc.includes('data-testid="studio-mission-resize-height"'));
+  assert.ok(wbSrc.includes('aria-label="Resize mission height"'));
+  assert.ok(wbSrc.includes("captureTarget.setPointerCapture?.(pointerId);"));
+  assert.ok(wbSrc.includes("captureTarget.releasePointerCapture?.(pointerId);"));
+  assert.ok(!wbSrc.includes("16 + missionOffset.y) + 172"), "Must not use hardcoded + 172 maxHeight clearance");
+  assert.ok(wbSrc.includes('missionCardRef.current.style.height = "";'));
+  assert.ok(wbSrc.includes("const handleObservabilitySelect = useCallback("));
+  assert.ok(wbSrc.includes("onSelect={handleObservabilitySelect}"));
+  assert.match(wbSrc, /\{!bottomCollapsed && tab === "logs" && \(/);
+});
+
+test("buildStudentExerciseInstructions never outputs raw target-service placeholder when service is omitted", () => {
+  const { buildStudentExerciseInstructions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  for (const locale of ["vi", "en"]) {
+    const changeImpact = buildStudentExerciseInstructions({
+      exerciseType: "CHANGE_IMPACT",
+      locale,
+      targetAction: { action: "PAUSE", service: "" },
+    });
+    assert.ok(!/\btarget-service\b/i.test(changeImpact), `CHANGE_IMPACT (${locale}) leaked target-service: ${changeImpact}`);
+
+    const cpuThrottle = buildStudentExerciseInstructions({
+      exerciseType: "CONFIG_REGRESSION",
+      locale,
+      targetAction: { action: "THROTTLE_CPU", service: "", cpuPercent: 25 },
+    });
+    assert.ok(!/\btarget-service\b/i.test(cpuThrottle), `CONFIG_REGRESSION (${locale}) leaked target-service: ${cpuThrottle}`);
+  }
 });

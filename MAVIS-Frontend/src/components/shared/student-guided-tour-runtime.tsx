@@ -94,9 +94,9 @@ export function StudentGuidedTourRuntime({
     }
   }, [hydrated, isStudent, user?.id]);
 
-  // Reuse the already-cached workspaces list for students; defer deep syllabus/assignment fetches until Hub or Tour opens.
+  // Defer workspaces & deep syllabus/assignment fetches until Hub or Tour actually opens so pages like /studio-live make zero extra requests.
   const shouldLoadContext = isStudent && (hubOpen || activeTour !== null);
-  const workspacesQuery = useApiQuery("workspaces", {}, { enabled: isStudent });
+  const workspacesQuery = useApiQuery("workspaces", {}, { enabled: shouldLoadContext, staleTime: 120_000 });
   const workspaces = workspacesQuery.data ?? [];
 
   const urlWorkspaceId = searchParams.get("workspace") ?? "";

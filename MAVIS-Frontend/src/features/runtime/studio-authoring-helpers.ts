@@ -1142,7 +1142,14 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
           : []
     ).filter((a) => a.service && (a.action === "PAUSE" || a.action === "STOP"));
     const isMultiTarget = impactTargets.length > 1;
-    const svc = impactTargets[0]?.service || targetAction?.service || "target-service";
+    const svc =
+      impactTargets[0]?.service ||
+      targetAction?.service ||
+      rules?.find((r) => r.metric === "TRACE_EDGE" && r.target)?.target ||
+      stoppedServices[0] ||
+      "";
+    const targetPhraseVi = svc ? `service ${svc}` : "service mục tiêu";
+    const targetPhraseEn = svc ? svc : "the target service";
     const act = impactTargets[0]?.action === "STOP" ? "STOP" : "PAUSE";
     const recoverAct = act === "STOP" ? "START" : "RESUME";
     const multiSpecVi = impactTargets
@@ -1164,23 +1171,23 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       const step1 = predictionRequired
         ? isMultiTarget
           ? `1. Quan sát sơ đồ 3D và Trace sống lúc hệ thống đang khỏe để phân biệt service ảnh hưởng trực tiếp (Tầng 1) và lan truyền (Tầng 2+) khi ${impactTargets.length} service (${multiTargetNames}) gặp sự cố đồng thời, rồi bấm Khóa dự đoán.`
-          : `1. Quan sát sơ đồ 3D và Trace sống lúc hệ thống đang khỏe, chọn các service gọi ngược vào ${svc} sẽ bị kéo lỗi (phân tầng Trực tiếp / Lan truyền) rồi bấm Khóa dự đoán.`
-        : `1. Quan sát sơ đồ phụ thuộc 3D và Trace sống để nắm các nhánh đang gọi vào ${isMultiTarget ? multiTargetNames : svc} ở trạng thái bình thường.`;
+          : `1. Quan sát sơ đồ 3D và Trace sống lúc hệ thống đang khỏe, chọn các service gọi ngược vào ${svc || "service mục tiêu"} sẽ bị kéo lỗi (phân tầng Trực tiếp / Lan truyền) rồi bấm Khóa dự đoán.`
+        : `1. Quan sát sơ đồ phụ thuộc 3D và Trace sống để nắm các nhánh đang gọi vào ${isMultiTarget ? multiTargetNames : svc || "service mục tiêu"} ở trạng thái bình thường.`;
       const extraVi = extraRulesNote ? ` Yêu cầu bổ sung: ${extraRulesNote}.` : "";
       const lines = [
         isMultiTarget
           ? `Mục tiêu: Kiểm chứng phạm vi lan truyền đồng thời${apiClause} khi ${multiSpecVi}.`
-          : `Mục tiêu: Kiểm chứng phạm vi lan truyền sự cố${apiClause} khi ${actLabel} service ${svc}.`,
+          : `Mục tiêu: Kiểm chứng phạm vi lan truyền sự cố${apiClause} khi ${actLabel} ${targetPhraseVi}.`,
         step1,
         isMultiTarget
           ? `2. Thực hiện lần lượt ${multiSpecVi}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream để đối chiếu dự đoán.${extraVi}`
-          : `2. Thực hiện ${act} trên ${svc}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream để đối chiếu dự đoán.${extraVi}`,
+          : `2. Thực hiện ${act} trên ${svc || "service mục tiêu"}, sau đó theo dõi tỉ lệ lỗi và luồng trace đổi màu trên các service upstream để đối chiếu dự đoán.${extraVi}`,
       ];
       if (hasSlaRecovery) {
         lines.push(
           isMultiTarget
             ? `3. Sau khi ghi nhận sự cố lan truyền, khôi phục toàn bộ ${multiTargetNames} để đưa hệ thống về SLA (${slaParts.join(" và ")}).`
-            : `3. Sau khi ghi nhận sự cố lan truyền, ${recoverLabel} service ${svc} để đưa hệ thống về SLA (${slaParts.join(" và ")}).`,
+            : `3. Sau khi ghi nhận sự cố lan truyền, ${recoverLabel} ${targetPhraseVi} để đưa hệ thống về SLA (${slaParts.join(" và ")}).`,
           "4. Chụp snapshot Trước/Sau hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.",
         );
       } else {
@@ -1198,23 +1205,23 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     const step1 = predictionRequired
       ? isMultiTarget
         ? `1. Inspect the 3D dependency graph and healthy live Traces to separate direct (Hop 1) vs cascading (Hop 2+) callers impacted if ${impactTargets.length} services (${multiTargetNames}) fail together, then lock your prediction.`
-        : `1. Inspect the 3D dependency graph and healthy live Traces, select every upstream service affected if ${svc} fails (tagging Direct vs Cascading priority), and lock your prediction.`
-      : `1. Inspect the 3D dependency graph and live Traces to identify callers depending on ${isMultiTarget ? multiTargetNames : svc} under healthy traffic.`;
+        : `1. Inspect the 3D dependency graph and healthy live Traces, select every upstream service affected if ${targetPhraseEn} fails (tagging Direct vs Cascading priority), and lock your prediction.`
+      : `1. Inspect the 3D dependency graph and live Traces to identify callers depending on ${isMultiTarget ? multiTargetNames : targetPhraseEn} under healthy traffic.`;
     const extraEn = extraRulesNote ? ` Additional requirements: ${extraRulesNote}.` : "";
     const lines = [
       isMultiTarget
         ? `Goal: Verify the combined blast radius${apiClause} when executing ${multiSpecEn}.`
-        : `Goal: Verify the blast radius${apiClause} when ${svc} is ${actVerb}.`,
+        : `Goal: Verify the blast radius${apiClause} when ${targetPhraseEn} is ${actVerb}.`,
       step1,
       isMultiTarget
         ? `2. Execute ${multiSpecEn} and observe real error propagation across upstream traces to validate your prediction.${extraEn}`
-        : `2. Execute ${act} on ${svc} and observe real error propagation across upstream traces to validate your prediction.${extraEn}`,
+        : `2. Execute ${act} on ${targetPhraseEn} and observe real error propagation across upstream traces to validate your prediction.${extraEn}`,
     ];
     if (hasSlaRecovery) {
       lines.push(
         isMultiTarget
           ? `3. After observing fault propagation, recover ${multiTargetNames} to restore SLA (${slaPartsEn.join(" and ")}).`
-          : `3. After observing fault propagation, execute ${recoverAct} on ${svc} to restore SLA (${slaPartsEn.join(" and ")}).`,
+          : `3. After observing fault propagation, execute ${recoverAct} on ${targetPhraseEn} to restore SLA (${slaPartsEn.join(" and ")}).`,
         "4. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.",
       );
     } else {
@@ -1227,7 +1234,9 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
 
   if (resolvedType === "SCALE_UNDER_LOAD") {
     const scaleTargets = minReplicas.filter((r) => r.service && r.count >= 2);
-    const svc = scaleTargets[0]?.service || targetAction?.service || "target-service";
+    const svc = scaleTargets[0]?.service || targetAction?.service || "";
+    const scaleTargetVi = svc || "service mục tiêu";
+    const scaleTargetEn = svc || "the target service";
     const count = Math.max(2, scaleTargets[0]?.count ?? targetAction?.replicas ?? 2);
     const isMultiScale = scaleTargets.length > 1;
     const multiTargetList = scaleTargets.map((r) => `${r.service} (>= ${r.count}x)`).join(", ");
@@ -1244,11 +1253,11 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
       return [
         isMultiScale
           ? `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${scaleTargets.length} service: ${multiTargetList}.`
-          : `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${svc}.`,
+          : `Mục tiêu: Xử lý tăng tải đột biến${apiClause} bằng cách mở rộng bản sao (Scale-Out) cho ${scaleTargetVi}.`,
         step1,
         isMultiScale
           ? `2. Tăng số replica cho đầy đủ ${multiTargetList}${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`
-          : `2. Tăng số replica của ${svc} lên tối thiểu ${count}x${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
+          : `2. Tăng số replica của ${scaleTargetVi} lên tối thiểu ${count}x${budgetVi}${quotaVi} và theo dõi hệ thống ổn định (tỉ lệ lỗi <= ${errLimit}%${p95ClauseVi}).`,
         `3. Chụp snapshot Trước/Sau khi scale hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
@@ -1259,11 +1268,11 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
     return [
       isMultiScale
         ? `Goal: Handle a traffic spike${apiClause} by scaling out ${scaleTargets.length} services: ${multiTargetList}.`
-        : `Goal: Handle a traffic spike${apiClause} by scaling out ${svc} to at least ${count} replicas.`,
+        : `Goal: Handle a traffic spike${apiClause} by scaling out ${scaleTargetEn} to at least ${count} replicas.`,
       step1En,
       isMultiScale
         ? `2. Scale ${multiTargetList}${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`
-        : `2. Scale ${svc} to at least ${count}x replicas${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
+        : `2. Scale ${scaleTargetEn} to at least ${count}x replicas${budgetEn}${quotaEn} while keeping error rate <= ${errLimit}%${p95ClauseEn}.`,
       `3. Capture Before/After snapshots or record a video as evidence, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }
@@ -1354,22 +1363,24 @@ export function buildStudentExerciseInstructions(params: StudentInstructionsPara
         "3. Wait for telemetry to stabilize, capture Snapshot #2 (After) as evidence, then click Finish Studio to submit for lecturer grading.",
       ].join("\n");
     }
-    const svc = targetAction?.service || "target-service";
+    const svc = targetAction?.service || Object.keys(initialCpuLimits ?? {})[0] || "";
+    const cpuTargetVi = svc || "service mục tiêu";
+    const cpuTargetEn = svc || "the target service";
     const pct = Math.max(5, Math.min(90, targetAction?.cpuPercent ?? 25));
     const p95NoteVi = maxP95Ms ? ` (ngưỡng tham chiếu p95 <= ${maxP95Ms} ms)` : "";
     const p95NoteEn = maxP95Ms ? ` (reference threshold p95 <= ${maxP95Ms} ms)` : "";
     if (isVi) {
       return [
-        `Mục tiêu: Phân tích suy giảm hiệu năng khi giới hạn tài nguyên CPU của ${svc} xuống ${pct}%.`,
+        `Mục tiêu: Phân tích suy giảm hiệu năng khi giới hạn tài nguyên CPU của ${cpuTargetVi} xuống ${pct}%.`,
         `1. Quan sát độ trễ p95 ban đầu ở trạng thái bình thường để làm mốc so sánh.`,
-        `2. Bóp CPU của ${svc} xuống ${pct}%, theo dõi độ trễ p95 tăng vọt${p95NoteVi} và hiệu ứng nghẽn cổ chai lan sang các service gọi vào.`,
+        `2. Bóp CPU của ${cpuTargetVi} xuống ${pct}%, theo dõi độ trễ p95 tăng vọt${p95NoteVi} và hiệu ứng nghẽn cổ chai lan sang các service gọi vào.`,
         `3. Chụp snapshot Trước/Sau hoặc quay video làm bằng chứng rồi bấm Kết thúc Studio để nộp bài cho giảng viên chấm.`,
       ].join("\n");
     }
     return [
-      `Goal: Diagnose performance degradation when ${svc} CPU is throttled to ${pct}%.`,
+      `Goal: Diagnose performance degradation when ${cpuTargetEn} CPU is throttled to ${pct}%.`,
       `1. Record healthy baseline p95 latency before injecting CPU pressure.`,
-      `2. Throttle ${svc} CPU to ${pct}% and observe the p95 latency jump${p95NoteEn} across upstream callers.`,
+      `2. Throttle ${cpuTargetEn} CPU to ${pct}% and observe the p95 latency jump${p95NoteEn} across upstream callers.`,
       `3. Capture Before/After snapshots or record a video explaining the bottleneck, then click Finish Studio to submit for lecturer grading.`,
     ].join("\n");
   }

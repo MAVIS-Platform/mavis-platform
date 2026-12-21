@@ -2822,10 +2822,9 @@ function applyDomTranslation(root: Node, locale: Locale) {
 function AutoDomTranslator({ locale }: { locale: Locale }) {
   useEffect(() => {
     if (typeof document === "undefined" || !document.body) return;
-    applyDomTranslation(document.body, locale);
-    if (locale !== "vi") return;
 
     let rafId = 0;
+    let initRafId = 0;
     const pending = new Set<Node>();
     const observation = {
       childList: true,
@@ -2878,8 +2877,17 @@ function AutoDomTranslator({ locale }: { locale: Locale }) {
         }
       });
     });
-    observer.observe(document.body, observation);
+
+    // Defer full-body DOM walk to the next frame so React paints t(...) updates immediately on locale toggle.
+    initRafId = requestAnimationFrame(() => {
+      initRafId = 0;
+      if (!document.body) return;
+      applyDomTranslation(document.body, locale);
+      if (locale === "vi") observer.observe(document.body, observation);
+    });
+
     return () => {
+      if (initRafId) cancelAnimationFrame(initRafId);
       if (rafId) cancelAnimationFrame(rafId);
       pending.clear();
       observer.disconnect();

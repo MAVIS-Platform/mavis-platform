@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { Activity, ArrowDown, Search, Terminal } from "lucide-react";
 import {
   Select,
@@ -510,7 +510,9 @@ type LiveTerminalConsoleProps = {
   studioStyle?: StudioStyleId | undefined;
 };
 
-export function LiveTerminalConsole({
+const MAX_VISIBLE_LOG_ROWS = 250;
+
+export const LiveTerminalConsole = memo(function LiveTerminalConsole({
   data,
   projectName,
   isPreviewMode,
@@ -545,6 +547,7 @@ export function LiveTerminalConsole({
   const [hideNoise, setHideNoise] = useState(true);
   const [query, setQuery] = useState("");
   const [followLatest, setFollowLatest] = useState(true);
+  const [showAllRows, setShowAllRows] = useState(false);
   const [runnerEvents, setRunnerEvents] = useState<TerminalLogEntry[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const tracesScrollRef = useRef<HTMLDivElement>(null);
@@ -555,6 +558,7 @@ export function LiveTerminalConsole({
   // Reset client-side runner timeline only when switching to a different live session
   useEffect(() => {
     setRunnerEvents([]);
+    setShowAllRows(false);
     lastTrackedStateRef.current = "";
     lastTrackedErrorRef.current = "";
   }, [data.sessionId]);
@@ -712,6 +716,15 @@ export function LiveTerminalConsole({
       return true;
     });
   }, [visibleBaseEntries, activeServiceFilter, levelFilter, normalizedQuery]);
+
+  const visibleEntries = useMemo(
+    () =>
+      showAllRows || filteredEntries.length <= MAX_VISIBLE_LOG_ROWS
+        ? filteredEntries
+        : filteredEntries.slice(-MAX_VISIBLE_LOG_ROWS),
+    [filteredEntries, showAllRows],
+  );
+  const hiddenRowCount = filteredEntries.length - visibleEntries.length;
 
   const filteredSpans = useMemo(() => {
     return spans.filter((span) => {
@@ -951,8 +964,27 @@ export function LiveTerminalConsole({
           }`}
         >
           {filteredEntries.length > 0 ? (
-            <div role="log" aria-live="polite" className="space-y-0.5">
-              {filteredEntries.map((entry, idx) => {
+            <div role="log" aria-live="polite" data-no-translate className="space-y-0.5">
+              {hiddenRowCount > 0 && (
+                <div className="px-1.5 pb-1">
+                  <button
+                    type="button"
+                    data-testid="studio-logs-show-all"
+                    onClick={() => setShowAllRows(true)}
+                    className={`rounded border px-2 py-0.5 font-sans text-[10.5px] font-medium transition ${
+                      isLight
+                        ? "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"
+                        : "border-sky-500/30 bg-sky-950/40 text-sky-300 hover:bg-sky-900/50"
+                    }`}
+                  >
+                    {t(
+                      `Show all ${filteredEntries.length} lines (${hiddenRowCount} older hidden)`,
+                      `Hiện toàn bộ ${filteredEntries.length} dòng (đã ẩn ${hiddenRowCount} dòng cũ)`,
+                    )}
+                  </button>
+                </div>
+              )}
+              {visibleEntries.map((entry, idx) => {
                 const color = serviceColorFor(entry.sourceLabel, serviceList, isLight);
                 const shortSource = entry.sourceLabel.replace(/-\d+$/, "");
                 const badgeText = entry.isAction
@@ -1007,7 +1039,7 @@ export function LiveTerminalConsole({
                         isLight ? "text-slate-400" : "text-slate-600"
                       }`}
                     >
-                      {idx + 1}
+                      {hiddenRowCount + idx + 1}
                     </span>
                     {hasTimestamps && (
                       <span
@@ -1383,4 +1415,4 @@ export function LiveTerminalConsole({
       </div>
     </section>
   );
-}
+});
