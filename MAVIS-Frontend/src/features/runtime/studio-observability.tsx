@@ -2678,7 +2678,7 @@ export const StudioObservability = memo(function StudioObservability({
             ...(canvasOnly ? { background: styleCfg.canvasBgCss } : { maxHeight: 560 }),
             // In 2D the Inspector floats above the canvas; reserve its width so the rightmost service
             // cards shrink into the visible area instead of being hidden behind the panel.
-            ...(canvasOnly && view === "2D" && rightPanelInsetPx > 0 ? { paddingRight: rightPanelInsetPx } : {}),
+            ...(canvasOnly && view === "2D" && rightPanelInsetPx > 0 ? { paddingRight: rightPanelInsetPx + 24 } : {}),
             touchAction: view === "3D" || draggingNode ? "none" : "auto",
             cursor: draggingNode ? "grabbing" : view === "3D" ? "grab" : "default",
           }}
@@ -2692,7 +2692,7 @@ export const StudioObservability = memo(function StudioObservability({
               const rect = svg.current.getBoundingClientRect();
               // The SVG viewBox is letterboxed (xMidYMid meet) inside the content box, which may also have a
               // right padding when the 2D Inspector is open. Convert the pointer through that content box.
-              const contentW = Math.max(1, svg.current.clientWidth - (view === "2D" ? rightPanelInsetPx : 0));
+              const contentW = Math.max(1, svg.current.clientWidth - (view === "2D" ? rightPanelInsetPx + 24 : 0));
               const contentH = Math.max(1, svg.current.clientHeight);
               const contentScale = Math.min(contentW / 1200, contentH / 660);
               const contentOffX = (contentW - 1200 * contentScale) / 2;

@@ -4726,8 +4726,8 @@ test("P2-5: Mission card clears the viewport pill, 2D reserves the Inspector wid
   const obs = fs.readFileSync(path.join(root, "src/features/runtime/studio-observability.tsx"), "utf8");
   const three = fs.readFileSync(path.join(root, "src/features/runtime/studio-three-stage.tsx"), "utf8");
   assert.match(wb, /Math\.max\(bottomCollapsed \? 76 : 16, 112\)/);
-  assert.match(obs, /view === "2D" && rightPanelInsetPx > 0 \? \{ paddingRight: rightPanelInsetPx \} : \{\}/);
-  assert.match(obs, /svg\.current\.clientWidth - \(view === "2D" \? rightPanelInsetPx : 0\)/);
+  assert.match(obs, /view === "2D" && rightPanelInsetPx > 0 \? \{ paddingRight: rightPanelInsetPx \+ 24 \} : \{\}/);
+  assert.match(obs, /svg\.current\.clientWidth - \(view === "2D" \? rightPanelInsetPx \+ 24 : 0\)/);
   assert.match(obs, /leftRailInsetPx=\{canvasOnly \? 64 : 0\}/);
   assert.match(three, /leftRailInsetPx\?: number;/);
   assert.match(three, /smoothedLeftInsetRef/);
