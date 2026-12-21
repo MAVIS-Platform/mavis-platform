@@ -286,6 +286,7 @@ export function StudioSnapshotPreviewCard({
   missionGoal,
   exerciseStats,
   onDownloadEvidence,
+  largeImage = false,
 }: {
   sessionId: string;
   snapshot: {
@@ -304,6 +305,8 @@ export function StudioSnapshotPreviewCard({
   missionGoal?: string | undefined;
   exerciseStats?: ReadonlyArray<{ label: string; value: string }> | undefined;
   onDownloadEvidence?: ((snapshotId: string) => void) | undefined;
+  /** Render the image full-bleed at its natural aspect (Student submission review). */
+  largeImage?: boolean | undefined;
 }) {
   const { locale, t } = useLocale();
   const [lightboxOpen, setLightboxOpen] = useState(false);
@@ -337,13 +340,15 @@ export function StudioSnapshotPreviewCard({
   return (
     <>
       <div
-        className={`flex flex-col gap-2.5 overflow-hidden rounded-xl border p-3 text-xs ${
+        className={`flex flex-col overflow-hidden rounded-xl border text-xs ${
+          largeImage ? "gap-0" : "gap-2.5 p-3"
+        } ${
           isLight
             ? "border-slate-200 bg-white text-slate-900 shadow-2xs"
             : "border-slate-800 bg-slate-900/80 text-slate-100"
         }`}
       >
-        <div className="flex items-start justify-between gap-2">
+        <div className={`flex items-start justify-between gap-2 ${largeImage ? "px-3 py-2.5" : ""}`}>
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span
@@ -394,30 +399,34 @@ export function StudioSnapshotPreviewCard({
 
         {/* Visual Media: Real 3D Video Player OR Crisp Snapshot Preview */}
         {videoSrc ? (
-          <div className="overflow-hidden rounded-lg border border-slate-800 bg-[#070b14]">
+          <div className={largeImage ? "overflow-hidden bg-[#070b14]" : "overflow-hidden rounded-lg border border-slate-800 bg-[#070b14]"}>
             <video
               controls
               playsInline
               preload="metadata"
               poster={imageSrc ?? undefined}
               src={videoSrc}
-              className="max-h-60 w-full object-contain"
+              className={largeImage ? "block h-auto max-h-[80vh] w-full" : "max-h-60 w-full object-contain"}
             />
           </div>
         ) : imageSrc ? (
           <button
             type="button"
             onClick={() => setLightboxOpen(true)}
-            className={`group relative block w-full overflow-hidden rounded-lg border text-left transition ${
-              isLight
-                ? "border-slate-200 bg-slate-50 hover:border-sky-400"
-                : "border-slate-800 bg-[#070b14] hover:border-sky-500/60"
+            className={`group relative block w-full overflow-hidden text-left transition ${
+              largeImage
+                ? "cursor-zoom-in"
+                : `rounded-lg border ${
+                    isLight
+                      ? "border-slate-200 bg-slate-50 hover:border-sky-400"
+                      : "border-slate-800 bg-[#070b14] hover:border-sky-500/60"
+                  }`
             }`}
           >
             <img
               src={imageSrc}
               alt={`Studio Snapshot #${index + 1}: ${snapshot.explanation}`}
-              className="max-h-60 w-full object-contain"
+              className={largeImage ? "block h-auto w-full" : "max-h-60 w-full object-contain"}
             />
             <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100">
               <Maximize2 aria-hidden="true" className="size-3" />
@@ -426,7 +435,7 @@ export function StudioSnapshotPreviewCard({
           </button>
         ) : detail.isLoading ? (
           <div
-            className={`flex h-36 items-center justify-center rounded-lg border border-dashed text-[11px] text-muted-foreground ${
+            className={`flex ${largeImage ? "mx-3 mt-1 h-56" : "h-36"} items-center justify-center rounded-lg border border-dashed text-[11px] text-muted-foreground ${
               isLight ? "border-slate-200 bg-slate-50" : "border-slate-800 bg-slate-950/40"
             }`}
           >
@@ -436,7 +445,7 @@ export function StudioSnapshotPreviewCard({
           </div>
         ) : (
           <div
-            className={`flex h-20 items-center justify-center rounded-lg border border-dashed text-[11px] text-muted-foreground ${
+            className={`flex ${largeImage ? "mx-3 mt-1 h-32" : "h-20"} items-center justify-center rounded-lg border border-dashed text-[11px] text-muted-foreground ${
               isLight ? "border-slate-200 bg-slate-50" : "border-slate-800 bg-slate-950/30"
             }`}
           >
@@ -447,7 +456,7 @@ export function StudioSnapshotPreviewCard({
         {/* Exercise Description & Key Runtime Context */}
         {(missionGoal?.trim() || (exerciseStats && exerciseStats.length > 0)) && (
           <div
-            className={`space-y-1.5 rounded-lg border p-2.5 text-[11px] ${
+            className={`space-y-1.5 rounded-lg border p-2.5 text-[11px] ${largeImage ? "mx-3 mt-3" : ""} ${
               isLight
                 ? "border-slate-200/90 bg-slate-50/80 text-slate-700"
                 : "border-slate-800 bg-slate-950/50 text-slate-300"
@@ -483,8 +492,8 @@ export function StudioSnapshotPreviewCard({
 
         {/* Student Observation Description */}
         {snapshot.explanation?.trim() && (
-          <div className="space-y-0.5">
-            <p className="text-[10.5px] font-semibold text-muted-foreground">
+          <div className={largeImage ? "space-y-1 px-3 pt-3" : "space-y-0.5"}>
+            <p className={`${largeImage ? "text-xs" : "text-[10.5px]"} font-semibold text-muted-foreground`}>
               {t("Observation note", "Ghi chú quan sát của sinh viên")}
             </p>
             <p className="whitespace-pre-wrap leading-relaxed font-medium">
@@ -495,8 +504,10 @@ export function StudioSnapshotPreviewCard({
 
         {/* Clean Action Footer (no raw sha256 clutter) */}
         <div
-          className={`flex flex-wrap items-center justify-end gap-1.5 border-t pt-2 ${
-            isLight ? "border-slate-200" : "border-slate-800"
+          className={`flex flex-wrap items-center justify-end gap-1.5 ${
+            largeImage
+              ? "px-3 pb-3 pt-1"
+              : `border-t pt-2 ${isLight ? "border-slate-200" : "border-slate-800"}`
           }`}
         >
           {videoSrc && (
@@ -554,7 +565,7 @@ export function StudioSnapshotPreviewCard({
           >
             <div
               onClick={(event) => event.stopPropagation()}
-              className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 text-slate-100 shadow-2xl"
+              className="flex max-h-[94vh] w-full max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 text-slate-100 shadow-2xl"
             >
               <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
                 <div className="min-w-0">
@@ -599,7 +610,7 @@ export function StudioSnapshotPreviewCard({
                 <img
                   src={imageSrc}
                   alt={`Studio Snapshot #${index + 1}`}
-                  className="max-h-[78vh] w-auto max-w-full rounded-lg object-contain"
+                  className="max-h-[84vh] w-auto max-w-full rounded-lg object-contain"
                 />
               </div>
             </div>

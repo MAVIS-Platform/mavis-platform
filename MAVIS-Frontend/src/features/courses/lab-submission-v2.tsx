@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Camera, CheckCircle2, FileText, Lock, PlayCircle, Target } from "lucide-react";
+import { Camera, CheckCircle2, FileText, Lock, PlayCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useApiMutation, useApiQuery, useSession } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -189,115 +189,79 @@ export function LabSubmissionV2({
   const lockedPrediction = studioSessionData?.prediction?.predictedServices ?? [];
   const effectiveDescription = studioInstructions?.trim() || essayPrompt?.trim() || "";
 
-  const studioPracticeSummary = studio && (effectiveDescription || smartPlan || confirmedActions.length > 0) && (
-    <div
-      data-tour="student-submit-summary"
-      className="space-y-2.5 rounded-xl border bg-muted/20 p-3.5 text-xs"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-            <Target className="size-4 text-primary" aria-hidden="true" />
-            {labTitle || t("Lab Practice Info", "Thông tin bài thực hành Lab")}
-          </span>
-          {smartPlan && (
-            <span
-              className="rounded-md px-2 py-0.5 font-mono text-[10px] font-bold text-slate-950"
-              style={{ backgroundColor: smartPlan.accentColor }}
-            >
-              {smartPlan.badge}
+  const studioPracticeSummary = studio && (effectiveDescription || confirmedActions.length > 0 || lockedPrediction.length > 0) && (
+    <div data-tour="student-submit-summary" className="space-y-3 text-sm">
+      {effectiveDescription && <MarkdownPreview markdown={effectiveDescription} />}
+
+      {(confirmedActions.length > 0 ||
+        lockedPrediction.length > 0 ||
+        Boolean(runtimeEvidenceHref && (!latest || revising))) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
+          {confirmedActions.length > 0 && (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <PlayCircle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{t("Actions executed", "Thao tác đã thực hiện")}:</span>
+              {confirmedActions.map((act) => (
+                <code
+                  key={act.actionId}
+                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                >
+                  {act.action} {act.service}
+                  {act.replicas ? ` ×${act.replicas}` : ""}
+                  {act.cpuPercent ? ` (${act.cpuPercent}%)` : ""}
+                  {act.targetRps ? ` (${act.targetRps} RPS)` : ""}
+                </code>
+              ))}
             </span>
           )}
-        </div>
-        {runtimeEvidenceHref && (!latest || revising) && (
-          <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-[11px]">
-            <Link href={runtimeEvidenceHref}>
-              <Camera className="mr-1 size-3" aria-hidden="true" />
-              {t("Open Studio to add media", "Mở lại Studio để bổ sung ảnh/video")}
-            </Link>
-          </Button>
-        )}
-      </div>
-
-      {effectiveDescription && (
-        <div className="space-y-1 rounded-lg border bg-background/90 p-3">
-          <p className="text-[11px] font-semibold text-muted-foreground">
-            {t("Assignment prompt", "Đề bài tự luận")}
-          </p>
-          <MarkdownPreview markdown={effectiveDescription} />
+          {lockedPrediction.length > 0 && (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <Lock className="size-3 shrink-0" aria-hidden="true" />
+              <span>{t("Locked prediction", "Dự đoán đã khóa")}:</span>
+              {lockedPrediction.map((svc) => (
+                <code
+                  key={svc}
+                  className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-foreground"
+                >
+                  {svc}
+                </code>
+              ))}
+            </span>
+          )}
+          {runtimeEvidenceHref && (!latest || revising) && (
+            <Button asChild size="sm" variant="outline" className="h-7 px-2.5 text-[11px]">
+              <Link href={runtimeEvidenceHref}>
+                <Camera className="mr-1 size-3" aria-hidden="true" />
+                {t("Open Studio to add media", "Mở lại Studio để bổ sung ảnh/video")}
+              </Link>
+            </Button>
+          )}
         </div>
       )}
 
-      {(confirmedActions.length > 0 || lockedPrediction.length > 0) && (
-        <div className="flex flex-wrap gap-3 pt-0.5">
-          {confirmedActions.length > 0 && (
-            <div className="space-y-1">
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
-                <PlayCircle className="size-3.5" aria-hidden="true" />
-                {t("Actions executed", "Thao tác đã thực hiện")}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {confirmedActions.map((act) => (
-                  <span
-                    key={act.actionId}
-                    className="rounded-md border bg-background px-2 py-0.5 font-mono text-[11px] font-medium text-foreground"
-                  >
-                    {act.action} {act.service}
-                    {act.replicas ? ` ×${act.replicas}` : ""}
-                    {act.cpuPercent ? ` (${act.cpuPercent}%)` : ""}
-                    {act.targetRps ? ` (${act.targetRps} RPS)` : ""}
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-          {lockedPrediction.length > 0 && (
-            <div className="space-y-1">
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-muted-foreground">
-                <Lock className="size-3" aria-hidden="true" />
-                {t("Locked prediction", "Dự đoán đã khóa")}
-              </span>
-              <div className="flex flex-wrap gap-1">
-                {lockedPrediction.map((svc) => (
-                  <span
-                    key={svc}
-                    className="rounded-md border border-indigo-300/60 bg-indigo-500/10 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-800 dark:text-indigo-200"
-                  >
-                    {svc}
-                  </span>
-                ))}
-              </div>
-              {studioSessionData?.prediction?.rationale?.trim() && (
-                <p className="text-xs text-muted-foreground">
-                  <span className="font-semibold text-foreground">{t("Hypothesis:", "Giả thuyết:")} </span>
-                  {studioSessionData.prediction.rationale.trim()}
-                </p>
-              )}
-            </div>
-          )}
-        </div>
+      {lockedPrediction.length > 0 && studioSessionData?.prediction?.rationale?.trim() && (
+        <p className="text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">{t("Hypothesis:", "Giả thuyết:")} </span>
+          {studioSessionData.prediction.rationale.trim()}
+        </p>
       )}
     </div>
   );
 
   const visualMediaGallery = capturedSnapshots.length > 0 && (
-    <div data-tour="student-submit-media" className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-          <Camera className="size-4 text-primary" aria-hidden="true" />
+    <div data-tour="student-submit-media" className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-sm font-semibold text-foreground">
           {t(
             `Captured Snapshots & Videos (${capturedSnapshots.length})`,
             `Ảnh Snapshot & Video thực hành (${capturedSnapshots.length})`,
           )}
         </p>
         <span className="text-xs text-muted-foreground">
-          {t(
-            "Click any snapshot to zoom full screen",
-            "Nhấn vào ảnh để phóng to kiểm tra trước khi nộp",
-          )}
+          {t("Click the image to view full screen", "Nhấn vào ảnh để xem toàn màn hình")}
         </span>
       </div>
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="space-y-4">
         {capturedSnapshots.map((snap, index) => (
           <StudioSnapshotPreviewCard
             key={snap.id}
@@ -311,6 +275,7 @@ export function LabSubmissionV2({
             }}
             index={index}
             isLight
+            largeImage
             exerciseBadge={smartPlan?.badge}
             accentColor={smartPlan?.accentColor}
           />
@@ -325,9 +290,9 @@ export function LabSubmissionV2({
         <DetailPanel
           title={t("Written Assignment & Submission", "Bài tập tự luận & Nộp bài")}
         >
-          <div className="space-y-4 rounded-xl border border-emerald-300/70 bg-emerald-500/5 p-4 text-sm">
+          <div className="space-y-5 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="flex items-center gap-2 font-semibold text-emerald-700 dark:text-emerald-300">
+              <p className="flex items-center gap-2 font-medium text-emerald-700 dark:text-emerald-300">
                 <CheckCircle2 className="size-4" aria-hidden="true" />
                 {t("Submitted", "Đã nộp bài")}
                 {latest.submittedAt ? ` · ${new Date(latest.submittedAt).toLocaleString()}` : ""}
@@ -344,24 +309,14 @@ export function LabSubmissionV2({
             {studioPracticeSummary}
             {visualMediaGallery}
 
-            {!studio && essayPrompt?.trim() && (
-              <div className="space-y-1.5 rounded-md border bg-background p-3 text-xs">
-                <p className="font-semibold text-muted-foreground">
-                  {t("Assignment prompt", "Đề bài tự luận")}
-                </p>
-                <MarkdownPreview markdown={essayPrompt} />
-              </div>
-            )}
+            {!studio && essayPrompt?.trim() && <MarkdownPreview markdown={essayPrompt} />}
 
             {submittedAnswer && (
-              <div
-                data-tour="student-submit-editor"
-                className="space-y-1.5 rounded-md border bg-background/95 p-3 text-xs"
-              >
-                <p className="font-semibold text-muted-foreground">
+              <div data-tour="student-submit-editor" className="space-y-1.5">
+                <p className="text-xs font-medium text-muted-foreground">
                   {t("Your submitted written assignment", "Bài làm tự luận đã nộp")}
                 </p>
-                <p className="whitespace-pre-wrap leading-5 text-foreground">{submittedAnswer}</p>
+                <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">{submittedAnswer}</p>
               </div>
             )}
 
@@ -375,10 +330,7 @@ export function LabSubmissionV2({
                     ? activeReview.snapshotGrades
                     : [];
                 return (
-                <div
-                  data-tour="student-submit-actions"
-                  className="space-y-2 rounded-md border bg-background p-3 text-xs"
-                >
+                <div data-tour="student-submit-actions" className="space-y-2.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant={needsRevision ? "warning" : "success"}>
                       {needsRevision
@@ -386,13 +338,7 @@ export function LabSubmissionV2({
                         : t("Graded by Lecturer", "Giảng viên đã chấm điểm")}
                     </Badge>
                     {activeReview.score !== null && (
-                      <span
-                        className={`rounded-md px-2 py-0.5 font-bold ${
-                          needsRevision
-                            ? "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200"
-                            : "bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200"
-                        }`}
-                      >
+                      <span className="text-sm font-semibold tabular-nums text-foreground">
                         {formatTenScaleScore(
                           activeReview.score,
                           "scoreTenScale" in activeReview ? activeReview.scoreTenScale : undefined,
@@ -403,7 +349,7 @@ export function LabSubmissionV2({
                   {needsRevision &&
                     typeof activeReview.score === "number" &&
                     activeReview.score > 50 && (
-                      <p className="rounded border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-900 dark:text-amber-200">
+                      <p className="text-xs text-amber-700 dark:text-amber-300">
                         {t(
                           "Every required rubric item must score strictly above 5.0 / 10 to pass, even if the overall average is above 5.0.",
                           "Mọi mục chấm bắt buộc đều phải đạt > 5.0 / 10 để qua bài Lab, kể cả khi điểm trung bình trên 5.0.",
@@ -411,11 +357,11 @@ export function LabSubmissionV2({
                       </p>
                     )}
                   {snapGrades.length > 0 && (
-                    <div className="space-y-1">
+                    <ul className="divide-y divide-border/70 border-y border-border/70 text-sm">
                       {snapGrades.map((g, idx) => (
-                        <div
+                        <li
                           key={`${g.snapshotId}-${idx}`}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded border bg-muted/30 px-2 py-1"
+                          className="flex flex-wrap items-center justify-between gap-2 py-1.5"
                         >
                           <span className="font-medium">
                             {(() => {
@@ -434,15 +380,21 @@ export function LabSubmissionV2({
                               return rawTitle;
                             })()}
                           </span>
-                          <Badge variant={g.score > 5 ? "success" : "warning"}>
+                          <span
+                            className={`font-semibold tabular-nums ${
+                              g.score > 5
+                                ? "text-emerald-700 dark:text-emerald-300"
+                                : "text-amber-700 dark:text-amber-300"
+                            }`}
+                          >
                             {g.score.toFixed(2)} / 10
-                          </Badge>
-                        </div>
+                          </span>
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   )}
                   {activeReview.summary && (
-                    <p className="whitespace-pre-wrap">{activeReview.summary}</p>
+                    <p className="whitespace-pre-wrap text-sm leading-6">{activeReview.summary}</p>
                   )}
                 </div>
                 );
