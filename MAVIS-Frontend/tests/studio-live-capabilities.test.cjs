@@ -4731,5 +4731,88 @@ test("P2-5: Mission card clears the viewport pill, 2D reserves the Inspector wid
   assert.match(obs, /leftRailInsetPx=\{canvasOnly \? 64 : 0\}/);
   assert.match(three, /leftRailInsetPx\?: number;/);
   assert.match(three, /smoothedLeftInsetRef/);
-  assert.match(three, /smoothedInsetRef\.current - smoothedLeftInsetRef\.current/);
+  assert.match(three, /computeInsetCameraFraming\(\s*viewW,\s*smoothedInsetRef\.current,\s*smoothedLeftInsetRef\.current/);
+  assert.match(three, /const shift = \(\(\(r - l\) \/ 2\) \/ safeViewW\) \* visibleW;/);
+});
+
+test("Stage 2+3 regression invariants: clean sceneSignature, pooled materials, healthy highlight, rAF drag, centered framing and async centered Snapshot", () => {
+  const wbSrc = fs.readFileSync(
+    path.join(root, "src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  const obsSrc = fs.readFileSync(
+    path.join(root, "src/features/runtime/studio-observability.tsx"),
+    "utf8",
+  );
+  const threeSrc = fs.readFileSync(
+    path.join(root, "src/features/runtime/studio-three-stage.tsx"),
+    "utf8",
+  );
+
+  // 1. Topology-only sceneSignature (no position, bounds, CPU/RAM/quota, or packetCount churn)
+  const sigMatch = threeSrc.match(/const sceneSignature = \[([\s\S]*?)\]\.join\("#"\);/);
+  assert.ok(sigMatch, "sceneSignature block must exist");
+  const sigBlock = sigMatch[1];
+  for (const forbidden of [
+    "deckBounds",
+    "n.wx",
+    "n.wz",
+    "cpuPct",
+    "ramPct",
+    "cpuQuotaUtilPct",
+    "packetCount",
+    "computeTrafficPacketDynamics",
+  ]) {
+    assert.ok(!sigBlock.includes(forbidden), `sceneSignature must not include ${forbidden}`);
+  }
+
+  // 2. Persistent material pool + healthy 3D body highlight in-place
+  assert.ok(threeSrc.includes('if (m.userData?.["__pooled"]) return;'));
+  assert.ok(threeSrc.includes("nodeMaterialPoolRef"));
+  assert.ok(threeSrc.includes("applyNodeVisualStateInPlace"));
+  assert.ok(threeSrc.includes("mats.coreMat.color.set"));
+  assert.ok(threeSrc.includes("mats.accentMat.color.set"));
+  assert.ok(threeSrc.includes("mats.edgeMat.color.set"));
+  assert.ok(threeSrc.includes("mats.chassisMat.emissive.set"));
+
+  // 3. rAF-throttled 3D drag + in-place tube/line buffers + conditional shadowMap update
+  assert.ok(threeSrc.includes("pendingNodeDragRef.current = { serviceId: drag.serviceId, wx: nextWx, wz: nextWz };"));
+  assert.ok(threeSrc.includes("updateTubeGeometryInPlace("));
+  assert.ok(threeSrc.includes("updateCurveLineGeometryInPlace("));
+  assert.ok(threeSrc.includes("if (options?.updateShadows && rendererRef.current)"));
+
+  // 4. On-demand SVG overlay export while keeping WebGL DOM lean
+  assert.ok(obsSrc.includes("{!webglActive && ("));
+  assert.ok(obsSrc.includes("__mavisPopulateSvgOverlay"));
+
+  // 5. computeRightPanelInsetPx never inflates when panel is dragged leftward
+  const { computeRightPanelInsetPx } = require("../src/features/runtime/live-studio-workbench.tsx");
+  assert.equal(computeRightPanelInsetPx(false, "service", 360, 0), 0);
+  assert.equal(computeRightPanelInsetPx(true, "actions", 360, 0), 0);
+  assert.equal(computeRightPanelInsetPx(true, "service", 360, 0), 384);
+  assert.equal(computeRightPanelInsetPx(true, "service", 360, -20), 384);
+  assert.equal(computeRightPanelInsetPx(true, "service", 360, -180), 0);
+  assert.equal(computeRightPanelInsetPx(true, "service", 360, 40), 344);
+
+  // 6. computeInsetCameraFraming uses true half-delta shift and gentle fitScale
+  const { computeInsetCameraFraming } = require("../src/features/runtime/studio-three-stage.tsx");
+  const base = computeInsetCameraFraming(1440, 384, 64, 15, 34, 1440 / 588, 1);
+  const visibleW = 2 * base.effDist * Math.tan((34 * Math.PI) / 360) * (1440 / 588);
+  const expectedShift = ((384 - 64) / 2 / 1440) * visibleW;
+  assert.ok(Math.abs(base.shift - expectedShift) < 1e-6, `Expected half-delta shift ${expectedShift}, got ${base.shift}`);
+  assert.ok(base.fitScale <= 1.25, `fitScale should stay gentle, got ${base.fitScale}`);
+  const leftOnly = computeInsetCameraFraming(1440, 0, 64, 15, 34, 1440 / 588, 1);
+  assert.equal(leftOnly.fitScale, 1);
+  const zoomed = computeInsetCameraFraming(1440, 384, 64, 15, 34, 1440 / 588, 1.4);
+  assert.equal(zoomed.fitScale, 1);
+  assert.ok(wbSrc.includes("computeRightPanelInsetPx("));
+
+  // 7. Centered __mavisRenderNow snapshot camera + async toBlob encoding with restore-before-encode
+  assert.ok(threeSrc.includes("const captureDist = computeStudioBaseDistance(stageSpan, perspCam.aspect);"));
+  assert.ok(threeSrc.includes("captureZoomOverride = 1;"));
+  assert.ok(obsSrc.includes("async function encodeSnapshotCanvasAsync("));
+  assert.ok(obsSrc.includes("canvas.toBlob("));
+  const restorePos = obsSrc.indexOf("restoreCapture();");
+  const encodePos = obsSrc.indexOf("await encodeSnapshotCanvasAsync(outCanvas);");
+  assert.ok(restorePos > 0 && encodePos > restorePos, "restoreCapture() must run before async snapshot encoding");
 });

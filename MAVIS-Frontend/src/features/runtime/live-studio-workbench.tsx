@@ -449,6 +449,21 @@ function formatNetBytes(value: number | null): string {
   return `${Math.round(value)}B`;
 }
 
+/**
+ * Right-edge CSS pixel inset reserved for the docked Service Inspector in 2D/3D framing.
+ * When the panel is dragged leftward off the right dock (rightOffsetX < -48), it becomes free-floating
+ * and MUST NOT inflate the inset or push the diagram off the left edge of the screen.
+ */
+export function computeRightPanelInsetPx(
+  showRight: boolean,
+  rightCardMode: string,
+  rightWidth: number,
+  rightOffsetX: number,
+): number {
+  if (!showRight || rightCardMode !== "service" || rightOffsetX < -48) return 0;
+  return Math.max(0, Math.min(rightWidth + 24, rightWidth + 24 - Math.max(0, rightOffsetX)));
+}
+
 function metric1(value: unknown) {
   return typeof value === "number" && Number.isFinite(value)
     ? Number(value.toFixed(1)).toString()
@@ -3905,11 +3920,12 @@ export function LiveStudioWorkbench({
                 surfaceTheme={isLight ? "light" : "dark"}
                 showNodeTags={showNodeTags}
                 showEdgeTags={showEdgeTags}
-                rightPanelInsetPx={
-                  showRight && rightCardMode === "service"
-                    ? Math.max(0, rightWidth + 32 - rightOffset.x)
-                    : 0
-                }
+                rightPanelInsetPx={computeRightPanelInsetPx(
+                  showRight,
+                  rightCardMode,
+                  rightWidth,
+                  rightOffset.x,
+                )}
                 nodeNames={nodeNames}
                 {...(configuredEdges && configuredEdges.length > 0 ? { configuredEdges } : {})}
                 {...(authorHighlights ? { authorHighlights } : {})}

@@ -103,6 +103,39 @@ export function computeNextWheelZoom(
  * term pulls the camera back on narrow (sidebar) viewports so edge buildings such
  * as payment are not cropped at session start. Capped so ultra-narrow panes stay usable.
  */
+/**
+ * Computes balanced camera distance & true half-delta horizontal shift for floating left/right panels.
+ * Unlike shifting by 100% of the inset (which pushes the scene twice as far left and clips minX=0),
+ * shifting by (rightInset - leftInset) / 2 centers the topology precisely inside the unobstructed band.
+ * Zooming above 1.05 smoothly blends fitScale back to 1 so smart-focus zoom glides stay tight.
+ */
+export function computeInsetCameraFraming(
+  viewW: number,
+  rightInsetPx: number,
+  leftInsetPx: number,
+  dist: number,
+  fovDeg: number,
+  aspect: number,
+  zoom = 1,
+): { fitScale: number; effDist: number; shift: number } {
+  const r = Math.max(0, Number.isFinite(rightInsetPx) ? rightInsetPx : 0);
+  const l = Math.max(0, Number.isFinite(leftInsetPx) ? leftInsetPx : 0);
+  const totalInset = r + l;
+  if (totalInset <= 0.5) {
+    return { fitScale: 1, effDist: dist, shift: 0 };
+  }
+  const safeViewW = Math.max(1, Number.isFinite(viewW) ? viewW : 1);
+  const unobscuredW = Math.max(safeViewW * 0.42, safeViewW - totalInset);
+  const rawFitScale = Math.min(1.65, Math.max(1, (safeViewW * 0.84) / unobscuredW));
+  const zoomBlend = Math.max(0, Math.min(1, (1.35 - zoom) / 0.3));
+  const fitScale = 1 + (rawFitScale - 1) * zoomBlend;
+  const effDist = dist * fitScale;
+  const tanHalfFov = Math.tan((fovDeg * Math.PI) / 360);
+  const visibleW = 2 * effDist * tanHalfFov * Math.max(0.1, aspect);
+  const shift = (((r - l) / 2) / safeViewW) * visibleW;
+  return { fitScale, effDist, shift };
+}
+
 export function computeStudioBaseDistance(stageSpan: number, aspect: number): number {
   const vertical = Math.max(13.0, stageSpan * 1.32);
   const safeAspect = Math.max(0.5, Number.isFinite(aspect) && aspect > 0 ? aspect : 1.6);
@@ -3547,11 +3580,38 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             }
           }
           if (resizedForCapture) {
-            layoutLabelsForCamera(
-              liveCamRef.current.yaw,
-              Math.max(THREE_PITCH_MIN, Math.min(THREE_PITCH_MAX, liveCamRef.current.pitch)),
-              liveCamRef.current.zoom,
+            const clampedPitch = Math.max(THREE_PITCH_MIN, Math.min(THREE_PITCH_MAX, liveCamRef.current.pitch));
+            const yaw = liveCamRef.current.yaw;
+            const rigs = nodeRigsRef.current;
+            let cx = 0;
+            let cz = 0;
+            if (rigs.length > 0) {
+              let minX = Infinity;
+              let maxX = -Infinity;
+              let minZ = Infinity;
+              let maxZ = -Infinity;
+              for (const rig of rigs) {
+                minX = Math.min(minX, rig.group.position.x);
+                maxX = Math.max(maxX, rig.group.position.x);
+                minZ = Math.min(minZ, rig.group.position.z);
+                maxZ = Math.max(maxZ, rig.group.position.z);
+              }
+              cx = (minX + maxX) / 2;
+              cz = (minZ + maxZ) / 2;
+            }
+            const deck = deckRigRef.current;
+            const stageSpan = deck ? Math.max(deck.baseW, deck.baseD * 1.15) : 7.5;
+            // Always center full 1600x960 Snapshots with ZERO right/left panel inset or shift.
+            const captureDist = computeStudioBaseDistance(stageSpan, perspCam.aspect);
+            perspCam.position.set(
+              cx + captureDist * Math.cos(clampedPitch) * Math.sin(yaw),
+              0.32 + captureDist * Math.sin(clampedPitch),
+              cz + captureDist * Math.cos(clampedPitch) * Math.cos(yaw),
             );
+            perspCam.lookAt(cx, 0.32, cz);
+            perspCam.updateMatrixWorld();
+            captureZoomOverride = 1;
+            layoutLabelsForCamera(yaw, clampedPitch, 1);
           }
           renderer.render(scene, perspCam);
           return { focusedIds: [], restore };
@@ -3598,14 +3658,19 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           let effDist = dist;
           if (totalInset > 0.5) {
             const viewW = Math.max(1, viewportSizeRef.current.w);
-            // Pull back proportionally so the whole deck fits in the unobscured width instead of pushing left buildings off-screen.
-            const fitScale = Math.min(2.2, viewW / Math.max(viewW * 0.35, viewW - totalInset));
+            const insetFraming = computeInsetCameraFraming(
+              viewW,
+              smoothedInsetRef.current,
+              smoothedLeftInsetRef.current,
+              dist,
+              perspCam.fov,
+              perspCam.aspect,
+              live.zoom,
+            );
+            const fitScale = insetFraming.fitScale;
             effDist = dist * fitScale;
-            const tanHalfFov = Math.tan((perspCam.fov * Math.PI) / 360);
-            const visibleW = 2 * effDist * tanHalfFov * Math.max(0.1, perspCam.aspect);
-            const shift = ((smoothedInsetRef.current - smoothedLeftInsetRef.current) / viewW) * visibleW;
-            lookX += Math.cos(live.yaw) * shift;
-            lookZ -= Math.sin(live.yaw) * shift;
+            lookX += Math.cos(live.yaw) * insetFraming.shift;
+            lookZ -= Math.sin(live.yaw) * insetFraming.shift;
           }
           const camX = lookX + effDist * Math.cos(clampedPitch) * Math.sin(live.yaw);
           const camY = 0.32 + effDist * Math.sin(clampedPitch);
@@ -3678,7 +3743,9 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             Math.abs(target.pitch - live.pitch) > 0.002 ||
             Math.abs(target.panX - live.panX) > 0.5 ||
             Math.abs(target.panY - live.panY) > 0.5;
-          const isInsetSettling = Math.abs(insetTarget - smoothedInsetRef.current) > 0.5;
+          const isInsetSettling =
+            Math.abs(insetTarget - smoothedInsetRef.current) > 0.5 ||
+            Math.abs(leftInsetTarget - smoothedLeftInsetRef.current) > 0.5;
           const shouldPaintLabels =
             labelsDirtyRef.current ||
             isCameraSettling ||

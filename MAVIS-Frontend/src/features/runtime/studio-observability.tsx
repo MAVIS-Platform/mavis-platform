@@ -4603,19 +4603,67 @@ function stampSmartSnapshotHud(
   ctx.restore();
 }
 
+function encodeCanvasToBlobDataUrl(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality?: number,
+): Promise<string | null> {
+  if (typeof canvas.toBlob !== "function") return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            resolve(null);
+            return;
+          }
+          const reader = new FileReader();
+          reader.onloadend = () =>
+            resolve(typeof reader.result === "string" ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(blob);
+        },
+        mimeType,
+        quality,
+      );
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function encodeSnapshotCanvasAsync(canvas: HTMLCanvasElement): Promise<string> {
+  // Prefer async canvas.toBlob (WebP 0.92 -> WebP 0.82 -> PNG) so encoding never blocks the main thread for 260-350ms.
+  if (typeof canvas.toBlob === "function") {
+    const webp = await encodeCanvasToBlobDataUrl(canvas, "image/webp", 0.92);
+    if (webp && webp.startsWith("data:image/webp;base64,") && webp.length <= SNAPSHOT_MAX_DATA_URL_CHARS) {
+      return webp;
+    }
+    const webpCompact = await encodeCanvasToBlobDataUrl(canvas, "image/webp", 0.82);
+    if (
+      webpCompact &&
+      webpCompact.startsWith("data:image/webp;base64,") &&
+      webpCompact.length <= SNAPSHOT_MAX_DATA_URL_CHARS
+    ) {
+      return webpCompact;
+    }
+    const png = await encodeCanvasToBlobDataUrl(canvas, "image/png");
+    if (png) return png;
+  }
+  return encodeSnapshotCanvas(canvas);
+}
+
 function encodeSnapshotCanvas(canvas: HTMLCanvasElement): string {
-  // Prefer WebP (quality 0.92) to retain full 1600px sharpness well under the 440 KB cap; fallback to PNG.
+  // Fallback synchronous encoder (used only in environments without canvas.toBlob, e.g. jsdom).
   const webp = canvas.toDataURL("image/webp", 0.92);
   if (webp.startsWith("data:image/webp;base64,") && webp.length <= SNAPSHOT_MAX_DATA_URL_CHARS) {
     return webp;
   }
-  const png = canvas.toDataURL("image/png");
-  if (png.length <= SNAPSHOT_MAX_DATA_URL_CHARS) return png;
   const webpCompact = canvas.toDataURL("image/webp", 0.82);
   if (webpCompact.startsWith("data:image/webp;base64,") && webpCompact.length <= SNAPSHOT_MAX_DATA_URL_CHARS) {
     return webpCompact;
   }
-  return png;
+  return canvas.toDataURL("image/png");
 }
 
 export async function captureStudioImage(
@@ -4677,6 +4725,12 @@ export async function captureStudioImage(
     sourceCanvas.width = Math.max(1, Math.round(naturalW * sourceScale));
     sourceCanvas.height = Math.max(1, Math.round(naturalH * sourceScale));
     const sourceCtx = sourceCanvas.getContext("2d");
+    let restored = false;
+    const restoreCapture = () => {
+      if (restored) return;
+      restored = true;
+      renderResult?.restore?.();
+    };
     try {
       if (!sourceCtx) throw new Error("Could not render Studio snapshot");
       sourceCtx.imageSmoothingEnabled = true;
@@ -4685,8 +4739,35 @@ export async function captureStudioImage(
       sourceCtx.fillRect(0, 0, sourceCanvas.width, sourceCanvas.height);
       sourceCtx.drawImage(webglCanvas, 0, 0, sourceCanvas.width, sourceCanvas.height);
 
+      // Render crisp 1600px composite first, restore the live viewport immediately, then encode asynchronously off the main thread.
       const outCanvas = document.createElement("canvas");
-      for (const maxEdge of SNAPSHOT_MAX_EDGES) {
+      const firstMaxEdge = SNAPSHOT_MAX_EDGES[0];
+      const firstScale = Math.min(1, firstMaxEdge / longest);
+      outCanvas.width = Math.max(1, Math.round(naturalW * firstScale));
+      outCanvas.height = Math.max(1, Math.round(naturalH * firstScale));
+      const firstCtx = outCanvas.getContext("2d");
+      if (!firstCtx) throw new Error("Could not render Studio snapshot");
+      firstCtx.imageSmoothingEnabled = true;
+      firstCtx.imageSmoothingQuality = "high";
+      firstCtx.fillStyle = bgFill;
+      firstCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
+      firstCtx.drawImage(sourceCanvas, 0, 0, outCanvas.width, outCanvas.height);
+      typedCanvas.__mavisDrawLabels2D?.(firstCtx, outCanvas.width, outCanvas.height, {
+        scale: Math.max(0.85, outCanvas.width / 1280),
+      });
+      stampSmartSnapshotHud(firstCtx, outCanvas.width, outCanvas.height, smartOverlay);
+      stampSnapshotWatermark(firstCtx, outCanvas.width, outCanvas.height, watermark);
+      restoreCapture();
+
+      const firstDataUrl = await encodeSnapshotCanvasAsync(outCanvas);
+      if (firstDataUrl.length <= SNAPSHOT_MAX_DATA_URL_CHARS) return firstDataUrl;
+
+      const compositeCopy = document.createElement("canvas");
+      compositeCopy.width = outCanvas.width;
+      compositeCopy.height = outCanvas.height;
+      const copyCtx = compositeCopy.getContext("2d");
+      copyCtx?.drawImage(outCanvas, 0, 0);
+      for (const maxEdge of SNAPSHOT_MAX_EDGES.slice(1)) {
         const scale = Math.min(1, maxEdge / longest);
         outCanvas.width = Math.max(1, Math.round(naturalW * scale));
         outCanvas.height = Math.max(1, Math.round(naturalH * scale));
@@ -4696,18 +4777,13 @@ export async function captureStudioImage(
         context.imageSmoothingQuality = "high";
         context.fillStyle = bgFill;
         context.fillRect(0, 0, outCanvas.width, outCanvas.height);
-        context.drawImage(sourceCanvas, 0, 0, outCanvas.width, outCanvas.height);
-        typedCanvas.__mavisDrawLabels2D?.(context, outCanvas.width, outCanvas.height, {
-          scale: Math.max(0.85, outCanvas.width / 1280),
-        });
-        stampSmartSnapshotHud(context, outCanvas.width, outCanvas.height, smartOverlay);
-        stampSnapshotWatermark(context, outCanvas.width, outCanvas.height, watermark);
-        const dataUrl = encodeSnapshotCanvas(outCanvas);
+        context.drawImage(compositeCopy, 0, 0, outCanvas.width, outCanvas.height);
+        const dataUrl = await encodeSnapshotCanvasAsync(outCanvas);
         if (dataUrl.length <= SNAPSHOT_MAX_DATA_URL_CHARS) return dataUrl;
       }
       throw new Error("Snapshot image too large");
     } finally {
-      renderResult?.restore?.();
+      restoreCapture();
     }
   }
   const url = URL.createObjectURL(
@@ -4737,7 +4813,7 @@ export async function captureStudioImage(
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       stampSmartSnapshotHud(context, canvas.width, canvas.height, smartOverlay);
       stampSnapshotWatermark(context, canvas.width, canvas.height, watermark);
-      const dataUrl = encodeSnapshotCanvas(canvas);
+      const dataUrl = await encodeSnapshotCanvasAsync(canvas);
       if (dataUrl.length <= SNAPSHOT_MAX_DATA_URL_CHARS) return dataUrl;
     }
     throw new Error("Snapshot image too large");
