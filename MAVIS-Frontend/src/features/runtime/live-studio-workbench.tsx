@@ -96,7 +96,11 @@ import {
   type StudioGoalId,
   type TargetChangeAction,
 } from "./studio-authoring-helpers";
-import { blobToDataUrl, startStudioRecording } from "./studio-recording";
+import {
+  blobToDataUrl,
+  startStudioRecording,
+  type StudioVideoRecordingResult,
+} from "./studio-recording";
 import {
   StudioEvidenceReplay,
   StudioSnapshotPreviewCard,
@@ -1322,6 +1326,7 @@ export function LiveStudioWorkbench({
     firstObservedAt: string;
   } | null>(null);
   const videoRecorderRef = useRef<ReturnType<typeof startStudioRecording> | null>(null);
+  const recordingSessionRef = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -1346,30 +1351,54 @@ export function LiveStudioWorkbench({
   }, [activeSessionId, evidenceScopeId]);
 
   const savingReplayRef = useRef(false);
+  // The 20s timer is created once when recording starts. A ref keeps it on the latest data/explanation closure.
+  const stopAndSaveLiveReplayRef = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     if (!recordingSteps) return;
     const started = replayCaptureRef.current?.started ?? performance.now();
     const timer = window.setInterval(() => {
-      const secs = Math.floor((performance.now() - started) / 1000);
+      const activeMs = videoRecorderRef.current?.elapsedMs?.() ?? Math.max(0, performance.now() - started);
+      const secs = Math.floor(activeMs / 1000);
       setRecordingSeconds(secs);
-      // Auto-stop cleanly at 20s using ref guard (avoids stale closure duplicate saves).
+      // Auto-stop after 20s of ACTIVE recording; do not count time auto-paused in a hidden tab.
       if (secs >= 20 && !savingReplayRef.current) {
-        void stopAndSaveLiveReplay();
+        void stopAndSaveLiveReplayRef.current();
       }
     }, 1000);
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordingSteps > 0]);
 
-  // Stop any active 3D video recorder if the session ends, cancels, or switches.
   useEffect(() => {
     if (!recordingSteps) return;
-    if (data.executionStatus !== "RUNNING" || data.finishRequested) {
-      void videoRecorderRef.current?.stop().catch(() => undefined);
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [recordingSteps]);
+
+  // Save whatever is available when a server-side timeout/auto-finish ends the session.
+  // A session switch is different: never pair old frames with the new session's upload API.
+  useEffect(() => {
+    if (!recordingSteps) return;
+    if (recordingSessionRef.current && recordingSessionRef.current !== activeSessionId) {
+      const recorder = videoRecorderRef.current;
       videoRecorderRef.current = null;
       replayCaptureRef.current = null;
+      recordingSessionRef.current = null;
+      void recorder?.stop().catch(() => undefined);
       setRecordingSteps(0);
       setRecordingSeconds(0);
+      setReplayError({
+        en: "Recording stopped because the Studio session changed.",
+        vi: "Đã dừng ghi hình vì phiên Studio thay đổi.",
+      });
+      return;
+    }
+    if (data.executionStatus !== "RUNNING" || data.finishRequested) {
+      void stopAndSaveLiveReplayRef.current();
     }
   }, [recordingSteps, data.executionStatus, data.finishRequested, activeSessionId]);
 
@@ -1682,6 +1711,8 @@ export function LiveStudioWorkbench({
     }),
     [smartSnapshotPlan, smartAutoFocus, smartIncludeStats],
   );
+  const activeSmartOverlayRef = useRef(activeSmartOverlay);
+  activeSmartOverlayRef.current = activeSmartOverlay;
 
   const captureLiveReplayFrame = useCallback(
     (label: string, elapsedMs = 0): EvidenceFrame | null => {
@@ -1775,6 +1806,7 @@ export function LiveStudioWorkbench({
   }, [confirmedActions, data.telemetry?.observedAt, data.telemetry?.interactions.length, runtimeFlows, captureLiveReplayFrame]);
 
   function startLiveReplayRecording() {
+    if (savingReplayRef.current || videoRecorderRef.current) return;
     setReplayError(null);
     const frame = captureLiveReplayFrame("Initial live state", 0);
     if (!frame) {
@@ -1785,10 +1817,7 @@ export function LiveStudioWorkbench({
       return;
     }
     const svg = graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]");
-    if (videoRecorderRef.current) {
-      void videoRecorderRef.current.stop().catch(() => undefined);
-      videoRecorderRef.current = null;
-    }
+    let videoEngineFailed = false;
     if (svg) {
       try {
         const sessionUser = queryClient.getQueryData<Response<"session">>([
@@ -1804,12 +1833,19 @@ export function LiveStudioWorkbench({
             sessionId: evidenceScopeId,
             capturedAt: new Date().toISOString(),
           },
-          smartOverlay: activeSmartOverlay,
+          // Read the live overlay every frame so the video header follows actions during the clip.
+          getSmartOverlay: () => activeSmartOverlayRef.current,
         });
       } catch {
-        // Fallback cleanly to frame-by-frame interactive replay when MediaRecorder is unavailable
         videoRecorderRef.current = null;
+        videoEngineFailed = true;
       }
+    }
+    if (videoEngineFailed) {
+      setReplayError({
+        en: "3D video recording is unavailable in this browser. A local step-by-step replay will be saved instead.",
+        vi: "Trình duyệt này không hỗ trợ ghi video 3D. Một bản phát lại từng bước sẽ được lưu tạm thay thế.",
+      });
     }
     setRecordingSeconds(0);
     replayCaptureRef.current = {
@@ -1819,6 +1855,7 @@ export function LiveStudioWorkbench({
       lastObservedAt: data.telemetry?.observedAt ?? "",
       firstObservedAt: data.telemetry?.observedAt ?? "",
     };
+    recordingSessionRef.current = activeSessionId;
     setRecordingSteps(1);
   }
 
@@ -1828,28 +1865,42 @@ export function LiveStudioWorkbench({
     savingReplayRef.current = true;
     setSavingReplay(true);
     setReplayError(null);
+    const recorder = videoRecorderRef.current;
     try {
-      const elapsed = performance.now() - rec.started;
+      const elapsedWall = Math.max(0, performance.now() - rec.started);
+      const activeElapsed = recorder?.elapsedMs?.() ?? elapsedWall;
       const finalFrame =
-        captureLiveReplayFrame("Final live state", elapsed) ?? rec.frames[rec.frames.length - 1]!;
+        captureLiveReplayFrame("Final live state", activeElapsed) ?? rec.frames[rec.frames.length - 1]!;
       const frames = [...rec.frames, finalFrame];
-      const video = await videoRecorderRef.current?.stop().catch(() => undefined);
+      let video: StudioVideoRecordingResult | undefined;
+      if (recorder) {
+        try {
+          video = await recorder.stop();
+        } catch {
+          video = undefined;
+        }
+      }
       videoRecorderRef.current = null;
+      const videoDurationMs = video?.durationMs ?? activeElapsed;
       const videoNote =
         explanation.trim() ||
-        `${smartSnapshotPlan.suggestedNote} · Video ${((video?.durationMs ?? elapsed) / 1000).toFixed(1)}s`;
+        `${smartSnapshotPlan.suggestedNote} · Video ${(videoDurationMs / 1000).toFixed(1)}s`;
+      const usableVideo = Boolean(video && video.blob.size > 0);
+      let attachedToSession = false;
+      let fallbackReason = !isPreviewMode && !usableVideo ? "REPLAY_VIDEO_FAILED_LOCAL_ONLY" : "";
+      if (!isPreviewMode && usableVideo && (data.snapshots?.length ?? 0) >= 8) {
+        fallbackReason = "REPLAY_SNAPSHOT_LIMIT_LOCAL_ONLY";
+      }
 
       // Attach recorded 3D WebGL video directly as verified Lab evidence so it appears on Submit & Lecturer Grading.
-      let attachedToSession = false;
-      let fallbackReason = "";
       if (
         !isPreviewMode &&
         data.executionStatus === "RUNNING" &&
         data.telemetry &&
         !waiting &&
         (data.snapshots?.length ?? 0) < 8 &&
-        video &&
-        video.blob.size > 0
+        usableVideo &&
+        video
       ) {
         const videoData = await blobToDataUrl(video.blob).catch(() => undefined);
         if (videoData && videoData.length <= 4_900_000) {
@@ -1861,16 +1912,15 @@ export function LiveStudioWorkbench({
             ...(video.posterImageData ? { posterImageData: video.posterImageData } : {}),
             ...(rec.firstObservedAt ? { videoFirstObservedAt: rec.firstObservedAt } : {}),
             ...(videoLastObservedAt ? { videoLastObservedAt } : {}),
-            smartOverlay: activeSmartOverlay,
+            smartOverlay: activeSmartOverlayRef.current,
           });
-          if (!attachedToSession) {
-            fallbackReason = "REPLAY_UPLOAD_LOCAL_ONLY";
-          }
-        } else if (videoData && videoData.length > 4_900_000) {
-          fallbackReason = "REPLAY_TOO_LARGE_LOCAL_ONLY";
+          if (!attachedToSession) fallbackReason = "REPLAY_UPLOAD_LOCAL_ONLY";
+        } else {
+          fallbackReason = videoData ? "REPLAY_TOO_LARGE_LOCAL_ONLY" : "REPLAY_UPLOAD_LOCAL_ONLY";
         }
-      } else if (!isPreviewMode && (data.snapshots?.length ?? 0) >= 8) {
-        fallbackReason = "REPLAY_SNAPSHOT_LIMIT_LOCAL_ONLY";
+      }
+      if (!isPreviewMode && !attachedToSession && !fallbackReason) {
+        fallbackReason = "REPLAY_UPLOAD_LOCAL_ONLY";
       }
 
       if (!attachedToSession) {
@@ -1891,7 +1941,9 @@ export function LiveStudioWorkbench({
           frame: finalFrame,
           replay: frames,
           ...(video?.posterImageData ? { imageData: video.posterImageData } : {}),
-          ...(video ? { video: video.blob, durationMs: video.durationMs } : { durationMs: elapsed }),
+          ...(usableVideo && video
+            ? { video: video.blob, durationMs: video.durationMs }
+            : { durationMs: Math.round(activeElapsed) }),
         };
         await storeStudioEvidence(saved).catch(() => undefined);
         setLiveReplays((prev) => [saved, ...prev]);
@@ -1902,29 +1954,41 @@ export function LiveStudioWorkbench({
               vi: "Không thể tải video lên phiên Studio — chỉ lưu tạm trên trình duyệt. Hãy thử lại hoặc chụp Snapshot.",
             },
             REPLAY_TOO_LARGE_LOCAL_ONLY: {
-              en: "Video exceeded the 20s / 3.7 MB upload limit — saved locally only.",
-              vi: "Video vượt giới hạn ~20 giây / 3.7 MB — chỉ lưu tạm trên trình duyệt.",
+              en: "Video exceeded the 20s / ~3.7 MB upload limit — saved locally only.",
+              vi: "Video vượt giới hạn ~20 giây / ~3,7 MB — chỉ lưu tạm trên trình duyệt.",
             },
             REPLAY_SNAPSHOT_LIMIT_LOCAL_ONLY: {
               en: "Maximum 8 verified snapshots reached — video saved locally only.",
               vi: "Đã đạt tối đa 8 ảnh/video xác thực — video chỉ lưu tạm trên trình duyệt.",
             },
+            REPLAY_VIDEO_FAILED_LOCAL_ONLY: {
+              en: "The 3D video could not be finalized. A local step-by-step replay was saved instead.",
+              vi: "Không thể hoàn tất video 3D. Đã lưu bản phát lại từng bước tạm thời thay thế.",
+            },
           };
           setReplayError(msgMap[fallbackReason] ?? { en: fallbackReason, vi: fallbackReason });
         }
       }
-      replayCaptureRef.current = null;
-      setRecordingSteps(0);
-      setRecordingSeconds(0);
       setTab("snapshots");
       setBottomCollapsed(false);
     } catch (cause) {
       setReplayError(cause);
     } finally {
+      if (videoRecorderRef.current) {
+        const pendingRecorder = videoRecorderRef.current;
+        videoRecorderRef.current = null;
+        void pendingRecorder.stop().catch(() => undefined);
+      }
+      replayCaptureRef.current = null;
+      recordingSessionRef.current = null;
+      setRecordingSteps(0);
+      setRecordingSeconds(0);
       savingReplayRef.current = false;
       setSavingReplay(false);
     }
   }
+  // The 20s interval was created when recording started; point it at the latest save closure every render.
+  stopAndSaveLiveReplayRef.current = stopAndSaveLiveReplay;
 
   async function removeLiveReplay(id: string) {
     await deleteStudioEvidence(id).catch(() => undefined);
@@ -2813,6 +2877,11 @@ export function LiveStudioWorkbench({
               "Wait for the snapshot capture to finish",
               "Vui lòng đợi quá trình chụp snapshot hoàn tất",
             )
+          : recordingSteps > 0
+            ? t(
+                "Stop and save the 3D recording before finishing Studio.",
+                "Hãy dừng và lưu video 3D trước khi kết thúc Studio.",
+              )
           : !hasConfirmedAction
             ? t(
                 "Run at least one confirmed action (Pause, Resume, Stop, Start, Scale, CPU Throttle, or Set Load) and capture a snapshot before finishing",
@@ -2872,6 +2941,7 @@ export function LiveStudioWorkbench({
     action.isPending ||
     capturing ||
     capture.isPending ||
+    recordingSteps > 0 ||
     waiting ||
     !hasConfirmedAction ||
     (data.snapshots?.length ?? 0) === 0 ||

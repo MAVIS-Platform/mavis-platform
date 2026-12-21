@@ -6,10 +6,13 @@ import {
   type StudioSnapshotWatermark,
 } from "./studio-observability";
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
+import { withWebmDuration } from "./studio-webm-duration";
 
 export type StudioVideoRecordingOptions = {
   watermark?: StudioSnapshotWatermark;
   smartOverlay?: SmartSnapshotOverlay;
+  /** Live overlay getter so the recording HUD follows actions instead of freezing at the start frame. */
+  getSmartOverlay?: () => SmartSnapshotOverlay | undefined;
 };
 
 export type StudioVideoRecordingResult = {
@@ -17,6 +20,13 @@ export type StudioVideoRecordingResult = {
   durationMs: number;
   mimeType: string;
   posterImageData?: string;
+};
+
+export type StudioVideoRecordingHandle = {
+  stop(): Promise<StudioVideoRecordingResult>;
+  /** Active recording time, excluding time auto-paused while the tab is hidden. */
+  elapsedMs(): number;
+  isPaused(): boolean;
 };
 
 export function blobToDataUrl(blob: Blob): Promise<string> {
@@ -100,7 +110,7 @@ function drawRecordingHud(
 export function startStudioRecording(
   svg: SVGSVGElement,
   options?: StudioVideoRecordingOptions,
-) {
+): StudioVideoRecordingHandle {
   if (typeof MediaRecorder === "undefined") {
     throw new Error("Video recording is unavailable in this browser.");
   }
@@ -109,6 +119,9 @@ export function startStudioRecording(
   canvas.height = 720;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("Canvas recording is unavailable.");
+  if (typeof canvas.captureStream !== "function") {
+    throw new Error("Canvas capture is unavailable in this browser.");
+  }
 
   const styles = getComputedStyle(svg);
   const bgFill =
@@ -124,7 +137,9 @@ export function startStudioRecording(
     "video/webm;codecs=vp9",
     "video/webm",
     "video/mp4",
-  ].find((type) => MediaRecorder.isTypeSupported(type));
+  ].find((type) =>
+    typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type),
+  );
 
   const stream = canvas.captureStream(15);
   let recorder: MediaRecorder;
@@ -145,7 +160,17 @@ export function startStudioRecording(
   let ended = false;
   let svgBusy = false;
   let posterImageData: string | undefined;
+  let hiddenPaused = false;
+  let frozenElapsedMs: number | null = null;
+  let activeElapsedMs = 0;
+  let visibilityListening = false;
   const started = performance.now();
+  let activeSince = started;
+
+  const stopTracks = () => stream.getTracks().forEach((track) => track.stop());
+  const elapsedMs = () =>
+    frozenElapsedMs ?? activeElapsedMs + (hiddenPaused ? 0 : Math.max(0, performance.now() - activeSince));
+  const currentOverlay = () => options?.getSmartOverlay?.() ?? options?.smartOverlay;
 
   const complete = new Promise<Blob>((resolve, reject) => {
     recorder.ondataavailable = (event) => {
@@ -157,6 +182,8 @@ export function startStudioRecording(
     };
     recorder.onerror = () => reject(new Error("Video recording failed"));
   });
+  // A recording error can fire before stop() starts waiting on this promise; avoid an unhandled rejection.
+  void complete.catch(() => undefined);
 
   function capturePosterSnapshot() {
     try {
@@ -168,7 +195,7 @@ export function startStudioRecording(
       const png = canvas.toDataURL("image/png");
       if (png.length <= 420_000) posterImageData = png;
     } catch {
-      // Ignore poster failure
+      // Ignore poster failure; the recorded clip is still usable without a poster.
     }
   }
 
@@ -261,9 +288,9 @@ export function startStudioRecording(
       context!,
       canvas.width,
       canvas.height,
-      performance.now() - started,
+      elapsedMs(),
       options?.watermark,
-      options?.smartOverlay,
+      currentOverlay(),
     );
     if (!posterImageData) capturePosterSnapshot();
     return true;
@@ -285,7 +312,7 @@ export function startStudioRecording(
         image.onerror = reject;
         image.src = url;
       });
-      if (!ended) {
+      if (!ended && !hiddenPaused) {
         context!.fillStyle = bgFill;
         context!.fillRect(0, 0, canvas.width, canvas.height);
         const scale = Math.min(
@@ -299,9 +326,9 @@ export function startStudioRecording(
           context!,
           canvas.width,
           canvas.height,
-          performance.now() - started,
+          elapsedMs(),
           options?.watermark,
-          options?.smartOverlay,
+          currentOverlay(),
         );
         if (!posterImageData) capturePosterSnapshot();
       }
@@ -313,65 +340,152 @@ export function startStudioRecording(
     }
   }
 
+  function scheduleTick(delay = 66) {
+    if (ended || hiddenPaused) return;
+    timer = window.setTimeout(tick, delay);
+  }
+
   function tick() {
-    if (ended) return;
-    if (!drawWebglFrame()) {
-      void drawSvgFallbackFrame();
+    timer = 0;
+    if (ended || hiddenPaused) return;
+    let drew = false;
+    try {
+      drew = drawWebglFrame();
+    } catch {
+      // A transient draw failure must not kill the heartbeat or leave a dead recorder behind.
+      drew = false;
     }
-    timer = window.setTimeout(tick, 66);
+    if (!drew) void drawSvgFallbackFrame();
+    scheduleTick();
+  }
+
+  // Hidden tabs throttle timers/rAF to ~1 fps, which used to produce a frozen or extremely choppy clip.
+  // Pause both the recorder and the active-time clock on hide, then resume from the same point.
+  function handleVisibilityChange() {
+    if (ended) return;
+    if (document.hidden) {
+      if (!hiddenPaused && recorder.state === "recording") {
+        activeElapsedMs = elapsedMs();
+        try {
+          recorder.pause();
+          hiddenPaused = true;
+          window.clearTimeout(timer);
+          timer = 0;
+        } catch {
+          // If pause is unsupported, keep recording with the browser's throttled timers.
+        }
+      }
+      return;
+    }
+    if (!hiddenPaused) return;
+    hiddenPaused = false;
+    activeSince = performance.now();
+    try {
+      if (recorder.state === "paused") recorder.resume();
+    } catch {
+      // Keep the recording active; the timer below will still pick it up.
+    }
+    scheduleTick();
   }
 
   // Draw initial frame synchronously BEFORE starting MediaRecorder so frame 0 is never blank.
   try {
-    drawWebglFrame();
+    if (!drawWebglFrame()) {
+      // 2D / no-WebGL mode draws its real SVG frame asynchronously; keep frame 0 branded meanwhile.
+      drawRecordingHud(
+        context,
+        canvas.width,
+        canvas.height,
+        elapsedMs(),
+        options?.watermark,
+        currentOverlay(),
+      );
+    }
     recorder.start(500);
-    timer = window.setTimeout(tick, 66);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    visibilityListening = true;
+    scheduleTick();
   } catch (cause) {
     ended = true;
     window.clearTimeout(timer);
-    stream.getTracks().forEach((track) => track.stop());
+    stopTracks();
     throw cause;
   }
 
   let stopPromise: Promise<StudioVideoRecordingResult> | null = null;
 
+  async function waitForRecorderStop(): Promise<Blob | null> {
+    let timeoutId = 0;
+    try {
+      return await Promise.race([
+        complete.catch(() => null),
+        new Promise<null>((resolve) => {
+          timeoutId = window.setTimeout(() => resolve(null), 5_000);
+        }),
+      ]);
+    } finally {
+      if (timeoutId) window.clearTimeout(timeoutId);
+    }
+  }
+
   return {
+    elapsedMs,
+    isPaused: () => hiddenPaused,
     stop(): Promise<StudioVideoRecordingResult> {
       if (stopPromise) return stopPromise;
       stopPromise = (async () => {
-        if (!ended) {
-          // Draw one crisp final frame and update poster to final state before stopping
-          drawWebglFrame();
-          capturePosterSnapshot();
-        }
-        ended = true;
-        window.clearTimeout(timer);
-        const durationMs = Math.max(500, performance.now() - started);
-        if (recorder.state !== "inactive") {
-          try {
-            recorder.requestData();
-          } catch {
-            // Ignore if browser does not support explicit requestData before stop
+        const durationMs = Math.max(500, Math.round(elapsedMs()));
+        frozenElapsedMs = durationMs;
+        hiddenPaused = false;
+        let blob = new Blob([], { type: mimeType || "video/webm" });
+        try {
+          if (!ended) {
+            // Draw one final frame for the poster, but never let a draw failure block recorder cleanup.
+            try {
+              drawWebglFrame();
+            } catch {
+              // Keep the last good frame.
+            }
+            capturePosterSnapshot();
           }
-          recorder.stop();
+        } finally {
+          ended = true;
+          window.clearTimeout(timer);
+          timer = 0;
+          if (visibilityListening) {
+            document.removeEventListener("visibilitychange", handleVisibilityChange);
+            visibilityListening = false;
+          }
           try {
-            const blob = await complete;
-            return {
-              blob,
-              durationMs,
-              mimeType: blob.type || mimeType || "video/webm",
-              ...(posterImageData ? { posterImageData } : {}),
-            };
+            if (recorder.state !== "inactive") {
+              try {
+                recorder.requestData();
+              } catch {
+                // requestData is optional; stop() still emits the final dataavailable event.
+              }
+              try {
+                recorder.stop();
+              } catch {
+                // Fall back to any chunks already received instead of leaving the stream alive.
+              }
+              const stopped = await waitForRecorderStop();
+              if (stopped && stopped.size > 0) blob = stopped;
+            }
+            if (blob.size === 0 && chunks.length > 0) {
+              blob = new Blob(chunks, { type: recorder.mimeType || mimeType || "video/webm" });
+            }
           } finally {
-            stream.getTracks().forEach((track) => track.stop());
+            stopTracks();
           }
         }
-        stream.getTracks().forEach((track) => track.stop());
-        const fallbackBlob = new Blob(chunks, { type: mimeType || "video/webm" });
+        const finalBlob =
+          blob.size > 0 && (blob.type || mimeType || "").toLowerCase().includes("webm")
+            ? await withWebmDuration(blob, durationMs)
+            : blob;
         return {
-          blob: fallbackBlob,
+          blob: finalBlob,
           durationMs,
-          mimeType: fallbackBlob.type || mimeType || "video/webm",
+          mimeType: finalBlob.type || mimeType || "video/webm",
           ...(posterImageData ? { posterImageData } : {}),
         };
       })();
