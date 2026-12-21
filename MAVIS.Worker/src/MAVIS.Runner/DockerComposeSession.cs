@@ -373,6 +373,13 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                         }
                     }
                     await CheckpointAsync("RUNNING", 2, effectiveCt);
+                    if (definition.InteractiveStudio && studio is not null)
+                    {
+                        // The lifecycle runs the initial scenario after readiness; publishing the fast baseline right here
+                        // (before that scenario) gives the UI its first observedAt within ~1s of LIVE instead of waiting
+                        // for the scenario + stats/trace sweep. Failure is swallowed inside the helper.
+                        await PublishFastStudioBaselineSafeAsync(effectiveCt);
+                    }
                     return;
                 }
                 await Task.Delay(500, effectiveCt);
