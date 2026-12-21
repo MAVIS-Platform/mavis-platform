@@ -46,6 +46,8 @@ public sealed class HttpScenarioRunner(bool allowContainerDns = false)
         var outcomes = new List<HttpStepOutcome>();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(scenario.TimeoutSeconds));
+        if (allowContainerDns && string.Equals(scenario.SessionId, "readiness", StringComparison.Ordinal))
+            return await ExecuteParallelReadinessLoopAsync(client, scenario, endpoints, secrets, deadline.Token, ct);
         foreach (var step in scenario.Steps)
         {
             deadline.Token.ThrowIfCancellationRequested();
@@ -181,6 +183,87 @@ public sealed class HttpScenarioRunner(bool allowContainerDns = false)
                 JsonValueKind.Array => element.EnumerateArray().Select(e => Replace(e, allowUnknown)).ToArray(),
                 _ => element.Clone()
             };
+        }
+    }
+
+    private static async Task<HttpScenarioOutcome> ExecuteParallelReadinessLoopAsync(
+        HttpClient client,
+        HttpScenarioDefinition scenario,
+        IReadOnlyDictionary<string, Uri> endpoints,
+        IReadOnlyDictionary<string, string> secrets,
+        CancellationToken deadlineCt,
+        CancellationToken callerCt)
+    {
+        HttpStepOutcome[] latestOutcomes = [];
+        while (true)
+        {
+            callerCt.ThrowIfCancellationRequested();
+            if (deadlineCt.IsCancellationRequested)
+                return new(scenario.SessionId, "Failed", latestOutcomes);
+
+            var tasks = scenario.Steps.Select(async step =>
+            {
+                var watch = Stopwatch.StartNew();
+                var trace = ActivityTraceId.CreateRandom().ToHexString();
+                var span = ActivitySpanId.CreateRandom().ToHexString();
+                int? receivedStatusCode = null;
+                try
+                {
+                    using var request = new HttpRequestMessage(new HttpMethod(step.Method), new Uri(endpoints[step.Service], step.Path));
+                    request.Headers.TryAddWithoutValidation("traceparent", $"00-{trace}-{span}-00");
+                    foreach (var header in step.Headers ?? new Dictionary<string, string>())
+                    {
+                        if (header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
+                            header.Key.Equals("traceparent", StringComparison.OrdinalIgnoreCase) ||
+                            header.Key.Equals("tracestate", StringComparison.OrdinalIgnoreCase) ||
+                            header.Value.Contains('\r') || header.Value.Contains('\n'))
+                            continue;
+                        request.Headers.TryAddWithoutValidation(header.Key, header.Value);
+                    }
+                    foreach (var header in step.SecretHeaders ?? new Dictionary<string, string>())
+                    {
+                        if (secrets.TryGetValue(header.Value, out var secret) &&
+                            !header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) &&
+                            !header.Key.Equals("traceparent", StringComparison.OrdinalIgnoreCase) &&
+                            !header.Key.Equals("tracestate", StringComparison.OrdinalIgnoreCase) &&
+                            !secret.Contains('\r') && !secret.Contains('\n'))
+                            request.Headers.TryAddWithoutValidation(header.Key, secret);
+                    }
+                    using var stepTimeout = CancellationTokenSource.CreateLinkedTokenSource(deadlineCt);
+                    stepTimeout.CancelAfter(TimeSpan.FromSeconds(3));
+                    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stepTimeout.Token);
+                    receivedStatusCode = (int)response.StatusCode;
+                    var passed = step.AllowClientError
+                        ? receivedStatusCode is >= 200 and <= 500
+                        : receivedStatusCode == step.ExpectedStatus;
+                    return new HttpStepOutcome(step.Id, passed ? "Passed" : "Failed", receivedStatusCode, trace, span, watch.ElapsedMilliseconds);
+                }
+                catch (OperationCanceledException) when (callerCt.IsCancellationRequested) { throw; }
+                catch (OperationCanceledException)
+                {
+                    return new HttpStepOutcome(step.Id, "TimedOut", receivedStatusCode, trace, span, watch.ElapsedMilliseconds);
+                }
+                catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or ArgumentException or FormatException)
+                {
+                    return new HttpStepOutcome(step.Id, "Failed", receivedStatusCode, trace, span, watch.ElapsedMilliseconds);
+                }
+            }).ToArray();
+
+            latestOutcomes = await Task.WhenAll(tasks);
+            if (latestOutcomes.All(o => o.Status == "Passed"))
+                return new(scenario.SessionId, "Passed", latestOutcomes);
+
+            if (deadlineCt.IsCancellationRequested)
+                return new(scenario.SessionId, "Failed", latestOutcomes);
+
+            try
+            {
+                await Task.Delay(400, deadlineCt);
+            }
+            catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
+            {
+                return new(scenario.SessionId, "Failed", latestOutcomes);
+            }
         }
     }
 

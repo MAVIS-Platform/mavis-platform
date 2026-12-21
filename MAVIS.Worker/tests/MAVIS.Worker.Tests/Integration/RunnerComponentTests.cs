@@ -384,4 +384,40 @@ public sealed class RunnerComponentTests
         Assert.NotNull(definition.Profile.InitialCpuLimits);
         Assert.Equal(25, definition.Profile.InitialCpuLimits!["pricing-service"]);
     }
+
+    [Fact]
+    public async Task ReadinessInsideContainerPollsAllEndpointsConcurrentlyAndPassesOnceAllReady()
+    {
+        var aCalls = 0;
+        using var handler = new Handler((req, _) =>
+        {
+            if (req.RequestUri!.Host == "svc-a")
+            {
+                var attempt = Interlocked.Increment(ref aCalls);
+                return new(attempt <= 2 ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+            }
+            return new(HttpStatusCode.OK);
+        });
+        using var client = new HttpClient(handler);
+        var endpoints = new Dictionary<string, Uri>
+        {
+            ["svc-a"] = new("http://svc-a:8080"),
+            ["svc-b"] = new("http://svc-b:8080")
+        };
+        var readiness = new HttpScenarioDefinition("readiness",
+            [new("a", "svc-a", "GET", "/health", 200), new("b", "svc-b", "GET", "/health", 200)],
+            TimeoutSeconds: 10);
+        var outcome = await new HttpScenarioRunner(allowContainerDns: true)
+            .ExecuteAsync(client, readiness, endpoints, new Dictionary<string, string>());
+        Assert.Equal("Passed", outcome.Status);
+        Assert.All(outcome.Steps, s => Assert.Equal("Passed", s.Status));
+        Assert.True(aCalls >= 3);
+
+        using var failingHandler = new Handler((_, _) => new(HttpStatusCode.ServiceUnavailable));
+        using var failingClient = new HttpClient(failingHandler);
+        var failOutcome = await new HttpScenarioRunner(allowContainerDns: true)
+            .ExecuteAsync(failingClient, readiness with { TimeoutSeconds = 1 }, endpoints, new Dictionary<string, string>());
+        Assert.Equal("Failed", failOutcome.Status);
+        Assert.All(failOutcome.Steps, s => Assert.Equal(503, s.StatusCode));
+    }
 }

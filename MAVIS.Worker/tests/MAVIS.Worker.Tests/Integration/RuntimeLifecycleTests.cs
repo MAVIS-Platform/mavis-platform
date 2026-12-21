@@ -681,8 +681,24 @@ public sealed class RuntimeLifecycleTests
             if (args[0] == "compose" && args.Contains("ps") && args.Contains("--quiet"))
                 return new DockerCommandResult(0, (args.Contains("mavis-collector") ? _collectorId : _appId) + "\n", "");
             if (args[0] == "compose" && args.Contains("ps") && args.Contains("--format"))
+            {
+                if (args.Contains("{{.Service}}|{{.ID}}"))
+                    return new DockerCommandResult(0, $"api|{_appId}\nmavis-collector|{_collectorId}\n", "");
                 return new DockerCommandResult(0, $"api|{_appId}|running\n", "");
+            }
             if (args[0] == "compose" && args.Contains("down")) return new DockerCommandResult(0, "", "");
+            if (args[0] == "inspect" && args.Contains("{{.Id}}|{{.Image}}|{{json .HostConfig}}"))
+            {
+                var lines = args.Skip(3).Select(id =>
+                {
+                    var isCollector = id == _collectorId;
+                    var mem = 256 * 1024L * 1024L;
+                    var pids = isCollector ? 64 : 256;
+                    var ro = !isCollector && hostConfigRuntime == "runsc" ? "false" : "true";
+                    return $"{id}|{_image}|{{\"Privileged\":false,\"ReadonlyRootfs\":{ro},\"Runtime\":\"{hostConfigRuntime}\",\"Memory\":{mem},\"NanoCpus\":1000000000,\"PidsLimit\":{pids},\"CapDrop\":[\"ALL\"],\"SecurityOpt\":[\"no-new-privileges:true\"]}}";
+                });
+                return new DockerCommandResult(0, string.Join("\n", lines) + "\n", "");
+            }
             if (args[0] == "inspect" && args.Contains("{{.Image}}")) return new DockerCommandResult(0, _image + "\n", "");
             if (args[0] == "inspect" && args.Contains("{{json .HostConfig}}"))
             {

@@ -27,7 +27,8 @@ public static class ElasticResourceAllocator
     private const int MinContainerMemoryMiB = 256;
     private const int MinReservationMiB = 128;
     private const int MaxContainerMemoryMiB = 2048;
-    private const int HelperOverheadMiB = 384;
+    private const int HelperOverheadMiB = 256;
+    private const long SliceReserveFloorMiB = 512L;
     public const long MinAvailableHeadroomMiB = 1024L;
 
     public static bool HasSufficientHeadroom(HostHardwareSnapshot host, long minAvailableMiB = MinAvailableHeadroomMiB) =>
@@ -54,10 +55,10 @@ public static class ElasticResourceAllocator
 
         // Reserve OS/Docker headroom and honor real MemAvailable so sandboxes cannot OOM-kill the control plane.
         var usableCpu = Math.Max(0.5, hostCores * 0.90);
-        var osReserveMiB = Math.Clamp((long)(hostRamMiB * 0.12), MinAvailableHeadroomMiB, 4096L);
+        var osReserveMiB = Math.Clamp((long)(hostRamMiB * 0.12), SliceReserveFloorMiB, 2048L);
         var totalBudgetMiB = Math.Max(256L, hostRamMiB - osReserveMiB);
         var usableRamMiB = host.RamAvailableMiB > 0
-            ? Math.Min(totalBudgetMiB, Math.Max(256L, host.RamAvailableMiB - MinAvailableHeadroomMiB))
+            ? Math.Min(totalBudgetMiB, Math.Max(256L, host.RamAvailableMiB - osReserveMiB))
             : totalBudgetMiB;
 
         // Infra sidecars (DB/Redis/Broker) consume far less RAM/CPU than instrumented JVM/.NET apps.
@@ -81,12 +82,14 @@ public static class ElasticResourceAllocator
         var collectorMemoryMiB = n <= 2 ? 256 : 128;
         var collectorCpus = n <= 2 ? 1.0 : Math.Clamp(Math.Round(Math.Min(0.5, sessionCpu), 2, MidpointRounding.AwayFromZero), 0.10, 1.0);
 
-        // Reserve helper overhead (mavis-collector + live-probe + stdin-scenario) before dividing workload RAM (1.0x, no overcommit).
+        // Reserve helper overhead (mavis-collector + live-probe + stdin-scenario) before dividing workload RAM.
+        // Give a single active session a modest 1.25x JVM startup burst so 10 Spring Boot + OTel containers avoid GC thrash on 6 GiB workers; keep concurrent sessions strictly bounded at 1.0x.
         var workloadRamMiB = Math.Max(MinContainerMemoryMiB, sessionRamMiB - HelperOverheadMiB);
         var fairPerUnitMiB = workloadRamMiB / effectiveUnits;
+        var memoryBurstFactor = n == 1 ? 1.25 : 1.0;
 
         var maxProfileMem = Math.Clamp(baseProfile.MemoryMiB, MinContainerMemoryMiB, MaxContainerMemoryMiB);
-        var memLimit = Math.Clamp((int)Math.Floor(fairPerUnitMiB), MinContainerMemoryMiB, maxProfileMem);
+        var memLimit = Math.Clamp((int)Math.Floor(fairPerUnitMiB * memoryBurstFactor), MinContainerMemoryMiB, maxProfileMem);
         var memReservation = Math.Clamp((int)Math.Floor(fairPerUnitMiB * 0.75), MinReservationMiB, memLimit);
 
         return new ElasticSlice(memLimit, memReservation, cpus, cpuShares, collectorMemoryMiB, collectorCpus);

@@ -160,12 +160,19 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         Stage = "IMAGE_AVAILABILITY";
         if (preflight.PinnedImages is not null)
         {
-            foreach (var pair in preflight.PinnedImages)
+            var shaPinned = preflight.PinnedImages
+                .Where(pair => pair.Value.StartsWith("sha256:", StringComparison.Ordinal))
+                .ToArray();
+            if (shaPinned.Length > 0)
             {
-                if (!pair.Value.StartsWith("sha256:", StringComparison.Ordinal)) continue;
-                var localImg = await docker.RunAsync(["image", "inspect", "--format", "{{.Id}}", pair.Value], _directory, 10, ct);
-                if (localImg.ExitCode != 0 || !localImg.StandardOutput.Trim().StartsWith("sha256:", StringComparison.Ordinal))
-                    throw new RuntimeStageException(DiagnosticCode("LOCAL_IMAGE_MISSING", pair.Key));
+                var availabilityResults = await Task.WhenAll(
+                    shaPinned.Select(pair => docker.RunAsync(["image", "inspect", "--format", "{{.Id}}", pair.Value], _directory, 10, ct)));
+                for (var i = 0; i < shaPinned.Length; i++)
+                {
+                    var localImg = availabilityResults[i];
+                    if (localImg.ExitCode != 0 || !localImg.StandardOutput.Trim().StartsWith("sha256:", StringComparison.Ordinal))
+                        throw new RuntimeStageException(DiagnosticCode("LOCAL_IMAGE_MISSING", shaPinned[i].Key));
+                }
             }
         }
         _resourcesMayExist = true; // Even a failed `up` may allocate partial resources.
@@ -191,52 +198,114 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             try { await cancelWatcher; } catch (OperationCanceledException) { }
         }
         Stage = "IMAGE_PROVENANCE";
-        foreach (var service in preflight.Services.Append("mavis-collector"))
+        var orderedServices = preflight.Services.Append("mavis-collector").ToArray();
+        var psAll = await Require(["ps", "--all", "--format", "{{.Service}}|{{.ID}}"], ct);
+        var idsByService = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var rawLine in psAll.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
         {
-            var containers = await Require(["ps", "--all", "--quiet", service], ct);
-            var id = containers.StandardOutput.Trim();
-            if (id.Length != 64 || !id.All(Uri.IsHexDigit)) throw new RuntimeStageException("INVALID_CONTAINER_ID");
-            var inspected = await docker.RunAsync(["inspect", "--format", "{{.Image}}", id], _directory, 10, ct);
-            if (inspected.ExitCode != 0 || !inspected.StandardOutput.Trim().StartsWith("sha256:", StringComparison.Ordinal))
-                throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
-            ActualImageIds[service] = inspected.StandardOutput.Trim();
+            var parts = rawLine.Split('|', 2);
+            if (parts.Length != 2) continue;
+            var svcName = parts[0].Trim();
+            var containerId = parts[1].Trim();
+            if (string.IsNullOrEmpty(svcName) || string.IsNullOrEmpty(containerId)) continue;
+            if (!idsByService.TryGetValue(svcName, out var list))
+            {
+                list = [];
+                idsByService[svcName] = list;
+            }
+            list.Add(containerId);
+        }
+        var orderedShortIds = new string[orderedServices.Length];
+        var requestedByService = new Dictionary<string, string>(StringComparer.Ordinal);
+        var imageRefsToResolve = new List<string>();
+        var seenImageRefs = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < orderedServices.Length; i++)
+        {
+            var service = orderedServices[i];
+            if (!idsByService.TryGetValue(service, out var ids) || ids.Count != 1)
+                throw new RuntimeStageException("INVALID_CONTAINER_ID");
+            var shortId = ids[0];
+            if (shortId.Length is < 12 or > 64 || !shortId.All(Uri.IsHexDigit))
+                throw new RuntimeStageException("INVALID_CONTAINER_ID");
+            orderedShortIds[i] = shortId;
             var requested = service == "mavis-collector"
                 ? definition.Profile.CollectorImage
                 : preflight.PinnedImages?.GetValueOrDefault(service);
             if (requested is null) throw new RuntimeStageException("IMAGE_SOURCE_CORRESPONDENCE_UNCONFIRMED");
-            // Registry pins identify manifests. Docker reports a config image ID on each container.
-            // Resolve the exact pinned reference locally before comparing the two image IDs.
-            var expectedImageId = requested;
-            if (!requested.StartsWith("sha256:", StringComparison.Ordinal))
-            {
-                var image = await docker.RunAsync(["image", "inspect", "--format", "{{.Id}}", requested], _directory, 10, ct);
-                if (image.ExitCode != 0 || !image.StandardOutput.Trim().StartsWith("sha256:", StringComparison.Ordinal))
-                    throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
-                expectedImageId = image.StandardOutput.Trim();
-            }
-            if (!StringComparer.Ordinal.Equals(expectedImageId, ActualImageIds[service]))
-                throw new RuntimeStageException("IMAGE_ID_MISMATCH");
-            var config = await docker.RunAsync(["inspect", "--format", "{{json .HostConfig}}", id], _directory, 10, ct);
-            if (config.ExitCode != 0) throw new RuntimeStageException("SANDBOX_ENFORCEMENT_UNCONFIRMED");
-            using var host = JsonDocument.Parse(config.StandardOutput);
-            var settings = host.RootElement;
-            var memory = service == "mavis-collector" ? Math.Clamp(definition.Profile.CollectorMemoryMiB, 64, 512) : definition.Profile.MemoryMiB;
-            var cpus = service == "mavis-collector" ? Math.Clamp(double.IsFinite(definition.Profile.CollectorCpus) ? definition.Profile.CollectorCpus : 1.0, 0.1, 2.0) : definition.Profile.Cpus;
-            var pids = service == "mavis-collector" ? 64 : 256;
-            var workloadUsesKernelSandbox = service != "mavis-collector" && ComposeOverrideBuilder.IsKernelSandboxedRuntime(IsolationRuntime);
-            var expectReadonlyRootfs = service == "mavis-collector" || !(workloadUsesKernelSandbox && writableRootfsUnderKernelSandbox);
-            if (settings.GetProperty("Privileged").GetBoolean() ||
-                (expectReadonlyRootfs && !settings.GetProperty("ReadonlyRootfs").GetBoolean()) ||
-                (workloadUsesKernelSandbox && (!settings.TryGetProperty("Runtime", out var actualRuntime) ||
-                    !StringComparer.Ordinal.Equals(actualRuntime.GetString(), IsolationRuntime))) ||
-                settings.GetProperty("Memory").GetInt64() != memory * 1024L * 1024L ||
-                settings.GetProperty("NanoCpus").GetInt64() != (long)Math.Round(cpus * 1_000_000_000.0) ||
-                settings.GetProperty("PidsLimit").GetInt64() != pids ||
-                !settings.GetProperty("CapDrop").EnumerateArray().Any(c => c.GetString() == "ALL") ||
-                !settings.GetProperty("SecurityOpt").EnumerateArray().Any(c => c.GetString()?.StartsWith("no-new-privileges", StringComparison.Ordinal) == true))
-                throw new RuntimeStageException("SANDBOX_ENFORCEMENT_UNCONFIRMED");
+            requestedByService[service] = requested;
+            if (!requested.StartsWith("sha256:", StringComparison.Ordinal) && seenImageRefs.Add(requested))
+                imageRefsToResolve.Add(requested);
         }
-        var network = await docker.RunAsync(["network", "inspect", ResourceProject + "_default", "--format", "{{.Internal}}"], _directory, 10, ct);
+        // Registry pins identify manifests. Docker reports a config image ID on each container.
+        // Batch container inspect, image digest resolution, and internal network verification concurrently.
+        var inspectTask = docker.RunAsync(
+            new[] { "inspect", "--format", "{{.Id}}|{{.Image}}|{{json .HostConfig}}" }.Concat(orderedShortIds).ToArray(),
+            _directory, 15, ct);
+        var imageTasks = imageRefsToResolve
+            .Select(req => docker.RunAsync(["image", "inspect", "--format", "{{.Id}}", req], _directory, 10, ct))
+            .ToArray();
+        var networkTask = docker.RunAsync(["network", "inspect", ResourceProject + "_default", "--format", "{{.Internal}}"], _directory, 10, ct);
+        await Task.WhenAll(new Task[] { inspectTask, networkTask }.Concat(imageTasks));
+
+        var resolvedExpectedImage = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 0; i < imageRefsToResolve.Count; i++)
+        {
+            var imageResult = imageTasks[i].Result;
+            var resolvedId = imageResult.StandardOutput.Trim();
+            if (imageResult.ExitCode != 0 || !resolvedId.StartsWith("sha256:", StringComparison.Ordinal))
+                throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
+            resolvedExpectedImage[imageRefsToResolve[i]] = resolvedId;
+        }
+
+        var inspectResult = inspectTask.Result;
+        if (inspectResult.ExitCode != 0)
+            throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
+        var inspectLines = inspectResult.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        if (inspectLines.Length != orderedServices.Length)
+            throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
+        for (var i = 0; i < orderedServices.Length; i++)
+        {
+            var service = orderedServices[i];
+            var shortId = orderedShortIds[i];
+            var parts = inspectLines[i].Split('|', 3);
+            if (parts.Length != 3) throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
+            var fullId = parts[0].Trim();
+            if (fullId.Length != 64 || !fullId.All(Uri.IsHexDigit) || !fullId.StartsWith(shortId, StringComparison.OrdinalIgnoreCase))
+                throw new RuntimeStageException("INVALID_CONTAINER_ID");
+            var actualImage = parts[1].Trim();
+            if (!actualImage.StartsWith("sha256:", StringComparison.Ordinal))
+                throw new RuntimeStageException("IMAGE_PROVENANCE_UNAVAILABLE");
+            ActualImageIds[service] = actualImage;
+            var requested = requestedByService[service];
+            var expectedImageId = requested.StartsWith("sha256:", StringComparison.Ordinal)
+                ? requested
+                : resolvedExpectedImage[requested];
+            if (!StringComparer.Ordinal.Equals(expectedImageId, actualImage))
+                throw new RuntimeStageException("IMAGE_ID_MISMATCH");
+            JsonDocument host;
+            try { host = JsonDocument.Parse(parts[2]); }
+            catch (JsonException) { throw new RuntimeStageException("SANDBOX_ENFORCEMENT_UNCONFIRMED"); }
+            using (host)
+            {
+                var settings = host.RootElement;
+                var memory = service == "mavis-collector" ? Math.Clamp(definition.Profile.CollectorMemoryMiB, 64, 512) : definition.Profile.MemoryMiB;
+                var cpus = service == "mavis-collector" ? Math.Clamp(double.IsFinite(definition.Profile.CollectorCpus) ? definition.Profile.CollectorCpus : 1.0, 0.1, 2.0) : definition.Profile.Cpus;
+                var pids = service == "mavis-collector" ? 64 : 256;
+                var workloadUsesKernelSandbox = service != "mavis-collector" && ComposeOverrideBuilder.IsKernelSandboxedRuntime(IsolationRuntime);
+                var expectReadonlyRootfs = service == "mavis-collector" || !(workloadUsesKernelSandbox && writableRootfsUnderKernelSandbox);
+                if (settings.GetProperty("Privileged").GetBoolean() ||
+                    (expectReadonlyRootfs && !settings.GetProperty("ReadonlyRootfs").GetBoolean()) ||
+                    (workloadUsesKernelSandbox && (!settings.TryGetProperty("Runtime", out var actualRuntime) ||
+                        !StringComparer.Ordinal.Equals(actualRuntime.GetString(), IsolationRuntime))) ||
+                    settings.GetProperty("Memory").GetInt64() != memory * 1024L * 1024L ||
+                    settings.GetProperty("NanoCpus").GetInt64() != (long)Math.Round(cpus * 1_000_000_000.0) ||
+                    settings.GetProperty("PidsLimit").GetInt64() != pids ||
+                    !settings.GetProperty("CapDrop").EnumerateArray().Any(c => c.GetString() == "ALL") ||
+                    !settings.GetProperty("SecurityOpt").EnumerateArray().Any(c => c.GetString()?.StartsWith("no-new-privileges", StringComparison.Ordinal) == true))
+                    throw new RuntimeStageException("SANDBOX_ENFORCEMENT_UNCONFIRMED");
+            }
+        }
+        var network = networkTask.Result;
         if (network.ExitCode != 0 || network.StandardOutput.Trim() != "true") throw new RuntimeStageException("INTERNAL_NETWORK_UNCONFIRMED");
         ImageSourceCorrespondenceVerified = true;
         SandboxEnforcementConfirmed = true;
@@ -251,7 +320,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         Stage = "READINESS";
         var steps = definition.Profile.Applications.Select(p => new HttpScenarioStep(p.Key, p.Key, "GET", p.Value.ReadinessPath, 200, AllowClientError: p.Value.AllowClientErrorReadiness))
             .Append(new("collector", "mavis-collector", "GET", "/", 200)).ToArray();
-        var probe = new HttpScenarioDefinition("readiness", steps, Math.Clamp(steps.Length * 3, 5, 30));
+        var probe = new HttpScenarioDefinition("readiness", steps, Math.Clamp(definition.Profile.TimeoutSeconds, 15, 60));
         HttpScenarioOutcome? lastResult = null;
         using var readinessCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var cancelWatcherStop = new CancellationTokenSource();
@@ -306,7 +375,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     await CheckpointAsync("RUNNING", 2, effectiveCt);
                     return;
                 }
-                await Task.Delay(2000, effectiveCt);
+                await Task.Delay(500, effectiveCt);
             }
         }
         catch (OperationCanceledException) when (effectiveCt.IsCancellationRequested)

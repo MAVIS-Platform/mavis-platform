@@ -103,12 +103,28 @@ public sealed class ElasticResourceAllocatorTests
         using var doc = JsonDocument.Parse(overrideJson);
         var orders = doc.RootElement.GetProperty("services").GetProperty("orders");
         Assert.Equal(slice.MemoryMiB + "m", orders.GetProperty("mem_limit").GetString());
+        Assert.False(orders.TryGetProperty("memswap_limit", out _));
         Assert.Equal(slice.MemoryReservationMiB + "m", orders.GetProperty("mem_reservation").GetString());
         Assert.Equal(slice.Cpus, orders.GetProperty("cpus").GetDouble(), precision: 2);
         Assert.Equal(slice.CpuShares, orders.GetProperty("cpu_shares").GetInt32());
 
         var collector = doc.RootElement.GetProperty("services").GetProperty("mavis-collector");
         Assert.Equal("128m", collector.GetProperty("mem_limit").GetString());
+        Assert.False(collector.TryGetProperty("memswap_limit", out _));
+    }
+
+    [Fact]
+    public void SingleSessionOn6GbWorkerAllocatesHealthyJvmMemoryWhileTwoSessionsStayBounded()
+    {
+        var profile = EnterpriseBaseProfile();
+        var server2 = new HostHardwareSnapshot(CpuCores: 3, RamTotalMiB: 5925, RamAvailableMiB: 4744, DiskTotalMiB: 40200, DiskFreeMiB: 20900);
+
+        var single = ElasticResourceAllocator.ComputeSlice(server2, profile, appContainerCount: 10, infraContainerCount: 0, activeSessions: 1);
+        Assert.InRange(single.MemoryMiB, 384, 512);
+        Assert.True(single.MemoryReservationMiB <= single.MemoryMiB);
+
+        var dual = ElasticResourceAllocator.ComputeSlice(server2 with { RamAvailableMiB = 3136 }, profile, appContainerCount: 10, infraContainerCount: 0, activeSessions: 2);
+        Assert.Equal(256, dual.MemoryMiB);
     }
 
     [Fact]

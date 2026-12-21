@@ -2202,19 +2202,25 @@ public class RuntimePlanningService {
    User actor = policy.requireCurrentActiveUser();
    if (actor != null && actor.getId() != null) {
     // Idempotent re-attach for an already-active non-simulated Studio session owned by this user on the same project.
-    var existingForProject = runtimeSessions.findByProjectIdOrderByCreatedAtDesc(id);
+    // Use scalar-only candidates so start() never loads multi-MB runner_receipt_json blobs.
+    var existingForProject = runtimeSessions.findReattachCandidatesByProject(id);
     if (existingForProject != null) {
-     for (var existing : existingForProject) {
-      if (existing == null || existing.getCompletedAt() != null || existing.getCancelRequestedAt() != null) continue;
-      String st = existing.getExecutionStatus() == null ? "" : existing.getExecutionStatus().toUpperCase(Locale.ROOT);
+     for (Object[] existing : existingForProject) {
+      if (existing == null || existing.length < 7) continue;
+      if (Boolean.TRUE.equals(existing[4]) || Boolean.TRUE.equals(existing[5])) continue;
+      String st = existing[1] == null ? "" : existing[1].toString().toUpperCase(Locale.ROOT);
       if (!ACTIVE_SESSION_STATUSES.contains(st)) continue;
-      boolean sameUser = existing.getTriggeredBy() != null && actor.getId().equals(existing.getTriggeredBy().getId());
-      boolean simulated = existing.getStudioControl() != null
-              && existing.getStudioControl().path("simulatedSandbox").asBoolean(false);
+      UUID existingUserId = (UUID) existing[3];
+      boolean sameUser = existingUserId != null && actor.getId().equals(existingUserId);
+      boolean simulated = "true".equalsIgnoreCase(String.valueOf(existing[6]));
       if (sameUser && !simulated) {
-       var dto = RuntimeSessionResponseDTO.fromEntity(existing);
-       boolean isStudent = actor.getRole() != null && "STUDENT".equalsIgnoreCase(actor.getRole().getCode());
-       return isStudent ? RuntimeSessionResponseDTO.redactForStudent(dto) : dto;
+       UUID existingId = (UUID) existing[0];
+       var existingEntity = runtimeSessions.findById(existingId).orElse(null);
+       if (existingEntity != null) {
+        var dto = RuntimeSessionResponseDTO.fromEntity(existingEntity);
+        boolean isStudent = actor.getRole() != null && "STUDENT".equalsIgnoreCase(actor.getRole().getCode());
+        return isStudent ? RuntimeSessionResponseDTO.redactForStudent(dto) : dto;
+       }
       }
      }
     }
