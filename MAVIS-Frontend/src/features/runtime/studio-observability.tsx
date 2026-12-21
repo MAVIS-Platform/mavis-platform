@@ -1566,7 +1566,9 @@ export const StudioObservability = memo(function StudioObservability({
         y = (row - (rows - 1) / 2) * spY;
       } else {
         const loc = colLocation.get(name) ?? { colIdx: 0, rowIdx: 0, rowCount: 1 };
-        const spX = totalCols <= 1 ? 0 : Math.min(285, 980 / (totalCols - 1));
+        // 900 (not 980): with 8 tiers the outer node centres sat at 600±490 and their ~130-unit boxes overflowed the
+        // 1200-unit viewBox, so dock-closed 2D clipped edge cards at 1440px. 600±450 keeps them inside the viewBox.
+        const spX = totalCols <= 1 ? 0 : Math.min(285, 900 / (totalCols - 1));
         const spY = loc.rowCount <= 1 ? 0 : Math.min(185, 480 / (loc.rowCount - 1));
         x = (loc.colIdx - (totalCols - 1) / 2) * spX;
         y = (loc.rowIdx - (loc.rowCount - 1) / 2) * spY;

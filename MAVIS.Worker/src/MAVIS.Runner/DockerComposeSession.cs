@@ -450,8 +450,9 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     {
         if (definition.InteractiveStudio) {
             if (studio is null) throw new RuntimeStageException("STUDIO_REQUIRES_MANAGED_RUNNER");
-            // Publish the initial baseline frame before entering the command loop so the UI gets an immediate observedAt.
-            await PublishStudioTelemetrySafeAsync(ct);
+            // Fast first frame right after the RUNNING checkpoint: only `compose ps` (no docker stats / logs / trace
+            // sweep) so the UI gets observedAt within ~1s. The regular telemetry loop fills metrics/traces moments later.
+            await PublishFastStudioBaselineSafeAsync(ct);
             using var telemetryStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var probeName = ResourceProject + "-probe";
             _currentProbeRps = Math.Clamp(definition.Profile.ProbeRps, 1, 50);
@@ -1915,6 +1916,53 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             await Task.Delay(250, ct);
         }
         return fallback;
+    }
+
+    // Immediate baseline frame for the LIVE transition. Skipping the slow docker stats/logs/trace sweeps keeps the
+    // RUNNING -> first telemetry delay small; the regular loop republishes full metrics right afterwards.
+    private async Task<bool> PublishFastStudioBaselineSafeAsync(CancellationToken ct)
+    {
+        try
+        {
+            var states = await ReadAllServiceStatesAsync(ct);
+            var services = new List<object>();
+            for (var index = 0; index < states.Count; index++)
+            {
+                var state = states[index];
+                var cpuQuotaPercent = _activeCpuLimits.GetValueOrDefault(state.Service, 100);
+                var quotaObservation = _cpuQuotaObservations.TryGetValue(state.Service, out var observedQuota) ? observedQuota : null;
+                services.Add(new { service = state.Service, replicas = state.Total, runningReplicas = state.Running, cpuQuotaPercent,
+                    cpuQuotaObservedPercent = quotaObservation?.ObservedPercent, cpuQuotaVerified = quotaObservation?.Verified,
+                    cpuQuotaError = quotaObservation?.Error, stats = new List<object>(), logs = "" });
+            }
+            JsonNode? probeSnapshot;
+            JsonNode? serviceGraphSnapshot;
+            lock (_probeLock)
+            {
+                probeSnapshot = _latestProbeNode?.DeepClone();
+                serviceGraphSnapshot = _latestServiceGraphNode?.DeepClone();
+            }
+            await studio!.PublishStudioTelemetryAsync(definition.SessionId, ResourceProject, new {
+                observedAt = DateTimeOffset.UtcNow,
+                services,
+                spans = Array.Empty<object>(),
+                interactions = Array.Empty<object>(),
+                warnings = Array.Empty<object>(),
+                workload = _scenario,
+                probe = probeSnapshot,
+                serviceGraph = serviceGraphSnapshot ?? new JsonArray(),
+            }, ct);
+            return true;
+        }
+        catch (RunnerOwnershipLostException)
+        {
+            MarkOwnershipLost();
+            throw;
+        }
+        catch (Exception)
+        {
+            return false; // A missed baseline frame must never fail the Studio session.
+        }
     }
 
     private async Task<bool> PublishStudioTelemetrySafeAsync(CancellationToken ct)

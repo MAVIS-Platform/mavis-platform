@@ -700,13 +700,19 @@ public sealed class TraceTelemetryV2Tests
             endpoints["orders"] = new Uri("http://orders:8080");
             var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             onProbeLine.Invoke(session, ["""{"probe":{"targetRps":15,"rps":15.0,"requests":15,"errors":0,"errorRatePercent":0.0,"p95Ms":120.5}}"""]);
-            _ = Task.Run(async () =>
+            using var warm = new WarmProbeInjector(session, onProbeLine);
+            // The probe-stream write is the SET_LOAD side effect: once the target command is written, inject warm frames.
+            probeStream.OnLine = _ => warm.Start("""{"probe":{"targetRps":30,"rps":29.5,"requests":30,"errors":2,"errorRatePercent":6.67,"p95Ms":410.25}}""");
+            IReadOnlyList<RuntimeInfrastructureActionResult> actions;
+            try
             {
-                await Task.Delay(300);
-                onProbeLine.Invoke(session, ["""{"probe":{"targetRps":30,"rps":29.5,"requests":30,"errors":2,"errorRatePercent":6.67,"p95Ms":410.25}}"""]);
-            });
+                actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+            }
+            finally
+            {
+                warm.Dispose();
+            }
 
-            var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
 
             var setLoad = Assert.Single(actions);
             Assert.True(setLoad.Confirmed);
@@ -750,18 +756,9 @@ public sealed class TraceTelemetryV2Tests
             endpoints["payment"] = new Uri("http://payment:8082");
             var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":10,"errorRatePercent":100.0,"p95Ms":840.0}}"""]);
-            using var probeCts = new CancellationTokenSource();
-            var warmProbe = Task.Run(async () =>
-            {
-                await docker.ReadinessChecked.WaitAsync(probeCts.Token);
-                // Continuous post-recovery LiveProbe stream so CI jitter never misses WaitForWarmProbeAfterAsync's window.
-                while (!probeCts.IsCancellationRequested)
-                {
-                    await Task.Delay(250, probeCts.Token);
-                    onProbeLine.Invoke(session, ["""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":0,"errorRatePercent":0.0,"p95Ms":42.5}}"""]);
-                }
-            });
-
+            using var warm = new WarmProbeInjector(session, onProbeLine);
+            // Inject the warm LIVE_PROBE stream only after the START side effect runs; no wall-clock race with warmProbeBefore.
+            docker.OnStart = () => warm.Start("""{"probe":{"targetRps":5,"rps":5.0,"requests":10,"errors":0,"errorRatePercent":0.0,"p95Ms":42.5}}""");
             IReadOnlyList<RuntimeInfrastructureActionResult> actions;
             try
             {
@@ -769,8 +766,7 @@ public sealed class TraceTelemetryV2Tests
             }
             finally
             {
-                probeCts.Cancel();
-                try { await warmProbe; } catch (OperationCanceledException) { }
+                warm.Dispose();
             }
 
             var started = Assert.Single(actions);
@@ -818,13 +814,19 @@ public sealed class TraceTelemetryV2Tests
             endpoints["payment"] = new Uri("http://payment:8082");
             var onProbeLine = typeof(DockerComposeSession).GetMethod("OnLiveProbeLine", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
             onProbeLine.Invoke(session, ["""{"probe":{"targetRps":15,"rps":15.0,"requests":30,"errors":0,"errorRatePercent":0.0,"p95Ms":680.0}}"""]);
-            _ = Task.Run(async () =>
+            using var warm = new WarmProbeInjector(session, onProbeLine);
+            // Warm stream starts when the CPU update runs (after warmProbeBefore is captured); deterministic post-action frame.
+            docker.OnCpuUpdate = () => warm.Start("""{"probe":{"targetRps":15,"rps":15.0,"requests":30,"errors":0,"errorRatePercent":0.0,"p95Ms":74.0}}""");
+            IReadOnlyList<RuntimeInfrastructureActionResult> actions;
+            try
             {
-                await Task.Delay(350);
-                onProbeLine.Invoke(session, ["""{"probe":{"targetRps":15,"rps":15.0,"requests":30,"errors":0,"errorRatePercent":0.0,"p95Ms":74.0}}"""]);
-            });
+                actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+            }
+            finally
+            {
+                warm.Dispose();
+            }
 
-            var actions = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
 
             var restored = Assert.Single(actions);
             Assert.True(restored.Confirmed);
@@ -838,6 +840,46 @@ public sealed class TraceTelemetryV2Tests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
+    /// <summary>
+    /// Deterministic replacement for the old Task.Run + Task.Delay warm-probe injection: started from a fake
+    /// side-effect hook on its own thread, so CI thread-pool jitter can never miss WaitForWarmProbeAfterAsync window.
+    /// </summary>
+    private sealed class WarmProbeInjector : IDisposable
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Action<string> _inject;
+        private Thread? _thread;
+        private bool _disposed;
+
+        public WarmProbeInjector(DockerComposeSession session, System.Reflection.MethodInfo onProbeLine)
+        {
+            _inject = frame => onProbeLine.Invoke(session, [frame]);
+        }
+
+        public void Start(string frame)
+        {
+            if (_thread is not null) return;
+            _thread = new Thread(() =>
+            {
+                while (!_cts.IsCancellationRequested)
+                {
+                    try { _inject(frame); } catch { return; }
+                    Thread.Sleep(100);
+                }
+            }) { IsBackground = true };
+            _thread.Start();
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _cts.Cancel();
+            _thread?.Join(2000);
+            _cts.Dispose();
+        }
+    }
+
     private sealed class StartRecoveryStudioDocker(ILineStreamHandle stream, int initialRunning = 0) : IDockerCommands
     {
         private int _running = initialRunning;
@@ -845,12 +887,14 @@ public sealed class TraceTelemetryV2Tests
         private readonly TaskCompletionSource _readinessChecked = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public Task ReadinessChecked => _readinessChecked.Task;
+        public Action? OnStart { get; set; }
+        public Action? OnCpuUpdate { get; set; }
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
         {
             if (args[0] == "compose")
             {
-                if (args.Contains("start")) { _running = 1; return Task.FromResult(new DockerCommandResult(0, "")); }
+                if (args.Contains("start")) { _running = 1; OnStart?.Invoke(); return Task.FromResult(new DockerCommandResult(0, "")); }
                 if (args.Contains("ps"))
                 {
                     var fmtIdx = args.ToList().IndexOf("--format");
@@ -865,6 +909,7 @@ public sealed class TraceTelemetryV2Tests
                 var idx = args.ToList().IndexOf("--cpus");
                 if (idx >= 0 && idx + 1 < args.Count && double.TryParse(args[idx + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var cpus))
                     _nanoCpus = (long)Math.Round(cpus * 1_000_000_000.0);
+                OnCpuUpdate?.Invoke();
                 return Task.FromResult(new DockerCommandResult(0, ""));
             }
             if (args[0] == "inspect")
@@ -936,7 +981,8 @@ public sealed class TraceTelemetryV2Tests
     private sealed class RecordingLineStream : ILineStreamHandle
     {
         public List<string> WrittenLines { get; } = [];
-        public Task WriteLineAsync(string line, CancellationToken ct) { WrittenLines.Add(line); return Task.CompletedTask; }
+        public Action<string>? OnLine { get; set; }
+        public Task WriteLineAsync(string line, CancellationToken ct) { WrittenLines.Add(line); OnLine?.Invoke(line); return Task.CompletedTask; }
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
