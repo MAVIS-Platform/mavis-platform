@@ -365,9 +365,10 @@ export function startStudioRecording(
     if (ended) return;
     if (document.hidden) {
       if (!hiddenPaused && recorder.state === "recording") {
-        activeElapsedMs = elapsedMs();
+        const pausedAt = elapsedMs();
         try {
           recorder.pause();
+          activeElapsedMs = pausedAt;
           hiddenPaused = true;
           window.clearTimeout(timer);
           timer = 0;

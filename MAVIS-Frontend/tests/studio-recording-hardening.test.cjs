@@ -15,7 +15,8 @@ test("Studio recording: pause-safe clock, robust stop and live HUD", () => {
   // Hidden tabs throttle timers; pause the recorder/clock rather than producing a 1fps frozen clip.
   assert.ok(recording.includes("recorder.pause();"));
   assert.ok(recording.includes("recorder.resume();"));
-  assert.ok(recording.includes("activeElapsedMs = elapsedMs();"));
+  assert.ok(recording.includes("const pausedAt = elapsedMs();"));
+  assert.ok(recording.includes("activeElapsedMs = pausedAt;"));
   assert.ok(recording.includes('document.addEventListener("visibilitychange", handleVisibilityChange);'));
   assert.ok(recording.includes("elapsedMs,"));
   assert.ok(recording.includes("isPaused: () => hiddenPaused,"));
