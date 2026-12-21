@@ -1052,6 +1052,19 @@ test("3D wheel zoom uses native non-passive listener, delta-proportional scaling
   assert.ok(stageSrc.includes("!isWheeling && !isCameraSettling"));
 });
 
+test("3D base camera distance fits the deck horizontally on narrow sidebar viewports without changing wide framing", () => {
+  const { computeStudioBaseDistance } = require("../src/features/runtime/studio-three-stage.tsx");
+  const span = 10;
+  const wide = computeStudioBaseDistance(span, 2.4);
+  assert.ok(Math.abs(wide - Math.max(13.0, span * 1.32)) < 1e-9, `wide aspect keeps vertical framing, got ${wide}`);
+  const narrow = computeStudioBaseDistance(span, 1.1);
+  assert.ok(narrow > wide * 1.3, `narrow aspect pulls camera back, got wide=${wide} narrow=${narrow}`);
+  const tiny = computeStudioBaseDistance(span, 0.5);
+  assert.ok(tiny <= wide * 1.9 + 1e-9, `ultra-narrow distance is capped, got ${tiny}`);
+  assert.ok(computeStudioBaseDistance(span, 1.1) >= computeStudioBaseDistance(span, 1.6));
+  assert.equal(computeStudioBaseDistance(span, Number.NaN), computeStudioBaseDistance(span, 1.6));
+});
+
 test("3D node drag live-tracks architectural trust zones and deck floor at 60fps before pointer release", () => {
   const stageSrc = fs.readFileSync(
     path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"),

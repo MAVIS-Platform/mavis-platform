@@ -1153,6 +1153,7 @@ export function StudioObservability({
   studioStyle,
   showNodeTags = true,
   showEdgeTags = true,
+  rightPanelInsetPx = 0,
 }: {
   data: Studio;
   selected: string;
@@ -1176,6 +1177,7 @@ export function StudioObservability({
   studioStyle?: StudioStyleId | undefined;
   showNodeTags?: boolean | undefined;
   showEdgeTags?: boolean | undefined;
+  rightPanelInsetPx?: number;
 }) {
   const activeStyleId: StudioStyleId = resolveStudioStyle(
     studioStyle ?? (surfaceTheme === "light" ? "daylight" : "control"),
@@ -2675,6 +2677,7 @@ export function StudioObservability({
               setDraggedTool(null);
             }}
             onReadyChange={handleWebglReadyChange}
+            rightPanelInsetPx={rightPanelInsetPx}
           />
         )}
         <svg

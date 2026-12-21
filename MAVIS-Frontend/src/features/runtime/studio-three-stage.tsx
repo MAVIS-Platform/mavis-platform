@@ -72,6 +72,8 @@ export type StudioThreeStageProps = {
   onSelectEdge?: (edge: { id: string; from: string; to: string }) => void;
   onDropTool?: (toolId: string, service: string) => void;
   onReadyChange?: (ready: boolean) => void;
+  /** CSS pixels occupied by a floating right-side panel; the scene is shifted left by this much so buildings stay visible. */
+  rightPanelInsetPx?: number;
 };
 
 const WORLD_SCALE = 1 / 82;
@@ -91,6 +93,19 @@ export function computeNextWheelZoom(
   const sensitivity = ctrlKey ? 0.0045 : 0.0018;
   const next = currentZoom * Math.exp(-clampedDelta * sensitivity);
   return Math.max(THREE_ZOOM_MIN, Math.min(THREE_ZOOM_MAX, next));
+}
+
+/**
+ * Base camera distance that fits the whole deck both vertically and horizontally.
+ * The vertical term preserves the historical wide-aspect framing; the horizontal
+ * term pulls the camera back on narrow (sidebar) viewports so edge buildings such
+ * as payment are not cropped at session start. Capped so ultra-narrow panes stay usable.
+ */
+export function computeStudioBaseDistance(stageSpan: number, aspect: number): number {
+  const vertical = Math.max(13.0, stageSpan * 1.32);
+  const safeAspect = Math.max(0.5, Number.isFinite(aspect) && aspect > 0 ? aspect : 1.6);
+  const horizontal = Math.min(Math.max(13.0, (stageSpan * 2.05) / safeAspect), vertical * 1.9);
+  return Math.max(vertical, horizontal);
 }
 
 export function computeNodeLabelPlacement(
@@ -2618,6 +2633,7 @@ export function StudioThreeStage({
   onSelectEdge,
   onDropTool,
   onReadyChange,
+  rightPanelInsetPx = 0,
 }: StudioThreeStageProps) {
   const { t } = useLocale();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -2626,6 +2642,9 @@ export function StudioThreeStage({
   const labelHitRectsRef = useRef<Array<{ serviceId: string; x: number; y: number; w: number; h: number }>>([]);
   const styleIdRef = useRef<StudioStyleId>(styleId);
   styleIdRef.current = styleId;
+  const rightPanelInsetRef = useRef(rightPanelInsetPx);
+  rightPanelInsetRef.current = rightPanelInsetPx;
+  const smoothedInsetRef = useRef(0);
   const tourBoxRef = useRef<HTMLDivElement>(null);
   const hoveredServiceRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef("");
@@ -3148,7 +3167,7 @@ export function StudioThreeStage({
           if (focusServices && focusServices.length > 0 && nodeRigsRef.current.length > 0) {
             const deck = deckRigRef.current;
             const stageSpan = deck ? Math.max(deck.baseW, deck.baseD * 1.15) : 7.5;
-            const baseDist = Math.max(13.0, stageSpan * 1.32);
+            const baseDist = computeStudioBaseDistance(stageSpan, perspCam.aspect);
             const framing = computeFocusCameraFraming(
               nodeRigsRef.current.map((rig) => ({
                 id: rig.id,
@@ -3223,11 +3242,23 @@ export function StudioThreeStage({
           const clampedPitch = Math.max(THREE_PITCH_MIN, Math.min(THREE_PITCH_MAX, live.pitch));
           const deck = deckRigRef.current;
           const stageSpan = deck ? Math.max(deck.baseW, deck.baseD * 1.15) : 7.5;
-          const baseDist = Math.max(13.0, stageSpan * 1.32);
+          const baseDist = computeStudioBaseDistance(stageSpan, perspCam.aspect);
           const dist = baseDist / Math.max(0.4, Math.min(2.2, live.zoom));
           const panScale = 0.0085;
-          const lookX = -live.panX * panScale;
-          const lookZ = -live.panY * panScale;
+          let lookX = -live.panX * panScale;
+          let lookZ = -live.panY * panScale;
+          // Shift the scene left while a floating service panel overlays the right edge,
+          // so right-side buildings (e.g. payment) are not hidden under the panel.
+          const insetTarget = Math.max(0, rightPanelInsetRef.current || 0);
+          smoothedInsetRef.current += (insetTarget - smoothedInsetRef.current) * smooth;
+          if (smoothedInsetRef.current > 0.5) {
+            const viewW = Math.max(1, viewportSizeRef.current.w);
+            const tanHalfFov = Math.tan((perspCam.fov * Math.PI) / 360);
+            const visibleW = 2 * dist * tanHalfFov * Math.max(0.1, perspCam.aspect);
+            const shift = (smoothedInsetRef.current / viewW) * visibleW;
+            lookX += Math.cos(live.yaw) * shift;
+            lookZ -= Math.sin(live.yaw) * shift;
+          }
           const camX = lookX + dist * Math.cos(clampedPitch) * Math.sin(live.yaw);
           const camY = 0.32 + dist * Math.sin(clampedPitch);
           const camZ = lookZ + dist * Math.cos(clampedPitch) * Math.cos(live.yaw);

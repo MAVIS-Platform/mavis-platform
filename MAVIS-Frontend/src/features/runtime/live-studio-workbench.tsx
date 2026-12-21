@@ -3771,6 +3771,11 @@ export function LiveStudioWorkbench({
                 surfaceTheme={isLight ? "light" : "dark"}
                 showNodeTags={showNodeTags}
                 showEdgeTags={showEdgeTags}
+                rightPanelInsetPx={
+                  showRight && rightCardMode === "service" && rightOffset.x === 0 && rightOffset.y === 0
+                    ? rightWidth + 32
+                    : 0
+                }
                 nodeNames={nodeNames}
                 {...(configuredEdges && configuredEdges.length > 0 ? { configuredEdges } : {})}
                 {...(authorHighlights ? { authorHighlights } : {})}
