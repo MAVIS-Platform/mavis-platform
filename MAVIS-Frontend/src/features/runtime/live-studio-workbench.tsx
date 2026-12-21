@@ -2777,9 +2777,12 @@ export function LiveStudioWorkbench({
   const lastActionCompletedMs = lastConfirmed?.completedAt
     ? Date.parse(lastConfirmed.completedAt)
     : NaN;
-  const latestTelemetryMs = data.telemetry?.observedAt
-    ? Date.parse(data.telemetry.observedAt)
-    : NaN;
+  // Compare server timestamps (ack vs. telemetry receipt) so a skewed Runner clock cannot block capture forever.
+  const latestTelemetryMs = data.telemetryReceivedAt
+    ? Date.parse(data.telemetryReceivedAt)
+    : data.telemetry?.observedAt
+      ? Date.parse(data.telemetry.observedAt)
+      : NaN;
   const telemetryBehindLastAction =
     !authoring &&
     !isPreviewMode &&
