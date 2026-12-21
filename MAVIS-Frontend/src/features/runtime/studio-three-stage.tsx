@@ -3251,17 +3251,21 @@ export function StudioThreeStage({
           // so right-side buildings (e.g. payment) are not hidden under the panel.
           const insetTarget = Math.max(0, rightPanelInsetRef.current || 0);
           smoothedInsetRef.current += (insetTarget - smoothedInsetRef.current) * smooth;
+          let effDist = dist;
           if (smoothedInsetRef.current > 0.5) {
             const viewW = Math.max(1, viewportSizeRef.current.w);
+            // Pull back proportionally so the whole deck fits in the unobscured width instead of pushing left buildings off-screen.
+            const fitScale = Math.min(2.2, viewW / Math.max(viewW * 0.35, viewW - smoothedInsetRef.current));
+            effDist = dist * fitScale;
             const tanHalfFov = Math.tan((perspCam.fov * Math.PI) / 360);
-            const visibleW = 2 * dist * tanHalfFov * Math.max(0.1, perspCam.aspect);
+            const visibleW = 2 * effDist * tanHalfFov * Math.max(0.1, perspCam.aspect);
             const shift = (smoothedInsetRef.current / viewW) * visibleW;
             lookX += Math.cos(live.yaw) * shift;
             lookZ -= Math.sin(live.yaw) * shift;
           }
-          const camX = lookX + dist * Math.cos(clampedPitch) * Math.sin(live.yaw);
-          const camY = 0.32 + dist * Math.sin(clampedPitch);
-          const camZ = lookZ + dist * Math.cos(clampedPitch) * Math.cos(live.yaw);
+          const camX = lookX + effDist * Math.cos(clampedPitch) * Math.sin(live.yaw);
+          const camY = 0.32 + effDist * Math.sin(clampedPitch);
+          const camZ = lookZ + effDist * Math.cos(clampedPitch) * Math.cos(live.yaw);
 
           perspCam.position.set(camX, camY, camZ);
           perspCam.lookAt(lookX, 0.32, lookZ);
@@ -4187,9 +4191,7 @@ export function StudioThreeStage({
         data-tour={engineReady ? "studio-services-graph" : undefined}
         className="pointer-events-none absolute"
       />
-      <div className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-fuchsia-600 px-2 py-0.5 text-[11px] font-bold text-white">
-        INSET:{rightPanelInsetPx}
-      </div>
+
       <canvas
         key={webglRecoveryEpoch}
         ref={canvasRef}
