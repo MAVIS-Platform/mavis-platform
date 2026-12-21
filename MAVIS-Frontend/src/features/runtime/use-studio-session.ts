@@ -379,6 +379,9 @@ export function useStudioSession(sessionId: string) {
     } | null = null;
     const flushPendingTelemetry = () => {
       telemetryFlushTimer = null;
+      // Keep the already-rendered frame stable while a snapshot is being encoded and uploaded.
+      // The pending payload is flushed by drainFrozenTelemetry once the freeze is released.
+      if (captureFreezeRef.current) return;
       const pending = pendingTelemetryPayload;
       pendingTelemetryPayload = null;
       if (!pending || disposed) return;
@@ -525,6 +528,9 @@ export function useStudioSession(sessionId: string) {
       const buffered = frozenTelemetryRef.current.splice(0);
       for (const raw of buffered) {
         onTelemetry({ data: raw } as MessageEvent<string>);
+      }
+      if (pendingTelemetryPayload && telemetryFlushTimer === null) {
+        telemetryFlushTimer = window.setTimeout(flushPendingTelemetry, 0);
       }
     };
     drainFrozenTelemetryRef.current = drainFrozenTelemetry;
@@ -790,15 +796,16 @@ export function useStudioSession(sessionId: string) {
     captureFreezeRef.current = true;
     setCapturing(true);
     setDownloadError(null);
+    // Snapshot these before yielding so the image, Smart HUD and pinned frame all come from one render.
+    const pinnedObservedAt = latestObservedAtRef.current ?? data.telemetry?.observedAt;
+    const pinnedFrameId = pinnedObservedAt
+      ? frameIdsByObservedAtRef.current.get(pinnedObservedAt)
+      : undefined;
     await new Promise<void>((resolve) => {
       if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
       else resolve();
     });
     let succeeded = false;
-    const pinnedObservedAt = latestObservedAtRef.current ?? data.telemetry?.observedAt;
-    const pinnedFrameId = pinnedObservedAt
-      ? frameIdsByObservedAtRef.current.get(pinnedObservedAt)
-      : undefined;
     const task = (async () => {
       try {
         const sessionUser = queryClient.getQueryData<ApiResponse<"session">>([
@@ -813,13 +820,18 @@ export function useStudioSession(sessionId: string) {
           sessionId,
           capturedAt: new Date().toISOString(),
         };
-        const imageData =
-          options?.posterImageData ??
-          (graph
-            ? await captureStudioImage(graph, false, watermark, options?.smartOverlay).catch(
-                () => undefined,
-              )
-            : undefined);
+        let imageData = options?.posterImageData;
+        if (!imageData && graph) {
+          try {
+            imageData = await captureStudioImage(graph, false, watermark, options?.smartOverlay);
+          } catch (cause) {
+            // A recorded video still carries real evidence with its poster; a still snapshot does not.
+            if (!options?.videoData) throw cause;
+          }
+        }
+        if (!imageData && !options?.videoData) {
+          throw new ApiError("validation", 422, "STUDIO_SNAPSHOT_CAPTURE_FAILED");
+        }
         const created = await capture.mutateAsync({
           sessionId,
           explanation: finalExplanation,

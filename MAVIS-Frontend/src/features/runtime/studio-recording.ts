@@ -58,7 +58,7 @@ function drawRecordingHud(
   ctx.fillStyle = "#f8fafc";
   ctx.textAlign = "left";
   const headerLeft = smartOverlay
-    ? `${smartOverlay.badge} · ${smartOverlay.focusSummary}`
+    ? `${smartOverlay.badge} · ${smartOverlay.actionLabel ?? smartOverlay.focusSummary}`
     : "MAVIS STUDIO LIVE RECORDING";
   ctx.fillText(headerLeft, padX, midTop, width * 0.72);
 

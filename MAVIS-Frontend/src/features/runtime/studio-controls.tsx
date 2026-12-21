@@ -372,6 +372,8 @@ export function StudioControls({ sessionId }: { sessionId: string }) {
                   focusSummary: plan.focusSummary,
                   focusServices: plan.focusServices,
                   stats: plan.stats,
+                  actionLabel: plan.actionLabel,
+                  imageStats: plan.imageStats,
                   autoCheckSummary: plan.autoCheckSummary,
                   autoFocus: true,
                   includeStats: true,

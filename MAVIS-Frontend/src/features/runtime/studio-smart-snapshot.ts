@@ -25,12 +25,17 @@ export type SmartSnapshotPlan = {
   focusSummary: string;
   autoCheckSummary: { text: string; passed: boolean } | null;
   stats: SmartSnapshotStat[];
+  /** Short caption for the image header: baseline or the last confirmed action. */
+  actionLabel: string;
+  /** At most three headline KPIs for the image; the full stats list stays available to other surfaces. */
+  imageStats: SmartSnapshotStat[];
   suggestedNote: string;
 };
 
 export type SmartSnapshotOverlay = Pick<
   SmartSnapshotPlan,
   "badge" | "accentColor" | "focusSummary" | "focusServices" | "stats" | "autoCheckSummary"
+  | "actionLabel" | "imageStats"
 > & {
   autoFocus?: boolean;
   includeStats?: boolean;
@@ -930,6 +935,46 @@ export function buildSmartSnapshotPlan(
         ? `Focus: ${focusServices[0]}`
         : `Focus: ${focusServices[0]} (+${focusServices.length - 1})`;
 
+  // Image copy uses one clear caption and at most three headline KPIs, so a lecturer can grade
+  // each frame at a glance without reading four cramped cards. The detailed stats model is unchanged.
+  const describeAction = (item: typeof lastConfirmed) => {
+    if (!item) return "";
+    const service = item.service ? ` ${item.service}` : "";
+    if (item.action === "SCALE") {
+      const replicas = item.replicas ?? item.result?.replicasAfter;
+      return `SCALE${service}${typeof replicas === "number" ? ` → ${replicas}×` : ""}`;
+    }
+    if (item.action === "THROTTLE_CPU") {
+      return `THROTTLE_CPU${service}${typeof item.cpuPercent === "number" ? ` → ${item.cpuPercent}%` : ""}`;
+    }
+    if (item.action === "SET_LOAD") {
+      return `SET_LOAD${service}${typeof item.targetRps === "number" ? ` → ${item.targetRps} RPS` : ""}`;
+    }
+    if (item.action === "SET_ENV" && item.envKey) return `SET_ENV${service} · ${item.envKey}`;
+    if (item.action === "SWAP_VERSION") return `SWAP_VERSION${service}`;
+    return `${item.action}${service}`;
+  };
+  const actionLabel = lastConfirmed
+    ? t(`After: ${describeAction(lastConfirmed)}`, `Sau: ${describeAction(lastConfirmed)}`)
+    : t("Baseline · no action yet", "Ban đầu · chưa can thiệp");
+
+  const pickStats = (...indexes: number[]) =>
+    indexes.map((index) => stats[index]).filter((item): item is SmartSnapshotStat => Boolean(item));
+  let imageStats: SmartSnapshotStat[];
+  if (stats.length <= 3) {
+    imageStats = stats;
+  } else if (exerciseType === "CHANGE_IMPACT") {
+    imageStats = pickStats(0, 1, 3);
+  } else if (exerciseType === "SCALE_UNDER_LOAD") {
+    imageStats = pickStats(0, 2, 1);
+  } else if (exerciseType === "CIRCUIT_BREAKER") {
+    imageStats = options?.blindActive ? pickStats(0, 2, 3) : pickStats(0, 1, 2);
+  } else if (exerciseType === "CONFIG_REGRESSION" || exerciseType === "CUSTOM") {
+    imageStats = pickStats(0, 2, 3);
+  } else {
+    imageStats = pickStats(0, 1, 3);
+  }
+
   const suggestedNote = `[${badge}] ${stats
     .map((item) => `${item.label}: ${item.value}`)
     .join(" · ")}${autoCheckSummary ? ` · ${autoCheckSummary.text}` : ""}`;
@@ -943,6 +988,8 @@ export function buildSmartSnapshotPlan(
     focusSummary,
     autoCheckSummary,
     stats,
+    actionLabel,
+    imageStats,
     suggestedNote,
   };
 }

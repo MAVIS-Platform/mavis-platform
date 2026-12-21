@@ -1674,6 +1674,8 @@ export function LiveStudioWorkbench({
       focusSummary: smartSnapshotPlan.focusSummary,
       focusServices: smartSnapshotPlan.focusServices,
       stats: smartSnapshotPlan.stats,
+      actionLabel: smartSnapshotPlan.actionLabel,
+      imageStats: smartSnapshotPlan.imageStats,
       autoCheckSummary: smartSnapshotPlan.autoCheckSummary,
       autoFocus: smartAutoFocus,
       includeStats: smartIncludeStats,
@@ -2770,6 +2772,21 @@ export function LiveStudioWorkbench({
     trimmedSnapshotNote.length >= 15 &&
     snapshotNoteWords.length >= 3 &&
     snapshotNoteUniqueChars >= 4;
+  // The action ACK can arrive a moment before the next probe telemetry frame. Never freeze a
+  // pre-action frame under an "After" caption (or let it satisfy the post-fault snapshot gate).
+  const lastActionCompletedMs = lastConfirmed?.completedAt
+    ? Date.parse(lastConfirmed.completedAt)
+    : NaN;
+  const latestTelemetryMs = data.telemetry?.observedAt
+    ? Date.parse(data.telemetry.observedAt)
+    : NaN;
+  const telemetryBehindLastAction =
+    !authoring &&
+    !isPreviewMode &&
+    !data.simulatedSandbox &&
+    Number.isFinite(lastActionCompletedMs) &&
+    Number.isFinite(latestTelemetryMs) &&
+    latestTelemetryMs < lastActionCompletedMs;
   const needsPostImpactSnapshot =
     liveExerciseType === "CHANGE_IMPACT" &&
     lastRequiredImpactCompletedMs !== null &&
@@ -2828,20 +2845,25 @@ export function LiveStudioWorkbench({
                             `Observing live error propagation (${remainingObserveSec}s remaining)…`,
                             `Đang chờ thu thập telemetry lan truyền lỗi (${remainingObserveSec}s)…`,
                           )
-                : (data.snapshots?.length ?? 0) === 0
+                : telemetryBehindLastAction
                   ? t(
-                      "Capture at least one evidence snapshot before finishing.",
-                      "Chụp ít nhất 1 snapshot bằng chứng trước khi kết thúc.",
-                    )
-                  : needsPostImpactSnapshot
-                    ? t(
-                        "Capture at least one evidence snapshot AFTER running the target fault actions.",
-                        "Chụp ít nhất 1 Snapshot bằng chứng SAU KHI đã chạy đủ các lệnh sự cố mục tiêu.",
+                        "Waiting for fresh telemetry from the last action before capturing or finishing…",
+                        "Đang chờ telemetry mới sau thao tác vừa xong trước khi chụp hoặc kết thúc…",
                       )
-                    : t(
-                        "Finish Studio and seal your verifiable RuntimeReceipt",
-                        "Kết thúc Studio và ký niêm phong RuntimeReceipt",
-                      );
+                  : (data.snapshots?.length ?? 0) === 0
+                    ? t(
+                        "Capture at least one evidence snapshot before finishing.",
+                        "Chụp ít nhất 1 snapshot bằng chứng trước khi kết thúc.",
+                      )
+                    : needsPostImpactSnapshot
+                      ? t(
+                          "Capture at least one evidence snapshot AFTER running the target fault actions.",
+                          "Chụp ít nhất 1 Snapshot bằng chứng SAU KHI đã chạy đủ các lệnh sự cố mục tiêu.",
+                        )
+                      : t(
+                          "Finish Studio and seal your verifiable RuntimeReceipt",
+                          "Kết thúc Studio và ký niêm phong RuntimeReceipt",
+                        );
   const finishDisabled =
     finish.isPending ||
     action.isPending ||
@@ -2853,6 +2875,7 @@ export function LiveStudioWorkbench({
     needsPostImpactSnapshot ||
     missingImpactTargets.length > 0 ||
     remainingObserveSec > 0 ||
+    telemetryBehindLastAction ||
     data.finishRequested ||
     data.executionStatus !== "RUNNING";
   const liveProbeMetrics = data.telemetry?.probe;
@@ -4632,12 +4655,13 @@ export function LiveStudioWorkbench({
                         !data.telemetry ||
                         capturing ||
                         capture.isPending ||
+                        telemetryBehindLastAction ||
                         (data.snapshots?.length ?? 0) >= 8
                       }
                       onClick={() => {
                         setTab("snapshots");
                         setBottomCollapsed(false);
-                        if (!waiting && snapshotNoteValid) {
+                        if (!waiting && snapshotNoteValid && !telemetryBehindLastAction) {
                           void captureSnapshot(
                             graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]") ??
                               null,
@@ -5884,8 +5908,8 @@ export function LiveStudioWorkbench({
                   ref={snapshotNoteRef}
                   aria-label="Explain the observed behavior"
                   placeholder={t(
-                    "Explain what failed & how it compares to your prediction (min 15 chars, 3 words)…",
-                    "Giải thích ngắn: thực tế service nào lỗi, khớp hay lệch dự đoán (tối thiểu 15 ký tự, 3 từ)…",
+                    "What happened, and how does it compare with your prediction?",
+                    "Điều gì đã xảy ra, khớp hay lệch dự đoán của bạn?",
                   )}
                   value={explanation}
                   maxLength={4000}
@@ -5908,18 +5932,24 @@ export function LiveStudioWorkbench({
                     capturing ||
                     waiting ||
                     !snapshotNoteValid ||
+                    telemetryBehindLastAction ||
                     (data.snapshots?.length ?? 0) >= 8
                   }
                   title={
-                    !snapshotNoteValid
+                    telemetryBehindLastAction
                       ? t(
+                          "Waiting for fresh telemetry from the last action before capturing…",
+                          "Đang chờ telemetry mới sau thao tác vừa xong rồi mới chụp…",
+                        )
+                      : !snapshotNoteValid
+                        ? t(
                           "Write a real observation note (at least 15 characters and 3 words) before capturing",
                           "Nhập nhận xét thực tế (tối thiểu 15 ký tự và 3 từ) trước khi chụp Snapshot",
                         )
-                      : undefined
+                        : undefined
                   }
                   onClick={() => {
-                    if (!snapshotNoteValid) return;
+                    if (!snapshotNoteValid || telemetryBehindLastAction) return;
                     const effectiveNote = trimmedSnapshotNote;
                     void captureSnapshot(
                       graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]") ??
@@ -5953,6 +5983,7 @@ export function LiveStudioWorkbench({
                         isPreviewMode ||
                         data.executionStatus !== "RUNNING" ||
                         savingReplay ||
+                        telemetryBehindLastAction ||
                         (data.snapshots?.length ?? 0) >= 8
                       }
                       title={
@@ -5961,6 +5992,11 @@ export function LiveStudioWorkbench({
                               "Maximum 8 verified snapshots/videos reached for this session",
                               "Đã đạt tối đa 8 ảnh/video xác thực trong phiên này",
                             )
+                          : telemetryBehindLastAction
+                            ? t(
+                                "Waiting for fresh telemetry from the last action before recording…",
+                                "Đang chờ telemetry mới sau thao tác vừa xong rồi mới quay…",
+                              )
                           : isPreviewMode || data.executionStatus !== "RUNNING"
                             ? t(
                                 "Start Live Docker first to record a 3D video clip (max 20s)",
@@ -6144,8 +6180,8 @@ export function LiveStudioWorkbench({
                   }`}
                 >
                   {t(
-                    "No evidence yet. Click Capture evidence snapshot or Record 3D video above to save verified proof for grading.",
-                    "Chưa có minh chứng nào. Bấm Chụp Snapshot minh chứng hoặc Quay video 3D ở trên để lưu bằng chứng gửi Giảng viên chấm.",
+                    "No saved evidence yet. Write a short observation note above, then capture a snapshot or record a 3D video. Only saved evidence is submitted for grading.",
+                    "Chưa có minh chứng được lưu. Viết ghi chú quan sát ngắn ở trên, rồi chụp ảnh hoặc quay video 3D. Chỉ minh chứng đã lưu mới được gửi chấm.",
                   )}
                 </div>
               )}

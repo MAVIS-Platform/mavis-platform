@@ -296,6 +296,21 @@ public class StudioTelemetryHub {
         return Optional.empty();
     }
 
+    /**
+     * Backward-compatible pinning for clients that only send the observedAt they rendered.
+     * Resolve that exact frame from the bounded history; callers must never accept a newer frame in its place.
+     */
+    public Optional<JsonNode> pinnedFrameByObservedAt(UUID sessionId, String observedAt) {
+        if (sessionId == null || observedAt == null || observedAt.isBlank()) return Optional.empty();
+        SessionStream stream = streams.get(sessionId);
+        if (stream == null) return Optional.empty();
+        synchronized (stream) {
+            for (JsonNode frame : stream.fullHistory)
+                if (observedAt.equals(frame.path("observedAt").asText())) return Optional.of(frame.deepCopy());
+        }
+        return Optional.empty();
+    }
+
     public SseEmitter subscribe(UUID sessionId, JsonNode initialState, boolean redactForStudent) {
         if (totalSubscribers.get() >= MAX_GLOBAL_SUBSCRIBERS) {
             throw new BusinessException(ErrorCode.SERVICE_UNAVAILABLE,

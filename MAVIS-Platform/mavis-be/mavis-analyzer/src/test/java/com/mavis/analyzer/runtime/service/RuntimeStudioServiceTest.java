@@ -2248,4 +2248,70 @@ class RuntimeStudioServiceTest {
         assertEquals(com.mavis.common.exception.ErrorCode.CONFLICT, ex.getErrorCode());
         assertEquals("RUNNER_OWNERSHIP_LOST", ex.getStableCode());
     }
+    @Test void captureByObservedAtPinsThatExactFrameAndNeverFallsBackToLatest() {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+        var frame1 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:01Z").put("marker", "first");
+        var frame2 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:02Z").put("marker", "second");
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame1));
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame2));
+
+        var pinned = service.capture(id, new RuntimeStudioService.CaptureRequest("Pinned by timestamp only", null,
+                "2026-12-20T10:00:01Z"));
+        assertEquals("first", pinned.path("telemetry").path("marker").asText());
+        assertEquals("2026-12-20T10:00:01Z", pinned.path("telemetry").path("observedAt").asText());
+        assertEquals(id + "-1", pinned.path("frameId").asText());
+        // Capturing an older frame must not roll the durable telemetry head backwards.
+        assertEquals("second", session.getStudioControl().path("telemetry").path("marker").asText());
+
+        var stale = assertThrows(BusinessException.class, () -> service.capture(id,
+                new RuntimeStudioService.CaptureRequest("Expired observation", null, "2026-12-20T09:59:59Z")));
+        assertTrue(stale.getMessage().contains("STUDIO_FRAME_EXPIRED"));
+        assertEquals(1, session.getStudioControl().path("snapshots").size());
+    }
+
+    @Test void studentBlindCaptureMasksReplicaAndResourceSpoilersInEvidenceAndReads() throws Exception {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        var studentUser = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .role(com.mavis.common.entity.Role.builder().code("STUDENT").build())
+                .build();
+        session.setTriggeredBy(studentUser);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+        var criteria = ((ObjectNode) session.getScenarioConfig()).putObject("exerciseCriteria");
+        criteria.put("exerciseType", "CIRCUIT_BREAKER").put("predictionRequired", true).put("blindMode", true);
+        when(access.requireCurrentActiveUser()).thenReturn(studentUser);
+
+        var fullFrame = mapper.createObjectNode().put("observedAt", "2026-12-20T11:00:00Z");
+        var hiddenOrders = fullFrame.putArray("services").addObject()
+                .put("service", "orders").put("replicas", 1).put("runningReplicas", 0).put("cpuQuotaPercent", 25);
+        hiddenOrders.putArray("stats").addObject()
+                .put("containerId", "orders-1").put("cpu", "90%").put("memory", "256MiB");
+        fullFrame.putObject("probe").put("errorRatePercent", 100);
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), fullFrame));
+
+        var captured = service.capture(id, new RuntimeStudioService.CaptureRequest("Student blind observation", null,
+                "2026-12-20T11:00:00Z"));
+        var capturedOrders = captured.path("telemetry").path("services").get(0);
+        assertEquals(1, capturedOrders.path("replicas").asInt());
+        assertEquals(1, capturedOrders.path("runningReplicas").asInt());
+        assertFalse(capturedOrders.has("cpuQuotaPercent"));
+        assertTrue(capturedOrders.path("stats").isEmpty());
+        assertTrue(captured.path("studentBlindMasked").asBoolean());
+        assertFalse(captured.has("exerciseEvaluation"));
+
+        // A student may still observe error rates while blind; hidden fault configuration stays redacted.
+        assertEquals(100, captured.path("telemetry").path("probe").path("errorRatePercent").asInt());
+
+        // Unlock the blind phase, then read the saved snapshot again: the historical capture stays masked.
+        ((ObjectNode) session.getStudioControl()).putObject("prediction").putArray("predictedServices").add("orders");
+        var reread = service.snapshot(id, UUID.fromString(captured.path("id").asText()));
+        var rereadOrders = reread.path("telemetry").path("services").get(0);
+        assertEquals(1, rereadOrders.path("runningReplicas").asInt());
+        assertFalse(rereadOrders.has("cpuQuotaPercent"));
+        assertFalse(reread.has("exerciseEvaluation"));
+        assertEquals(25, session.getStudioControl().path("telemetry").path("services").get(0).path("cpuQuotaPercent").asInt());
+    }
 }

@@ -120,6 +120,12 @@ public class RuntimeStudioService {
                 if (student && (snapshot.isObject() || snapshot.isArray())) {
                     JsonNode copy = snapshot.deepCopy();
                     stripEvaluationFieldsRecursively(copy);
+                    if (copy instanceof ObjectNode copyObject
+                            && (copyObject.path("studentBlindMasked").asBoolean(false) || isStudentBlindConfigured(session))) {
+                        JsonNode evidenceTelemetry = copyObject.get("telemetry");
+                        if (evidenceTelemetry != null && evidenceTelemetry.isObject())
+                            copyObject.set("telemetry", maskTelemetryForBlindStudent(evidenceTelemetry));
+                    }
                     return copy;
                 }
                 return snapshot;
@@ -197,28 +203,42 @@ public class RuntimeStudioService {
         expireStaleActions(control);
         if (hasActionRecoveryRequired(control)) throw actionRecoveryRequired(control);
         StudioTelemetryHub.SessionSnapshot liveSnapshot = telemetryHub != null ? telemetryHub.latest(id).orElse(null) : null;
-        boolean pinnedByFrameId = request.frameId() != null && !request.frameId().isBlank();
-        JsonNode effectiveTelemetry;
+        String requestedFrameId = request.frameId() != null && !request.frameId().isBlank() ? request.frameId() : null;
+        String requestedObservedAt = request.observedAt() != null && !request.observedAt().isBlank() ? request.observedAt() : null;
+        boolean pinnedByFrameId = requestedFrameId != null;
+        boolean framePinned = false;
+        JsonNode effectiveTelemetry = null;
         if (pinnedByFrameId) {
             // LIVE-05: bind capture/evaluation to the exact frame the client saw; expired frames must be recaptured.
-            effectiveTelemetry = telemetryHub != null ? telemetryHub.pinnedFrame(id, request.frameId()).orElse(null) : null;
-            if (effectiveTelemetry == null)
-                throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
-            if (request.observedAt() != null && !request.observedAt().equals(effectiveTelemetry.path("observedAt").asText()))
-                throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
-        } else {
-            effectiveTelemetry = liveSnapshot != null ? liveSnapshot.latestTelemetry()
-                    : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
+            effectiveTelemetry = telemetryHub != null ? telemetryHub.pinnedFrame(id, requestedFrameId).orElse(null) : null;
+            if (effectiveTelemetry == null) throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
+            framePinned = true;
+        } else if (requestedObservedAt != null && telemetryHub != null) {
+            // Older clients only send observedAt. Pin that exact frame instead of silently using a newer one.
+            effectiveTelemetry = telemetryHub.pinnedFrameByObservedAt(id, requestedObservedAt).orElse(null);
+            framePinned = effectiveTelemetry != null;
         }
-        if (effectiveTelemetry == null || effectiveTelemetry.isNull())
+        if (effectiveTelemetry == null) {
+            JsonNode fallback = liveSnapshot != null ? liveSnapshot.latestTelemetry()
+                    : (control.hasNonNull("telemetry") ? control.get("telemetry") : null);
+            if (fallback != null && fallback.isObject()) {
+                boolean noPinRequested = requestedObservedAt == null && !pinnedByFrameId;
+                boolean sameObservedFrame = requestedObservedAt != null
+                        && requestedObservedAt.equals(fallback.path("observedAt").asText());
+                if (noPinRequested || sameObservedFrame) {
+                    effectiveTelemetry = fallback;
+                    framePinned = sameObservedFrame;
+                }
+            }
+        }
+        if (effectiveTelemetry == null || effectiveTelemetry.isNull()) {
+            if (requestedObservedAt != null || pinnedByFrameId)
+                throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
             throw new BusinessException(ErrorCode.UNPROCESSABLE_ENTITY, "STUDIO_TELEMETRY_NOT_READY",
                     "Wait for observed telemetry before capturing evidence.");
-        if (!pinnedByFrameId && request.observedAt() != null && !request.observedAt().equals(effectiveTelemetry.path("observedAt").asText())) {
-            boolean recentFrame = request.observedAt().equals(control.path("telemetry").path("observedAt").asText());
-            for (JsonNode seen : control.withArray("recentObservedAt")) recentFrame |= request.observedAt().equals(seen.asText());
-            if (liveSnapshot != null) recentFrame |= liveSnapshot.recentObservedAt().contains(request.observedAt());
-            if (!recentFrame) throw error(ErrorCode.CONFLICT, "Telemetry changed. Capture the refreshed view again.");
         }
+        if (requestedObservedAt != null && !requestedObservedAt.equals(effectiveTelemetry.path("observedAt").asText()))
+            throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
         for(JsonNode action:control.withArray("actions"))
             if(java.util.Set.of("PENDING","RUNNING").contains(action.path("status").asText()))
                 throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_IN_PROGRESS",
@@ -226,23 +246,29 @@ public class RuntimeStudioService {
         if (control.withArray("snapshots").size() >= 8)
             throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_SNAPSHOT_LIMIT_REACHED",
                     "Snapshot limit reached.");
-        // Persist the latest in-memory telemetry frame durably alongside the frozen snapshot.
-        if (liveSnapshot != null) {
-            control.set("telemetry", effectiveTelemetry.deepCopy());
+        // Persist the newest in-memory frame for resume/restart. Never roll the live head back to a pinned older frame.
+        if (liveSnapshot != null && liveSnapshot.latestTelemetry() != null) {
+            control.set("telemetry", liveSnapshot.latestTelemetry().deepCopy());
             if (liveSnapshot.receivedAt() != null) control.put("telemetryReceivedAt", liveSnapshot.receivedAt());
         }
         ObjectNode evidence = mapper.createObjectNode().put("id", UUID.randomUUID().toString())
             .put("sessionId", id.toString()).put("sourceSnapshotId", session.getSourceSnapshot().getId().toString())
             .put("modelVersionId", session.getModelVersion() == null ? "" : session.getModelVersion().getId().toString())
             .put("capturedAt", OffsetDateTime.now().toString()).put("explanation", request.explanation().trim());
-        evidence.set("telemetry", effectiveTelemetry.deepCopy());
-        if (pinnedByFrameId) evidence.put("frameId", request.frameId());
+        boolean blindMaskCapture = isStudentActor() && isStudentBlindModeActive(session, control);
+        JsonNode evidenceTelemetry = blindMaskCapture ? maskTelemetryForBlindStudent(effectiveTelemetry) : effectiveTelemetry;
+        evidence.set("telemetry", evidenceTelemetry.deepCopy());
+        if (blindMaskCapture) evidence.put("studentBlindMasked", true);
+        if (framePinned) {
+            String resolvedFrameId = requestedFrameId != null ? requestedFrameId : effectiveTelemetry.path("frameId").asText("");
+            if (!resolvedFrameId.isBlank()) evidence.put("frameId", resolvedFrameId);
+        }
         if (request.videoFirstObservedAt() != null) evidence.put("videoFirstObservedAt", request.videoFirstObservedAt());
         if (request.videoLastObservedAt() != null) evidence.put("videoLastObservedAt", request.videoLastObservedAt());
         ObjectNode evidenceControl = control;
-        int pinnedRevision = pinnedByFrameId ? effectiveTelemetry.path("actionRevision").asInt(-1) : -1;
-        long pinnedSequence = pinnedByFrameId ? effectiveTelemetry.path("sequence").asLong(-1) : -1;
-        if (pinnedByFrameId && pinnedRevision >= 0) {
+        int pinnedRevision = framePinned ? effectiveTelemetry.path("actionRevision").asInt(-1) : -1;
+        long pinnedSequence = framePinned ? effectiveTelemetry.path("sequence").asLong(-1) : -1;
+        if (framePinned && pinnedRevision >= 0) {
             evidenceControl = control.deepCopy();
             var evidenceActions = evidenceControl.withArray("actions");
             while (evidenceActions.size() > pinnedRevision) evidenceActions.remove(evidenceActions.size() - 1);
@@ -258,7 +284,7 @@ public class RuntimeStudioService {
         }
         if (exerciseCriteria != null || evidenceControl.hasNonNull("prediction")) {
             java.util.List<JsonNode> history = liveSnapshot != null ? liveSnapshot.history() : java.util.List.of();
-            if (pinnedByFrameId && pinnedSequence >= 0) {
+            if (framePinned && pinnedSequence >= 0) {
                 history = history.stream().filter(f -> f.path("sequence").asLong(Long.MAX_VALUE) <= pinnedSequence).toList();
             }
             evidence.set("exerciseEvaluation",
@@ -1805,17 +1831,21 @@ public class RuntimeStudioService {
         return init != null && init.isObject() ? init : null;
     }
 
+    private static boolean isStudentBlindConfigured(RuntimeSession session) {
+        if (session == null) return false;
+        JsonNode criteria = extractExerciseCriteria(session);
+        if (criteria == null || !criteria.isObject() || !criteria.path("predictionRequired").asBoolean(false)) return false;
+        return criteria.path("blindMode").asBoolean(false)
+                || "ROOT_CAUSE".equalsIgnoreCase(criteria.path("predictionMode").asText(""));
+    }
+
     private static boolean isStudentBlindModeActive(RuntimeSession session, JsonNode control) {
         if (session == null) return false;
         String exec = session.getExecutionStatus() == null ? "" : session.getExecutionStatus().toUpperCase(Locale.ROOT);
         if (Set.of("COMPLETED", "FAILED", "CANCELLED", "TIMED_OUT", "TIMEDOUT", "TIMEOUT").contains(exec)) {
             return false;
         }
-        JsonNode criteria = extractExerciseCriteria(session);
-        if (criteria == null || !criteria.isObject() || !criteria.path("predictionRequired").asBoolean(false)) return false;
-        boolean blindConfigured = criteria.path("blindMode").asBoolean(false)
-                || "ROOT_CAUSE".equalsIgnoreCase(criteria.path("predictionMode").asText(""));
-        if (!blindConfigured) return false;
+        if (!isStudentBlindConfigured(session)) return false;
         if (control != null) {
             if (control.hasNonNull("prediction")
                     && control.path("prediction").path("predictedServices").isArray()

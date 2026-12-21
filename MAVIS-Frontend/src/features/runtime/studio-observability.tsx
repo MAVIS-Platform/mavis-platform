@@ -4487,6 +4487,20 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
+/** Trim with an ellipsis instead of letting Canvas compress glyphs horizontally into an unreadable squeeze. */
+function fitCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  if (maxWidth <= 0) return "";
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let low = 0;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (ctx.measureText(`${text.slice(0, mid)}…`).width <= maxWidth) low = mid;
+    else high = mid - 1;
+  }
+  return low > 0 ? `${text.slice(0, low).trimEnd()}…` : "…";
+}
+
 function stampSmartSnapshotHud(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -4524,17 +4538,18 @@ function stampSmartSnapshotHud(
   ctx.fillStyle = "#0f172a";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(badgeText, padX + 9, midTopY, badgeW - 14);
+  ctx.fillText(fitCanvasText(ctx, badgeText, badgeW - 14), padX + 9, midTopY);
 
   // Focus summary beside badge
   const focusX = padX + badgeW + 10;
-  const focusText =
-    overlay.autoFocus !== false ? overlay.focusSummary : `${overlay.focusSummary} (Wide)`;
+  const headerText =
+    overlay.actionLabel ??
+    (overlay.autoFocus !== false ? overlay.focusSummary : `${overlay.focusSummary} (Wide)`);
   ctx.font = `600 ${Math.max(10, badgeFont)}px ui-monospace, SFMono-Regular, Menlo, monospace`;
   ctx.fillStyle = "#e2e8f0";
   const rightBudget = overlay.autoCheckSummary ? width * 0.32 : padX;
   const focusMaxW = Math.max(80, width - focusX - rightBudget - 12);
-  ctx.fillText(focusText, focusX, midTopY, focusMaxW);
+  ctx.fillText(fitCanvasText(ctx, headerText, focusMaxW), focusX, midTopY);
 
   // Optional advisory Auto-check pill on top-right
   if (overlay.autoCheckSummary) {
@@ -4554,12 +4569,12 @@ function stampSmartSnapshotHud(
     ctx.stroke();
     ctx.fillStyle = overlay.autoCheckSummary.passed ? "#6ee7b7" : "#fde68a";
     ctx.textAlign = "center";
-    ctx.fillText(chkText, chkX + chkW / 2, midTopY, chkW - 12);
+    ctx.fillText(fitCanvasText(ctx, chkText, chkW - 12), chkX + chkW / 2, midTopY);
   }
 
-  // Exercise-specific KPI cards row
+  // Evidence-first KPI strip: at most three concise facts instead of four cramped cards.
   if (includeStats) {
-    const items = overlay.stats.slice(0, 4);
+    const items = (overlay.imageStats ?? overlay.stats).slice(0, 3);
     const gap = Math.max(8, Math.round(width * 0.008));
     const cardW = (width - padX * 2 - gap * (items.length - 1)) / items.length;
     const cardY = topBarH + 2;
@@ -4587,7 +4602,7 @@ function stampSmartSnapshotHud(
       ctx.textBaseline = "top";
       ctx.font = `600 ${lblSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = "#94a3b8";
-      ctx.fillText(stat.label.toUpperCase(), cx + 9, cardY + 5, cardW - 16);
+      ctx.fillText(fitCanvasText(ctx, stat.label.toUpperCase(), cardW - 18), cx + 9, cardY + 5);
 
       ctx.textBaseline = "bottom";
       ctx.font = `700 ${valSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -4599,7 +4614,7 @@ function stampSmartSnapshotHud(
             : stat.tone === "good"
               ? "#6ee7b7"
               : "#f8fafc";
-      ctx.fillText(stat.value, cx + 9, cardY + cardH - 5, cardW - 16);
+      ctx.fillText(fitCanvasText(ctx, stat.value, cardW - 18), cx + 9, cardY + cardH - 5);
     });
   }
   ctx.restore();

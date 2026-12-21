@@ -2364,6 +2364,19 @@ test("Smart Snapshot auto-detects exercise type, selects focused services & tail
     !ciStudentPlan.stats.some((s) => s.value.includes("F1")),
     "Student snapshot plan must not expose F1 auto-check score",
   );
+  assert.equal(ciStudentPlan.actionLabel, "Sau: PAUSE payment-service");
+  assert.equal(ciStudentPlan.imageStats.length, 3, "Snapshot image should carry only three headline KPIs");
+  assert.ok(ciStudentPlan.imageStats.some((s) => s.value.includes("20%")));
+  assert.ok(
+    !ciStudentPlan.imageStats.some((s) => s.label === "Dự đoán" || s.label === "Prediction"),
+    "Prediction belongs in the submission, not in the already-crowded evidence image",
+  );
+  const baselinePlan = buildSmartSnapshotPlan(
+    { ...baseData, actions: [], services: ["order-service"] },
+    { locale: "en" },
+  );
+  assert.equal(baselinePlan.actionLabel, "Baseline · no action yet");
+  assert.equal(baselinePlan.imageStats.length, 3);
 
   // Lecturer mode explicitly opts in to auto-check summary
   const ciPlan = buildSmartSnapshotPlan(
@@ -4815,4 +4828,31 @@ test("Stage 2+3 regression invariants: clean sceneSignature, pooled materials, h
   const restorePos = obsSrc.indexOf("restoreCapture();");
   const encodePos = obsSrc.indexOf("await encodeSnapshotCanvasAsync(outCanvas);");
   assert.ok(restorePos > 0 && encodePos > restorePos, "restoreCapture() must run before async snapshot encoding");
+});
+
+test("Snapshot evidence integrity: exact frame fallback, frozen state, required image, fresh telemetry and quiet HUD", () => {
+  const workbench = fs.readFileSync(path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  const hook = fs.readFileSync(path.join(__dirname, "../src/features/runtime/use-studio-session.ts"), "utf8");
+  const obs = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-observability.tsx"), "utf8");
+
+  // A pending 200ms telemetry batch may not mutate the rendered frame while capture is freezing it.
+  assert.ok(hook.includes("if (captureFreezeRef.current) return;"));
+  assert.ok(hook.includes("pendingTelemetryPayload && telemetryFlushTimer === null"));
+  // A failed/empty still capture must surface an error, never create an image-less "verified" snapshot.
+  assert.ok(hook.includes("let imageData = options?.posterImageData;"));
+  assert.ok(hook.includes("if (!imageData && !options?.videoData)"));
+  assert.ok(hook.includes('STUDIO_SNAPSHOT_CAPTURE_FAILED'));
+  assert.ok(hook.includes("const pinnedObservedAt = latestObservedAtRef.current"));
+
+  // ACK can precede the next probe frame; capture/finish wait for telemetry that includes the action.
+  assert.ok(workbench.includes("const telemetryBehindLastAction ="));
+  assert.match(workbench, /telemetryBehindLastAction \|\|\s+data\.finishRequested/);
+  assert.match(workbench, /telemetryBehindLastAction \|\|\s+\(data\.snapshots\?\.length \?\? 0\) >= 8/);
+  assert.ok(workbench.includes("Waiting for fresh telemetry from the last action"));
+
+  // Each image has one caption and at most three KPIs; long values ellipsize instead of being horizontally squeezed.
+  assert.ok(obs.includes("(overlay.imageStats ?? overlay.stats).slice(0, 3)"));
+  assert.ok(obs.includes("function fitCanvasText("));
+  assert.ok(obs.includes("overlay.actionLabel ??"));
+  assert.ok(obs.includes("fitCanvasText(ctx, stat.value, cardW - 18)"));
 });

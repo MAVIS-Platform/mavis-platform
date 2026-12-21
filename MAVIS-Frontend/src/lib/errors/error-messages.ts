@@ -257,6 +257,10 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Khung telemetry đã hết hạn. Hãy làm mới giao diện Studio và chụp lại khung hiện tại.",
     en: publicErrors.STUDIO_FRAME_EXPIRED,
   },
+  STUDIO_SNAPSHOT_CAPTURE_FAILED: {
+    vi: "Không thể tạo ảnh snapshot. Đợi sơ đồ hiển thị xong rồi thử chụp lại.",
+    en: publicErrors.STUDIO_SNAPSHOT_CAPTURE_FAILED,
+  },
   SUBMISSION_QUIZ_REQUIRED: {
     vi: "Bạn cần đạt bài Quiz của bài Lab trước khi nộp bài.",
     en: publicErrors.SUBMISSION_QUIZ_REQUIRED,

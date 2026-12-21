@@ -45,6 +45,8 @@ export const publicErrors = {
   STUDIO_SNAPSHOT_REQUIRED: "Capture at least one Studio Snapshot with your observation note before submitting.",
   STUDIO_FRAME_EXPIRED:
     "That telemetry frame expired. Refresh the Studio view and capture the current frame again.",
+  STUDIO_SNAPSHOT_CAPTURE_FAILED:
+    "Could not render the snapshot image. Wait for the topology to finish drawing, then try again.",
   SUBMISSION_QUIZ_REQUIRED: "Pass the current Lab Quiz before submitting.",
   SUBMISSION_LAB_PASSED: "This Lab is already complete. View your passing submission in My Submissions.",
   REVIEW_SNAPSHOT_GRADES_INCOMPLETE: "Enter a grade for every frozen Snapshot before publishing.",
