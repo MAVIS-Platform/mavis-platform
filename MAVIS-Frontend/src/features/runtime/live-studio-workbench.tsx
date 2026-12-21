@@ -938,7 +938,7 @@ export function LiveStudioWorkbench({
       const missionStageH =
         (missionCardRef.current?.offsetParent as HTMLElement | null)?.clientHeight ?? window.innerHeight;
       const missionTopPx = Math.max(16, 16 + missionOffset.y);
-      const missionBottomClearance = bottomCollapsed ? 28 : bottomHeight + 24;
+      const missionBottomClearance = bottomCollapsed ? 76 : 16;
       const maxMissionH = Math.max(200, Math.min(maxCardH, missionStageH - missionTopPx - missionBottomClearance));
       const applyLiveZoom = (el: HTMLDivElement | null, z: number) => {
         if (el) (el.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(z);
@@ -4109,7 +4109,7 @@ export function LiveStudioWorkbench({
                   left: 70 + missionOffset.x,
                   top: 16 + missionOffset.y,
                   width: missionWidth,
-                  maxHeight: `calc(100% - ${Math.max(16, 16 + missionOffset.y) + (bottomCollapsed ? 28 : bottomHeight + 24)}px)`,
+                  maxHeight: `calc(100% - ${Math.max(16, 16 + missionOffset.y) + (bottomCollapsed ? 76 : 16)}px)`,
                   ...(missionHeight != null && !missionCollapsed ? { height: missionHeight } : {}),
                 }}
                 className={`pointer-events-auto absolute flex max-h-[calc(100%-2rem)] max-w-[calc(100%-1rem)] flex-col overflow-hidden ${

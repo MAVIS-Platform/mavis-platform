@@ -4603,6 +4603,7 @@ test("Lab Mission height resize uses pointer capture, dynamic maxHeight, dblclic
   assert.ok(wbSrc.includes("captureTarget.setPointerCapture?.(pointerId);"));
   assert.ok(wbSrc.includes("captureTarget.releasePointerCapture?.(pointerId);"));
   assert.ok(!wbSrc.includes("16 + missionOffset.y) + 172"), "Must not use hardcoded + 172 maxHeight clearance");
+  assert.ok(wbSrc.includes("bottomCollapsed ? 76 : 16"), "Must not double-subtract bottomHeight from flex stage offsetParent");
   assert.ok(wbSrc.includes('missionCardRef.current.style.height = "";'));
   assert.ok(wbSrc.includes("const handleObservabilitySelect = useCallback("));
   assert.ok(wbSrc.includes("onSelect={handleObservabilitySelect}"));
