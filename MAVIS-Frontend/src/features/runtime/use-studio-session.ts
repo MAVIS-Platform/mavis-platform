@@ -96,15 +96,17 @@ export function useStudioSession(sessionId: string) {
     TERMINAL_STUDIO_STATUSES.has(cachedStatus) &&
     (cachedStatus !== "COMPLETED" || hasSealedReceipt);
   const fastFinishPoll = cachedStatus === "FINISHING" || (cachedStatus === "COMPLETED" && !hasSealedReceipt);
-  const slowPoll = sseConnected && cachedStatus === "RUNNING" && !fastFinishPoll;
-  // Omit refreshMs during finishing so useApiQuery uses its native 1500ms non-aborting poll instead of clamping to 10s.
+  // SSE healthy for a RUNNING session: frames are pushed in real time, so the 30s visible-tab heartbeat
+  // below is the single periodic reconciliation. Disable the useApiQuery poll entirely (it would otherwise
+  // run every 1500ms and, with the old refreshMs override, every 8s on top of the 30s heartbeat).
+  // Finishing keeps the native 1500ms non-aborting poll; a dropped SSE falls back to polling automatically.
+  const sseHealthyRunning = sseConnected && cachedStatus === "RUNNING" && !fastFinishPoll;
   const state = useApiQuery(
     "studioState",
     { sessionId },
     {
       enabled: !!sessionId,
-      poll: Boolean(sessionId) && !isTerminalCached,
-      ...(slowPoll ? { refreshMs: 8000 } : {}),
+      poll: Boolean(sessionId) && !isTerminalCached && !sseHealthyRunning,
     },
   );
   const action = useApiMutation("studioAction", { suppressToast: true });
@@ -166,6 +168,7 @@ export function useStudioSession(sessionId: string) {
     resetCapture();
     frameIdsByObservedAtRef.current.clear();
     captureFreezeRef.current = false;
+    frozenTelemetryRef.current = [];
   }, [sessionId, resetAction, resetPrediction, resetFinish, resetCancel, resetCapture]);
 
   const data = state.data;
@@ -173,7 +176,15 @@ export function useStudioSession(sessionId: string) {
   latestObservedAtRef.current = data?.telemetry?.observedAt;
   const frameIdsByObservedAtRef = useRef<Map<string, string>>(new Map());
   const captureFreezeRef = useRef(false);
+  // Bounded buffer of raw SSE telemetry frames received while a snapshot capture is freezing the UI.
+  // They are replayed right after the freeze ends so the newest state is shown without a gap.
+  const frozenTelemetryRef = useRef<string[]>([]);
+  const drainFrozenTelemetryRef = useRef<(() => void) | null>(null);
   const executionStatus = data?.executionStatus?.toUpperCase() ?? "";
+  // The SSE effect below is intentionally not re-created on every status change; read the latest
+  // status through a ref so its "status changed" fast-flush branch never compares with a stale closure.
+  const executionStatusRef = useRef(executionStatus);
+  executionStatusRef.current = executionStatus;
   useEffect(() => {
     setHasSealedReceipt(Boolean(data?.receiptDigest));
     setCachedStatus(
@@ -195,6 +206,7 @@ export function useStudioSession(sessionId: string) {
   }, [executionStatus, data?.finishRequested, data?.receiptDigest]);
 
   // Visible-tab heartbeat: refetch /studio/state every 30s (and on tab return) so only visible tabs keep QUEUED/RUNNING sessions alive.
+  // While SSE is healthy this is the only periodic state timer (see sseHealthyRunning above).
   const activeHeartbeatStatus =
     executionStatus === "QUEUED" ||
     executionStatus === "READY_FOR_DISPATCH" ||
@@ -378,7 +390,7 @@ export function useStudioSession(sessionId: string) {
         if (!shouldAcceptTelemetryFrame(previousObservedAt, nextObservedAt)) return prev;
         const nextHistory =
           pending.frames.length > 0
-            ? [...(prev.telemetryHistory ?? []), ...pending.frames].slice(-60)
+            ? [...(prev.telemetryHistory ?? []), ...pending.frames].slice(-300)
             : prev.telemetryHistory;
         const nextStatus =
           typeof pending.executionStatus === "string" && pending.executionStatus.trim()
@@ -421,7 +433,14 @@ export function useStudioSession(sessionId: string) {
           payload.telemetry,
         );
         if (!parsedTelemetry.success || !parsedTelemetry.data) return;
-        if (captureFreezeRef.current) return;
+        if (captureFreezeRef.current) {
+          // Capture is freezing the rendered frame; keep the newest raw frames (bounded) and replay them
+          // when the freeze is released instead of dropping live telemetry for the whole capture.
+          const buffered = frozenTelemetryRef.current;
+          if (buffered.length >= 12) buffered.shift();
+          buffered.push(event.data);
+          return;
+        }
         const nextTelemetry = parsedTelemetry.data;
         if (typeof payload.frameId === "string" && nextTelemetry.observedAt) {
           const frameIds = frameIdsByObservedAtRef.current;
@@ -455,7 +474,7 @@ export function useStudioSession(sessionId: string) {
         const statusChanged =
           typeof payload.executionStatus === "string" &&
           payload.executionStatus.trim() &&
-          payload.executionStatus.trim() !== executionStatus;
+          payload.executionStatus.trim() !== executionStatusRef.current;
         if (statusChanged) {
           if (telemetryFlushTimer !== null) {
             window.clearTimeout(telemetryFlushTimer);
@@ -473,11 +492,42 @@ export function useStudioSession(sessionId: string) {
       try {
         const parsed = contracts.studioState.output.safeParse(JSON.parse(event.data));
         if (!parsed.success) return;
-        queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], parsed.data);
+        queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], (prev) => {
+          const prevAt = prev?.telemetry?.observedAt;
+          const nextAt = parsed.data.telemetry?.observedAt;
+          // A persisted state snapshot can lag behind the live SSE telemetry frame.
+          // Never let an older frame roll the RED stats backwards; keep the newer telemetry
+          // (and its history) while still applying every other field from the state event.
+          if (
+            !prevAt ||
+            !nextAt ||
+            shouldAcceptTelemetryFrame(prevAt, nextAt)
+          ) {
+            return parsed.data;
+          }
+          const prevHistory = prev?.telemetryHistory ?? [];
+          const nextHistory = parsed.data.telemetryHistory ?? [];
+          const history = prevHistory.length >= nextHistory.length ? prevHistory : nextHistory;
+          return {
+            ...parsed.data,
+            telemetry: prev!.telemetry,
+            ...(prev?.telemetryReceivedAt
+              ? { telemetryReceivedAt: prev.telemetryReceivedAt }
+              : {}),
+            ...(history.length > 0 ? { telemetryHistory: history } : {}),
+          };
+        });
       } catch {
         // Ignore malformed state event.
       }
     };
+    const drainFrozenTelemetry = () => {
+      const buffered = frozenTelemetryRef.current.splice(0);
+      for (const raw of buffered) {
+        onTelemetry({ data: raw } as MessageEvent<string>);
+      }
+    };
+    drainFrozenTelemetryRef.current = drainFrozenTelemetry;
     source.addEventListener("open", onOpen);
     source.addEventListener("error", onError);
     source.addEventListener("evicted", onEvicted as EventListener);
@@ -523,6 +573,7 @@ export function useStudioSession(sessionId: string) {
       source.removeEventListener("state", onState as EventListener);
       source.close();
       setSseConnected(false);
+      drainFrozenTelemetryRef.current = null;
     };
   }, [sessionId, streamEnabled, queryClient, sseRetryNonce]);
   const services = data?.services ?? [];
@@ -799,6 +850,7 @@ export function useStudioSession(sessionId: string) {
       } finally {
         capturePromiseRef.current = null;
         captureFreezeRef.current = false;
+        drainFrozenTelemetryRef.current?.();
         setCapturing(false);
       }
     })();

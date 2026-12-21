@@ -18,6 +18,28 @@ type PrescribedChange = {
   targetRps?: number | null;
 };
 
+// Human-readable action verb for the prescribed-action button; the wire value stays uppercase in EN.
+function prescribedActionLabel(action: string | undefined, t: (enText: string, viText?: string) => string) {
+  switch ((action ?? "").toUpperCase()) {
+    case "START":
+      return t("START", "KHỞI ĐỘNG");
+    case "STOP":
+      return t("STOP", "DỪNG");
+    case "PAUSE":
+      return t("PAUSE", "TẠM DỪNG");
+    case "RESUME":
+      return t("RESUME", "TIẾP TỤC");
+    case "SCALE":
+      return t("SCALE", "NHÂN BẢN");
+    case "THROTTLE_CPU":
+      return t("THROTTLE CPU", "BÓP CPU");
+    case "SET_LOAD":
+      return t("SET LOAD", "ĐẶT TẢI");
+    default:
+      return action ?? "";
+  }
+}
+
 /**
  * C2 Change Impact prediction lock + live Precision/Recall/F1 diff + C3 Declarative Pass Criteria checklist.
  */
@@ -280,7 +302,10 @@ export function StudioExercisePanel({
                   : t("Prediction locked", "Đã khóa dự đoán")}
               </span>
               <span className="font-mono text-[10.5px] text-muted-foreground">
-                {prediction?.predictedServices.length ?? 0} {t("services", "dịch vụ")}
+                {prediction?.predictedServices.length ?? 0}{" "}
+                {prediction?.predictedServices.length === 1
+                  ? t("service", "dịch vụ")
+                  : t("services", "dịch vụ")}
               </span>
             </div>
             <div className="flex flex-wrap gap-1">
@@ -668,7 +693,7 @@ export function StudioExercisePanel({
                     <Play className="mr-1.5 size-3.5 shrink-0" aria-hidden="true" />
                   )}
                   <span className="truncate">
-                    {item.action} {item.service}
+                    {prescribedActionLabel(item.action, t)} {item.service}
                     {item.cpuPercent ? ` (${item.cpuPercent}%)` : ""}
                     {item.targetRps ? ` (${item.targetRps} RPS)` : ""}
                     {item.replicas ? ` (×${item.replicas})` : ""}

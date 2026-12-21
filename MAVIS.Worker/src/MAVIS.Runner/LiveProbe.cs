@@ -380,9 +380,19 @@ public sealed class PrometheusServiceGraphScraper
                 _edgeStates[key] = state;
             }
             var prev = state.Previous;
-            var reset = prev is not null && (cur.Total < prev.Total || cur.Failed < prev.Failed);
-            var deltaTotal = reset ? Math.Max(0.0, cur.Total) : Math.Max(0.0, cur.Total - (prev?.Total ?? 0.0));
-            var deltaFailed = reset ? Math.Max(0.0, cur.Failed) : Math.Max(0.0, cur.Failed - (prev?.Failed ?? 0.0));
+            if (prev is null)
+            {
+                // Prometheus counters are cumulative since the collector started; a brand-new edge has no
+                // previous sample to diff against. Record the baseline and skip this tick instead of dividing
+                // the whole accumulated total by ~1s (which fabricates a huge first-window RPS spike).
+                state.Previous = cur;
+                state.AccumulatedWindowSeconds = 0.0;
+                state.UnchangedScrapes = 0;
+                continue;
+            }
+            var reset = cur.Total < prev.Total || cur.Failed < prev.Failed;
+            var deltaTotal = reset ? Math.Max(0.0, cur.Total) : Math.Max(0.0, cur.Total - prev.Total);
+            var deltaFailed = reset ? Math.Max(0.0, cur.Failed) : Math.Max(0.0, cur.Failed - prev.Failed);
 
             if (deltaTotal > 0.0 || deltaFailed > 0.0)
             {

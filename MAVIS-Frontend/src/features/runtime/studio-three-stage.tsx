@@ -74,6 +74,8 @@ export type StudioThreeStageProps = {
   onReadyChange?: (ready: boolean) => void;
   /** CSS pixels occupied by a floating right-side panel; the scene is shifted left by this much so buildings stay visible. */
   rightPanelInsetPx?: number;
+  /** CSS pixels occupied by the floating left tool rail; the scene shifts right so top-left labels stay clear of it. */
+  leftRailInsetPx?: number;
 };
 
 const WORLD_SCALE = 1 / 82;
@@ -2633,6 +2635,7 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   onDropTool,
   onReadyChange,
   rightPanelInsetPx = 0,
+  leftRailInsetPx = 0,
 }: StudioThreeStageProps) {
   const { t } = useLocale();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -2643,7 +2646,10 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   styleIdRef.current = styleId;
   const rightPanelInsetRef = useRef(rightPanelInsetPx);
   rightPanelInsetRef.current = rightPanelInsetPx;
+  const leftRailInsetRef = useRef(leftRailInsetPx);
+  leftRailInsetRef.current = leftRailInsetPx;
   const smoothedInsetRef = useRef(0);
+  const smoothedLeftInsetRef = useRef(0);
   const tourBoxRef = useRef<HTMLDivElement>(null);
   const hoveredServiceRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef("");
@@ -3258,15 +3264,19 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           // so right-side buildings (e.g. payment) are not hidden under the panel.
           const insetTarget = Math.max(0, rightPanelInsetRef.current || 0);
           smoothedInsetRef.current += (insetTarget - smoothedInsetRef.current) * smooth;
+          // Same framing treatment for the floating left tool rail: shift the scene right so top-left labels do not sit under it.
+          const leftInsetTarget = Math.max(0, leftRailInsetRef.current || 0);
+          smoothedLeftInsetRef.current += (leftInsetTarget - smoothedLeftInsetRef.current) * smooth;
+          const totalInset = smoothedInsetRef.current + smoothedLeftInsetRef.current;
           let effDist = dist;
-          if (smoothedInsetRef.current > 0.5) {
+          if (totalInset > 0.5) {
             const viewW = Math.max(1, viewportSizeRef.current.w);
             // Pull back proportionally so the whole deck fits in the unobscured width instead of pushing left buildings off-screen.
-            const fitScale = Math.min(2.2, viewW / Math.max(viewW * 0.35, viewW - smoothedInsetRef.current));
+            const fitScale = Math.min(2.2, viewW / Math.max(viewW * 0.35, viewW - totalInset));
             effDist = dist * fitScale;
             const tanHalfFov = Math.tan((perspCam.fov * Math.PI) / 360);
             const visibleW = 2 * effDist * tanHalfFov * Math.max(0.1, perspCam.aspect);
-            const shift = (smoothedInsetRef.current / viewW) * visibleW;
+            const shift = ((smoothedInsetRef.current - smoothedLeftInsetRef.current) / viewW) * visibleW;
             lookX += Math.cos(live.yaw) * shift;
             lookZ -= Math.sin(live.yaw) * shift;
           }

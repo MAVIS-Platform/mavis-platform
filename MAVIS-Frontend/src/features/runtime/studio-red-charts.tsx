@@ -37,6 +37,11 @@ export type BeforeAfterWindow = {
   afterSamples: number;
   rpsBefore: number | null;
   rpsAfter: number | null;
+  /**
+   * Mean of the per-frame (1s window) p95 values — NOT a merged percentile over the full 30s.
+   * The Runner only reports per-window nearest-rank percentiles, so the UI must label this as "avg p95/1s".
+   */
+  p95Aggregation: "mean-of-frame-p95s";
   p95BeforeMs: number | null;
   p95AfterMs: number | null;
   errorBeforePct: number | null;
@@ -75,12 +80,12 @@ function avg(values: ReadonlyArray<number | null>): number | null {
   return valid.reduce((sum, v) => sum + v, 0) / valid.length;
 }
 
-/** Extracts the last 60 frames of RED telemetry plus x-positioned vertical markers for confirmed actions. */
+/** Extracts the last 300 frames of RED telemetry (matching backend MAX_HISTORY_FRAMES) plus x-positioned vertical markers for confirmed actions. */
 export function buildRedSeries(
   history: ReadonlyArray<HistoryFrame> | null | undefined,
   actions: ReadonlyArray<StudioActionItem> | null | undefined,
 ): { points: RedPoint[]; markers: ActionMarker[] } {
-  const recent = (history ?? []).slice(-60);
+  const recent = (history ?? []).slice(-300);
   const points: RedPoint[] = [];
   for (const frame of recent) {
     const tMs = Date.parse(frame.observedAt);
@@ -145,6 +150,9 @@ export function computeBeforeAfterWindow(
     afterSamples: after.length,
     rpsBefore: avg(before.map((p) => p.rps)),
     rpsAfter: avg(after.map((p) => p.rps)),
+    // p95 is averaged across per-frame p95 samples (each computed on a ~1s window). This is not
+    // the same as a true p95 over the whole 30s window, so the UI labels it explicitly as an average.
+    p95Aggregation: "mean-of-frame-p95s",
     p95BeforeMs: avg(before.map((p) => p.p95Ms)),
     p95AfterMs: avg(after.map((p) => p.p95Ms)),
     errorBeforePct: avg(before.map((p) => p.errorRatePercent)),
@@ -579,8 +587,13 @@ export const StudioRedCharts = memo(function StudioRedCharts({
               <span className="text-muted-foreground">RPS </span>
               {fmt(beforeAfter.rpsBefore, 1)}→{fmt(beforeAfter.rpsAfter, 1)}
             </span>
-            <span>
-              <span className="text-muted-foreground">p95 </span>
+            <span
+              title={t(
+                "Average of the per-frame p95 values (1s windows), not a merged p95 over the full 30s window.",
+                "Trung bình các giá trị p95 theo từng khung 1s, không phải p95 gộp trên cả cửa sổ 30s.",
+              )}
+            >
+              <span className="text-muted-foreground">{t("p95 avg/1s", "p95 TB/1s")} </span>
               {fmt(beforeAfter.p95BeforeMs, 1)}→{fmt(beforeAfter.p95AfterMs, 1)}ms
             </span>
             <span

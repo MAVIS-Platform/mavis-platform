@@ -2,12 +2,9 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDown,
-  ArrowUp,
   Box,
   ChevronDown,
   ChevronUp,
-  LayoutGrid,
   Maximize2,
   Minus,
   Plus,
@@ -1197,6 +1194,18 @@ export const StudioObservability = memo(function StudioObservability({
     setWebglReady(ready);
   }, []);
   const webglActive = view === "3D" && webglReady;
+  // Shared 2D/3D switch. Always re-arm readiness because leaving 3D unmounts the WebGL stage;
+  // returning must wait for the freshly mounted stage to report ready again. A stale "ready"
+  // would hide the SVG fallback while the new canvas is still blank (blank 3D with 3D lit).
+  const switchView = useCallback(
+    (mode: "2D" | "3D") => {
+      if (view === mode) return;
+      onSound?.("select");
+      setWebglReady(false);
+      setView(mode);
+    },
+    [view, onSound],
+  );
   const [customOffsets, setCustomOffsets] = useState<Record<string, { x: number; y: number }>>({});
   const [pinnedPositions, setPinnedPositions] = useState<Record<string, { x: number; y: number }>>(
     {},
@@ -2344,11 +2353,7 @@ export const StudioObservability = memo(function StudioObservability({
                 key={mode}
                 type="button"
                 aria-pressed={view === mode}
-                onClick={() => {
-                  if (view !== mode) onSound?.("select");
-                  if (mode === "2D") setWebglReady(false);
-                  setView(mode);
-                }}
+                onClick={() => switchView(mode)}
                 className={`px-2 py-0.5 font-mono text-xs font-semibold transition ${
                   studioStyle === "blueprint" ? "rounded-sm" : "rounded-full"
                 } ${
@@ -2364,18 +2369,6 @@ export const StudioObservability = memo(function StudioObservability({
               className={`mx-0.5 h-4 w-px ${styleCfg.dividerClass}`}
               aria-hidden="true"
             />
-            <button
-              type="button"
-              title={t("Auto-layout", "Tự sắp xếp")}
-              aria-label={t("Auto-layout", "Tự sắp xếp")}
-              onClick={() => {
-                setCustomOffsets({});
-                setPinnedPositions({});
-              }}
-              className={`p-1 transition ${styleCfg.railIdleClass}`}
-            >
-              <LayoutGrid className="size-3.5" aria-hidden="true" />
-            </button>
             <button
               type="button"
               title={t("Fit to view", "Vừa khung hình")}
@@ -2435,34 +2428,6 @@ export const StudioObservability = memo(function StudioObservability({
                 >
                   <RotateCw className="size-3.5" aria-hidden="true" />
                 </button>
-                <button
-                  type="button"
-                  title={t("Tilt up", "Nâng góc")}
-                  aria-label={t("Tilt up", "Nâng góc")}
-                  onClick={() =>
-                    setCamera((value) => ({
-                      ...value,
-                      pitch: Math.min(PITCH_MAX, value.pitch + 0.14),
-                    }))
-                  }
-                  className={`p-1 transition ${styleCfg.railIdleClass}`}
-                >
-                  <ArrowUp className="size-3.5" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  title={t("Tilt down", "Hạ góc")}
-                  aria-label={t("Tilt down", "Hạ góc")}
-                  onClick={() =>
-                    setCamera((value) => ({
-                      ...value,
-                      pitch: Math.max(PITCH_MIN, value.pitch - 0.14),
-                    }))
-                  }
-                  className={`p-1 transition ${styleCfg.railIdleClass}`}
-                >
-                  <ArrowDown className="size-3.5" aria-hidden="true" />
-                </button>
               </>
             )}
           </div>
@@ -2476,11 +2441,7 @@ export const StudioObservability = memo(function StudioObservability({
               size="sm"
               variant={view === mode ? "default" : "outline"}
               aria-pressed={view === mode}
-              onClick={() => {
-                if (view !== mode) onSound?.("select");
-                if (mode === "2D") setWebglReady(false);
-                setView(mode);
-              }}
+              onClick={() => switchView(mode)}
             >
               {mode}
             </Button>
@@ -2695,6 +2656,7 @@ export const StudioObservability = memo(function StudioObservability({
             onDropTool={handleThreeDropTool}
             onReadyChange={handleWebglReadyChange}
             rightPanelInsetPx={rightPanelInsetPx}
+            leftRailInsetPx={canvasOnly ? 64 : 0}
           />
         )}
         <svg
@@ -2714,6 +2676,9 @@ export const StudioObservability = memo(function StudioObservability({
           onLostPointerCapture={endPointerInteraction}
           style={{
             ...(canvasOnly ? { background: styleCfg.canvasBgCss } : { maxHeight: 560 }),
+            // In 2D the Inspector floats above the canvas; reserve its width so the rightmost service
+            // cards shrink into the visible area instead of being hidden behind the panel.
+            ...(canvasOnly && view === "2D" && rightPanelInsetPx > 0 ? { paddingRight: rightPanelInsetPx } : {}),
             touchAction: view === "3D" || draggingNode ? "none" : "auto",
             cursor: draggingNode ? "grabbing" : view === "3D" ? "grab" : "default",
           }}
@@ -2725,8 +2690,15 @@ export const StudioObservability = memo(function StudioObservability({
             if (nextZoom === zoom) return;
             if (svg.current) {
               const rect = svg.current.getBoundingClientRect();
-              const svgX = ((event.clientX - rect.left) / Math.max(1, rect.width)) * 1200;
-              const svgY = ((event.clientY - rect.top) / Math.max(1, rect.height)) * 660;
+              // The SVG viewBox is letterboxed (xMidYMid meet) inside the content box, which may also have a
+              // right padding when the 2D Inspector is open. Convert the pointer through that content box.
+              const contentW = Math.max(1, svg.current.clientWidth - (view === "2D" ? rightPanelInsetPx : 0));
+              const contentH = Math.max(1, svg.current.clientHeight);
+              const contentScale = Math.min(contentW / 1200, contentH / 660);
+              const contentOffX = (contentW - 1200 * contentScale) / 2;
+              const contentOffY = (contentH - 660 * contentScale) / 2;
+              const svgX = (event.clientX - rect.left - contentOffX) / Math.max(0.0001, contentScale);
+              const svgY = (event.clientY - rect.top - contentOffY) / Math.max(0.0001, contentScale);
               const ratio = nextZoom / zoom;
               setPan((prev) => ({
                 x: Math.max(-3600, Math.min(3600, svgX - 600 - (svgX - 600 - prev.x) * ratio)),

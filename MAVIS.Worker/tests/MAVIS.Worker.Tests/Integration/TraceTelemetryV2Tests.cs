@@ -227,6 +227,13 @@ public sealed class TraceTelemetryV2Tests
         traces_service_graph_request_server_seconds_bucket{client="orders",server="payment",le="0.1"} 10
         traces_service_graph_request_server_seconds_bucket{client="orders",server="payment",le="+Inf"} 10
         """;
+        // A brand-new edge has no previous counter sample: the first scrape only records the baseline
+        // (cumulative totals must not be divided by ~1s and reported as a synthetic spike).
+        var baseline = scraper.Update("""
+        traces_service_graph_request_total{client="orders",server="payment"} 0
+        traces_service_graph_request_failed_total{client="orders",server="payment"} 0
+        """, 1.0);
+        Assert.Empty(baseline);
         var first = scraper.Update(scrape1, 2.0);
         var edge1 = Assert.Single(first);
         Assert.Equal("orders", edge1.Client);
@@ -253,6 +260,28 @@ public sealed class TraceTelemetryV2Tests
         Assert.Equal(20.0, edge2.ErrorRatePercent);
         Assert.NotNull(edge2.P95Ms);
         Assert.InRange(edge2.P95Ms!.Value, 10.0, 50.0);
+    }
+
+    [Fact]
+    public void ServiceGraphScraperFirstObservationIsBaselineWithoutCumulativeRpsSpike()
+    {
+        var scraper = new PrometheusServiceGraphScraper(["api-gateway", "order-service"]);
+        var warm = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 5000
+            traces_service_graph_request_failed_total{client="api-gateway",server="order-service"} 50
+            """;
+        // First observation of an edge only records the baseline, even when the counter is already large.
+        Assert.Empty(scraper.Update(warm, 1.0));
+
+        var next = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 5005
+            traces_service_graph_request_failed_total{client="api-gateway",server="order-service"} 50
+            """;
+        var edge = Assert.Single(scraper.Update(next, 1.0));
+        Assert.Equal(5.0, edge.Rps);
+        Assert.Equal(0.0, edge.ErrorsPerSec);
+        Assert.Equal(0.0, edge.ErrorRatePercent);
+        Assert.False(edge.Stale);
     }
 
     [Fact]
@@ -369,6 +398,10 @@ public sealed class TraceTelemetryV2Tests
             traces_service_graph_request_failed_total{client="ApiGateway",server="FruitCatalog.API"} 2
             """;
 
+        scraper.Update("""
+            traces_service_graph_request_total{client="ApiGateway",server="FruitCatalog.API"} 0
+            traces_service_graph_request_failed_total{client="ApiGateway",server="FruitCatalog.API"} 0
+            """, 2.0);
         var edges = scraper.Update(exposition, 2.0);
 
         var edge = Assert.Single(edges);
@@ -388,7 +421,8 @@ public sealed class TraceTelemetryV2Tests
             traces_service_graph_request_server_seconds_bucket{client="api-gateway",server="order-service",le="0.2"} 100
             traces_service_graph_request_server_seconds_bucket{client="api-gateway",server="order-service",le="+Inf"} 100
             """;
-        Assert.Single(scraper.Update(first, 1.0));
+        // First observation records the baseline; no delta is emitted until the next scrape.
+        Assert.Empty(scraper.Update(first, 1.0));
 
         // Simulate OTel Collector restart: counters & buckets reset below prior cumulative totals.
         var afterReset = """
@@ -429,6 +463,11 @@ public sealed class TraceTelemetryV2Tests
             traces_service_graph_request_total{client="api-gateway",server="order-service"} 20
             traces_service_graph_request_total{client="order-service",server="cart-service"} 20
             """;
+        var zeroBoth = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 0
+            traces_service_graph_request_total{client="order-service",server="cart-service"} 0
+            """;
+        Assert.Empty(scraper.Update(zeroBoth, 1.0));
         var initial = scraper.Update(bothActive, 1.0);
         Assert.Equal(2, initial.Count);
 

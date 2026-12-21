@@ -438,6 +438,23 @@ function metric(value: unknown) {
     : "—";
 }
 
+// One-decimal live KPI formatting shared by the header pill, command dock and RED cards so the same
+// probe frame reads identically everywhere (rps, p95 ms, error %).
+// Human-readable byte size for the per-service NetIO aggregate (rx / tx).
+function formatNetBytes(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (value >= 1024 * 1024 * 1024) return `${Number((value / 1024 ** 3).toFixed(2))}GiB`;
+  if (value >= 1024 * 1024) return `${Number((value / 1024 ** 2).toFixed(1))}MiB`;
+  if (value >= 1024) return `${Number((value / 1024).toFixed(1))}KiB`;
+  return `${Math.round(value)}B`;
+}
+
+function metric1(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Number(value.toFixed(1)).toString()
+    : "—";
+}
+
 export function resolveTelemetryServiceStatus({
   isPreview,
   running,
@@ -938,7 +955,7 @@ export function LiveStudioWorkbench({
       const missionStageH =
         (missionCardRef.current?.offsetParent as HTMLElement | null)?.clientHeight ?? window.innerHeight;
       const missionTopPx = Math.max(16, 16 + missionOffset.y);
-      const missionBottomClearance = bottomCollapsed ? 76 : 16;
+      const missionBottomClearance = Math.max(bottomCollapsed ? 76 : 16, 112);
       const maxMissionH = Math.max(200, Math.min(maxCardH, missionStageH - missionTopPx - missionBottomClearance));
       const applyLiveZoom = (el: HTMLDivElement | null, z: number) => {
         if (el) (el.style as CSSStyleDeclaration & { zoom?: string }).zoom = String(z);
@@ -2826,9 +2843,9 @@ export function LiveStudioWorkbench({
   const liveProbeMetrics = data.telemetry?.probe;
   const liveP95Ms =
     liveProbeMetrics?.p95Ms != null && Number.isFinite(liveProbeMetrics.p95Ms)
-      ? Math.round(liveProbeMetrics.p95Ms)
+      ? Number(liveProbeMetrics.p95Ms.toFixed(1))
       : typeof lastConfirmed?.result?.metricsAfter["p95LatencyMs"] === "number"
-        ? Math.round(Number(lastConfirmed.result.metricsAfter["p95LatencyMs"]))
+        ? Number(Number(lastConfirmed.result.metricsAfter["p95LatencyMs"]).toFixed(1))
         : null;
   const liveErrorPct =
     liveProbeMetrics != null && Number.isFinite(liveProbeMetrics.errorRatePercent)
@@ -2854,6 +2871,10 @@ export function LiveStudioWorkbench({
   const faultedServices = isTerminalExecution ? [] : [...stoppedServiceNames, ...pausedServiceNames];
   const snapshotCount = data.snapshots?.length ?? 0;
   const healthyCount = Math.max(0, services.length - faultedServices.length);
+  // The Runner reports LIVE a few seconds before the first probe frame arrives; do not present
+  // placeholder zeros ("0 pods", STANDBY) as observed values during that warm-up window.
+  const awaitingFirstTelemetry =
+    data.executionStatus === "RUNNING" && !data.telemetry?.observedAt;
   const isPredictionRequired = Boolean(
     (data.exerciseCriteria as { predictionRequired?: boolean } | null | undefined)
       ?.predictionRequired ||
@@ -3292,9 +3313,11 @@ export function LiveStudioWorkbench({
                 />
                 {isBlindDiagnosisActive
                   ? t("Blind Diagnosis", "Chẩn đoán ẩn")
-                  : data.executionStatus === "RUNNING"
-                    ? `${healthyCount}/${services.length || 0}`
-                    : `0/${services.length || 0}`}
+                  : awaitingFirstTelemetry
+                    ? t("Syncing telemetry…", "Đang đồng bộ telemetry…")
+                    : data.executionStatus === "RUNNING"
+                      ? `${healthyCount}/${services.length || 0}`
+                      : `0/${services.length || 0}`}
               </span>
               {data.executionStatus === "RUNNING" && totalRunningReplicas > services.length && (
                 <span className="hidden font-mono text-[11.5px] font-semibold md:inline">
@@ -3304,9 +3327,11 @@ export function LiveStudioWorkbench({
               <span className={`hidden lg:inline ${isLight ? "text-slate-300" : "text-slate-600"}`}>·</span>
               <span className="hidden font-mono lg:inline">
                 {data.executionStatus === "RUNNING"
-                  ? liveRps != null
-                    ? `${liveRps} rps`
-                    : `${isBlindDiagnosisActive ? services.length : totalRunningReplicas} pods`
+                  ? awaitingFirstTelemetry
+                    ? "…"
+                    : liveRps != null
+                      ? `${liveRps} rps`
+                      : `${isBlindDiagnosisActive ? services.length : totalRunningReplicas} pods`
                   : data.executionStatus === "COMPLETED"
                     ? t("Sealed", "Đã niêm phong")
                     : t("Idle", "Chờ chạy")}
@@ -4109,7 +4134,9 @@ export function LiveStudioWorkbench({
                   left: 70 + missionOffset.x,
                   top: 16 + missionOffset.y,
                   width: missionWidth,
-                  maxHeight: `calc(100% - ${Math.max(16, 16 + missionOffset.y) + (bottomCollapsed ? 76 : 16)}px)`,
+                  // Reserve room for the floating 2D/3D viewport pill (bottom 72px + ~30px tall) so the expanded
+                  // mission card can never cover the view-switch controls when the dock is open or closed.
+                  maxHeight: `calc(100% - ${Math.max(16, 16 + missionOffset.y) + Math.max(bottomCollapsed ? 76 : 16, 112)}px)`,
                   ...(missionHeight != null && !missionCollapsed ? { height: missionHeight } : {}),
                 }}
                 className={`pointer-events-auto absolute flex max-h-[calc(100%-2rem)] max-w-[calc(100%-1rem)] flex-col overflow-hidden ${
@@ -4806,9 +4833,9 @@ export function LiveStudioWorkbench({
                     }`}
                     title="Continuous live probe RED metrics"
                   >
-                    <span>{metric(data.telemetry.probe.rps)} RPS</span>
+                    <span>{metric1(data.telemetry.probe.rps)} RPS</span>
                     {data.telemetry.probe.p95Ms != null && (
-                      <span>· p95 {metric(data.telemetry.probe.p95Ms)}ms</span>
+                      <span>· p95 {metric1(data.telemetry.probe.p95Ms)}ms</span>
                     )}
                     <span
                       className={
@@ -4817,7 +4844,7 @@ export function LiveStudioWorkbench({
                           : isLight ? "text-emerald-700 font-semibold" : "text-emerald-300"
                       }
                     >
-                      · {metric(data.telemetry.probe.errorRatePercent)}% err
+                      · {metric1(data.telemetry.probe.errorRatePercent)}% err
                     </span>
                   </span>
                 )}
@@ -4963,28 +4990,44 @@ export function LiveStudioWorkbench({
             const memPerPodMiB = observedData.limits?.memoryMiB ?? 1024;
             for (const block of blocks) {
               const rep = runningFor(observedData, block.service) ?? 0;
+              const obs = observedData.telemetry?.services.find((s) => s.service === block.service);
+              // Effective cgroup allocation honours any active CPU quota (THROTTLE_CPU), matching the
+              // per-service Telemetry table (e.g. 0.5 vCPU at Quota 25% => 0.125 vCPU per pod).
+              const quotaPctRaw = typeof obs?.cpuQuotaPercent === "number" && obs.cpuQuotaPercent > 0 ? obs.cpuQuotaPercent : 100;
+              const effCpusPerPod = Math.max(0.05, Math.round(cpusPerPod * quotaPctRaw) / 100);
               if (rep > 0) {
-                totalVcpuAllocated += cpusPerPod * rep;
+                totalVcpuAllocated += effCpusPerPod * rep;
                 totalRamLimitMiB += memPerPodMiB * rep;
               }
-              const obs = observedData.telemetry?.services.find((s) => s.service === block.service);
               let svcCpu = 0;
               let hasSvcCpu = false;
               for (const st of obs?.stats ?? []) {
-                const cm = st.cpu?.match(/[\d.]+/);
-                if (cm) {
-                  const v = Number(cm[0]);
-                  if (Number.isFinite(v)) {
-                    svcCpu += v;
-                    hasSvcCpu = true;
+                if (typeof st.cpuPercent === "number" && Number.isFinite(st.cpuPercent)) {
+                  svcCpu += st.cpuPercent;
+                  hasSvcCpu = true;
+                } else {
+                  const cm = st.cpu?.match(/[\d.]+/);
+                  if (cm) {
+                    const v = Number(cm[0]);
+                    if (Number.isFinite(v)) {
+                      svcCpu += v;
+                      hasSvcCpu = true;
+                    }
                   }
                 }
-                if (st.memory) {
-                  const [usedPart, limPart] = st.memory.split("/");
+                if (typeof st.memoryUsedMiB === "number" && Number.isFinite(st.memoryUsedMiB)) {
+                  totalRamUsedMiB += st.memoryUsedMiB;
+                } else if (st.memory) {
+                  const [usedPart] = st.memory.split("/");
                   totalRamUsedMiB += parseLiveMemMiB(usedPart);
+                }
+                if (typeof st.memoryLimitMiB === "number" && Number.isFinite(st.memoryLimitMiB) && st.memoryLimitMiB > 0) {
+                  if (observedData.limits?.memoryMiB === undefined) totalRamLimitMiB += st.memoryLimitMiB;
+                } else if (st.memory) {
+                  const [, limPart] = st.memory.split("/");
                   if (observedData.limits?.memoryMiB === undefined && limPart) {
                     const parsedLim = parseLiveMemMiB(limPart);
-                    if (parsedLim > 0 && rep === 0) totalRamLimitMiB += parsedLim;
+                    if (parsedLim > 0) totalRamLimitMiB += parsedLim;
                   }
                 }
               }
@@ -5001,9 +5044,11 @@ export function LiveStudioWorkbench({
             const maxPoolVcpu = Math.max(totalVcpuAllocated, blocks.length * cpusPerPod, cpusPerPod);
             const ramPoolMiB = Math.max(totalRamLimitMiB, blocks.length * memPerPodMiB, memPerPodMiB);
             // Never show a fake 50-100% CPU usage bar in Preview before real container docker stats arrive.
+            // totalCpuPct is summed docker CPUPerc (% of one host core); divide by the effective
+            // allocated vCPU (after quota) so a <1 vCPU pool is not halved by a clamped divisor.
             const cpuBarPct =
-              cpuSamples > 0
-                ? Math.min(100, Math.max(2, totalCpuPct / Math.max(1, totalVcpuAllocated)))
+              cpuSamples > 0 && totalVcpuAllocated > 0
+                ? Math.min(100, Math.max(2, totalCpuPct / totalVcpuAllocated))
                 : 0;
             const ramBarPct = Math.min(100, (totalRamUsedMiB / ramPoolMiB) * 100);
             const hasLiveRedHistory = (observedData.telemetryHistory?.length ?? 0) >= 2;
@@ -5281,7 +5326,7 @@ export function LiveStudioWorkbench({
                 (item) => item.service === service,
               );
               const agg = isBlindDiagnosisActive
-                ? { cpu: "—", memory: "—", containers: 1 }
+                ? { cpu: "—", memory: "—", containers: 1, netRxBytes: null, netTxBytes: null }
                 : summarizeServiceStats(telemetry?.stats);
               const rawRunning = runningFor(observedData, service);
               const running = isBlindDiagnosisActive ? Math.max(1, rawRunning ?? 1) : rawRunning;
@@ -5308,6 +5353,18 @@ export function LiveStudioWorkbench({
                     (typeof throttleAction?.cpuPercent === "number" && throttleAction.cpuPercent < 100
                       ? throttleAction.cpuPercent
                       : null));
+              const quotaObservedPct =
+                !isBlindDiagnosisActive && typeof telemetry?.cpuQuotaObservedPercent === "number"
+                  ? telemetry.cpuQuotaObservedPercent
+                  : undefined;
+              const quotaVerified =
+                !isBlindDiagnosisActive && typeof telemetry?.cpuQuotaVerified === "boolean"
+                  ? telemetry.cpuQuotaVerified
+                  : undefined;
+              const quotaError =
+                !isBlindDiagnosisActive && typeof telemetry?.cpuQuotaError === "string"
+                  ? telemetry.cpuQuotaError
+                  : undefined;
               const rawCpuNumMatch = agg.cpu.match(/(\d+(?:\.\d+)?)\s*%/);
               const rawCpuPct = rawCpuNumMatch ? Number(rawCpuNumMatch[1]) : null;
               const baseCpus = observedData.limits?.cpus ?? 0.5;
@@ -5401,7 +5458,7 @@ export function LiveStudioWorkbench({
                 executionStatus: observedData.executionStatus,
                 lastSessionFailed,
                 isTimedOut,
-                isBooting,
+                isBooting: isBooting || awaitingFirstTelemetry,
               });
               const statusLabel = localizeTelemetryStatus(statusRawLabel);
               return {
@@ -5412,6 +5469,9 @@ export function LiveStudioWorkbench({
                 desired,
                 isPaused,
                 cpuQuotaPct,
+                quotaObservedPct,
+                quotaVerified,
+                quotaError,
                 cpuSaturationPct,
                 svcLimit,
                 serviceSpans,
@@ -5452,7 +5512,7 @@ export function LiveStudioWorkbench({
                   </span>
                 </div>
 
-                {/* Clean 6-column table: every column maps directly to one of the 4 exercise types with zero horizontal overflow */}
+                {/* Clean 7-column table: every column maps directly to one of the 4 exercise types with zero horizontal overflow */}
                 <div className={`max-w-full overflow-x-auto rounded-xl border ${isLight ? "border-slate-200 bg-white" : "border-slate-800"}`}>
                   <table className="mavis-tabular w-full whitespace-nowrap text-left text-xs">
                     <thead className={isLight ? "bg-slate-50 text-[11px] text-slate-600" : "bg-slate-900 text-[11px] text-slate-400"}>
@@ -5463,6 +5523,7 @@ export function LiveStudioWorkbench({
                           t("Replicas", "Bản sao"),
                           "CPU",
                           "RAM",
+                          "NetIO",
                           t("p95 / Traffic & Err%", "p95 / Lưu lượng & Lỗi%"),
                         ].map((heading) => (
                           <th key={heading} scope="col" className="px-2.5 py-2 font-semibold">
@@ -5586,6 +5647,35 @@ export function LiveStudioWorkbench({
                                   Quota {row.cpuQuotaPct}%
                                 </span>
                               )}
+                              {row.quotaVerified === false && (
+                                <span
+                                  data-testid="studio-quota-unverified"
+                                  title={t(
+                                    `The runner could not confirm the CPU quota in Docker${row.quotaObservedPct !== undefined ? ` — observed ${row.quotaObservedPct}%` : ""}${row.quotaError ? ` (${row.quotaError})` : ""}. Treat the CPU limit as unverified.`,
+                                    `Runner chưa xác minh được quota CPU trong Docker${row.quotaObservedPct !== undefined ? ` — quan sát ${row.quotaObservedPct}%` : ""}${row.quotaError ? ` (${row.quotaError})` : ""}. Hạn mức CPU chưa được xác nhận.`,
+                                  )}
+                                  className={`ml-1 rounded px-1 py-0.5 text-[10px] font-bold ${
+                                    isLight ? "bg-rose-100 text-rose-700" : "bg-rose-500/20 text-rose-200"
+                                  }`}
+                                >
+                                  {t("Quota unverified", "Quota chưa xác minh")}
+                                  {row.quotaObservedPct !== undefined ? ` · ${row.quotaObservedPct}%` : ""}
+                                </span>
+                              )}
+                              {row.quotaVerified === true && row.quotaObservedPct !== undefined && (
+                                <span
+                                  data-testid="studio-quota-verified"
+                                  title={t(
+                                    `Docker confirmed the CPU quota: observed ${row.quotaObservedPct}% of the configured quota.`,
+                                    `Docker đã xác nhận quota CPU: quan sát ${row.quotaObservedPct}% so với hạn mức cấu hình.`,
+                                  )}
+                                  className={`ml-1 rounded px-1 py-0.5 text-[10px] font-semibold ${
+                                    isLight ? "bg-emerald-100 text-emerald-800" : "bg-emerald-500/20 text-emerald-200"
+                                  }`}
+                                >
+                                  {t("Verified", "Đã xác minh")} · {row.quotaObservedPct}%
+                                </span>
+                              )}
                               {row.cpuSaturationPct !== null && row.cpuSaturationPct >= 75 && (
                                 <span
                                   className={`ml-1 rounded px-1 py-0.5 text-[10px] font-bold ${
@@ -5604,6 +5694,14 @@ export function LiveStudioWorkbench({
                             </td>
                             <td className={`px-2.5 py-1.5 font-mono tabular-nums ${isLight ? "text-slate-900" : "text-slate-200"}`}>
                               {row.agg.memory}
+                            </td>
+                            <td
+                              title={t("Network I/O · received / transmitted (all pods)", "Mạng I/O · nhận / gửi (tổng các pod)")}
+                              className={`px-2.5 py-1.5 font-mono tabular-nums ${isLight ? "text-slate-900" : "text-slate-200"}`}
+                            >
+                              {row.agg.netRxBytes !== null && row.agg.netTxBytes !== null
+                                ? `${formatNetBytes(row.agg.netRxBytes)} / ${formatNetBytes(row.agg.netTxBytes)}`
+                                : "—"}
                             </td>
                             <td className={`px-2.5 py-1.5 font-mono tabular-nums ${isLight ? "text-slate-900" : "text-slate-200"}`}>
                               <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -5637,7 +5735,7 @@ export function LiveStudioWorkbench({
                       })}
                       {rows.length === 0 && (
                         <tr>
-                          <td colSpan={6} className="px-3 py-3 text-center text-muted-foreground">
+                          <td colSpan={7} className="px-3 py-3 text-center text-muted-foreground">
                             {t("Start a Live session to observe container telemetry.", "Chạy Docker để quan sát thông số container thật.")}
                           </td>
                         </tr>
@@ -6415,7 +6513,7 @@ export function LiveStudioWorkbench({
                     : rawSelRunning;
                   const selObs = selSvc ? data.telemetry?.services.find((s) => s.service === selSvc) : undefined;
                   const selStats = isBlindDiagnosisActive
-                    ? { cpu: "—", memory: "—", containers: 1 }
+                    ? { cpu: "—", memory: "—", containers: 1, netRxBytes: null, netTxBytes: null }
                     : summarizeServiceStats(selObs?.stats);
                   const [ramUsed, ramLimit] = selStats.memory.split("/").map((part) => part.trim());
                   const ramUsedMiB = parseMemoryMiB(ramUsed);
@@ -6485,6 +6583,14 @@ export function LiveStudioWorkbench({
                           ? selThrottleAct.cpuPercent
                           : 100;
                   const selActiveQuotaPct = selLiveQuotaPct < 100 ? selLiveQuotaPct : null;
+                  const selQuotaObservedPct =
+                    typeof selObs?.cpuQuotaObservedPercent === "number"
+                      ? selObs.cpuQuotaObservedPercent
+                      : undefined;
+                  const selQuotaVerified =
+                    typeof selObs?.cpuQuotaVerified === "boolean" ? selObs.cpuQuotaVerified : undefined;
+                  const selQuotaError =
+                    typeof selObs?.cpuQuotaError === "string" ? selObs.cpuQuotaError : undefined;
                   const selExerciseTypeUpper = String(
                     (data.exerciseCriteria as { exerciseType?: string } | null | undefined)?.exerciseType ??
                       data.exerciseEvaluation?.exerciseType ??
@@ -6936,16 +7042,43 @@ export function LiveStudioWorkbench({
                           <div className={`flex items-center justify-between text-[10.5px] font-semibold uppercase tracking-wide ${styleCfg.subtleTextClass}`}>
                             <span>{t("CPU Throttle (cgroup)", "Giới hạn CPU (cgroup)")}</span>
                             {selPhase === "running" && (
-                              <span
-                                className={`font-mono font-bold ${
-                                  selActiveQuotaPct !== null
-                                    ? isLight
-                                      ? "text-amber-700"
-                                      : "text-amber-300"
-                                    : "text-foreground"
-                                }`}
-                              >
-                                {selLiveQuotaPct}%
+                              <span className="inline-flex items-center gap-1.5">
+                                {selQuotaVerified === false && (
+                                  <span
+                                    data-testid="studio-inspector-quota-unverified"
+                                    title={t(
+                                      `The runner could not confirm the CPU quota in Docker${selQuotaObservedPct !== undefined ? ` — observed ${selQuotaObservedPct}%` : ""}${selQuotaError ? ` (${selQuotaError})` : ""}. Treat the CPU limit as unverified.`,
+                                      `Runner chưa xác minh được quota CPU trong Docker${selQuotaObservedPct !== undefined ? ` — quan sát ${selQuotaObservedPct}%` : ""}${selQuotaError ? ` (${selQuotaError})` : ""}. Hạn mức CPU chưa được xác nhận.`,
+                                    )}
+                                    className={`rounded px-1 py-0.5 text-[10px] font-bold ${
+                                      isLight ? "bg-rose-100 text-rose-700" : "bg-rose-500/20 text-rose-200"
+                                    }`}
+                                  >
+                                    {t("Unverified", "Chưa xác minh")}
+                                    {selQuotaObservedPct !== undefined ? ` · ${selQuotaObservedPct}%` : ""}
+                                  </span>
+                                )}
+                                {selQuotaVerified === true && selQuotaObservedPct !== undefined && (
+                                  <span
+                                    data-testid="studio-inspector-quota-verified"
+                                    className={`rounded px-1 py-0.5 text-[10px] font-semibold ${
+                                      isLight ? "bg-emerald-100 text-emerald-800" : "bg-emerald-500/20 text-emerald-200"
+                                    }`}
+                                  >
+                                    {t("Verified", "Đã xác minh")} · {selQuotaObservedPct}%
+                                  </span>
+                                )}
+                                <span
+                                  className={`font-mono font-bold ${
+                                    selActiveQuotaPct !== null
+                                      ? isLight
+                                        ? "text-amber-700"
+                                        : "text-amber-300"
+                                      : "text-foreground"
+                                  }`}
+                                >
+                                  {selLiveQuotaPct}%
+                                </span>
                               </span>
                             )}
                           </div>
@@ -8575,6 +8708,7 @@ export function LiveStudioWorkbench({
                                     {t("Probe APIs", "API kiểm thử")}{" "}
                                     <span className="font-mono text-[10.5px]">· {baselinePathsDraft.length}/4</span>
                                   </span>
+                                  {" "}
                                   {liveCoverage.totalServices > 0 && (
                                     <span
                                       data-testid="studio-probe-coverage-badge"

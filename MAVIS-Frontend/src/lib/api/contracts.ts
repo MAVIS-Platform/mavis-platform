@@ -783,12 +783,27 @@ export const contracts = {
               replicas: z.number(),
               runningReplicas: z.number(),
               cpuQuotaPercent: z.number().nullable().optional(),
+              cpuQuotaObservedPercent: z.number().nullable().optional(),
+              cpuQuotaVerified: z.boolean().nullable().optional(),
+              cpuQuotaError: z.string().nullable().optional(),
               stats: z.array(
                 z.object({
                   containerId: z.string().nullable(),
                   cpu: z.string().nullable(),
                   memory: z.string().nullable(),
                   network: z.string().nullable(),
+
+                  // Numeric normalization from the Runner (same docker stats frame as the strings above).
+
+                  cpuPercent: z.number().nullable().optional(),
+
+                  memoryUsedMiB: z.number().nullable().optional(),
+
+                  memoryLimitMiB: z.number().nullable().optional(),
+
+                  netRxBytes: z.number().nullable().optional(),
+
+                  netTxBytes: z.number().nullable().optional(),
                 }),
               ),
               logs: z.string(),
@@ -888,6 +903,9 @@ export const contracts = {
                   replicas: z.number(),
                   runningReplicas: z.number(),
                   cpuQuotaPercent: z.number().nullable().optional(),
+                  cpuQuotaObservedPercent: z.number().nullable().optional(),
+                  cpuQuotaVerified: z.boolean().nullable().optional(),
+                  cpuQuotaError: z.string().nullable().optional(),
                   stats: z
                     .array(
                       z.object({
@@ -895,6 +913,18 @@ export const contracts = {
                         cpu: z.string().nullable(),
                         memory: z.string().nullable(),
                         network: z.string().nullable(),
+
+                        // Numeric normalization from the Runner (same docker stats frame as the strings above).
+
+                        cpuPercent: z.number().nullable().optional(),
+
+                        memoryUsedMiB: z.number().nullable().optional(),
+
+                        memoryLimitMiB: z.number().nullable().optional(),
+
+                        netRxBytes: z.number().nullable().optional(),
+
+                        netTxBytes: z.number().nullable().optional(),
                       }),
                     )
                     .optional(),

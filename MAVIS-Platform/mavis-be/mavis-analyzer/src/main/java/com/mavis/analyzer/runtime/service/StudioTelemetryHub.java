@@ -53,11 +53,10 @@ public class StudioTelemetryHub {
     private final ObjectMapper mapper;
     private final ConcurrentHashMap<UUID, SessionStream> streams = new ConcurrentHashMap<>();
     private final AtomicInteger totalSubscribers = new AtomicInteger(0);
-    private final ExecutorService dispatchExecutor = Executors.newFixedThreadPool(4, runnable -> {
-        Thread t = new Thread(runnable, "mavis-studio-sse");
-        t.setDaemon(true);
-        return t;
-    });
+    // One virtual thread per subscriber drain task: a slow or stalled SSE socket can no longer
+    // head-of-line block the other subscribers (previously a single shared 4-thread pool).
+    private final ExecutorService dispatchExecutor = Executors.newThreadPerTaskExecutor(
+            Thread.ofVirtual().name("mavis-studio-sse-", 0).factory());
 
     @Autowired(required = false)
     @Lazy
@@ -83,11 +82,14 @@ public class StudioTelemetryHub {
         final SseEmitter.SseEventBuilder builder;
         final UUID heartbeatSessionId;
         final boolean completeAfterSend;
+        /** A full state snapshot: on queue overflow this is kept over older telemetry/keepalive events. */
+        final boolean stateSnapshot;
 
-        PendingEvent(SseEmitter.SseEventBuilder builder, UUID heartbeatSessionId, boolean completeAfterSend) {
+        PendingEvent(SseEmitter.SseEventBuilder builder, UUID heartbeatSessionId, boolean completeAfterSend, boolean stateSnapshot) {
             this.builder = builder;
             this.heartbeatSessionId = heartbeatSessionId;
             this.completeAfterSend = completeAfterSend;
+            this.stateSnapshot = stateSnapshot;
         }
     }
 
@@ -363,7 +365,7 @@ public class StudioTelemetryHub {
         for (Subscriber sub : snapshot) {
             if (sub.detached.get()) continue;
             JsonNode payload = sub.redactForStudent ? studentStateView : fullStateView;
-            enqueueEvent(removed, sub, SseEmitter.event().name("state").data(payload), null, true);
+            enqueueEvent(removed, sub, SseEmitter.event().name("state").data(payload), null, true, true);
         }
     }
 
@@ -396,7 +398,7 @@ public class StudioTelemetryHub {
             if (stream.subscribers.isEmpty()) continue;
             for (Subscriber sub : stream.subscribers) {
                 if (sub.detached.get()) continue;
-                enqueueEvent(stream, sub, SseEmitter.event().comment("keepalive"), sessionId, false);
+                enqueueEvent(stream, sub, SseEmitter.event().comment("keepalive"), sessionId, false, false);
             }
         }
     }
@@ -415,7 +417,7 @@ public class StudioTelemetryHub {
         for (Subscriber sub : stream.subscribers) {
             if (sub.detached.get()) continue;
             JsonNode payload = sub.redactForStudent ? studentPayload : fullPayload;
-            enqueueEvent(stream, sub, SseEmitter.event().name(eventName).data(payload), null, false);
+            enqueueEvent(stream, sub, SseEmitter.event().name(eventName).data(payload), null, false, "state".equals(eventName));
         }
     }
 
@@ -431,13 +433,20 @@ public class StudioTelemetryHub {
         return false;
     }
 
-    private void enqueueEvent(SessionStream stream, Subscriber sub, SseEmitter.SseEventBuilder event, UUID heartbeatSessionId, boolean completeAfterSend) {
+    private void enqueueEvent(SessionStream stream, Subscriber sub, SseEmitter.SseEventBuilder event, UUID heartbeatSessionId, boolean completeAfterSend, boolean stateSnapshot) {
         synchronized (sub.pending) {
             if (sub.detached.get()) return;
+            // On overflow do not silently discard the oldest event blindly: a full state snapshot is
+            // what re-syncs a slow client, so drop an older non-state event first and always keep the
+            // newest state. Only if the queue is entirely state events do we evict the oldest one.
             while (sub.pending.size() >= MAX_PENDING_EVENTS_PER_SUBSCRIBER) {
-                sub.pending.removeFirst();
+                PendingEvent neutral = null;
+                for (PendingEvent queued : sub.pending) {
+                    if (!queued.stateSnapshot) { neutral = queued; break; }
+                }
+                sub.pending.remove(neutral != null ? neutral : sub.pending.peekFirst());
             }
-            sub.pending.addLast(new PendingEvent(event, heartbeatSessionId, completeAfterSend));
+            sub.pending.addLast(new PendingEvent(event, heartbeatSessionId, completeAfterSend, stateSnapshot));
         }
         if (sub.draining.compareAndSet(false, true)) {
             try {

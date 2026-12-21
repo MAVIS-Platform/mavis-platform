@@ -1,9 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 
 namespace MAVIS.Runner;
 
@@ -387,6 +389,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             var probeHandle = await StartLiveProbeAsync(probeName, telemetryStop.Token);
             _probeStream = probeHandle as ILineStreamHandle;
             var telemetryLoop = RunTelemetryLoopAsync(telemetryStop.Token);
+            var snapshotLoop = RunServiceSnapshotLoopAsync(telemetryStop.Token);
             PendingAcknowledgement? pendingAck = null;
             LastStudioAckFailure = null;
             try {
@@ -578,6 +581,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 _probeStream = null;
                 telemetryStop.Cancel();
                 try { await telemetryLoop; } catch (OperationCanceledException) { }
+                try { await snapshotLoop; } catch (OperationCanceledException) { }
                 if (probeHandle is not null)
                 {
                     try { await probeHandle.DisposeAsync(); } catch { }
@@ -1742,6 +1746,15 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private TraceCorrelationResult? _lastLiveTrace;
     private int _telemetryPublishCount;
     private volatile bool _forceTraceRefresh = true;
+    private static readonly TimeSpan ServiceSnapshotRefreshInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan ServiceSnapshotMaxAge = TimeSpan.FromSeconds(6);
+    private readonly SemaphoreSlim _serviceSnapshotGate = new(1, 1);
+    private volatile StudioServiceSnapshot? _studioServiceSnapshot;
+    private sealed record StudioServiceSnapshot(
+        List<(string Service, int Total, int Running, string[] Ids)> States,
+        Dictionary<string, List<object>> StatsByService,
+        Dictionary<string, string> LogsByService,
+        long CapturedAtUnixMs);
 
     private async Task<IAsyncDisposable?> StartLiveProbeAsync(string containerName, CancellationToken ct)
     {
@@ -1860,9 +1873,6 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         var failures = 0;
         while (!ct.IsCancellationRequested)
         {
-            var delay = failures == 0 ? TelemetryInterval : TimeSpan.FromSeconds(Math.Min(15, 3 * failures));
-            try { await Task.Delay(delay, ct); }
-            catch (OperationCanceledException) { return; }
             try
             {
                 if (await PublishStudioTelemetrySafeAsync(ct)) failures = 0;
@@ -1870,6 +1880,10 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 else failures++;
             }
             catch (RunnerOwnershipLostException) { return; }
+            catch (OperationCanceledException) { return; }
+            // Publish first, then wait: the first live frame no longer waits a full TelemetryInterval after LIVE.
+            var delay = failures == 0 ? TelemetryInterval : TimeSpan.FromSeconds(Math.Min(15, 3 * failures));
+            try { await Task.Delay(delay, ct); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -1888,15 +1902,51 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         return await ReadTraceEvidenceAsync(ct, live: false);
     }
 
-    private async Task PublishStudioTelemetryAsync(CancellationToken ct)
+    // Docker CLI stats strings ("0.53%", "12.3MiB / 512MiB", "1.2kB / 0B") are normalized to numbers here so
+    // the web UI can render/aggregate them without parsing CLI-formatted text.
+    private static double? ParseDockerPercent(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var text = raw.Trim().TrimEnd('%').Trim();
+        return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value) ? value : null;
+    }
+
+    private static double? ParseDockerBytes(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var match = Regex.Match(raw.Trim(), @"^([\d.]+)\s*(B|kB|KB|KiB|MB|MiB|GB|GiB|TB|TiB)?$", RegexOptions.IgnoreCase);
+        if (!match.Success || !double.TryParse(match.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value))
+            return null;
+        return match.Groups[2].Value.ToLowerInvariant() switch
+        {
+            "b" => value,
+            "kb" or "kib" => value * 1024,
+            "mb" or "mib" => value * 1024 * 1024,
+            "gb" or "gib" => value * 1024 * 1024 * 1024,
+            "tb" or "tib" => value * 1024 * 1024 * 1024 * 1024,
+            _ => value * 1024 * 1024,
+        };
+    }
+
+    // `docker stats --no-stream` plus `docker logs` cost 1-2 s per sweep. Sampling them on their own loop keeps
+    // that cost off the LiveProbe publish cadence so SSE frames stay close to TelemetryInterval apart.
+    private async Task<StudioServiceSnapshot> CollectStudioServiceSnapshotAsync(CancellationToken ct)
     {
         var states = await ReadAllServiceStatesAsync(ct);
         // One `docker stats` call for every container: per-service calls cost ~1-2 s each.
         var statsById = new List<(string Id, object Stat)>();
         var allIds = states.SelectMany(s => s.Ids).ToArray();
+        Task<DockerCommandResult>? statsTask = null;
         if (allIds.Length > 0)
         {
-            var result = await docker.RunAsync(new[] { "stats", "--no-stream", "--format", "{{json .}}" }.Concat(allIds).ToArray(), _directory!, 15, ct);
+            statsTask = docker.RunAsync(new[] { "stats", "--no-stream", "--format", "{{json .}}" }.Concat(allIds).ToArray(), _directory!, 15, ct);
+        }
+        // Logs run in parallel with the blocking stats sweep instead of after it.
+        var logTasks = states.Select(s => Command(["logs", "--no-color", "--tail", "10", s.Service], ct)).ToArray();
+        var logResults = await Task.WhenAll(logTasks);
+        if (statsTask is not null)
+        {
+            var result = await statsTask;
             foreach (var line in result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
             {
                 try
@@ -1905,27 +1955,82 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     var data = json.RootElement;
                     var container = data.GetProperty("Container").GetString() ?? "";
                     var shortId = data.TryGetProperty("ID", out var idValue) ? idValue.GetString() ?? "" : "";
-                    statsById.Add((container.Length > 0 ? container : shortId, new { containerId = container, cpu = data.GetProperty("CPUPerc").GetString(),
-                        memory = data.GetProperty("MemUsage").GetString(), network = data.GetProperty("NetIO").GetString() }));
+                    var cpuText = data.GetProperty("CPUPerc").GetString();
+                    var memoryText = data.GetProperty("MemUsage").GetString();
+                    var networkText = data.GetProperty("NetIO").GetString();
+                    var memoryParts = memoryText?.Split('/');
+                    var ioParts = networkText?.Split('/');
+                    var memoryUsedMiB = memoryParts is { Length: 2 } ? ParseDockerBytes(memoryParts[0]) / (1024.0 * 1024.0) : null;
+                    var memoryLimitMiB = memoryParts is { Length: 2 } ? ParseDockerBytes(memoryParts[1]) / (1024.0 * 1024.0) : null;
+                    var netRxBytes = ioParts is { Length: 2 } ? ParseDockerBytes(ioParts[0]) : null;
+                    var netTxBytes = ioParts is { Length: 2 } ? ParseDockerBytes(ioParts[1]) : null;
+                    statsById.Add((container.Length > 0 ? container : shortId, new { containerId = container, cpu = cpuText,
+                        memory = memoryText, network = networkText, cpuPercent = ParseDockerPercent(cpuText),
+                        memoryUsedMiB, memoryLimitMiB, netRxBytes, netTxBytes }));
                 }
                 catch (Exception error) when (error is JsonException or KeyNotFoundException) { }
             }
         }
-        var logTasks = states.Select(s => Command(["logs", "--no-color", "--tail", "10", s.Service], ct)).ToArray();
-        var logResults = await Task.WhenAll(logTasks);
+        var statsByService = new Dictionary<string, List<object>>(StringComparer.Ordinal);
+        var logsByService = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var index = 0; index < states.Count; index++)
+        {
+            var state = states[index];
+            statsByService[state.Service] = statsById.Where(s => state.Ids.Any(id => id.StartsWith(s.Id, StringComparison.Ordinal) || s.Id.StartsWith(id, StringComparison.Ordinal)))
+                .Select(s => s.Stat).ToList();
+            var logs = logResults[index];
+            var text = RedactSecrets(logs.StandardOutput + (string.IsNullOrEmpty(logs.StandardError) ? "" : "\n" + logs.StandardError));
+            logsByService[state.Service] = text[..Math.Min(text.Length, 4000)];
+        }
+        return new StudioServiceSnapshot(states, statsByService, logsByService, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+    }
+
+    private async Task RunServiceSnapshotLoopAsync(CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try { await Task.Delay(ServiceSnapshotRefreshInterval, ct); }
+            catch (OperationCanceledException) { return; }
+            try
+            {
+                await _serviceSnapshotGate.WaitAsync(ct);
+                try { _studioServiceSnapshot = await CollectStudioServiceSnapshotAsync(ct); }
+                finally { _serviceSnapshotGate.Release(); }
+            }
+            catch (OperationCanceledException) { return; }
+            catch { /* Best-effort sampling; publish falls back to an inline sweep when no fresh snapshot exists. */ }
+        }
+    }
+
+    private async Task PublishStudioTelemetryAsync(CancellationToken ct)
+    {
+        var snapshot = _studioServiceSnapshot;
+        if (snapshot is null || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - snapshot.CapturedAtUnixMs > ServiceSnapshotMaxAge.TotalMilliseconds)
+        {
+            await _serviceSnapshotGate.WaitAsync(ct);
+            try
+            {
+                snapshot = _studioServiceSnapshot;
+                if (snapshot is null || DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - snapshot.CapturedAtUnixMs > ServiceSnapshotMaxAge.TotalMilliseconds)
+                {
+                    snapshot = await CollectStudioServiceSnapshotAsync(ct);
+                    _studioServiceSnapshot = snapshot;
+                }
+            }
+            finally { _serviceSnapshotGate.Release(); }
+        }
+        var states = snapshot.States;
         var services = new List<object>();
         for (var index = 0; index < states.Count; index++)
         {
             var state = states[index];
-            var stats = statsById.Where(s => state.Ids.Any(id => id.StartsWith(s.Id, StringComparison.Ordinal) || s.Id.StartsWith(id, StringComparison.Ordinal)))
-                .Select(s => s.Stat).ToList();
-            var logs = logResults[index];
-            var text = RedactSecrets(logs.StandardOutput + (string.IsNullOrEmpty(logs.StandardError) ? "" : "\n" + logs.StandardError));
+            var stats = snapshot.StatsByService.TryGetValue(state.Service, out var cachedStats) ? cachedStats : new List<object>();
+            var text = snapshot.LogsByService.TryGetValue(state.Service, out var cachedLogs) ? cachedLogs : "";
             var cpuQuotaPercent = _activeCpuLimits.GetValueOrDefault(state.Service, 100);
             var quotaObservation = _cpuQuotaObservations.TryGetValue(state.Service, out var observedQuota) ? observedQuota : null;
             services.Add(new { service = state.Service, replicas = state.Total, runningReplicas = state.Running, cpuQuotaPercent,
                 cpuQuotaObservedPercent = quotaObservation?.ObservedPercent, cpuQuotaVerified = quotaObservation?.Verified,
-                cpuQuotaError = quotaObservation?.Error, stats, logs = text[..Math.Min(text.Length, 4000)] });
+                cpuQuotaError = quotaObservation?.Error, stats, logs = text });
         }
         var publishCount = ++_telemetryPublishCount;
         // Refresh traces every frame during initial warmup (first 4 frames) so all edges converge together, then every 2nd frame.

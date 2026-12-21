@@ -279,6 +279,7 @@ test("Phase B RED series, 30s before/after window, and trace waterfall compute a
   assert.equal(diff.afterSamples, 2);
   assert.equal(diff.p95BeforeMs, 22);
   assert.equal(diff.p95AfterMs, 170);
+  assert.equal(diff.p95Aggregation, "mean-of-frame-p95s");
   assert.equal(diff.errorBeforePct, 0);
   assert.equal(diff.errorAfterPct, 100);
 
@@ -1111,7 +1112,7 @@ test("3D node drag live-tracks architectural trust zones and deck floor at 60fps
   assert.ok(stageSrc.includes("const liveLayouts = computeLiveZoneRects(zoneRigs, liveNodePosRef.current"));
 });
 
-test("Floating 3D Camera card stays ultra-compact with 3 presets and a single 4-icon directional row", () => {
+test("Floating 2D/3D viewport pill stays compact: mode switch, fit, zoom and 3D rotate only", () => {
   const obsSrc = fs.readFileSync(
     path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
     "utf8",
@@ -1120,8 +1121,10 @@ test("Floating 3D Camera card stays ultra-compact with 3 presets and a single 4-
   const end = obsSrc.indexOf("</div>", start);
   const pill = obsSrc.slice(start, end);
   assert.ok(!obsSrc.includes('aria-label={t("3D Camera"'), "Separate floating 3D Camera card should stay removed");
-  assert.ok(pill.includes('aria-label={t("Rotate left"') && pill.includes('aria-label={t("Tilt down"'));
-  assert.ok(pill.includes('aria-label={t("Auto-layout"') && pill.includes('aria-label={t("Fit to view"'));
+  assert.ok(pill.includes('aria-label={t("Rotate left"') && pill.includes('aria-label={t("Rotate right"'));
+  assert.ok(pill.includes('aria-label={t("Fit to view"') && pill.includes('aria-label={t("Zoom in"') && pill.includes('aria-label={t("Zoom out"'));
+  assert.ok(!pill.includes('aria-label={t("Auto-layout"'), "Auto-layout button removed from the compact pill");
+  assert.ok(!pill.includes('aria-label={t("Tilt up"') && !pill.includes('aria-label={t("Tilt down"'), "Tilt arrows removed from the compact pill");
   assert.ok(!pill.includes("Right-drag to orbit"), "Verbose 2-line mouse hint should stay removed");
 });
 
@@ -4627,4 +4630,106 @@ test("buildStudentExerciseInstructions never outputs raw target-service placehol
     });
     assert.ok(!/\btarget-service\b/i.test(cpuThrottle), `CONFIG_REGRESSION (${locale}) leaked target-service: ${cpuThrottle}`);
   }
+});
+
+test("Before/After p95 discloses it averages per-frame p95 samples (not a merged 30s percentile)", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const src = fs.readFileSync(
+    path.join(__dirname, "../src/features/runtime/studio-red-charts.tsx"),
+    "utf8",
+  );
+  assert.match(src, /p95Aggregation: "mean-of-frame-p95s"/);
+  assert.match(src, /p95 avg\/1s/);
+  const { computeBeforeAfterWindow } = require("../src/features/runtime/studio-red-charts.tsx");
+  const t0 = Date.parse("2026-11-20T20:00:00Z");
+  // 29 frames @100ms + 1 spike @1500ms: the mean of per-frame p95s is 146.67ms, even though a true
+  // merged p95 over the same 30s window would be ~100ms. The UI label must disclose this aggregation.
+  const history = Array.from({ length: 30 }, (_, i) => ({
+    observedAt: new Date(t0 + i * 1000).toISOString(),
+    probe: { rps: 1, p95Ms: i === 29 ? 1500 : 100, errorRatePercent: 0 },
+  }));
+  const actions = [{
+    actionId: "a",
+    action: "START",
+    service: "payment",
+    status: "CONFIRMED",
+    requestedAt: new Date(t0 + 30_000).toISOString(),
+    completedAt: new Date(t0 + 30_000).toISOString(),
+  }];
+  const diff = computeBeforeAfterWindow(history, actions);
+  assert.ok(diff);
+  assert.equal(diff.beforeSamples, 30);
+  assert.equal(Math.round(diff.p95BeforeMs * 100) / 100, 146.67);
+  assert.equal(diff.p95Aggregation, "mean-of-frame-p95s");
+});
+
+test("P2-1: numeric telemetry stats survive zod and drive CPU/RAM/NetIO aggregation", () => {
+  const { contracts } = require("../src/lib/api/contracts.ts");
+  const svcSchema = contracts.studioState.output.shape.telemetry.unwrap().shape.services.element;
+  const parsed = svcSchema.parse({
+    service: "orders",
+    replicas: 2,
+    runningReplicas: 2,
+    stats: [
+      { containerId: "a", cpu: "99.00%", memory: "99MiB / 512MiB", network: "9kB / 9kB", cpuPercent: 12.5, memoryUsedMiB: 100, memoryLimitMiB: 512, netRxBytes: 2048, netTxBytes: 1024 },
+      { containerId: "b", cpu: "99.00%", memory: "99MiB / 512MiB", network: "9kB / 9kB", cpuPercent: 7.5, memoryUsedMiB: 50, memoryLimitMiB: 512, netRxBytes: 1024, netTxBytes: 0 },
+    ],
+    logs: "",
+  });
+  assert.equal(parsed.stats[0].cpuPercent, 12.5);
+  assert.equal(parsed.stats[0].memoryUsedMiB, 100);
+  assert.equal(parsed.stats[0].memoryLimitMiB, 512);
+  assert.equal(parsed.stats[0].netRxBytes, 2048);
+  assert.equal(parsed.stats[1].netTxBytes, 0);
+  const { summarizeServiceStats } = require("../src/features/runtime/live-sandbox-parity.tsx");
+  const agg = summarizeServiceStats(parsed.stats);
+  // Strings deliberately disagree with the numeric fields: numeric wins, no CLI text parsing.
+  assert.equal(agg.cpu, "20%");
+  assert.equal(agg.memory, "150MiB");
+  assert.equal(agg.netRxBytes, 3072);
+  assert.equal(agg.netTxBytes, 1024);
+  const wb = fs.readFileSync(path.join(root, "src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  assert.match(wb, /"NetIO",/);
+  assert.match(wb, /formatNetBytes\(row\.agg\.netRxBytes\)/);
+  assert.match(wb, /colSpan=\{7\}/);
+});
+
+test("P2-2/P2-3: SSE-healthy RUNNING uses the 30s heartbeat only; history keeps 300 frames", () => {
+  const sess = fs.readFileSync(path.join(root, "src/features/runtime/use-studio-session.ts"), "utf8");
+  assert.match(sess, /const sseHealthyRunning = sseConnected && cachedStatus === "RUNNING" && !fastFinishPoll;/);
+  assert.match(sess, /poll: Boolean\(sessionId\) && !isTerminalCached && !sseHealthyRunning/);
+  assert.ok(!sess.includes("refreshMs: 8000"), "8s poll must be gone when SSE is healthy");
+  assert.match(sess, /slice\(-300\)/);
+  const charts = fs.readFileSync(path.join(root, "src/features/runtime/studio-red-charts.tsx"), "utf8");
+  assert.match(charts, /const recent = \(history \?\? \[\]\)\.slice\(-300\);/);
+});
+
+test("P2-6/P2-7: live KPI rounding is unified and VI action labels/plural/badge spacing are fixed", () => {
+  const wb = fs.readFileSync(path.join(root, "src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  assert.match(wb, /Number\(liveProbeMetrics\.p95Ms\.toFixed\(1\)\)/);
+  assert.match(wb, /metric1\(data\.telemetry\.probe\.rps\)/);
+  assert.match(wb, /metric1\(data\.telemetry\.probe\.p95Ms\)/);
+  const panel = fs.readFileSync(path.join(root, "src/features/runtime/studio-exercise-panel.tsx"), "utf8");
+  assert.match(panel, /case "PAUSE":/);
+  assert.match(panel, /return t\("PAUSE", "TẠM DỪNG"\);/);
+  assert.match(panel, /prescribedActionLabel\(item\.action, t\)/);
+  assert.match(panel, /predictedServices\.length === 1/);
+  assert.match(panel, /t\("service", "dịch vụ"\)/);
+  const badgeAt = wb.indexOf('data-testid="studio-probe-coverage-badge"');
+  assert.ok(badgeAt > 0, "probe coverage badge should exist");
+  assert.ok(wb.slice(badgeAt - 260, badgeAt).includes('{" "}'), "Step 2 badges need a text gap for innerText");
+});
+
+test("P2-5: Mission card clears the viewport pill, 2D reserves the Inspector width and 3D clears the left rail", () => {
+  const wb = fs.readFileSync(path.join(root, "src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  const obs = fs.readFileSync(path.join(root, "src/features/runtime/studio-observability.tsx"), "utf8");
+  const three = fs.readFileSync(path.join(root, "src/features/runtime/studio-three-stage.tsx"), "utf8");
+  assert.match(wb, /Math\.max\(bottomCollapsed \? 76 : 16, 112\)/);
+  assert.match(obs, /view === "2D" && rightPanelInsetPx > 0 \? \{ paddingRight: rightPanelInsetPx \} : \{\}/);
+  assert.match(obs, /svg\.current\.clientWidth - \(view === "2D" \? rightPanelInsetPx : 0\)/);
+  assert.match(obs, /leftRailInsetPx=\{canvasOnly \? 64 : 0\}/);
+  assert.match(three, /leftRailInsetPx\?: number;/);
+  assert.match(three, /smoothedLeftInsetRef/);
+  assert.match(three, /smoothedInsetRef\.current - smoothedLeftInsetRef\.current/);
 });

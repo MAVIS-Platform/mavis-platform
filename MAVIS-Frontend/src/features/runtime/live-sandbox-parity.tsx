@@ -234,14 +234,47 @@ export function parseMemoryMiB(raw?: string): number | undefined {
 }
 
 export function summarizeServiceStats(
-  stats?: ReadonlyArray<{ cpu?: string | null; memory?: string | null }>,
-): { cpu: string; memory: string; containers: number } {
-  if (!stats || stats.length === 0) return { cpu: "—", memory: "—", containers: 0 };
+  stats?: ReadonlyArray<{
+    cpu?: string | null;
+    memory?: string | null;
+    cpuPercent?: number | null | undefined;
+    memoryUsedMiB?: number | null | undefined;
+    netRxBytes?: number | null | undefined;
+    netTxBytes?: number | null | undefined;
+  }>,
+): { cpu: string; memory: string; containers: number; netRxBytes: number | null; netTxBytes: number | null } {
+  if (!stats || stats.length === 0)
+    return { cpu: "—", memory: "—", containers: 0, netRxBytes: null, netTxBytes: null };
+  // Prefer the Runner numeric fields (docker stats strings remain only as a legacy fallback).
+  let netRx = 0;
+  let netTx = 0;
+  let hasNet = false;
+  for (const item of stats) {
+    if (
+      typeof item.netRxBytes === "number" && Number.isFinite(item.netRxBytes) &&
+      typeof item.netTxBytes === "number" && Number.isFinite(item.netTxBytes)
+    ) {
+      netRx += item.netRxBytes;
+      netTx += item.netTxBytes;
+      hasNet = true;
+    }
+  }
+  const net = hasNet ? { netRxBytes: netRx, netTxBytes: netTx } : { netRxBytes: null, netTxBytes: null };
   if (stats.length === 1) {
+    const one = stats[0];
+    const numericCpu =
+      typeof one?.cpuPercent === "number" && Number.isFinite(one.cpuPercent)
+        ? `${Number(one.cpuPercent.toFixed(2))}%`
+        : null;
+    const numericMemory =
+      typeof one?.memoryUsedMiB === "number" && Number.isFinite(one.memoryUsedMiB)
+        ? `${Number(one.memoryUsedMiB.toFixed(one.memoryUsedMiB < 10 ? 1 : 0))}MiB`
+        : null;
     return {
-      cpu: stats[0]?.cpu?.trim() || "—",
-      memory: stats[0]?.memory?.trim() || "—",
+      cpu: numericCpu ?? (one?.cpu?.trim() || "—"),
+      memory: one?.memory?.trim() || numericMemory || "—",
       containers: 1,
+      ...net,
     };
   }
   let cpuSum = 0;
@@ -249,18 +282,28 @@ export function summarizeServiceStats(
   let memSum = 0;
   let hasMem = false;
   for (const item of stats) {
-    const cpuMatch = item.cpu?.match(/[\d.]+/);
-    if (cpuMatch) {
-      const n = Number(cpuMatch[0]);
-      if (Number.isFinite(n)) {
-        cpuSum += n;
-        hasCpu = true;
+    if (typeof item.cpuPercent === "number" && Number.isFinite(item.cpuPercent)) {
+      cpuSum += item.cpuPercent;
+      hasCpu = true;
+    } else {
+      const cpuMatch = item.cpu?.match(/[\d.]+/);
+      if (cpuMatch) {
+        const n = Number(cpuMatch[0]);
+        if (Number.isFinite(n)) {
+          cpuSum += n;
+          hasCpu = true;
+        }
       }
     }
-    const miB = parseMemoryMiB(item.memory ?? undefined);
-    if (miB !== undefined) {
-      memSum += miB;
+    if (typeof item.memoryUsedMiB === "number" && Number.isFinite(item.memoryUsedMiB)) {
+      memSum += item.memoryUsedMiB;
       hasMem = true;
+    } else {
+      const miB = parseMemoryMiB(item.memory ?? undefined);
+      if (miB !== undefined) {
+        memSum += miB;
+        hasMem = true;
+      }
     }
   }
   const cpu = hasCpu ? `${Number(cpuSum.toFixed(1))}%` : (stats[0]?.cpu ?? "—");
@@ -269,7 +312,7 @@ export function summarizeServiceStats(
       ? `${Number((memSum / 1024).toFixed(2))}GiB`
       : `${Number(memSum.toFixed(memSum < 10 ? 1 : 0))}MiB`
     : (stats[0]?.memory ?? "—");
-  return { cpu, memory, containers: stats.length };
+  return { cpu, memory, containers: stats.length, ...net };
 }
 
 export function LiveSandboxParity({
