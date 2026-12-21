@@ -43,6 +43,8 @@ export const publicErrors = {
   STUDIO_SESSION_REQUIRED: "Finish a verified Studio Live session before submitting this Lab.",
   STUDIO_EVIDENCE_REQUIRED: "Your Studio Live session must have a verified receipt and at least one confirmed action before submitting.",
   STUDIO_SNAPSHOT_REQUIRED: "Capture at least one Studio Snapshot with your observation note before submitting.",
+  STUDIO_FRAME_EXPIRED:
+    "That telemetry frame expired. Refresh the Studio view and capture the current frame again.",
   SUBMISSION_QUIZ_REQUIRED: "Pass the current Lab Quiz before submitting.",
   SUBMISSION_LAB_PASSED: "This Lab is already complete. View your passing submission in My Submissions.",
   REVIEW_SNAPSHOT_GRADES_INCOMPLETE: "Enter a grade for every frozen Snapshot before publishing.",
@@ -306,6 +308,8 @@ export function backendErrorCode(
 ): PublicErrorCode | undefined {
   if (typeof message !== "string") return undefined;
   if (status === 409) {
+    if (path.endsWith("/studio/snapshots") && message === "STUDIO_FRAME_EXPIRED")
+      return "STUDIO_FRAME_EXPIRED";
     if (
       message ===
       "Deletion is blocked while analysis or runtime work is active or cleanup is unresolved."

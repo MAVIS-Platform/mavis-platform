@@ -253,6 +253,10 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Hãy chụp ít nhất một ảnh Studio kèm ghi chú trước khi nộp bài.",
     en: publicErrors.STUDIO_SNAPSHOT_REQUIRED,
   },
+  STUDIO_FRAME_EXPIRED: {
+    vi: "Khung telemetry đã hết hạn. Hãy làm mới giao diện Studio và chụp lại khung hiện tại.",
+    en: publicErrors.STUDIO_FRAME_EXPIRED,
+  },
   SUBMISSION_QUIZ_REQUIRED: {
     vi: "Bạn cần đạt bài Quiz của bài Lab trước khi nộp bài.",
     en: publicErrors.SUBMISSION_QUIZ_REQUIRED,
