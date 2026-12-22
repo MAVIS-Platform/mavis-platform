@@ -45,6 +45,7 @@ import { AdminToolbar } from "@/features/administration/operations";
 import { Button } from "@/components/ui/button";
 import { StudioControls } from "./studio-controls";
 import { explainRuntimeDiagnostic } from "./live-terminal-console";
+import { describeStudioTraceCoverage, getStudioTraceCoverageCopy } from "./studio-live-status";
 import { PreparedTopologyEditor } from "./prepared-topology-editor";
 import {
   LIST_RETURN_SCOPES,
@@ -2479,6 +2480,11 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
   const stepResults = session.data?.stepResults ?? [];
   const diagnostics = session.data?.diagnostics ?? [];
   const capturedSpans = session.data?.capturedSpanCount;
+  const traceCoverage = describeStudioTraceCoverage(session.data);
+  const traceCoverageCopy = getStudioTraceCoverageCopy(
+    traceCoverage,
+    locale === "vi" ? "vi" : "en",
+  );
 
   const pipelineStages = [
     {
@@ -2907,15 +2913,44 @@ function RuntimeProject({ administrative = false }: { administrative?: boolean }
           {sequence.isError && <ErrorState error={sequence.error} />}
           {needsSessionModel && sessionModel.isError && <ErrorState error={sessionModel.error} />}
           {hasSession && (
-            <p className="text-xs text-muted-foreground" role="status">
-              {observed
-                ? t("Showing calls recorded by OpenTelemetry for this session.")
-                : active.has(upperExecStatus)
-                  ? t("Waiting for OpenTelemetry evidence from the Runner.")
-                  : t("This session has no recorded service calls.")}
-              {observed && session.data?.traceStatus?.toUpperCase() === "PARTIAL" &&
-                ` ${t("Trace evidence is partial.")}`}
-            </p>
+            <div className="space-y-1.5" data-testid="runtime-trace-coverage" role="status">
+              <p className="text-xs text-muted-foreground">
+                {observed
+                  ? t("Showing calls recorded by OpenTelemetry for this session.")
+                  : active.has(upperExecStatus)
+                    ? t("Waiting for OpenTelemetry evidence from the Runner.")
+                    : t("This session has no recorded service calls.")}
+                {observed && session.data?.traceStatus?.toUpperCase() === "PARTIAL" &&
+                  ` ${t("Trace evidence is partial.")}`}
+              </p>
+              <div
+                data-testid="runtime-trace-coverage-detail"
+                className={`rounded-lg border px-3 py-2 text-xs leading-relaxed ${
+                  traceCoverageCopy.tone === "good"
+                    ? "border-emerald-300/70 bg-emerald-50/70 text-emerald-950 dark:border-emerald-800/60 dark:bg-emerald-950/25 dark:text-emerald-100"
+                    : traceCoverageCopy.tone === "warn"
+                      ? "border-amber-300/70 bg-amber-50/80 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+                      : traceCoverageCopy.tone === "bad"
+                        ? "border-rose-300/70 bg-rose-50/80 text-rose-950 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-100"
+                        : "border-border bg-muted/30 text-foreground"
+                }`}
+              >
+                <p className="font-semibold">
+                  {traceCoverageCopy.label}
+                  {traceCoverage.rawStatus ? (
+                    <span className="ml-1.5 font-mono text-[10.5px] font-normal opacity-75">
+                      traceStatus: {traceCoverage.rawStatus}
+                      {traceCoverage.evidenceStatus ? ` · evidenceStatus: ${traceCoverage.evidenceStatus}` : ""}
+                      {traceCoverage.traceQuality ? ` · ${traceCoverage.traceQuality}` : ""}
+                    </span>
+                  ) : null}
+                </p>
+                <p className="mt-0.5 text-[11.5px]">{traceCoverageCopy.explanation}</p>
+                {traceCoverageCopy.countsText && (
+                  <p className="mt-0.5 font-mono text-[10.5px] opacity-80">{traceCoverageCopy.countsText}</p>
+                )}
+              </div>
+            </div>
           )}
           {!list.isPending && !list.isError && !visible.length && !selectedId && (
             <p className="text-xs text-muted-foreground">

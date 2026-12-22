@@ -56,6 +56,47 @@ class RuntimeQueueCoordinatorTest {
     }
 
     @Test
+    void capacitySnapshotExposesSlotsQueueAndOldestWaitWithoutDockerProbe() {
+        Instant now = Instant.parse("2026-12-22T10:00:00Z");
+        when(repository.countActiveNonSimulated(any())).thenReturn(2L);
+        when(repository.countByExecutionStatusIn(List.of("QUEUED"))).thenReturn(30L);
+        RuntimeSession oldest = RuntimeSession.builder().executionStatus("QUEUED")
+                .createdAt(OffsetDateTime.ofInstant(now.minusSeconds(47), ZoneOffset.UTC)).build();
+        when(repository.findByExecutionStatusAndCancelRequestedAtIsNullOrderByCreatedAtAsc("QUEUED"))
+                .thenReturn(List.of(oldest));
+
+        var snapshot = coordinator.capacitySnapshot(now);
+        assertThat(snapshot.allocationMode()).isEqualTo("CAPPED");
+        assertThat(snapshot.activeSessions()).isEqualTo(2L);
+        assertThat(snapshot.maxActiveSessions()).isEqualTo(2);
+        assertThat(snapshot.availableSlots()).isZero();
+        assertThat(snapshot.queuedSessions()).isEqualTo(30L);
+        assertThat(snapshot.maxQueuedSessions()).isEqualTo(30);
+        assertThat(snapshot.oldestWaitSeconds()).isEqualTo(47L);
+        assertThat(snapshot.atCapacity()).isTrue();
+        assertThat(snapshot.queueFull()).isTrue();
+        assertThat(snapshot.toDetails())
+                .containsEntry("activeSessions", 2L)
+                .containsEntry("maxActiveSessions", 2)
+                .containsEntry("availableSlots", 0L)
+                .containsEntry("queuedSessions", 30L)
+                .containsEntry("maxQueuedSessions", 30)
+                .containsEntry("oldestWaitSeconds", 47L)
+                .containsEntry("allocationMode", "CAPPED")
+                .containsEntry("atCapacity", true)
+                .containsEntry("queueFull", true);
+
+        ReflectionTestUtils.setField(coordinator, "maxActiveStudioSessions", 0);
+        when(repository.countActiveNonSimulated(any())).thenReturn(0L);
+        when(repository.countByExecutionStatusIn(List.of("QUEUED"))).thenReturn(0L);
+        var uncapped = coordinator.capacitySnapshot(now);
+        assertThat(uncapped.allocationMode()).isEqualTo("ELASTIC_UNCAPPED");
+        assertThat(uncapped.availableSlots()).isEqualTo(-1L);
+        assertThat(uncapped.atCapacity()).isFalse();
+        assertThat(uncapped.queueFull()).isFalse();
+    }
+
+    @Test
     void claimNextQueuedForRemoteWorkerTransitionsOldestQueuedAtomically() {
         UUID oldestId = UUID.randomUUID();
         RuntimeSession queued = RuntimeSession.builder()
@@ -407,11 +448,15 @@ class RuntimeQueueCoordinatorTest {
             @Override
             protected CommandOutput runHostCommand(List<String> command, long timeoutSeconds) {
                 executed.add(command);
+                String joinedCommand = String.join(" ", command);
                 if (command.contains("ps") && command.contains("{{.Label \"com.docker.compose.project\"}}")) {
                     return new CommandOutput(0, orphanProj + "\n" + activeProj + "\nmavis\n");
                 }
+                if (command.contains("network") && command.contains("-q") && joinedCommand.contains("label=com.docker.compose.project=")) {
+                    return new CommandOutput(0, "net-custom-1\n");
+                }
                 if (command.contains("network") && command.contains("ls")) {
-                    return new CommandOutput(0, orphanProj + "_default\n" + activeProj + "_default\n");
+                    return new CommandOutput(0, orphanProj + "|custom-net\n" + activeProj + "_default\n");
                 }
                 if (command.contains("-aq")) {
                     return new CommandOutput(0, "abc123\n");
@@ -429,7 +474,8 @@ class RuntimeQueueCoordinatorTest {
         assertThat(removed).isEqualTo(1);
         assertThat(executed).anyMatch(cmd -> cmd.contains("rm") && cmd.contains("abc123"));
         assertThat(executed).anyMatch(cmd -> cmd.contains("network") && cmd.contains(orphanProj + "_default"));
-        assertThat(executed).noneMatch(cmd -> cmd.contains(activeProj + "_default"));
+        assertThat(executed).anyMatch(cmd -> cmd.contains("network") && cmd.contains("rm") && cmd.contains("net-custom-1"));
+        assertThat(executed).noneMatch(cmd -> cmd.contains(activeProj + "_default") || cmd.contains("net-active-1"));
     }
 
     @Test

@@ -141,6 +141,8 @@ export interface StaticBlastRadius {
   target: string;
   upstreamImpacted: string[];
   impactedEdgeKeys: Set<string>;
+  /** Non-verified edges intentionally excluded from the traversal (full graph display is unaffected). */
+  excludedEdgeCount: number;
 }
 
 export interface MultiTargetBlastRadius {
@@ -150,6 +152,8 @@ export interface MultiTargetBlastRadius {
   upstreamImpacted: string[];
   hopByService: Record<string, number>;
   impactedEdgeKeys: Set<string>;
+  /** Non-verified edges intentionally excluded from the traversal (full graph display is unaffected). */
+  excludedEdgeCount: number;
 }
 
 /**
@@ -158,8 +162,9 @@ export interface MultiTargetBlastRadius {
  */
 export function computeMultiTargetBlastRadius(
   targets: readonly string[] | null | undefined,
-  edges: ReadonlyArray<{ from: string; to: string }>,
+  edges: ReadonlyArray<StaticStudioEdge>,
 ): MultiTargetBlastRadius {
+  const { verified, excludedCount } = partitionStaticStudioEdges(edges);
   const cleanTargets = Array.from(
     new Set((targets ?? []).map((t) => t.trim()).filter(Boolean)),
   );
@@ -171,10 +176,11 @@ export function computeMultiTargetBlastRadius(
       upstreamImpacted: [],
       hopByService: {},
       impactedEdgeKeys: new Set(),
+      excludedEdgeCount: excludedCount,
     };
   }
   const reverseAdj = new Map<string, string[]>();
-  for (const edge of edges) {
+  for (const edge of verified) {
     if (!edge.from || !edge.to || edge.from === edge.to) continue;
     const callers = reverseAdj.get(edge.to) ?? [];
     if (!callers.includes(edge.from)) callers.push(edge.from);
@@ -220,6 +226,7 @@ export function computeMultiTargetBlastRadius(
     upstreamImpacted,
     hopByService,
     impactedEdgeKeys,
+    excludedEdgeCount: excludedCount,
   };
 }
 
@@ -235,6 +242,9 @@ export type StaticEdgeProvenance = {
   serverMatch?: string | null | undefined;
 };
 
+/** A service edge carrying optional provenance. Plain {from,to} edges remain backward-compatible and count as verified. */
+export type StaticStudioEdge = { from: string; to: string } & StaticEdgeProvenance;
+
 const STATIC_CONFIG_RELATIONS = new Set([
   "DECLARED_COMPOSE",
   "DECLARED_LINK",
@@ -247,6 +257,15 @@ const STATIC_CONFIG_RELATIONS = new Set([
   "MESSAGE_PUBLISH",
   "MESSAGE_SUBSCRIBE",
 ]);
+
+const STATIC_EDGE_PROVENANCE_FIELDS: ReadonlyArray<keyof StaticEdgeProvenance> = [
+  "protocol",
+  "originLayer",
+  "resolutionStatus",
+  "uncertain",
+  "evidenceBasis",
+  "serverMatch",
+];
 
 /**
  * Classify a Studio static edge so gray dashed lines are not treated as one homogeneous proof.
@@ -268,20 +287,80 @@ export function classifyStaticStudioEdge(edge: StaticEdgeProvenance): StaticEdge
   return "verified";
 }
 
+/** Only "verified" (resolved static code evidence) may drive blast radius, endpoint suggestions and auto-cover. */
+export function isVerifiedStaticStudioEdge(edge: StaticEdgeProvenance): boolean {
+  return classifyStaticStudioEdge(edge) === "verified";
+}
+
+/** Splits edges into the only set trusted for authoring recommendations vs. the non-verified set kept for display. */
+export function partitionStaticStudioEdges<T extends StaticStudioEdge>(
+  edges: readonly T[],
+): { verified: T[]; excluded: T[]; excludedCount: number } {
+  const verified: T[] = [];
+  const excluded: T[] = [];
+  for (const edge of edges) {
+    if (isVerifiedStaticStudioEdge(edge)) verified.push(edge);
+    else excluded.push(edge);
+  }
+  return { verified, excluded, excludedCount: excluded.length };
+}
+
 /**
- * Static Reverse BFS on directed service edges (caller `from` depends on callee `to`).
- * Terminates safely on cycles and returns all upstream services & edges affected when `target` fails.
+ * Conservatively merges duplicate provenance for the same service pair.
+ * If ANY observation is AI/config/runtime/unverified, the merged edge is not treated as verified.
+ */
+export function mergeStaticStudioEdgeProvenance<T extends StaticStudioEdge>(
+  existing: T,
+  incoming: StaticEdgeProvenance,
+): T {
+  const existingKind = classifyStaticStudioEdge(existing);
+  const incomingKind = classifyStaticStudioEdge(incoming);
+  if (existingKind === "verified" && incomingKind === "verified") return existing;
+  const merged: StaticStudioEdge = { ...existing };
+  if (existingKind === "verified") {
+    for (const field of STATIC_EDGE_PROVENANCE_FIELDS) {
+      const value = incoming[field];
+      if (value !== null && value !== undefined) (merged as Record<string, unknown>)[field] = value;
+    }
+    merged.uncertain = true;
+    return merged as T;
+  }
+  for (const field of STATIC_EDGE_PROVENANCE_FIELDS) {
+    const value = incoming[field];
+    if (value !== null && value !== undefined && (merged[field] === null || merged[field] === undefined)) {
+      (merged as Record<string, unknown>)[field] = value;
+    }
+  }
+  if (incomingKind === "runtime") {
+    if (incoming.originLayer) merged.originLayer = incoming.originLayer;
+  } else if (incomingKind === "ai") {
+    merged.evidenceBasis = incoming.evidenceBasis ?? "AI_C4_SKILL";
+  } else if (incomingKind === "unverified") {
+    merged.uncertain = true;
+    if (incoming.resolutionStatus) merged.resolutionStatus = incoming.resolutionStatus;
+    if (incoming.serverMatch) merged.serverMatch = incoming.serverMatch;
+  }
+  // Existing non-verified evidence always wins: incoming only fills missing descriptive fields above.
+  return merged as T;
+}
+
+/**
+ * Static Reverse BFS on directed service edges (caller "from" depends on callee "to").
+ * Only provenance kind === "verified" edges are traversed. AI-inferred, unverified/ambiguous,
+ * config/deploy and runtime edges never expand the blast radius. Plain legacy {from,to} edges
+ * (no provenance fields) retain their previous verified behavior.
  */
 export function computeStaticBlastRadius(
   target: string | null | undefined,
-  edges: ReadonlyArray<{ from: string; to: string }>,
+  edges: ReadonlyArray<StaticStudioEdge>,
 ): StaticBlastRadius {
+  const { verified, excludedCount } = partitionStaticStudioEdges(edges);
   const cleanTarget = (target ?? "").trim();
   if (!cleanTarget) {
-    return { target: "", upstreamImpacted: [], impactedEdgeKeys: new Set() };
+    return { target: "", upstreamImpacted: [], impactedEdgeKeys: new Set(), excludedEdgeCount: excludedCount };
   }
   const reverseAdj = new Map<string, string[]>();
-  for (const edge of edges) {
+  for (const edge of verified) {
     if (!edge.from || !edge.to || edge.from === edge.to) continue;
     const callers = reverseAdj.get(edge.to) ?? [];
     if (!callers.includes(edge.from)) callers.push(edge.from);
@@ -296,7 +375,7 @@ export function computeStaticBlastRadius(
     const current = queue[head++]!;
     const callers = (reverseAdj.get(current) ?? []).slice().sort();
     for (const caller of callers) {
-      impactedEdgeKeys.add(`${caller}->${current}`);
+      impactedEdgeKeys.add(caller + "->" + current);
       if (!visited.has(caller)) {
         visited.add(caller);
         upstream.push(caller);
@@ -304,7 +383,7 @@ export function computeStaticBlastRadius(
       }
     }
   }
-  return { target: cleanTarget, upstreamImpacted: upstream, impactedEdgeKeys };
+  return { target: cleanTarget, upstreamImpacted: upstream, impactedEdgeKeys, excludedEdgeCount: excludedCount };
 }
 
 /**
@@ -329,16 +408,7 @@ export function resolveModelServiceEdges(
     | undefined,
   serviceMappings: Readonly<Record<string, string>> | null | undefined,
   services: readonly string[],
-): Array<{
-  from: string;
-  to: string;
-  originLayer?: string;
-  resolutionStatus?: string;
-  uncertain?: boolean;
-  protocol?: string;
-  evidenceBasis?: string;
-  serverMatch?: string;
-}> {
+): StaticStudioEdge[] {
   if (!model?.edges?.length) return [];
   const serviceByElementId = new Map<string, string>();
   for (const [svc, id] of Object.entries(serviceMappings ?? {})) {
@@ -361,58 +431,167 @@ export function resolveModelServiceEdges(
     }
     return undefined;
   };
-  const resolvedByKey = new Map<string, {
-    from: string;
-    to: string;
-    originLayer?: string;
-    resolutionStatus?: string;
-    uncertain?: boolean;
-    protocol?: string;
-    evidenceBasis?: string;
-    serverMatch?: string;
-  }>();
+  const toProvenance = (
+    edge: {
+      originLayer?: string | null | undefined;
+      resolutionStatus?: string | null | undefined;
+      uncertain?: boolean | null | undefined;
+      protocol?: string | null | undefined;
+    },
+    props: Record<string, unknown>,
+  ): StaticEdgeProvenance => {
+    const out: StaticEdgeProvenance = {};
+    if (edge.originLayer != null) out.originLayer = edge.originLayer;
+    if (edge.resolutionStatus != null) out.resolutionStatus = edge.resolutionStatus;
+    if (edge.uncertain != null) out.uncertain = edge.uncertain;
+    if (edge.protocol != null) out.protocol = edge.protocol;
+    if (typeof props["evidenceBasis"] === "string") out.evidenceBasis = props["evidenceBasis"];
+    if (typeof props["serverMatch"] === "string") out.serverMatch = props["serverMatch"];
+    if (props["uncertain"] === true) out.uncertain = true;
+    return out;
+  };
+  const resolvedByKey = new Map<string, StaticStudioEdge>();
   for (const edge of model.edges) {
     const from = resolveService(edge.from);
     const to = resolveService(edge.to);
     if (!from || !to || from === to) continue;
-    const key = `${from}->${to}`;
+    const key = from + "->" + to;
     const props = (edge.properties ?? {}) as Record<string, unknown>;
+    const provenance = toProvenance(edge, props);
     const existing = resolvedByKey.get(key);
     if (existing) {
-      // Keep non-runtime proof alive when the same pair also appears as a runtime row.
-      if (edge.originLayer && !String(edge.originLayer).toUpperCase().includes("RUNTIME") && String(existing.originLayer ?? "").toUpperCase().includes("RUNTIME")) {
-        existing.originLayer = edge.originLayer;
-      }
-      if (edge.uncertain === true || props["uncertain"] === true) existing.uncertain = true;
+      // Conservatively merge duplicates: ANY AI/unverified/config/runtime observation prevents this pair
+      // from being trusted by blast/cover recommendations. Display classification reflects that too.
+      resolvedByKey.set(key, mergeStaticStudioEdgeProvenance(existing, provenance));
       continue;
     }
-    const next: {
-      from: string;
-      to: string;
-      originLayer?: string;
-      resolutionStatus?: string;
-      uncertain?: boolean;
-      protocol?: string;
-      evidenceBasis?: string;
-      serverMatch?: string;
-    } = { from, to };
-    if (edge.originLayer != null) next.originLayer = edge.originLayer;
-    if (edge.resolutionStatus != null) next.resolutionStatus = edge.resolutionStatus;
-    if (edge.uncertain != null) next.uncertain = edge.uncertain;
-    if (edge.protocol != null) next.protocol = edge.protocol;
-    if (typeof props["evidenceBasis"] === "string") next.evidenceBasis = props["evidenceBasis"];
-    if (typeof props["serverMatch"] === "string") next.serverMatch = props["serverMatch"];
-    resolvedByKey.set(key, next);
+    resolvedByKey.set(key, { from, to, ...provenance });
   }
   return [...resolvedByKey.values()];
 }
+
+export type EndpointOrigin = "repo" | "ai" | "manual" | "fallback";
 
 export interface EndpointOption {
   path: string;
   label: string;
   service?: string | undefined;
-  /** True when scanned from repo detectedEndpoints, or a scenario step proven to match one; false for fallbacks/custom paths. */
+  /** True only when path/method matched scanned repo detectedEndpoints. */
   verified?: boolean | undefined;
+  /** Where this suggestion came from. Older callers without origin fall back to verified/path inference. */
+  origin?: EndpointOrigin | undefined;
+}
+
+export const ENDPOINT_ORIGIN_LABELS: Record<EndpointOrigin, { en: string; vi: string }> = {
+  repo: { en: "Repo-scanned", vi: "Đã quét repo" },
+  ai: { en: "AI-assisted", vi: "AI gợi ý" },
+  manual: { en: "Manual", vi: "Người dùng nhập" },
+  fallback: { en: "Fallback", vi: "Mặc định" },
+};
+
+export type DetectedEndpointLike = {
+  method?: string | null | undefined;
+  path?: string | null | undefined;
+  service?: string | null | undefined;
+  source?: string | null | undefined;
+  expectedStatus?: number | null | undefined;
+};
+
+export type ScenarioStepLike = {
+  service?: string | null | undefined;
+  method?: string | null | undefined;
+  path?: string | null | undefined;
+  status?: string | number | null | undefined;
+  expectedStatus?: number | null | undefined;
+  source?: string | null | undefined;
+  rationale?: string | null | undefined;
+  bodyReference?: string | null | undefined;
+  allowClientError?: boolean | null | undefined;
+};
+
+/** Infers an origin for legacy EndpointOption values created before origin existed. */
+export function endpointOriginOf(
+  option: Pick<EndpointOption, "origin" | "verified" | "path">,
+): EndpointOrigin {
+  if (option.origin) return option.origin;
+  if (option.verified === true) return "repo";
+  const clean = String(option.path ?? "").trim().split("?")[0]?.replace(/\/+$/, "") || "/";
+  return clean === "/health" ? "fallback" : "manual";
+}
+
+function normalizedHttpMethod(method: unknown): string {
+  return String(method ?? "GET").trim().toUpperCase() || "GET";
+}
+
+function cleanEndpointPath(path: unknown): string {
+  const raw = String(path ?? "").trim().split("?")[0] ?? "";
+  if (!raw.startsWith("/")) return raw;
+  const trimmed = raw.replace(/\/+$/, "");
+  return trimmed || "/";
+}
+
+function isPathParamSegment(segment: string): boolean {
+  return /^\{\{[^{}]+\}\}$/.test(segment) || /^\{[^{}]+\}$/.test(segment) || /^:[A-Za-z_][A-Za-z0-9_]*$/.test(segment);
+}
+
+/** Compares method+path shape: literal segments equal; either side may be a {param}/{{V0}}/:param placeholder. */
+export function endpointPathMatches(leftPath: unknown, rightPath: unknown): boolean {
+  const left = cleanEndpointPath(leftPath);
+  const right = cleanEndpointPath(rightPath);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  if (!left.startsWith("/") || !right.startsWith("/")) return false;
+  const leftSegs = left.split("/").slice(1);
+  const rightSegs = right.split("/").slice(1);
+  if (leftSegs.length !== rightSegs.length) return false;
+  return leftSegs.every((seg, idx) => {
+    const other = rightSegs[idx]!;
+    return seg === other || isPathParamSegment(seg) || isPathParamSegment(other);
+  });
+}
+
+export function findMatchingDetectedEndpoint(
+  step: { method?: unknown; path?: unknown },
+  detected: readonly DetectedEndpointLike[] | null | undefined,
+): DetectedEndpointLike | null {
+  if (!Array.isArray(detected) || detected.length === 0) return null;
+  const method = normalizedHttpMethod(step.method);
+  for (const candidate of detected) {
+    if (!candidate || typeof candidate !== "object") continue;
+    if (normalizedHttpMethod(candidate.method) !== method) continue;
+    if (endpointPathMatches(step.path, candidate.path)) return candidate;
+  }
+  return null;
+}
+
+export type ScenarioGroundingSummary = {
+  rejectedStepCount: number;
+  summary: string;
+  hadGroundingNotice: boolean;
+};
+
+/**
+ * Backend RuntimePlanningService currently only exposes grounding rejects as a suffix on summary:
+ * "[Grounding check rejected N unverified AI step(s) with routes not found in repository endpoints.]".
+ * Parse that exact evidence without inventing adjusted-step counts (no structured field exists yet).
+ */
+export function parseScenarioGroundingSummary(rawSummary: string | null | undefined): ScenarioGroundingSummary {
+  const raw = String(rawSummary ?? "");
+  const notice = /\[\s*Grounding check rejected\s+(\d+)\s+unverified AI step\(s\)[^\]]*\]/i.exec(raw);
+  if (!notice) return { rejectedStepCount: 0, summary: raw, hadGroundingNotice: false };
+  const rejectedStepCount = Number.parseInt(notice[1] ?? "0", 10);
+  const cleaned = raw.replace(notice[0], " ").replace(/\s+/g, " ").trim();
+  return {
+    rejectedStepCount: Number.isFinite(rejectedStepCount) ? rejectedStepCount : 0,
+    summary: cleaned || raw,
+    hadGroundingNotice: true,
+  };
+}
+
+function scenarioStepSourceOrigin(source: string | null | undefined): EndpointOrigin {
+  const lower = String(source ?? "").toLowerCase();
+  if (/(?:user|manual|custom|saved scenario|user defined|user edited)/.test(lower)) return "manual";
+  return "ai";
 }
 
 const LEGACY_PLACEHOLDER_PATHS = new Set(["", "/", "/health", "/api/gateway/orders", "/orders"]);
@@ -438,50 +617,73 @@ function scoreEndpointPath(path: string, service?: string): number {
 
 /**
  * Extracts real GET baseline endpoints from runtimeConfiguration.profile
- * (studio-preset scenario steps + ComposePreflight detectedEndpoints) so lecturers pick real paths instead of typing `/`.
+ * (studio-preset scenario steps + ComposePreflight detectedEndpoints) so lecturers pick real paths instead of typing /.
+ * Each option records its origin. Only a path that matches discovered detectedEndpoints is repo-verified;
+ * scenario-generated and manual paths stay visibly unverified.
  */
 export function extractRepoEndpointOptions(
   profile: Record<string, unknown> | null | undefined,
   currentPath?: string | null,
 ): EndpointOption[] {
   const candidates = new Map<string, EndpointOption & { score: number }>();
-  const add = (rawPath: unknown, service?: string, bonus = 0, verified = false) => {
+  const add = (
+    rawPath: unknown,
+    service?: string,
+    bonus = 0,
+    verified = false,
+    origin: EndpointOrigin = "manual",
+  ) => {
     if (typeof rawPath !== "string") return;
     const cleaned = rawPath.trim();
     if (!cleaned.startsWith("/") || cleaned.length > 200) return;
     if (cleaned.includes("{") || cleaned.includes("*")) return;
-    const score = scoreEndpointPath(cleaned, service) + bonus;
     const existing = candidates.get(cleaned);
-    if (!existing || score > existing.score || (verified && !existing.verified)) {
+    const score = scoreEndpointPath(cleaned, service) + bonus;
+    const nextVerified = Boolean(verified || existing?.verified === true);
+    let nextOrigin: EndpointOrigin;
+    if (nextVerified) nextOrigin = "repo";
+    else if (existing?.origin && existing.origin !== "fallback") nextOrigin = existing.origin;
+    else nextOrigin = origin;
+    if (cleaned === "/health" && !nextVerified) nextOrigin = "fallback";
+    const finalService = service ?? existing?.service;
+    const label = finalService ? "GET " + cleaned + " (" + finalService + ")" : "GET " + cleaned;
+    const shouldReplace = !existing || score > existing.score || (nextVerified && existing?.verified !== true);
+    if (shouldReplace) {
       candidates.set(cleaned, {
         path: cleaned,
-        service: service ?? existing?.service,
-        label: (service ?? existing?.service)
-          ? `GET ${cleaned} (${service ?? existing?.service})`
-          : `GET ${cleaned}`,
+        service: finalService,
+        label,
         score: existing ? Math.max(score, existing.score) : score,
-        verified: verified || existing?.verified,
+        verified: nextVerified,
+        origin: nextOrigin,
       });
+    } else if (existing) {
+      existing.verified = nextVerified;
+      existing.origin = nextOrigin;
+      if (!existing.service && finalService) existing.service = finalService;
+      existing.label = label;
     }
   };
 
+  const detectedRoutes: DetectedEndpointLike[] = [];
   if (profile && typeof profile === "object") {
     const isFaultOrSimPath = (raw: unknown): boolean =>
       typeof raw === "string" && /(?:^|[/-])(sim|chaos|fault|fail(?:ed|ure)?|boom)(?:$|[/-])/i.test(raw);
     const isGatewayName = (svc?: string): boolean =>
       Boolean(svc && /gateway|edge|proxy|bff/i.test(svc.toLowerCase()));
     const detected = profile["detectedEndpoints"];
-    // Canonical route key so /orders/{id} matches generated /orders/{{V0}}.
-    const routeKey = (method: string, path: string): string =>
-      `${method.toUpperCase()}:${path.split("?")[0]!.replace(/\{\{[^}]+\}\}|\{[^}]+\}/g, "{}").replace(/\/+$/, "").toLowerCase()}`;
-    const detectedKeys = new Set<string>();
     if (Array.isArray(detected)) {
       for (const ep of detected) {
         if (!ep || typeof ep !== "object") continue;
         const rec = ep as Record<string, unknown>;
-        const method = String(rec["method"] ?? "GET").toUpperCase();
-        const rawPath = rec["path"];
-        if (typeof rawPath === "string") detectedKeys.add(routeKey(method, rawPath));
+        if (typeof rec["path"] !== "string") continue;
+        detectedRoutes.push({
+          method: normalizedHttpMethod(rec["method"]),
+          path: rec["path"] as string,
+          service: typeof rec["service"] === "string" ? rec["service"] : undefined,
+          source: typeof rec["source"] === "string" ? rec["source"] : undefined,
+          expectedStatus: typeof rec["expectedStatus"] === "number" ? rec["expectedStatus"] : null,
+        });
       }
     }
     const scenario = profile["scenario"];
@@ -491,15 +693,14 @@ export function extractRepoEndpointOptions(
         for (const step of steps) {
           if (!step || typeof step !== "object") continue;
           const rec = step as Record<string, unknown>;
-          const method = String(rec["method"] ?? "GET").toUpperCase();
+          const method = normalizedHttpMethod(rec["method"]);
           if (method !== "GET" && method !== "HEAD") continue;
           if (isFaultOrSimPath(rec["path"])) continue;
           const svc = typeof rec["service"] === "string" ? rec["service"] : undefined;
           const rawPath = typeof rec["path"] === "string" ? rec["path"] : "";
-          // Do not bless an AI-generated/legacy scenario step as repo-verified unless it matches a scanned endpoint.
-          // When a legacy profile has no detectedEndpoints at all, keep the old scenario-step fallback.
-          const verifiedByRepo = Array.isArray(detected) ? detectedKeys.has(routeKey(method, rawPath)) : true;
-          add(rawPath, svc, 60, verifiedByRepo);
+          const matched = findMatchingDetectedEndpoint({ method, path: rawPath }, detectedRoutes);
+          const stepOrigin = scenarioStepSourceOrigin(typeof rec["source"] === "string" ? rec["source"] : undefined);
+          add(rawPath, svc, 60, Boolean(matched), matched ? "repo" : stepOrigin);
         }
       }
     }
@@ -507,30 +708,233 @@ export function extractRepoEndpointOptions(
       for (const ep of detected) {
         if (!ep || typeof ep !== "object") continue;
         const rec = ep as Record<string, unknown>;
-        const method = String(rec["method"] ?? "GET").toUpperCase();
+        const method = normalizedHttpMethod(rec["method"]);
         if (method !== "GET" && method !== "HEAD") continue;
         const rawPath = rec["path"];
         if (typeof rawPath !== "string" || isFaultOrSimPath(rawPath)) continue;
         const svc = typeof rec["service"] === "string" ? rec["service"] : undefined;
-        add(rawPath, svc, isGatewayName(svc) ? 20 : 10, true);
+        add(rawPath, svc, isGatewayName(svc) ? 20 : 10, true, "repo");
       }
     }
   }
 
   if (currentPath && currentPath.trim().startsWith("/") && currentPath.trim() !== "/") {
-    add(currentPath, undefined, 5, false);
+    const currentMatched = findMatchingDetectedEndpoint({ method: "GET", path: currentPath.trim() }, detectedRoutes);
+    add(currentPath, currentMatched?.service ?? undefined, 5, Boolean(currentMatched), currentMatched ? "repo" : "manual");
   }
-  add("/health", undefined, -40, false);
+  add("/health", undefined, -40, false, "fallback");
 
   return [...candidates.values()]
     .sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
     .slice(0, 12)
-    .map(({ path, label, service, verified }) => ({
+    .map(({ path, label, service, verified, origin }) => ({
       path,
       label,
       ...(service ? { service } : {}),
       ...(verified ? { verified: true } : {}),
+      origin: endpointOriginOf({ path, verified, origin }),
     }));
+}
+
+export type ScenarioStepOrigin = "repo" | "ai" | "manual" | "static";
+
+export type ScenarioStepTrust = {
+  verified: boolean;
+  origin: ScenarioStepOrigin;
+  reason: "matched_repo" | "method_mismatch" | "not_in_repo" | "no_repo_endpoints" | "missing_path";
+  matchedEndpoint: DetectedEndpointLike | null;
+  messageEn: string;
+  messageVi: string;
+};
+
+function scenarioStepSourceKind(step: ScenarioStepLike): ScenarioStepOrigin {
+  const source = String(step.source ?? "").toLowerCase();
+  if (/(?:user|manual|custom|user defined|user edited)/.test(source)) return "manual";
+  if (/\bai\b|ai\s*\+|generated|saved scenario/.test(source)) return "ai";
+  return "static";
+}
+
+/**
+ * Per-step authoring trust: a step is repo-verified only when its method and path shape match a scanned
+ * detectedEndpoint. Manual/AI/static steps that do not match remain unverified (never guessed).
+ */
+export function classifyScenarioStepTrust(
+  step: ScenarioStepLike,
+  detectedEndpoints: readonly DetectedEndpointLike[] | null | undefined,
+): ScenarioStepTrust {
+  const sourceOrigin = scenarioStepSourceKind(step);
+  const rawPath = String(step.path ?? "").trim();
+  if (!rawPath || !rawPath.startsWith("/")) {
+    return {
+      verified: false,
+      origin: sourceOrigin,
+      reason: "missing_path",
+      matchedEndpoint: null,
+      messageEn: "Path is empty or invalid.",
+      messageVi: "Đường dẫn trống hoặc không hợp lệ.",
+    };
+  }
+  const detected = Array.isArray(detectedEndpoints) ? detectedEndpoints : [];
+  const method = normalizedHttpMethod(step.method);
+  const matched = findMatchingDetectedEndpoint({ method, path: rawPath }, detected);
+  if (matched) {
+    return {
+      verified: true,
+      origin: "repo",
+      reason: "matched_repo",
+      matchedEndpoint: matched,
+      messageEn: "Matches a scanned repository endpoint.",
+      messageVi: "Khớp endpoint đã quét từ repo.",
+    };
+  }
+  const samePathOtherMethod = detected.some(
+    (candidate) => candidate && typeof candidate === "object" && endpointPathMatches(rawPath, candidate.path),
+  );
+  if (samePathOtherMethod) {
+    return {
+      verified: false,
+      origin: sourceOrigin,
+      reason: "method_mismatch",
+      matchedEndpoint: null,
+      messageEn: "Path exists in the repo scan, but not for " + method + " — check the method/path.",
+      messageVi: "Đường dẫn có trong repo nhưng không hỗ trợ " + method + " — kiểm tra lại method/đường dẫn.",
+    };
+  }
+  if (detected.length === 0) {
+    return {
+      verified: false,
+      origin: sourceOrigin,
+      reason: "no_repo_endpoints",
+      matchedEndpoint: null,
+      messageEn: "No repository endpoints were discovered, so this path is unverified.",
+      messageVi: "Chưa quét được endpoint nào từ repo nên đường dẫn này chưa được xác minh.",
+    };
+  }
+  return {
+    verified: false,
+    origin: sourceOrigin,
+    reason: "not_in_repo",
+    matchedEndpoint: null,
+    messageEn: "No scanned repository endpoint has this method and path shape — check before running.",
+    messageVi: "Không có endpoint nào trong repo khớp method và dạng đường dẫn này — kiểm tra trước khi chạy.",
+  };
+}
+
+export function summarizeScenarioTrust(
+  steps: readonly ScenarioStepLike[],
+  detectedEndpoints: readonly DetectedEndpointLike[] | null | undefined,
+): {
+  total: number;
+  verifiedCount: number;
+  unverifiedCount: number;
+  items: ScenarioStepTrust[];
+} {
+  const items = steps.map((step) => classifyScenarioStepTrust(step, detectedEndpoints));
+  const verifiedCount = items.filter((item) => item.verified).length;
+  return {
+    total: items.length,
+    verifiedCount,
+    unverifiedCount: items.length - verifiedCount,
+    items,
+  };
+}
+
+export type BaselineFailureCategory = "unverified_endpoint" | "service_error";
+
+export type BaselineFailureGuidance = {
+  category: BaselineFailureCategory;
+  statusCode: number | null;
+  endpointVerified: boolean | null;
+  pathMatchedRepo: boolean;
+  titleEn: string;
+  titleVi: string;
+  detailEn: string;
+  detailVi: string;
+};
+
+/**
+ * Classifies a failed baseline/probe step using available step status/failure text and endpoint trust metadata.
+ * 404/405/501 on an unverified/not-in-repo path => endpoint mismatch guidance;
+ * 5xx/timeouts/connection errors (or 404 on a repo-verified route) => service/infrastructure guidance.
+ */
+export function getBaselineFailureGuidance(input: {
+  statusCode?: number | null | undefined;
+  failureReason?: string | null | undefined;
+  path?: string | null | undefined;
+  method?: string | null | undefined;
+  endpointOptions?: readonly EndpointOption[] | null | undefined;
+  detectedEndpoints?: readonly DetectedEndpointLike[] | null | undefined;
+}): BaselineFailureGuidance | null {
+  const reason = String(input.failureReason ?? "");
+  let status: number | null = typeof input.statusCode === "number" ? input.statusCode : null;
+  if (status === null) {
+    const explicit = /(?:http\s*|status(?:\s*code)?\s*[:=]?\s*|\b)([45]\d{2})\b/i.exec(reason);
+    if (explicit?.[1]) status = Number.parseInt(explicit[1], 10);
+  }
+  const infraSignal = /(?:timeout|timed\s*out|connection\s*refused|econn\w*|enotfound|socket|dns|unreachable|no route to host|reset by peer|network error)/i.test(reason);
+  const isRouteMismatchStatus = status === 404 || status === 405 || status === 501;
+  const isServiceStatus = status !== null && status >= 500;
+  if (!isRouteMismatchStatus && !isServiceStatus && !infraSignal) return null;
+
+  const rawPath = String(input.path ?? "").trim();
+  let endpointVerified: boolean | null = null;
+  let pathMatchedRepo = false;
+  const method = normalizedHttpMethod(input.method);
+  if (rawPath) {
+    const options = Array.isArray(input.endpointOptions) ? input.endpointOptions : [];
+    if (options.length > 0) {
+      const option = options.find((candidate) => {
+        if (!candidate || typeof candidate !== "object") return false;
+        const optMethod = normalizedHttpMethod((candidate as { method?: unknown }).method ?? method);
+        return optMethod === method && endpointPathMatches(candidate.path, rawPath);
+      });
+      endpointVerified = option ? option.verified === true : false;
+      pathMatchedRepo = Boolean(option?.verified);
+    }
+    if (endpointVerified !== true && Array.isArray(input.detectedEndpoints) && input.detectedEndpoints.length > 0) {
+      if (findMatchingDetectedEndpoint({ method, path: rawPath }, input.detectedEndpoints)) {
+        endpointVerified = true;
+        pathMatchedRepo = true;
+      } else if (endpointVerified === null) {
+        endpointVerified = false;
+      }
+    }
+  }
+
+  if (isRouteMismatchStatus && endpointVerified !== true) {
+    return {
+      category: "unverified_endpoint",
+      statusCode: status,
+      endpointVerified,
+      pathMatchedRepo,
+      titleEn: "Endpoint not confirmed in repository — check the route",
+      titleVi: "Endpoint chưa được xác nhận / không khớp repo — kiểm tra lại đường dẫn",
+      detailEn: "HTTP " + status + " on " + (rawPath || "the probe path") + " while this route is not repo-verified. Check method/path and scanned endpoints before blaming the service.",
+      detailVi: "HTTP " + status + " trên " + (rawPath || "đường dẫn probe") + " nhưng route này chưa được xác minh từ repo. Hãy kiểm tra method/đường dẫn và endpoint đã quét trước khi kết luận service lỗi.",
+    };
+  }
+  if (isRouteMismatchStatus) {
+    return {
+      category: "service_error",
+      statusCode: status,
+      endpointVerified,
+      pathMatchedRepo,
+      titleEn: "Scanned endpoint returned HTTP " + status + " — check service/deployment",
+      titleVi: "Endpoint đã quét trả HTTP " + status + " — kiểm tra service/triển khai",
+      detailEn: "The route matches a scanned repository endpoint, so check whether the service is running, deployed at the expected port/prefix, and routing is ready.",
+      detailVi: "Đường dẫn khớp endpoint đã quét từ repo; hãy kiểm tra service đang chạy, đúng port/prefix triển khai và route đã sẵn sàng chưa.",
+    };
+  }
+  return {
+    category: "service_error",
+    statusCode: status,
+    endpointVerified,
+    pathMatchedRepo,
+    titleEn: "Service or infrastructure error",
+    titleVi: "Service lỗi / hạ tầng",
+    detailEn: (status !== null ? "Baseline probe got HTTP " + status + ". " : "") + "Check service health, startup logs, readiness, timeouts and network connectivity.",
+    detailVi: (status !== null ? "Probe baseline nhận HTTP " + status + ". " : "") + "Hãy kiểm tra sức khỏe service, log khởi động, readiness, timeout và kết nối mạng.",
+  };
 }
 
 export interface SmartEndpointPick {
@@ -570,23 +974,29 @@ export function smartPickBaselineEndpoint(params: {
   endpointOptions: readonly EndpointOption[];
   currentPath?: string | null | undefined;
   targetService?: string | null | undefined;
-  edges?: ReadonlyArray<{ from: string; to: string }> | undefined;
+  edges?: ReadonlyArray<StaticStudioEdge> | undefined;
   forceRecommend?: boolean | undefined;
 }): SmartEndpointPick {
   const { endpointOptions, currentPath, targetService, edges = [], forceRecommend = false } = params;
   const cleanedCurrent = currentPath?.trim() ?? "";
-  const verifiedOptions = endpointOptions.filter((ep) => ep.verified);
-  const pool = verifiedOptions.length > 0 ? verifiedOptions : endpointOptions;
+  // Never recommend AI-assisted/manual/fallback paths as if they were repository-confirmed.
+  const verifiedOptions = endpointOptions.filter((ep) => ep.verified === true);
+  const pool = verifiedOptions;
 
   if (pool.length === 0) {
-    const fallback = cleanedCurrent && cleanedCurrent !== "/" ? cleanedCurrent : "/health";
+    const keepCustom = cleanedCurrent && cleanedCurrent !== "/" && cleanedCurrent !== "/health";
+    const fallback = keepCustom ? cleanedCurrent : "/health";
     return {
       path: fallback,
       autoUpgraded: false,
       isCurrentStale: false,
-      recommendedPath: fallback,
-      reasonEn: "Default health check (no GET routes scanned from repository yet).",
-      reasonVi: "Dùng mặc định /health (chưa quét được route GET từ repository).",
+      recommendedPath: "/health",
+      reasonEn: keepCustom
+        ? "No repo-verified GET routes were scanned yet; keeping your unverified custom path. Review it before running."
+        : "Default health check (no repo-verified GET routes scanned yet).",
+      reasonVi: keepCustom
+        ? "Chưa quét được route GET nào được repo xác minh; giữ đường dẫn tùy chỉnh chưa xác minh của bạn. Hãy kiểm tra trước khi chạy."
+        : "Dùng mặc định /health (chưa quét được route GET nào được repo xác minh).",
     };
   }
 
@@ -632,25 +1042,34 @@ export function smartPickBaselineEndpoint(params: {
     (cleanedCurrent === "/health" && verifiedOptions.length > 0);
 
   const chosenPath = shouldUseBest ? best.path : cleanedCurrent;
-  const chosenOption = endpointOptions.find((ep) => ep.path === chosenPath) ?? best;
+  const chosenOption = endpointOptions.find((ep) => ep.path === chosenPath);
+  const chosenIsVerified = chosenOption?.verified === true;
   const reachesTargetViaUpstream = Boolean(
-    targetService && chosenOption.service && upstreamSet.has(chosenOption.service),
+    targetService && chosenOption?.service && upstreamSet.has(chosenOption.service),
   );
 
-  const reasonEn = targetService
-    ? reachesTargetViaUpstream
-      ? `Smart-picked upstream entry (${chosenOption.service}) to trace impact into ${targetService}.`
-      : `Smart-picked verified repository route for ${targetService}.`
-    : `Smart-picked highest-coverage GET route scanned from repository.`;
-  const reasonVi = targetService
-    ? reachesTargetViaUpstream
-      ? `Tự chọn cổng vào upstream (${chosenOption.service}) để luồng trace đi xuyên qua ${targetService}.`
-      : `Tự chọn route thật từ repo phù hợp cho ${targetService}.`
-    : `Tự chọn route GET toàn luồng tốt nhất quét từ mã nguồn repo.`;
+  const reasonEn = !chosenIsVerified
+    ? targetService
+      ? `Keeping custom path (not repo-verified) for ${targetService}; review it before running.`
+      : "Keeping your unverified custom path; review it before running."
+    : targetService
+      ? reachesTargetViaUpstream
+        ? `Smart-picked upstream entry (${chosenOption?.service}) to trace impact into ${targetService}.`
+        : `Smart-picked verified repository route for ${targetService}.`
+      : "Smart-picked highest-coverage GET route scanned from repository.";
+  const reasonVi = !chosenIsVerified
+    ? targetService
+      ? `Giữ đường dẫn tùy chỉnh (chưa được repo xác minh) cho ${targetService}; kiểm tra trước khi chạy.`
+      : "Giữ đường dẫn tùy chỉnh chưa được xác minh; kiểm tra trước khi chạy."
+    : targetService
+      ? reachesTargetViaUpstream
+        ? `Tự chọn cổng vào upstream (${chosenOption?.service}) để luồng trace đi xuyên qua ${targetService}.`
+        : `Tự chọn route thật từ repo phù hợp cho ${targetService}.`
+      : "Tự chọn route GET toàn luồng tốt nhất quét từ mã nguồn repo.";
 
   return {
     path: chosenPath,
-    service: chosenOption.service,
+    service: chosenOption?.service,
     autoUpgraded: shouldUseBest && chosenPath !== cleanedCurrent,
     isCurrentStale: verifiedOptions.length > 0 && Boolean(cleanedCurrent) && !isCurrentVerified,
     recommendedPath: best.path,
@@ -666,6 +1085,8 @@ export interface SmartEndpointCoverageResult {
   uncoveredServices: string[];
   totalServices: number;
   coverageByPath: Record<string, string[]>;
+  /** Non-verified edges were excluded from reachability; they never widen coverage or auto-cover. */
+  excludedEdgeCount: number;
 }
 
 const GENERIC_ROUTE_SEGMENTS = new Set([
@@ -787,10 +1208,11 @@ function estimateEndpointReachableServices(
 }
 
 function buildForwardAdjacency(
-  edges: ReadonlyArray<{ from: string; to: string }>,
-): Map<string, Set<string>> {
+  edges: ReadonlyArray<StaticStudioEdge>,
+): { adj: Map<string, Set<string>>; excludedEdgeCount: number } {
+  const { verified, excludedCount } = partitionStaticStudioEdges(edges);
   const adj = new Map<string, Set<string>>();
-  for (const edge of edges) {
+  for (const edge of verified) {
     if (!edge.from || !edge.to || edge.from === edge.to) continue;
     let list = adj.get(edge.from);
     if (!list) {
@@ -799,7 +1221,7 @@ function buildForwardAdjacency(
     }
     list.add(edge.to);
   }
-  return adj;
+  return { adj, excludedEdgeCount: excludedCount };
 }
 
 /**
@@ -809,11 +1231,11 @@ export function evaluateEndpointCoverage(params: {
   selectedPaths: readonly string[];
   endpointOptions: readonly EndpointOption[];
   services: readonly string[];
-  edges?: ReadonlyArray<{ from: string; to: string }> | undefined;
+  edges?: ReadonlyArray<StaticStudioEdge> | undefined;
 }): SmartEndpointCoverageResult {
   const { selectedPaths, endpointOptions, services, edges = [] } = params;
   const allServices = Array.from(new Set(services.filter(Boolean)));
-  const adj = buildForwardAdjacency(edges);
+  const { adj, excludedEdgeCount } = buildForwardAdjacency(edges);
   const byPath = new Map(endpointOptions.map((ep) => [ep.path, ep]));
   const covered = new Set<string>();
   const coverageByPath: Record<string, string[]> = {};
@@ -832,6 +1254,7 @@ export function evaluateEndpointCoverage(params: {
     uncoveredServices: allServices.filter((s) => !covered.has(s)),
     totalServices: allServices.length,
     coverageByPath,
+    excludedEdgeCount,
   };
 }
 
@@ -842,7 +1265,7 @@ export function evaluateEndpointCoverage(params: {
 export function smartPickCoveringEndpoints(params: {
   endpointOptions: readonly EndpointOption[];
   services: readonly string[];
-  edges?: ReadonlyArray<{ from: string; to: string }> | undefined;
+  edges?: ReadonlyArray<StaticStudioEdge> | undefined;
   targetServices?: readonly string[] | undefined;
   maxEndpoints?: number | undefined;
 }): SmartEndpointCoverageResult {
@@ -854,8 +1277,9 @@ export function smartPickCoveringEndpoints(params: {
     maxEndpoints = 4,
   } = params;
   const allServices = Array.from(new Set(services.filter(Boolean)));
-  const verifiedOptions = endpointOptions.filter((ep) => ep.verified);
-  const pool = verifiedOptions.length > 0 ? verifiedOptions : endpointOptions;
+  // Manual/AI/fallback options must never be required or picked as if they were repo-verified.
+  const pool = endpointOptions.filter((ep) => ep.verified === true);
+  const { adj, excludedEdgeCount } = buildForwardAdjacency(edges);
 
   if (pool.length === 0) {
     return {
@@ -864,10 +1288,10 @@ export function smartPickCoveringEndpoints(params: {
       uncoveredServices: allServices,
       totalServices: allServices.length,
       coverageByPath: { "/health": [] },
+      excludedEdgeCount,
     };
   }
 
-  const adj = buildForwardAdjacency(edges);
   const targetSet = new Set(targetServices.filter(Boolean));
   const coverageByPath: Record<string, string[]> = {};
   for (const ep of pool) {
@@ -920,6 +1344,7 @@ export function smartPickCoveringEndpoints(params: {
     uncoveredServices: allServices.filter((s) => !covered.has(s)),
     totalServices: allServices.length,
     coverageByPath,
+    excludedEdgeCount,
   };
 }
 

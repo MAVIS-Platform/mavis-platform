@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useApiQuery } from "@/hooks/use-api";
 import { formatLocalizedTime } from "@/lib/format/date-time";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { studioProvenanceCaveat } from "./studio-live-status";
 
 export type EvidenceFrame = {
   elapsedMs: number;
@@ -83,6 +84,7 @@ export function downloadStudioEvidence(snapshot: {
     <style>body{font:16px system-ui;background:#0b1220;color:#e2e8f0;max-width:1100px;margin:auto;padding:24px}details,pre{background:#111c30;padding:12px;margin:10px 0;border-radius:8px}summary{cursor:pointer}img{display:block;max-width:100%;height:auto}pre{white-space:pre-wrap}button{padding:6px 12px}</style>
     <h1>MAVIS Studio evidence</h1><p>Sandbox simulation · ${escapeHtml(snapshot.capturedAt)}</p>
     <p>${escapeHtml(snapshot.explanation)}</p>
+    <p class="caveat">${escapeHtml(studioProvenanceCaveat("en"))}</p>
     <button id="play" type="button" ${frames.length < 2 ? "disabled" : ""}>Play replay</button>
     <main>${sections}</main><script>
     const steps = [...document.querySelectorAll("main > details")];
@@ -111,7 +113,7 @@ export function StudioEvidenceReplay({
   onSound?: (sound: "play" | "pause" | "checkpoint") => void;
   surfaceTheme?: "light" | "dark";
 }) {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
   const isLight = surfaceTheme === "light";
   const [index, setIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -169,6 +171,14 @@ export function StudioEvidenceReplay({
       <p className={isLight ? "text-slate-600" : "text-slate-400"}>
         {frame.totals.pods} pods · {frame.totals.handledRps} req/s {t("handled", "xử lý")} · {frame.totals.droppedRps} req/s {t("dropped", "rơi")}
       </p>
+      {frame.connections.length > 0 && (
+        <p
+          data-testid="studio-replay-provenance-caveat"
+          className={`text-[11px] leading-relaxed ${isLight ? "text-slate-600" : "text-slate-400"}`}
+        >
+          {studioProvenanceCaveat(locale === "vi" ? "vi" : "en")}
+        </p>
+      )}
       {frame.connections.length > 0 && (
         <ul aria-label="Step traffic flows" className="flex flex-wrap gap-1 pt-0.5 font-mono text-[10px]">
           {frame.connections.slice(0, 8).map((conn, idx) => (
@@ -502,6 +512,14 @@ export function StudioSnapshotPreviewCard({
           </div>
         )}
 
+        <p
+          data-testid="studio-snapshot-provenance-caveat"
+          className={`text-[10.5px] leading-relaxed text-muted-foreground ${largeImage ? "px-3" : ""}`}
+        >
+          <span className="font-semibold">{t("Edge evidence: ", "Bằng chứng cạnh: ")}</span>
+          {studioProvenanceCaveat(locale === "vi" ? "vi" : "en")}
+        </p>
+
         {/* Clean Action Footer (no raw sha256 clutter) */}
         <div
           className={`flex flex-wrap items-center justify-end gap-1.5 ${
@@ -586,6 +604,12 @@ export function StudioSnapshotPreviewCard({
                     </span>
                   </div>
                   <p className="mt-1 truncate text-xs text-slate-200">{snapshot.explanation}</p>
+                  <p
+                    data-testid="studio-snapshot-lightbox-provenance-caveat"
+                    className="mt-1 text-[11px] leading-relaxed text-slate-400"
+                  >
+                    {studioProvenanceCaveat(locale === "vi" ? "vi" : "en")}
+                  </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
                   <a

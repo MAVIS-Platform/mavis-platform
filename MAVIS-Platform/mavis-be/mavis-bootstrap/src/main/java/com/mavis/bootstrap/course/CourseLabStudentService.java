@@ -85,6 +85,8 @@ public class CourseLabStudentService {
     private final EvaluationFindingRepository evaluationFindings;
     private final RuntimeConfigurationRepository runtimeConfigurations;
     private final RuntimeSessionRepository runtimeSessions;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator runtimeQueueCoordinator;
     private final RuntimeSessionService runtimeSessionService;
     private final RuntimePlanningService runtimePlanningService;
     private final RuntimeStudioService runtimeStudioService;
@@ -936,6 +938,43 @@ public class CourseLabStudentService {
         }
     }
 
+    /**
+     * Read-only capacity context for Studio Live start rejections. Uses the runtime coordinator when wired;
+     * falls back to count-only metadata for unit slices or partial deployments. Contains no user/secret data.
+     */
+    private Map<String, Object> studioCapacityDetails() {
+        if (runtimeQueueCoordinator != null) {
+            try {
+                return new LinkedHashMap<>(runtimeQueueCoordinator.capacityDetails());
+            } catch (RuntimeException ignored) {
+                // Fall through to the read-only local fallback; never mask the original capacity error.
+            }
+        }
+        long active = 0L;
+        long queued = 0L;
+        try {
+            active = runtimeSessions.countActiveNonSimulated(ACTIVE_SESSION_STATUSES);
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            queued = runtimeSessions.countByExecutionStatusIn(Set.of("QUEUED"));
+        } catch (RuntimeException ignored) {
+        }
+        int maxActive = Math.max(0, maxActiveStudioSessions);
+        int maxQueued = Math.max(0, maxQueuedStudioSessions);
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("activeSessions", active);
+        details.put("maxActiveSessions", maxActive);
+        details.put("availableSlots", maxActive <= 0 ? -1L : Math.max(0L, maxActive - active));
+        details.put("queuedSessions", queued);
+        details.put("maxQueuedSessions", maxQueued);
+        details.put("oldestWaitSeconds", 0L);
+        details.put("allocationMode", maxActive <= 0 ? "ELASTIC_UNCAPPED" : "CAPPED");
+        details.put("atCapacity", maxActive > 0 && active >= maxActive);
+        details.put("queueFull", maxQueued > 0 && queued >= maxQueued);
+        return details;
+    }
+
     private RuntimeSessionResponseDTO startLabStudioSessionLocked(
             UUID workspaceId,
             UUID assignmentId,
@@ -957,8 +996,16 @@ public class CourseLabStudentService {
         if (actor.getId() != null) {
             long globalUserActive = runtimeSessions.countActiveNonSimulatedByUser(actor.getId(), ACTIVE_SESSION_STATUSES);
             if (globalUserActive >= 1) {
+                Map<String, Object> details = studioCapacityDetails();
+                details.put("activeUserSessions", globalUserActive);
+                details.put("maxActiveUserSessions", 1);
+                String activeSessionId = runtimeSessions.findLatestActiveNonSimulatedSessionIdByUser(actor.getId(), ACTIVE_SESSION_STATUSES);
+                if (activeSessionId != null && !activeSessionId.isBlank()) {
+                    details.put("activeSessionId", activeSessionId);
+                }
                 throw new BusinessException(ErrorCode.CONFLICT, "USER_ACTIVE_SESSION_LIMIT",
-                        "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.");
+                        "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.")
+                        .withDetails(details);
             }
             if (userStartCooldownSeconds > 0) {
                 Long lastCreatedEpochSec = runtimeSessions.findLatestNonSimulatedCreatedEpochSecondsByUser(actor.getId());
@@ -976,10 +1023,13 @@ public class CourseLabStudentService {
         if (maxQueuedStudioSessions > 0) {
             long queuedSessions = runtimeSessions.countByExecutionStatusIn(Set.of("QUEUED"));
             if (queuedSessions >= maxQueuedStudioSessions) {
+                Map<String, Object> details = studioCapacityDetails();
+                details.put("queuedSessions", queuedSessions);
+                details.put("maxQueuedSessions", maxQueuedStudioSessions);
                 throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
                         "The Studio Live queue is full (" + queuedSessions
                                 + " sessions waiting). Please retry in a few moments.")
-                        .withDetails(Map.of("queuedSessions", queuedSessions));
+                        .withDetails(details);
             }
         }
 

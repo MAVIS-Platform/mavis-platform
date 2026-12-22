@@ -127,6 +127,8 @@ import {
   type RuntimeDraftStep,
   type RuntimeInput,
 } from "./scenario-suggestions";
+import { classifyScenarioStepTrust, parseScenarioGroundingSummary } from "./studio-authoring-helpers";
+import { ScenarioStepTrustBadge, StudioScenarioPreview } from "./studio-scenario-preview";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useApi, useApiMutation, useApiQuery, usePermission, useSelection } from "@/hooks/use-api";
@@ -1877,6 +1879,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
   const [flowPreset, setFlowPreset] = useState("");
   const [aiGoal, setAiGoal] = useState("");
   const [aiSummary, setAiSummary] = useState("");
+  const [groundingRejectedCount, setGroundingRejectedCount] = useState(0);
   const [generatorMode, setGeneratorMode] = useState<
     "AI_ASSISTED" | "SYSTEM_STATIC" | "LOCAL_STATIC"
   >("LOCAL_STATIC");
@@ -2195,6 +2198,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
 
   const triggerSystemAiGeneration = (explicitGoal?: string, repairSessionId?: string) => {
     if (!snapshotId) return;
+    setGroundingRejectedCount(0);
     generateAiDraft.mutate(
       {
         projectId,
@@ -2207,7 +2211,9 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
         onSuccess: (res) => {
           setGeneratorMode(res.generatorMode);
           setAiModelName(res.aiModelName ?? "");
-          setAiSummary(res.summary);
+          const grounding = parseScenarioGroundingSummary(res.summary);
+          setAiSummary(grounding.summary);
+          setGroundingRejectedCount(grounding.rejectedStepCount);
           if (res.runnableServices?.length) {
             setGeneratedRunnableServices(res.runnableServices);
           }
@@ -2533,6 +2539,24 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
     return Array.from(map.values()).filter((inp) => !inheritedEnvKeys.includes(inp.name));
   }, [steps, inheritedEnvKeys]);
 
+  const scenarioBodyPreviews = useMemo(() => {
+    const previews: Record<number, string> = {};
+    steps.forEach((st, idx) => {
+      if (!["POST", "PUT", "PATCH"].includes(st.method)) return;
+      const ref = st.bodyReference || `${toServiceEnvPrefix(st.service)}_BODY_${idx + 1}`;
+      const fromEnv = environment[ref]?.trim();
+      if (fromEnv) previews[idx] = fromEnv;
+      else {
+        try {
+          previews[idx] = inferStepSampleBody(st.path, st.service, st.method, discoveredEndpoints);
+        } catch {
+          // Preview body is optional; trust warnings still render without it.
+        }
+      }
+    });
+    return previews;
+  }, [steps, environment, discoveredEndpoints]);
+
   const applySuggestions = () => {
     setSelectedScenarioId("");
     edited.current = false;
@@ -2595,7 +2619,12 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
           path,
           status: String(obj["expectedStatus"] ?? 200),
           rationale: savedRationale,
-          source: journeyPhase ? "AI + Static Analysis" : "Saved scenario",
+          source:
+            typeof obj["source"] === "string" && obj["source"].trim()
+              ? obj["source"].trim()
+              : journeyPhase
+                ? "AI + Static Analysis"
+                : "Saved scenario",
           allowClientError:
             typeof obj["allowClientError"] === "boolean" ? obj["allowClientError"] : true,
           ...(journeyPhase ? { journeyPhase } : {}),
@@ -2612,6 +2641,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
     if (parsedSteps.length > 0) {
       setSelectedScenarioId(savedItem.id);
       setScenarioName(savedItem.name);
+      setGroundingRejectedCount(0);
       setSteps(parsedSteps);
       if (Object.keys(newEnv).length > 0) {
         setEnvironment((prev) => ({ ...newEnv, ...prev }));
@@ -2659,10 +2689,10 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
           const bodyRef = item.bodyReference || `${serviceKey}_BODY_${idx + 1}`;
           createdRef = bodyRef;
           defaultBody = inferStepSampleBody(item.path, item.service, upper, discoveredEndpoints);
-          return { ...item, method: upper, bodyReference: bodyRef };
+          return { ...item, method: upper, bodyReference: bodyRef, source: "User edited" };
         }
         const { bodyReference: _removed, ...rest } = item;
-        return { ...rest, method: upper };
+        return { ...rest, method: upper, source: "User edited" };
       }),
     );
     if (createdRef && defaultBody) {
@@ -2973,6 +3003,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
         expectedStatus: Number(step.status),
         allowClientError: step.allowClientError !== false,
         ...(step.journeyPhase ? { journeyPhase: step.journeyPhase } : {}),
+        ...(step.source ? { source: step.source } : {}),
         ...(step.rationale ? { rationale: step.rationale } : {}),
         ...(step.environmentVariables ? { environmentVariables: step.environmentVariables } : {}),
         ...(step.envHeaders?.length ? { envHeaders: step.envHeaders } : {}),
@@ -3379,6 +3410,16 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
               })()}
           </div>
 
+          {steps.length > 0 && (
+            <StudioScenarioPreview
+              steps={steps}
+              detectedEndpoints={discoveredEndpoints}
+              environment={environment}
+              bodyPreviewByStep={scenarioBodyPreviews}
+              groundingRejectedCount={groundingRejectedCount}
+            />
+          )}
+
           {steps.length > 0 &&
             (() => {
               const uniqueEntryServices = Array.from(new Set(steps.map((s) => s.service)));
@@ -3616,6 +3657,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
                         )?.[1]
                       : undefined;
                     const authHeader = envAuthHeader || inlineAuthHeader;
+                    const stepTrust = classifyScenarioStepTrust(st, discoveredEndpoints);
 
                     return (
                       <div key={i} className="rounded-lg border p-3 bg-muted/20 space-y-2">
@@ -3638,6 +3680,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
                               </span>
                             );
                           })()}
+                          <ScenarioStepTrustBadge trust={stepTrust} />
                           <div className="flex items-center">
                             <button
                               type="button"
@@ -3691,6 +3734,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
                                     ? {
                                         ...item,
                                         path: val,
+                                        source: "User edited",
                                         ...(matchedSvc ? { service: matchedSvc } : {}),
                                       }
                                     : item,
@@ -3793,6 +3837,14 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
                             ✕
                           </Button>
                         </div>
+                        {!stepTrust.verified && (
+                          <p
+                            data-testid={`studio-step-unverified-warning-${i + 1}`}
+                            className="pl-1 text-[11px] leading-snug text-amber-800 dark:text-amber-300"
+                          >
+                            {t(stepTrust.messageEn, stepTrust.messageVi)}
+                          </p>
+                        )}
                         {(st.rationale || st.extract) && (
                           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground pl-1">
                             {st.extract &&

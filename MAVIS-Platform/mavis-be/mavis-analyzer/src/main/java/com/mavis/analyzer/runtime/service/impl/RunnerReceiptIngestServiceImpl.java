@@ -329,6 +329,41 @@ public class RunnerReceiptIngestServiceImpl implements RunnerReceiptIngestServic
             }
         }
 
+        // Studio replays the scenario (passed/restore) on the same session. Outcome.scenario only carries the winning
+        // replay, but every replay trace has scenarioStepId stamped from the Runner's accumulated trace-step map.
+        // Treat those traces as scenario traces and exempt the external parent of their single root SERVER span, while
+        // still flagging broken internal parents. This avoids a false PARTIAL when the baseline trace's external root
+        // is absent from the final outcome.scenario step list and the Runner suppressed MISSING_PARENT_SPAN warnings.
+        if (!spans.isEmpty()) {
+            Set<String> spanKeys = new HashSet<>();
+            for (RunnerCorrelatedSpanDTO s : spans) {
+                if (s == null || s.getTraceId() == null || s.getTraceId().isBlank()
+                        || s.getSpanId() == null || s.getSpanId().isBlank()) continue;
+                spanKeys.add((s.getTraceId().trim() + ":" + s.getSpanId().trim()).toLowerCase(Locale.ROOT));
+            }
+            Map<String, List<RunnerCorrelatedSpanDTO>> topLevelByTrace = new LinkedHashMap<>();
+            for (RunnerCorrelatedSpanDTO s : spans) {
+                if (s == null || s.getTraceId() == null || s.getTraceId().isBlank()) continue;
+                String traceKey = s.getTraceId().trim().toLowerCase(Locale.ROOT);
+                if (s.getScenarioStepId() != null && !s.getScenarioStepId().isBlank()) {
+                    scenarioTraceIds.add(traceKey);
+                }
+                if (s.getParentSpanId() == null || s.getParentSpanId().isBlank()) continue;
+                String parentKey = (traceKey + ":" + s.getParentSpanId().trim().toLowerCase(Locale.ROOT));
+                if (!spanKeys.contains(parentKey)) {
+                    topLevelByTrace.computeIfAbsent(traceKey, k -> new ArrayList<>()).add(s);
+                }
+            }
+            for (String traceKey : scenarioTraceIds) {
+                List<RunnerCorrelatedSpanDTO> topLevel = topLevelByTrace.get(traceKey);
+                if (topLevel == null || topLevel.size() != 1) continue;
+                RunnerCorrelatedSpanDTO root = topLevel.get(0);
+                if (isServerSpanKind(root.getKind())) {
+                    externalRootSpanIds.add((traceKey + ":" + root.getParentSpanId().trim().toLowerCase(Locale.ROOT)));
+                }
+            }
+        }
+
         List<ModelElement> baseElements = Collections.emptyList();
         BaseElementResolutionIndex baseIndex = BaseElementResolutionIndex.empty();
         int resolvedSpanCount = 0;
@@ -1714,4 +1749,10 @@ public class RunnerReceiptIngestServiceImpl implements RunnerReceiptIngestServic
         }
         return element;
     }
+    private static boolean isServerSpanKind(String kind) {
+        if (kind == null) return false;
+        String normalized = kind.trim();
+        return "2".equals(normalized) || "SPAN_KIND_SERVER".equalsIgnoreCase(normalized) || "SERVER".equalsIgnoreCase(normalized);
+    }
+
 }

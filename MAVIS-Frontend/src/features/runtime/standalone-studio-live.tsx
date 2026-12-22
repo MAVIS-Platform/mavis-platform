@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Lock, X } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Clock3, Lock, RefreshCw, X } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +31,14 @@ import {
   useStudentLabStudioSessions,
 } from "@/features/workspaces/course-access";
 import { hasPassedInlineQuiz } from "@/features/courses/chapter-quiz-runner";
+import {
+  classifyStudioCapacityError,
+  describeStudioTraceCoverage,
+  getStudioCapacityCopy,
+  getStudioCapacitySnapshotCopy,
+  getStudioTraceCoverageCopy,
+  readStudioCapacitySnapshot,
+} from "./studio-live-status";
 import { expandModuleFlowItems, resolveModuleFlowKind } from "@/features/courses/module-steps";
 import type { OutlineItemData } from "@/features/courses/java-coursera-curriculum-data";
 import { LiveStudioWorkbench, type LiveStudioAuthoringProps } from "./live-studio-workbench";
@@ -265,7 +273,7 @@ function StandaloneStudioContent() {
       typeof details?.["activeSessionId"] === "string" && details["activeSessionId"]
         ? details["activeSessionId"]
         : null;
-    if (normalizedCode === "USER_ACTIVE_SESSION_LIMIT" || /another lab|USER_ACTIVE_SESSION_LIMIT/i.test(rawMessage)) {
+    if (normalizedCode === "USER_ACTIVE_SESSION_LIMIT" || /another lab|USER_ACTIVE_SESSION_LIMIT|already have an active Studio Live session/i.test(rawMessage)) {
       startStudio.reset();
       setConflictActiveSessionId(activeId);
       setVisualError(cause);
@@ -285,6 +293,7 @@ function StandaloneStudioContent() {
     }
     const explicitNonSwallowedCodes = new Set([
       "STUDIO_QUEUE_FULL",
+      "STUDIO_CAPACITY_FULL",
       "SANDBOX_IMAGE_MISSING",
       "PREFLIGHT_FAILED",
       "RUNTIME_QUIZ_REQUIRED",
@@ -295,7 +304,8 @@ function StandaloneStudioContent() {
       "WORKSPACE_ARCHIVED",
       "PREREQUISITE_LOCKED",
     ]);
-    if (normalizedCode && explicitNonSwallowedCodes.has(normalizedCode)) {
+    if ((normalizedCode && explicitNonSwallowedCodes.has(normalizedCode))
+      || /Studio Live queue is full|STUDIO_CAPACITY_FULL|all .*Studio.*slots are busy/i.test(rawMessage)) {
       startStudio.reset();
       setVisualError(cause);
       return;
@@ -707,6 +717,93 @@ function StandaloneStudioContent() {
       studioStateQuery.data?.executionStatus === "COMPLETED" &&
         studioStateQuery.data?.receiptDigest,
     );
+
+  // Trace coverage is shown from Runner/API-reported traceStatus when available; without it we only
+  // report real telemetry counts and an explicit UNKNOWN state (never a fabricated coverage %).
+  const traceCoverage = describeStudioTraceCoverage(studioStateQuery.data);
+  const traceCoverageCopy = getStudioTraceCoverageCopy(
+    traceCoverage,
+    locale === "vi" ? "vi" : "en",
+  );
+  const showTraceCoverage =
+    !isAuthorMode &&
+    client.mode === "backend" &&
+    !studentQuizLocked &&
+    Boolean(activeSessionId) &&
+    Boolean(studioStateQuery.data) &&
+    (traceCoverage.status !== "UNKNOWN" ||
+      traceCoverage.telemetrySpanCount !== null ||
+      traceCoverage.capturedSpanCount !== null ||
+      (traceCoverage.observedPairCount ?? 0) > 0);
+  const tracePillClass =
+    traceCoverageCopy.tone === "good"
+      ? "border-emerald-300/70 bg-emerald-50/70 text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/35 dark:text-emerald-200"
+      : traceCoverageCopy.tone === "warn"
+        ? "border-amber-300/80 bg-amber-50/80 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-100"
+        : traceCoverageCopy.tone === "bad"
+          ? "border-rose-300/80 bg-rose-50/80 text-rose-800 dark:border-rose-800/60 dark:bg-rose-950/35 dark:text-rose-200"
+          : "border-border bg-card text-muted-foreground";
+
+  // Read-only capacity snapshot on studioState (backend fields optional; fallback to older fields).
+  const liveCapacitySnapshot = readStudioCapacitySnapshot(studioStateQuery.data);
+  const capacitySnapshotCopy = getStudioCapacitySnapshotCopy(
+    liveCapacitySnapshot,
+    locale === "vi" ? "vi" : "en",
+  );
+  const showCapacitySnapshot = Boolean(
+    liveCapacitySnapshot &&
+      capacitySnapshotCopy &&
+      (liveCapacitySnapshot.atCapacity ||
+        liveCapacitySnapshot.queueFull ||
+        (liveCapacitySnapshot.queuedSessions ?? 0) > 0 ||
+        (liveCapacitySnapshot.queuePosition ?? 0) > 0),
+  );
+  const capacityNotice =
+    classifyStudioCapacityError(visualError) ??
+    (!visualError ? classifyStudioCapacityError(startStudio.error) : null);
+  const capacityCopy = getStudioCapacityCopy(
+    capacityNotice,
+    locale === "vi" ? "vi" : "en",
+    {
+      cooldownRemainingSec,
+      isRetrying: startStudio.isPending,
+      snapshot: liveCapacitySnapshot,
+    },
+  );
+  const otherActiveSession = (projectSessions.data ?? []).find(
+    (item) =>
+      item.assignmentId !== assignmentId &&
+      activeSessionStatuses.has((item.executionStatus ?? "").toUpperCase()),
+  );
+  const conflictTargetSessionId = conflictActiveSessionId ?? otherActiveSession?.id ?? null;
+  const stopOldStudioSession = (targetSessionId: string) => {
+    if (!targetSessionId || stopRuntime.isPending) return;
+    void (async () => {
+      await stopRuntime
+        .mutateAsync({ sessionId: targetSessionId, action: "cancel" })
+        .catch(() => undefined);
+      setVisualError(null);
+      setConflictActiveSessionId(null);
+      setCooldownRemainingSec(0);
+      void projectSessions.refetch();
+      void labSessions.refetch();
+    })();
+  };
+  const retryStudioStart = () => {
+    if (cooldownRemainingSec > 0 || startStudio.isPending) return;
+    setVisualError(null);
+    setConflictActiveSessionId(null);
+    startStudio.reset();
+    void labSessions.refetch();
+    void projectSessions.refetch();
+    startStudio.mutate(undefined, {
+      onSuccess: (created) => {
+        if (created?.id) selectSession(created.id);
+        void labSessions.refetch();
+      },
+      onError: handleStartStudioError,
+    });
+  };
 
   const endpointOptions = useMemo(
     () =>
@@ -2493,6 +2590,71 @@ function StandaloneStudioContent() {
 
       {!isAuthorMode && !studentQuizLocked && (
         <>
+          {showCapacitySnapshot && capacitySnapshotCopy && liveCapacitySnapshot && (
+            <details className="relative shrink-0" data-testid="studio-capacity-indicator">
+              <summary
+                title={capacitySnapshotCopy.detail}
+                className={`inline-flex h-8 cursor-pointer list-none items-center gap-1 rounded-lg border px-2 text-[11px] font-medium [&::-webkit-details-marker]:hidden ${
+                  capacitySnapshotCopy.tone === "warn"
+                    ? "border-amber-300/80 bg-amber-50/80 text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/35 dark:text-amber-100"
+                    : "border-border bg-card text-muted-foreground"
+                }`}
+              >
+                <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden xl:inline">{capacitySnapshotCopy.label}</span>
+                <span className="xl:hidden">
+                  {liveCapacitySnapshot.queuePosition ? `#${liveCapacitySnapshot.queuePosition}` : liveCapacitySnapshot.atCapacity ? "Full" : liveCapacitySnapshot.queuedSessions ?? "Slots"}
+                </span>
+              </summary>
+              <div
+                role="status"
+                data-testid="studio-capacity-popover"
+                className="absolute right-0 top-9 z-50 w-72 max-w-[85vw] space-y-1 rounded-lg border border-border bg-card p-3 text-left text-xs text-foreground shadow-lg"
+              >
+                <p className="font-semibold">{t("Studio capacity", "Sức chứa Studio")}</p>
+                <p className="text-muted-foreground">{capacitySnapshotCopy.detail}</p>
+                {liveCapacitySnapshot.allocationMode && (
+                  <p className="font-mono text-[10px] text-muted-foreground">
+                    {liveCapacitySnapshot.allocationMode}
+                    {liveCapacitySnapshot.queueFull ? " · queue full" : ""}
+                  </p>
+                )}
+              </div>
+            </details>
+          )}
+          {showTraceCoverage && (
+            <details className="relative shrink-0" data-testid="studio-trace-coverage-indicator">
+              <summary
+                title={traceCoverageCopy.label}
+                className={`inline-flex h-8 cursor-pointer list-none items-center gap-1 rounded-lg border px-2 text-[11px] font-medium [&::-webkit-details-marker]:hidden ${tracePillClass}`}
+              >
+                <Activity className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden lg:inline">{traceCoverageCopy.shortLabel}</span>
+                <span className="lg:hidden">{traceCoverage.status}</span>
+              </summary>
+              <div
+                role="status"
+                data-testid="studio-trace-coverage-popover"
+                className="absolute right-0 top-9 z-50 w-80 max-w-[85vw] space-y-1.5 rounded-lg border border-border bg-card p-3 text-left text-xs text-foreground shadow-lg"
+              >
+                <p className="font-semibold">{traceCoverageCopy.label}</p>
+                <p className="leading-relaxed text-muted-foreground">{traceCoverageCopy.explanation}</p>
+                {traceCoverageCopy.countsText && (
+                  <p className="font-mono text-[11px] text-foreground">{traceCoverageCopy.countsText}</p>
+                )}
+                <p className="font-mono text-[10px] text-muted-foreground">
+                  traceStatus: {traceCoverage.rawStatus ?? t("not reported", "chưa báo cáo")}
+                  {traceCoverage.evidenceStatus ? ` · evidenceStatus: ${traceCoverage.evidenceStatus}` : ""}
+                  {traceCoverage.traceQuality ? ` · ${traceCoverage.traceQuality}` : ""}
+                </p>
+                {traceCoverage.warnings.length > 0 && (
+                  <p className="text-[10.5px] leading-relaxed text-amber-800 dark:text-amber-200">
+                    {traceCoverage.warnings.slice(0, 2).join(" · ")}
+                  </p>
+                )}
+              </div>
+            </details>
+          )}
           {!canManage && studioModuleNav.prev && (
             <Button
               asChild
@@ -2702,68 +2864,123 @@ function StandaloneStudioContent() {
         </header>
       )}
 
-      {/* Error strips if any mutation fails (suppress duplicate strip when full-screen initialLoadError is already shown) */}
-      {(autoStudio.error || (!isAuthorMode && Boolean(visualError)) || (startStudio.error && !activeSessionId && !initialLoadError)) && (
+      {/* Friendly capacity state: slot/queue/active-session/cooldown limits are not raw errors. */}
+      {capacityCopy && capacityNotice && (
+        <section
+          role="status"
+          aria-live="polite"
+          data-testid="studio-capacity-notice"
+          data-capacity-kind={capacityNotice.kind}
+          className="shrink-0 border-b border-amber-300/70 bg-amber-50/80 px-4 py-2.5 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+        >
+          <div className="mx-auto flex max-w-5xl flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Clock3 className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+              <div className="min-w-0 space-y-1">
+                <h2 className="text-[13px] font-semibold leading-snug">{capacityCopy.title}</h2>
+                <p className="text-xs leading-relaxed text-amber-950/85 dark:text-amber-100/85">{capacityCopy.body}</p>
+                {capacityCopy.metrics.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    {capacityCopy.metrics.map((metric) => (
+                      <span
+                        key={metric.label}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-300/70 bg-background/70 px-2 py-0.5 text-[11px] text-foreground"
+                      >
+                        <span className="text-muted-foreground">{metric.label}:</span>
+                        <span className="font-mono font-semibold">{metric.value}</span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {capacityCopy.hint && (
+                  <p className="text-[11px] leading-relaxed text-amber-900/75 dark:text-amber-100/70">{capacityCopy.hint}</p>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {capacityNotice.kind === "USER_ACTIVE" && conflictTargetSessionId && capacityCopy.stopOldLabel && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 px-2.5 text-xs"
+                  disabled={stopRuntime.isPending}
+                  onClick={() => stopOldStudioSession(conflictTargetSessionId)}
+                >
+                  {stopRuntime.isPending
+                    ? t("Stopping old session…", "Đang hủy phiên cũ…")
+                    : capacityCopy.stopOldLabel}
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-8 px-2.5 text-xs"
+                disabled={capacityCopy.retryDisabled || startStudio.isPending}
+                onClick={retryStudioStart}
+              >
+                <RefreshCw className="mr-1 size-3.5" aria-hidden="true" />
+                {capacityCopy.retryLabel}
+              </Button>
+              <button
+                type="button"
+                onClick={() => {
+                  setVisualError(null);
+                  setConflictActiveSessionId(null);
+                  startStudio.reset();
+                }}
+                className="rounded-md p-1.5 text-amber-900/80 hover:bg-amber-200/50 dark:text-amber-100/80 dark:hover:bg-amber-800/40"
+                aria-label={capacityCopy.dismissLabel}
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Non-capacity error strips (suppress duplicate strip when full-screen initialLoadError is already shown) */}
+      {!capacityNotice &&
+        (autoStudio.error ||
+          (!isAuthorMode && Boolean(visualError)) ||
+          (startStudio.error && !activeSessionId && !initialLoadError)) && (
         <div
           role="alert"
           className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
         >
           {autoStudio.error && <ErrorState error={autoStudio.error} />}
-          {!isAuthorMode && Boolean(visualError) && (() => {
-            const otherActiveSession = (projectSessions.data ?? []).find(
-              (item) =>
-                item.assignmentId !== assignmentId &&
-                activeSessionStatuses.has((item.executionStatus ?? "").toUpperCase()),
-            );
-            const targetStopSessionId = conflictActiveSessionId ?? otherActiveSession?.id ?? null;
-            return (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
-                <span>
-                  {cooldownRemainingSec > 0
-                    ? locale === "vi"
-                      ? `Đợi ${cooldownRemainingSec} giây để chạy phiên mới.`
-                      : `Wait ${cooldownRemainingSec}s before launching again.`
-                    : getLocalizedErrorMessage(visualError, locale)}
-                </span>
-                <div className="flex items-center gap-2">
-                  {targetStopSessionId && (
-                    <button
-                      type="button"
-                      disabled={stopRuntime.isPending}
-                      onClick={() => {
-                        void (async () => {
-                          await stopRuntime
-                            .mutateAsync({ sessionId: targetStopSessionId, action: "cancel" })
-                            .catch(() => undefined);
-                          setVisualError(null);
-                          setConflictActiveSessionId(null);
-                          void projectSessions.refetch();
-                          void labSessions.refetch();
-                        })();
-                      }}
-                      className="rounded border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-destructive/25 disabled:opacity-50"
-                    >
-                      {stopRuntime.isPending
-                        ? t("Stopping old session…", "Đang hủy phiên cũ…")
-                        : t("Stop old session", "Hủy phiên cũ")}
-                    </button>
-                  )}
+          {!isAuthorMode && Boolean(visualError) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
+              <span>{getLocalizedErrorMessage(visualError, locale)}</span>
+              <div className="flex items-center gap-2">
+                {conflictTargetSessionId && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setVisualError(null);
-                      setConflictActiveSessionId(null);
-                      startStudio.reset();
-                    }}
-                    className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
-                    aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
+                    disabled={stopRuntime.isPending}
+                    onClick={() => stopOldStudioSession(conflictTargetSessionId)}
+                    className="rounded border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-destructive/25 disabled:opacity-50"
                   >
-                    ×
+                    {stopRuntime.isPending
+                      ? t("Stopping old session…", "Đang hủy phiên cũ…")
+                      : t("Stop old session", "Hủy phiên cũ")}
                   </button>
-                </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisualError(null);
+                    setConflictActiveSessionId(null);
+                    startStudio.reset();
+                  }}
+                  className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
+                  aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
+                >
+                  ×
+                </button>
               </div>
-            );
-          })()}
+            </div>
+          )}
           {!visualError && startStudio.error && !activeSessionId && !initialLoadError && (
             <ErrorState error={startStudio.error} />
           )}
@@ -2952,6 +3169,27 @@ function StandaloneStudioContent() {
             </div>
           )
         ) : (
+          <>
+          {showTraceCoverage && traceCoverage.status !== "COMPLETE" && traceCoverage.status !== "UNKNOWN" && (
+            <div
+              role="status"
+              data-testid="studio-trace-coverage-banner"
+              className={`flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-3 py-1.5 text-[11px] leading-relaxed ${
+                traceCoverageCopy.tone === "warn"
+                  ? "border-amber-300/70 bg-amber-50/80 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
+                  : traceCoverageCopy.tone === "bad"
+                    ? "border-rose-300/70 bg-rose-50/80 text-rose-950 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-100"
+                    : "border-border bg-muted/40 text-muted-foreground"
+              }`}
+            >
+              <Activity className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="shrink-0 font-semibold">{traceCoverageCopy.label}</span>
+              <span className="min-w-0 flex-1 text-muted-foreground">{traceCoverageCopy.explanation}</span>
+              {traceCoverageCopy.countsText && (
+                <span className="shrink-0 font-mono text-[10.5px]">{traceCoverageCopy.countsText}</span>
+              )}
+            </div>
+          )}
           <LiveStudioWorkbench
             standalone
             standaloneHeader={{ left: headerLeft, right: headerRight }}
@@ -2961,16 +3199,7 @@ function StandaloneStudioContent() {
             projectName={!isAuthorMode ? labTitle || undefined : undefined}
             onSelectSession={selectSession}
             onStartSession={isAuthorMode ? undefined : () => {
-              if (cooldownRemainingSec > 0 || startStudio.isPending) return;
-              setVisualError(null);
-              setConflictActiveSessionId(null);
-              startStudio.mutate(undefined, {
-                onSuccess: (created) => {
-                  if (created?.id) selectSession(created.id);
-                  void labSessions.refetch();
-                },
-                onError: handleStartStudioError,
-              });
+              retryStudioStart();
             }}
             starting={isAuthorMode ? false : startStudio.isPending || cooldownRemainingSec > 0}
             hideSwitchToSandbox
@@ -2980,6 +3209,7 @@ function StandaloneStudioContent() {
             authoring={authoringProps}
             missionCard={missionCardProps}
           />
+          </>
         )}
       </main>
       {exportModalOpen && assignment && (

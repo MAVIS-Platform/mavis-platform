@@ -1,4 +1,5 @@
 import type { Response } from "@/lib/api/contracts";
+import { studioProvenanceCaveat } from "./studio-live-status";
 
 type Studio = Response<"studioState">;
 
@@ -30,6 +31,10 @@ export type SmartSnapshotPlan = {
   /** At most three headline KPIs for the image; the full stats list stays available to other surfaces. */
   imageStats: SmartSnapshotStat[];
   suggestedNote: string;
+  /** Explicit trust caveat carried by the note and evidence metadata. Never says config/AI edges are proven. */
+  provenanceCaveat: string;
+  /** Whether focus expansion used runtime-observed edges, config-only topology links, or just targets. */
+  focusEvidence: "observed" | "config-only" | "target-only" | "none";
 };
 
 export type SmartSnapshotOverlay = Pick<
@@ -232,6 +237,24 @@ export function buildSmartSnapshotPlan(
     const probeRps = probe?.sentRps ?? probe?.rps ?? null;
   const exerciseType = detectExerciseType(data, options?.authoringExerciseType);
 
+  // Only telemetry serviceGraph/interactions are runtime-observed proof. Topology connections are
+  // authored/deployment configuration; they may guide camera focus, but must never be called proven.
+  const observedTracePairs = new Set<string>();
+  for (const sg of data.telemetry?.serviceGraph ?? []) {
+    if (sg.client && sg.server && sg.client !== sg.server) observedTracePairs.add(`${sg.client}->${sg.server}`);
+  }
+  for (const edge of data.telemetry?.interactions ?? []) {
+    if (edge.fromService && edge.toService && edge.fromService !== edge.toService) {
+      observedTracePairs.add(`${edge.fromService}->${edge.toService}`);
+    }
+  }
+  const configuredTracePairs = new Set<string>();
+  for (const conn of data.topology?.connections ?? []) {
+    if (conn.from && conn.to && conn.from !== conn.to && !observedTracePairs.has(`${conn.from}->${conn.to}`)) {
+      configuredTracePairs.add(`${conn.from}->${conn.to}`);
+    }
+  }
+
   const liveErrPct =
     probe?.errorRatePercent ??
     (typeof lastConfirmed?.result?.metricsAfter?.["errorRatePercent"] === "number"
@@ -277,7 +300,7 @@ export function buildSmartSnapshotPlan(
     }
     if (parts.length > 0) {
       autoCheckSummary = {
-        text: `${t("Auto-check", "Tự kiểm tra")}: ${parts.join(" · ")}`,
+        text: `${t("Auto-check", "Tự kiểm tra")} (${t("runtime-observed", "quan sát runtime")}): ${parts.join(" · ")}`,
         passed: Boolean(evaluation.passed),
       };
     }
@@ -689,10 +712,17 @@ export function buildSmartSnapshotPlan(
         edgeFrom && edgeTo
           ? (data.telemetry?.serviceGraph ?? []).find((sg) => sg.client === edgeFrom && sg.server === edgeTo)
           : undefined;
-      const edgeLabel =
-        edgeFrom && edgeTo
-          ? `${edgeFrom} → ${edgeTo} (${edgeSg ? (edgeSg.errorRatePercent >= 5 ? `${Math.round(edgeSg.errorRatePercent)}% err` : "OK") : allUp ? "LIVE" : "DOWN"})`
-          : "—";
+      const edgeConfiguredOnly =
+        Boolean(edgeFrom && edgeTo) && configuredTracePairs.has(`${edgeFrom}->${edgeTo}`);
+      // An edge that is absent from the runtime trace is never labelled LIVE/OK: topology-only links
+      // are config, and a required trace edge without observation is explicitly "not observed".
+      const edgeLabel = edgeFrom && edgeTo
+        ? edgeSg
+          ? `${edgeFrom} → ${edgeTo} (${edgeSg.errorRatePercent >= 5 ? `${Math.round(edgeSg.errorRatePercent)}% err` : "OK"})`
+          : edgeConfiguredOnly
+            ? `${edgeFrom} → ${edgeTo} (${t("config only · not trace-observed", "chỉ cấu hình · chưa thấy trace")})`
+            : `${edgeFrom} → ${edgeTo} (${t("trace not observed", "chưa thấy trace")})`
+        : "—";
 
       stats = [
         {
@@ -713,7 +743,7 @@ export function buildSmartSnapshotPlan(
         {
           label: t("Trace Path / p95", "Đường gọi / p95"),
           value: `${edgeLabel} · ${fmtNum(liveP95Ms, 0) ?? "—"} ms`,
-          tone: edgeSg && edgeSg.errorRatePercent >= 5 ? "bad" : "neutral",
+          tone: edgeSg && edgeSg.errorRatePercent >= 5 ? "bad" : edgeSg ? "neutral" : "warn",
         },
       ];
     }
@@ -1007,12 +1037,26 @@ export function buildSmartSnapshotPlan(
   }
 
   const focusServices = uniqueValidServices(focusCandidates, known).slice(0, 5);
-  const focusSummary =
+  const focusSet = new Set(focusServices);
+  const focusUsesObserved = [...observedTracePairs].some((pair) => {
+    const [from, to] = pair.split("->");
+    return Boolean(from && to && focusSet.has(from) && focusSet.has(to));
+  });
+  const focusUsesConfigOnly = [...configuredTracePairs].some((pair) => {
+    const [from, to] = pair.split("->");
+    return Boolean(from && to && focusSet.has(from) && focusSet.has(to));
+  });
+  const focusSummaryBase =
     focusServices.length === 0
       ? t(`Full topology (${known.size} services)`, `Toàn cảnh (${known.size} dịch vụ)`)
       : focusServices.length === 1
         ? `Focus: ${focusServices[0]}`
         : `Focus: ${focusServices[0]} (+${focusServices.length - 1})`;
+  const focusSummary = focusUsesConfigOnly
+    ? `${focusSummaryBase} · ${t("config link only · not trace-proven", "chỉ liên kết cấu hình · chưa có trace")}`
+    : focusSummaryBase;
+  const focusEvidence: SmartSnapshotPlan["focusEvidence"] =
+    focusServices.length === 0 ? "none" : focusUsesConfigOnly ? "config-only" : focusUsesObserved ? "observed" : "target-only";
 
   // Image copy uses one clear caption and at most three headline KPIs, so a lecturer can grade
   // each frame at a glance without reading four cramped cards. The detailed stats model is unchanged.
@@ -1056,9 +1100,10 @@ export function buildSmartSnapshotPlan(
     imageStats = pickStats(0, 1, 3);
   }
 
+  const provenanceCaveat = studioProvenanceCaveat(isVi ? "vi" : "en");
   const suggestedNote = `[${badge}] ${stats
     .map((item) => `${item.label}: ${item.value}`)
-    .join(" · ")}${autoCheckSummary ? ` · ${autoCheckSummary.text}` : ""}`;
+    .join(" · ")}${autoCheckSummary ? ` · ${autoCheckSummary.text}` : ""}\n${provenanceCaveat}`;
 
   return {
     exerciseType,
@@ -1072,6 +1117,8 @@ export function buildSmartSnapshotPlan(
     actionLabel,
     imageStats,
     suggestedNote,
+    provenanceCaveat,
+    focusEvidence,
   };
 }
 

@@ -373,13 +373,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                         }
                     }
                     await CheckpointAsync("RUNNING", 2, effectiveCt);
-                    if (definition.InteractiveStudio && studio is not null)
-                    {
-                        // The lifecycle runs the initial scenario after readiness; publishing the fast baseline right here
-                        // (before that scenario) gives the UI its first observedAt within ~1s of LIVE instead of waiting
-                        // for the scenario + stats/trace sweep. Failure is swallowed inside the helper.
-                        await PublishFastStudioBaselineSafeAsync(effectiveCt);
-                    }
+                    // Do not publish telemetry here: the lifecycle runs the initial baseline scenario before
+                    // ExecuteInfrastructureActionsAsync, so a frame from readiness would precede baseline evidence.
                     return;
                 }
                 await Task.Delay(500, effectiveCt);
@@ -457,8 +452,9 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     {
         if (definition.InteractiveStudio) {
             if (studio is null) throw new RuntimeStageException("STUDIO_REQUIRES_MANAGED_RUNNER");
-            // Fast first frame right after the RUNNING checkpoint: only `compose ps` (no docker stats / logs / trace
-            // sweep) so the UI gets observedAt within ~1s. The regular telemetry loop fills metrics/traces moments later.
+            // Fast first frame after the initial baseline scenario: only `compose ps` (no docker stats / logs / trace
+            // sweep) so the UI gets observedAt quickly without publishing pre-baseline state. The regular telemetry loop
+            // fills metrics/traces moments later.
             await PublishFastStudioBaselineSafeAsync(ct);
             using var telemetryStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var probeName = ResourceProject + "-probe";

@@ -826,9 +826,14 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
                     String activeSessionId = runtimeSessionRepository.findLatestActiveNonSimulatedSessionIdByUser(userId, ACTIVE_REATTACH_STATUSES);
                     BusinessException ex = new BusinessException(ErrorCode.CONFLICT, "USER_ACTIVE_SESSION_LIMIT",
                             "You already have an active Studio Live session running in another Lab. Stop or finish it before starting a new one.");
+                    Map<String, Object> details = new LinkedHashMap<>();
                     if (activeSessionId != null && !activeSessionId.isBlank()) {
-                        ex = ex.withDetails(Map.of("activeSessionId", activeSessionId));
+                        details.put("activeSessionId", activeSessionId);
                     }
+                    details.put("activeUserSessions", activeByUser);
+                    details.put("maxActiveUserSessions", 1);
+                    if (runtimeQueueCoordinator != null) details.putAll(runtimeQueueCoordinator.capacityDetails());
+                    ex = ex.withDetails(details);
                     throw ex;
                 }
                 if (userStartCooldownSeconds > 0) {
@@ -849,9 +854,13 @@ public class RuntimeSessionServiceImpl implements RuntimeSessionService {
                 if (maxQueued > 0) {
                     long queuedSessions = runtimeQueueCoordinator.countQueuedSessions();
                     if (queuedSessions >= maxQueued) {
+                        Map<String, Object> details = new LinkedHashMap<>();
+                        details.put("queuedSessions", queuedSessions);
+                        details.put("maxQueuedSessions", maxQueued);
+                        details.putAll(runtimeQueueCoordinator.capacityDetails());
                         throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_QUEUE_FULL",
                                 "The Studio Live queue is full (" + queuedSessions + " sessions waiting). Please retry in a few moments.")
-                                .withDetails(Map.of("queuedSessions", queuedSessions));
+                                .withDetails(details);
                     }
                 }
             }

@@ -34,6 +34,13 @@ import {
 } from "./studio-three-stage";
 import { parseMemoryMiB, summarizeServiceStats } from "./live-sandbox-parity";
 import { classifyStaticStudioEdge, computeMultiTargetBlastRadius, type StaticEdgeVisualKind } from "./studio-authoring-helpers";
+import { StudioEdgeEvidenceTooltip, StudioProvenanceLegend } from "./studio-provenance-legend";
+import {
+  buildStudioEdgeEvidence,
+  clampStudioTooltipPosition,
+  measureStudioBadgeWidth,
+  type StudioEdgeEvidence,
+} from "./studio-provenance";
 import {
   createStudioEdgeGraphHold,
   createStudioEdgeHealthTracker,
@@ -1207,6 +1214,42 @@ export const StudioObservability = memo(function StudioObservability({
   const isLight = !styleCfg.isDark;
   const { t } = useLocale();
   const { locale } = useLocale();
+  const canvasWrapRef = useRef<HTMLDivElement>(null);
+  const [edgeTooltip, setEdgeTooltip] = useState<{
+    key: string;
+    x: number;
+    y: number;
+    evidence: StudioEdgeEvidence;
+  } | null>(null);
+  const hideEdgeTooltip = useCallback((key?: string) => {
+    setEdgeTooltip((prev) => (!prev || (key !== undefined && prev.key !== key) ? prev : null));
+  }, []);
+  const showEdgeTooltipAt = useCallback(
+    (key: string, evidence: StudioEdgeEvidence, clientX: number, clientY: number) => {
+      const rect = canvasWrapRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      setEdgeTooltip({ key, x: clientX - rect.left, y: clientY - rect.top, evidence });
+    },
+    [],
+  );
+  const showEdgeTooltipForElement = useCallback(
+    (key: string, evidence: StudioEdgeEvidence, element: Element) => {
+      const wrap = canvasWrapRef.current;
+      if (!wrap) return;
+      const wrapRect = wrap.getBoundingClientRect();
+      const elRect = element.getBoundingClientRect();
+      const x =
+        elRect.width > 0 && elRect.height > 0
+          ? elRect.left + elRect.width / 2 - wrapRect.left
+          : wrapRect.width / 2;
+      const y =
+        elRect.width > 0 && elRect.height > 0
+          ? elRect.top + elRect.height / 2 - wrapRect.top
+          : wrapRect.height / 2;
+      setEdgeTooltip({ key, x, y, evidence });
+    },
+    [],
+  );
   const [view, setView] = useState<"2D" | "3D">(defaultView);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("LAYERED");
   const [snapToGrid, setSnapToGrid] = useState(true);
@@ -2066,6 +2109,10 @@ export const StudioObservability = memo(function StudioObservability({
         isSevered: edgeSevered,
         isDegraded: edgeDegraded,
         speedSec: rpsSpeedSec,
+        originLayer: "RUNTIME_OBSERVED",
+        evidenceBasis: span ? "OTEL_SPAN_PAIR" : sg ? "OTEL_SERVICE_GRAPH" : "OTEL_INTERACTION",
+        httpStatus: typeof status === "number" ? status : undefined,
+        errorRatePercent: sg?.errorRatePercent,
       });
     });
 
@@ -2116,6 +2163,9 @@ export const StudioObservability = memo(function StudioObservability({
         isSevered: edgeSevered,
         isDegraded: edgeDegraded,
         speedSec: rpsSpeedSec,
+        originLayer: "RUNTIME_OBSERVED",
+        evidenceBasis: "OTEL_SERVICE_GRAPH",
+        errorRatePercent: sg.errorRatePercent,
       });
     });
 
@@ -2219,9 +2269,11 @@ export const StudioObservability = memo(function StudioObservability({
         isSevered: targetStopped,
         isDegraded: isImpactBlastEdge && !targetStopped,
         uncertain: provenanceKind === "unverified",
+        provenanceKind,
         resolutionStatus: edge.resolutionStatus,
         evidenceBasis: edge.evidenceBasis,
         originLayer: edge.originLayer,
+        serverMatch: edge.serverMatch,
       });
     }
 
@@ -2915,6 +2967,7 @@ export const StudioObservability = memo(function StudioObservability({
 
       {/* Interactive 2D/3D Studio Canvas (Real Three.js WebGL 3D when view === "3D" + crisp 2D SVG) */}
       <div
+        ref={canvasWrapRef}
         className={
           canvasOnly
             ? "relative flex min-h-0 flex-1 overflow-hidden"
@@ -3282,22 +3335,11 @@ export const StudioObservability = memo(function StudioObservability({
               );
             })()}
 
-          {/* Legend & Viewport Metadata (hidden in clean canvasOnly mode) */}
+          {/* Viewport metadata (the HTML provenance legend above is visible in 2D, 3D and canvasOnly) */}
           {!canvasOnly && (
-            <>
-              <text x="20" y="26" fill="currentColor" fontSize="12">
-                {t("Static dependencies (dashed)")}
-              </text>
-              <text x="20" y="44" fill="currentColor" fontSize="12">
-                {t("Observed runtime (solid)")}
-              </text>
-              <text x="1180" y="26" fill="currentColor" fontSize="12" textAnchor="end">
-                {view}
-              </text>
-              <text x="1180" y="44" fill="currentColor" fontSize="10" opacity="0.5" textAnchor="end">
-                {layoutMode} · {Math.round(zoom * 100)}%
-              </text>
-            </>
+            <text x="1180" y="644" fill="currentColor" fontSize="10" opacity="0.55" textAnchor="end">
+              {view} · {layoutMode} · {Math.round(zoom * 100)}%
+            </text>
           )}
 
           {/* Static Dependency Edges + Observed Traffic + Interactive 2D/3D Service Blocks */}
@@ -3370,14 +3412,46 @@ export const StudioObservability = memo(function StudioObservability({
                       : null;
             const showProvenanceBadge = !targetStopped && !isRequiredStaticEdge && Boolean(provenanceLabel);
             const isInteractiveStaticEdge = Boolean(onSelectEdge || (configuredEdges && onDisconnect));
+            const staticEvidence = buildStudioEdgeEvidence(
+              {
+                kind: provenance,
+                from: edge.from,
+                to: edge.to,
+                fromLabel: nodeNames?.[edge.from],
+                toLabel: nodeNames?.[edge.to],
+                protocol: edge.protocol,
+                originLayer: edge.originLayer,
+                resolutionStatus: edge.resolutionStatus,
+                uncertain: edge.uncertain,
+                evidenceBasis: edge.evidenceBasis,
+                serverMatch: edge.serverMatch,
+                configured: Boolean(configuredEdges),
+              },
+              locale,
+            );
+            const staticEdgeTooltipKey = `static:${edge.id}`;
+            const staticBadgeWidth = provenanceLabel
+              ? measureStudioBadgeWidth(provenanceLabel, {
+                  fontSizePx: 9.5,
+                  bold: true,
+                  horizontalPadding: 20,
+                })
+              : 0;
             return (
               <g key={edge.id}
                 data-studio-edge-from={edge.from} data-studio-edge-to={edge.to}
-                role={isInteractiveStaticEdge ? "button" : undefined}
-                tabIndex={isInteractiveStaticEdge ? 0 : undefined}
-                aria-label={isInteractiveStaticEdge ? `${nodeNames?.[edge.from] ?? edge.from} → ${nodeNames?.[edge.to] ?? edge.to}` : undefined}
+                role={isInteractiveStaticEdge ? "button" : "group"}
+                tabIndex={0}
+                aria-label={staticEvidence.ariaLabel}
+                onPointerEnter={(event) => showEdgeTooltipAt(staticEdgeTooltipKey, staticEvidence, event.clientX, event.clientY)}
+                onPointerLeave={() => hideEdgeTooltip(staticEdgeTooltipKey)}
+                onFocus={(event) => showEdgeTooltipForElement(staticEdgeTooltipKey, staticEvidence, event.currentTarget)}
+                onBlur={() => hideEdgeTooltip(staticEdgeTooltipKey)}
                 onPointerDown={(event) => { if (isInteractiveStaticEdge && event.button === 0) event.stopPropagation(); }}
-                onClick={() => {
+                onClick={(event) => {
+                  if (event.clientX || event.clientY) {
+                    showEdgeTooltipAt(staticEdgeTooltipKey, staticEvidence, event.clientX, event.clientY);
+                  }
                   if (onSelectEdge) {
                     onSelectEdge({ id: edge.id, from: edge.from, to: edge.to });
                     return;
@@ -3385,6 +3459,10 @@ export const StudioObservability = memo(function StudioObservability({
                   if (configuredEdges && onDisconnect) setSelectedWire({ from: edge.from, to: edge.to });
                 }}
                 onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    hideEdgeTooltip(staticEdgeTooltipKey);
+                    return;
+                  }
                   if (!isInteractiveStaticEdge) return;
                   if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
@@ -3395,15 +3473,16 @@ export const StudioObservability = memo(function StudioObservability({
                     }
                   }
                 }}
-                className="cursor-pointer outline-none"
+                className="group cursor-pointer outline-none"
               >
-                <title>{configuredEdges ? "Configured route, awaiting observed traces" : "Static dependency"} · {provenance} · {edge.protocol}</title>
-                {isInteractiveStaticEdge && <path d={staticPathD} fill="none"
-                  stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />}
+                <title>{staticEvidence.title}</title>
+                <path data-studio-edge-hit d={staticPathD} fill="none"
+                  stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />
                 <path
                   d={staticPathD}
                   fill="none"
                   stroke={edgeColor}
+                  className="group-focus-visible:stroke-sky-400 group-focus-visible:stroke-[3]"
                   strokeDasharray={edgeDash}
                   strokeWidth={targetStopped || isRequiredStaticEdge ? "2.3" : provenance === "unverified" ? "2" : "1.6"}
                   opacity={targetStopped || isRequiredStaticEdge || provenance !== "verified" ? "0.95" : "0.75"}
@@ -3412,9 +3491,9 @@ export const StudioObservability = memo(function StudioObservability({
                 {showProvenanceBadge && provenanceLabel && (
                   <g pointerEvents="none">
                     <rect
-                      x={midX - (provenanceLabel.length * 2.7 + 12)}
+                      x={midX - staticBadgeWidth / 2}
                       y={midY - 10}
-                      width={provenanceLabel.length * 5.4 + 24}
+                      width={staticBadgeWidth}
                       height="19"
                       rx="9.5"
                       fill={isLight ? "#ffffff" : "#0b1220"}
@@ -3515,7 +3594,15 @@ export const StudioObservability = memo(function StudioObservability({
                 simulated,
               );
               const wireLabel = edgeSevered ? faultLabel : latencyLabel;
-              const badgeWidth = wireLabel ? Math.max(42, wireLabel.length * 6 + 12) : 0;
+              const badgeWidth = wireLabel
+                ? measureStudioBadgeWidth(wireLabel, {
+                    fontSizePx: 10,
+                    bold: true,
+                    monospace: true,
+                    horizontalPadding: 16,
+                    minWidth: 42,
+                  })
+                : 0;
               const targetReplicas = resolveLiveReplicas(edge.toService);
               const dist3D = view === "3D" ? Math.hypot(to.wx - from.wx, to.wz - from.wz) : 0;
               const arcLift = Math.min(68, Math.max(24, dist3D * 0.16));
@@ -3552,6 +3639,30 @@ export const StudioObservability = memo(function StudioObservability({
               const speedSec = dynSpeedSec.toFixed(2);
               const wireSelected = activeWire?.from === edge.fromService && activeWire.to === edge.toService;
               const wireName = `${nodeNames?.[edge.fromService] ?? edge.fromService} → ${nodeNames?.[edge.toService] ?? edge.toService}`;
+              const observedEvidence = buildStudioEdgeEvidence(
+                {
+                  kind: "runtime",
+                  from: edge.fromService,
+                  to: edge.toService,
+                  fromLabel: nodeNames?.[edge.fromService],
+                  toLabel: nodeNames?.[edge.toService],
+                  protocol: staticEdges.find((item) => item.from === edge.fromService && item.to === edge.toService)?.protocol,
+                  originLayer: "RUNTIME_OBSERVED",
+                  evidenceBasis: span
+                    ? "OTEL_SPAN_PAIR"
+                    : sg
+                      ? "OTEL_SERVICE_GRAPH"
+                      : "OTEL_INTERACTION",
+                  label: wireLabel,
+                  rps: sg?.rps,
+                  errorRatePercent: sg?.errorRatePercent,
+                  httpStatus: typeof status === "number" ? status : undefined,
+                  isSevered: edgeSevered,
+                  isDegraded: edgeDegraded,
+                },
+                locale,
+              );
+              const observedTooltipKey = `observed:${edge.traceId}:${index}`;
               const edgeColor = wireSelected
                 ? "#0056D2"
                 : edgeSevered
@@ -3577,19 +3688,31 @@ export const StudioObservability = memo(function StudioObservability({
                   key={edge.traceId + index}
                   data-studio-edge-from={edge.fromService}
                   data-studio-edge-to={edge.toService}
-                  role={onDisconnect ? "button" : undefined}
-                  tabIndex={onDisconnect ? 0 : undefined}
-                  aria-label={onDisconnect ? wireName : undefined}
+                  role={onDisconnect ? "button" : "group"}
+                  tabIndex={0}
+                  aria-label={observedEvidence.ariaLabel}
                   aria-pressed={onDisconnect ? wireSelected : undefined}
+                  onPointerEnter={(event) => showEdgeTooltipAt(observedTooltipKey, observedEvidence, event.clientX, event.clientY)}
+                  onPointerLeave={() => hideEdgeTooltip(observedTooltipKey)}
+                  onFocus={(event) => showEdgeTooltipForElement(observedTooltipKey, observedEvidence, event.currentTarget)}
+                  onBlur={() => hideEdgeTooltip(observedTooltipKey)}
                   onPointerDown={(event) => {
                     if (event.button === 0) event.stopPropagation();
                   }}
-                  onClick={() => {
+                  onClick={(event) => {
+                    if (event.clientX || event.clientY) {
+                      showEdgeTooltipAt(observedTooltipKey, observedEvidence, event.clientX, event.clientY);
+                    }
                     if (!wireSelected) onSound?.("select");
                     if (onDisconnect) setSelectedWire({ from: edge.fromService, to: edge.toService });
                     else setTraceId(edge.traceId);
                   }}
                   onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      hideEdgeTooltip(observedTooltipKey);
+                      if (onDisconnect) setSelectedWire(null);
+                      return;
+                    }
                     if (!onDisconnect) return;
                     if (event.key === "Enter" || event.key === " ") {
                       event.preventDefault();
@@ -3597,18 +3720,11 @@ export const StudioObservability = memo(function StudioObservability({
                     } else if (wireSelected && (event.key === "Delete" || event.key === "Backspace")) {
                       event.preventDefault();
                       cutWire(edge.fromService, edge.toService);
-                    } else if (event.key === "Escape") {
-                      setSelectedWire(null);
                     }
                   }}
                   className="group cursor-pointer outline-none"
                 >
-                  <title>
-                    {span?.operationName || wireName}
-                    {sg ? ` · ${Number(sg.rps.toFixed(1))} rps · err ${Number(sg.errorRatePercent.toFixed(1))}%` : ""}
-                    {latencyLabel && !sg ? ` · ${simulated ? "Simulated latency" : "Trace duration"}: ${latencyLabel}` : ""}
-                    {typeof status === "number" ? ` · HTTP ${status}` : ""}
-                  </title>
+                  <title>{observedEvidence.title}</title>
                   <path d={pathD} fill="none" stroke="transparent" strokeWidth="16"
                     vectorEffect="non-scaling-stroke" pointerEvents="stroke" data-studio-wire-hit />
                   <path
@@ -4275,6 +4391,42 @@ export const StudioObservability = memo(function StudioObservability({
           </g>
           </g>
         </svg>
+
+        {/* Provenance legend overlay: visible in 2D & 3D, canvasOnly & normal, light/dark. */}
+        <div
+          className="pointer-events-none absolute top-3 z-30"
+          style={{ right: rightPanelInsetPx > 0 ? rightPanelInsetPx + 12 : 12 }}
+        >
+          <StudioProvenanceLegend
+            isLight={isLight}
+            defaultOpen={!canvasOnly}
+            cardClassName={styleCfg.floatingCardClass}
+            subtleClassName={styleCfg.subtleTextClass}
+          />
+        </div>
+
+        {edgeTooltip && (() => {
+          const wrap = canvasWrapRef.current;
+          const containerWidth = wrap?.clientWidth ?? 0;
+          const containerHeight = wrap?.clientHeight ?? 0;
+          const clamped = clampStudioTooltipPosition({
+            anchorX: edgeTooltip.x,
+            anchorY: edgeTooltip.y,
+            containerWidth: containerWidth > 0 ? containerWidth : 360,
+            containerHeight: containerHeight > 0 ? containerHeight : 280,
+            tooltipWidth: 292,
+            tooltipHeight: 280,
+            padding: 12,
+            offset: 14,
+          });
+          return (
+            <StudioEdgeEvidenceTooltip
+              evidence={edgeTooltip.evidence}
+              isLight={isLight}
+              style={{ position: "absolute", left: clamped.left, top: clamped.top }}
+            />
+          );
+        })()}
       </div>
 
       {/* Floating Direct Node Controller Bar for the Selected Service */}

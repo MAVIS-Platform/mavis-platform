@@ -1598,12 +1598,43 @@ public class RuntimeStudioService {
             .put("sourceSnapshotId", session.getSourceSnapshot() == null ? "" : session.getSourceSnapshot().getId().toString())
             .put("receiptDigest", session.getReceiptDigest())
             .put("executionStatus", execution).put("cleanupStatus", session.getCleanupStatus() == null ? "UNKNOWN" : session.getCleanupStatus());
+        // Read-only lifecycle evidence fields mirrored from runtime-read so Studio Live can show NONE/UNAVAILABLE/PARTIAL/COMPLETE accurately.
+        out.put("traceStatus", session.getTraceStatus());
+        out.put("evidenceStatus", session.getEvidenceStatus());
+        out.put("traceQuality", session.getTraceQuality());
+        out.put("mappingStatus", session.getMappingStatus());
+        out.put("capturedSpanCount", capturedSpanCount(session));
+        if (queueCoordinator != null) {
+            var capacitySnapshot = queueCoordinator.capacitySnapshot();
+            ObjectNode capacity = out.putObject("capacity");
+            capacity.put("activeSessions", capacitySnapshot.activeSessions());
+            capacity.put("maxActiveSessions", capacitySnapshot.maxActiveSessions());
+            capacity.put("availableSlots", capacitySnapshot.availableSlots());
+            capacity.put("queuedSessions", capacitySnapshot.queuedSessions());
+            capacity.put("maxQueuedSessions", capacitySnapshot.maxQueuedSessions());
+            capacity.put("oldestWaitSeconds", capacitySnapshot.oldestWaitSeconds());
+            capacity.put("allocationMode", capacitySnapshot.allocationMode());
+            capacity.put("atCapacity", capacitySnapshot.atCapacity());
+            capacity.put("queueFull", capacitySnapshot.queueFull());
+            if ("QUEUED".equalsIgnoreCase(execution)) {
+                Integer position = queueCoordinator.queuePosition(session);
+                if (position != null) capacity.put("queuePosition", position);
+            }
+        }
         applyCpuQuotas(out.get("telemetry"), activeCpuQuotaByService(out));
         stripSystemSetupActions(out);
         if (redactForStudent) {
             redactStudioViewForStudent(out, isStudentBlindModeActive(session, out));
         }
         return out;
+    }
+
+    private static Integer capturedSpanCount(RuntimeSession session) {
+        if (session == null) return null;
+        JsonNode receipt = session.getRunnerReceiptJson();
+        if (receipt == null || !receipt.isObject()) return null;
+        JsonNode spans = receipt.path("outcome").path("trace").path("spans");
+        return spans.isArray() ? spans.size() : null;
     }
 
     private boolean isStudentActor() {

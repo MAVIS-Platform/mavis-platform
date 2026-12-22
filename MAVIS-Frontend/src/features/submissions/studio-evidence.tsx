@@ -17,6 +17,7 @@ import { DetailPanel } from "@/components/shared/data";
 import { ErrorState } from "@/components/shared/request-state";
 import { Button } from "@/components/ui/button";
 import { useLocale } from "@/lib/i18n/locale-context";
+import { studioEvidenceProvenanceCaveat } from "@/features/runtime/studio-live-status";
 import { stripLegacySubmissionNoise } from "./submission-text";
 
 const evaluationRuleSchema = z
@@ -294,13 +295,14 @@ function localizeRuleLabel(label: string, locale: string): string {
     .replace(/^EDGE_ERROR_RATE\(([^)]+)\)/i, "Tỉ lệ lỗi nhánh ($1)")
     .replace(/^P95_MS\(([^)]+)\)/i, (_, tgt: string) => `Độ trễ p95 (${localizeRuleTarget(tgt, locale)})`)
     .replace(/^P95_DELTA_PCT\(([^)]+)\)/i, (_, tgt: string) => `Giảm độ trễ p95 (${localizeRuleTarget(tgt, locale)})`)
-    .replace(/^TRACE_EDGE\(([^)]+)\)/i, "Luồng gọi bắt buộc ($1)")
+    .replace(/^TRACE_EDGE\(([^)]+)\)/i, "Luồng gọi đã quan sát ($1)")
     .replace(/^Root Cause Diagnosis F1\b/i, "Chẩn đoán nguyên nhân gốc (F1)")
     .replace(/^Change Impact F1\b/i, "Độ chính xác dự đoán (F1)")
     .replace(/^Required target actions executed\b/i, "Thực thi đủ thao tác mục tiêu")
     .replace(/^Active load\b/i, "Tải kiểm thử duy trì")
     .replace(/^LOAD_RPS\(([^)]+)\)/i, "Tải kiểm thử (RPS)")
-    .replace(/^(?:Required|Observed) trace\b/i, "Luồng gọi bắt buộc")
+    .replace(/^Observed trace\b/i, "Luồng gọi đã quan sát")
+    .replace(/^Required trace\b/i, "Luồng gọi bắt buộc")
     .replace(/<=/g, "≤")
     .replace(/>=/g, "≥");
 }
@@ -1164,7 +1166,7 @@ export function StudioSubmissionEvidence({
             </span>
             <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
               <ShieldCheck className="size-3.5" aria-hidden="true" />
-              {t("Verified by MAVIS", "Đã xác thực bởi MAVIS")}
+              {t("Snapshot integrity verified by MAVIS", "Đã xác thực toàn vẹn ảnh chụp bởi MAVIS")}
             </span>
           </div>
 
@@ -1293,16 +1295,25 @@ export function StudioSubmissionEvidence({
                   </div>
                 ) : null}
 
-                {note && (
-                  <figcaption className="space-y-1 border-t bg-background/80 px-3.5 py-2.5">
-                    <p className="text-[11px] font-medium text-muted-foreground">
-                      {t("Student note when capturing", "Ghi chú của sinh viên lúc chụp")}
-                    </p>
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
-                      {note}
-                    </p>
-                  </figcaption>
-                )}
+                <figcaption className="space-y-1.5 border-t bg-background/80 px-3.5 py-2.5">
+                  {note && (
+                    <>
+                      <p className="text-[11px] font-medium text-muted-foreground">
+                        {t("Student note when capturing", "Ghi chú của sinh viên lúc chụp")}
+                      </p>
+                      <p className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+                        {note}
+                      </p>
+                    </>
+                  )}
+                  <p
+                    data-testid="submission-snapshot-provenance-caveat"
+                    className="text-[11px] leading-relaxed text-muted-foreground"
+                  >
+                    <span className="font-semibold">{t("Edge evidence: ", "Bằng chứng cạnh: ")}</span>
+                    {studioEvidenceProvenanceCaveat(locale === "vi" ? "vi" : "en")}
+                  </p>
+                </figcaption>
               </figure>
             );
           })}
@@ -1393,6 +1404,12 @@ export function StudioSubmissionEvidence({
                 {lightbox.note}
               </p>
             )}
+            <p
+              data-testid="submission-snapshot-lightbox-provenance-caveat"
+              className="shrink-0 border-t bg-muted/20 px-4 py-2 text-[11px] leading-relaxed text-muted-foreground"
+            >
+              {studioEvidenceProvenanceCaveat(locale === "vi" ? "vi" : "en")}
+            </p>
           </div>
         </div>
       )}

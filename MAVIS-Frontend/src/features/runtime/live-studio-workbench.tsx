@@ -85,7 +85,10 @@ import {
   deriveExerciseFromLiveActions,
   evaluateEndpointCoverage,
   formatScaleQuotaResources,
+  getBaselineFailureGuidance,
+  mergeStaticStudioEdgeProvenance,
   parseMissionInstructions,
+  partitionStaticStudioEdges,
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
   smartPickCoveringEndpoints,
@@ -95,9 +98,11 @@ import {
   type EndpointOption,
   type ExerciseTypeKey,
   type PredictionMode,
+  type StaticStudioEdge,
   type StudioGoalId,
   type TargetChangeAction,
 } from "./studio-authoring-helpers";
+import { StudioEndpointOriginBadge } from "./studio-endpoint-origin-badge";
 import {
   blobToDataUrl,
   startStudioRecording,
@@ -2131,7 +2136,33 @@ export function LiveStudioWorkbench({
       if (step.status === "FAILED" || step.status === "TIMED_OUT") {
         const detail = step.failureReason ?? step.status;
         pushUnique(`Step ${step.id} (${step.method ?? "GET"} ${step.path ?? step.service ?? ""}): ${detail}`);
+        const guidance = getBaselineFailureGuidance({
+          statusCode: step.statusCode,
+          failureReason: step.failureReason ?? detail,
+          path: step.path,
+          method: step.method,
+          endpointOptions: authoring?.endpointOptions,
+        });
+        if (guidance) {
+          pushUnique(
+            locale === "vi"
+              ? guidance.titleVi + ". " + guidance.detailVi
+              : guidance.titleEn + ". " + guidance.detailEn,
+          );
+        }
       }
+    }
+    const baselineChoices = authoring?.endpointOptions ?? [];
+    const hasUnverifiedProbe = baselinePathsDraft.some((probePath) => {
+      const option = baselineChoices.find((candidate) => candidate.path === probePath);
+      return option ? option.verified !== true : true;
+    });
+    if (hasUnverifiedProbe) {
+      pushUnique(
+        locale === "vi"
+          ? "Một số API kiểm thử chưa được xác nhận từ repo. Nếu gặp HTTP 404/405/501, hãy kiểm tra lại đường dẫn trước khi kết luận service lỗi."
+          : "Some selected probe paths are not repo-confirmed. On HTTP 404/405/501, check the route before blaming the service.",
+      );
     }
     return lines;
   }, [
@@ -2141,6 +2172,9 @@ export function LiveStudioWorkbench({
     failedSessionDetail.data?.stepResults,
     activeSessionMeta?.failureReason,
     activeSessionMeta?.diagnostics,
+    authoring?.endpointOptions,
+    baselinePathsDraft,
+    locale,
   ]);
 
   // Preserve failed/cancelled session logs and sessionId in the terminal even while Author canvas returns to editable Preview.
@@ -2212,22 +2246,29 @@ export function LiveStudioWorkbench({
   // Pure static/config blast graph: NEVER merge runtime telemetry interactions or RUNTIME-only model edges here.
   // Runtime evidence belongs to the live overlay; keeping this set static makes prediction contracts reproducible.
   const staticEdgesForBlast = useMemo(() => {
-    const seen = new Set<string>();
-    const edges: Array<{ from: string; to: string }> = [];
-    const add = (from: string, to: string) => {
-      if (!from || !to || from === to) return;
-      const key = `${from}->${to}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      edges.push({ from, to });
+    const byKey = new Map<string, StaticStudioEdge>();
+    const add = (edge: StaticStudioEdge) => {
+      if (!edge.from || !edge.to || edge.from === edge.to) return;
+      const key = `${edge.from}->${edge.to}`;
+      const prior = byKey.get(key);
+      // Keep full provenance for display; duplicate observations merge conservatively (non-verified wins).
+      byKey.set(key, prior ? mergeStaticStudioEdgeProvenance(prior, edge) : edge);
     };
-    for (const c of data.topology?.connections ?? []) add(c.from, c.to);
+    for (const c of data.topology?.connections ?? []) add({ from: c.from, to: c.to, protocol: c.protocol });
     for (const m of resolveModelServiceEdges(referenceModel.data, data.serviceMappings, services)) {
       if (String(m.originLayer ?? "").toUpperCase().includes("RUNTIME")) continue;
-      add(m.from, m.to);
+      add(m);
     }
-    return edges;
+    return [...byKey.values()];
   }, [data.topology?.connections, referenceModel.data, data.serviceMappings, services]);
+
+  // Defense in depth at callers too: only kind === "verified" static edges may drive blast/Auto-cover/endpoints.
+  // Full graph display still receives staticEdgesForBlast with all provenance intact.
+  const blastEdgePartition = useMemo(
+    () => partitionStaticStudioEdges(staticEdgesForBlast),
+    [staticEdgesForBlast],
+  );
+  const verifiedStaticEdgesForBlast = blastEdgePartition.verified;
 
   const activeGoalId = useMemo<StudioGoalId | null>(() => {
     if (!authoring) return null;
@@ -2548,8 +2589,8 @@ export function LiveStudioWorkbench({
   }, [Boolean(authoring), authoring?.frozen, setupSyncFingerprint]);
 
   const staticBlastRadius = useMemo(
-    () => computeStaticBlastRadius(authoringTargetService, staticEdgesForBlast),
-    [authoringTargetService, staticEdgesForBlast],
+    () => computeStaticBlastRadius(authoringTargetService, verifiedStaticEdgesForBlast),
+    [authoringTargetService, verifiedStaticEdgesForBlast],
   );
   const multiBlastRadius = useMemo(
     () =>
@@ -2559,9 +2600,9 @@ export function LiveStudioWorkbench({
           : authoringTargetService
             ? [authoringTargetService]
             : [],
-        staticEdgesForBlast,
+        verifiedStaticEdgesForBlast,
       ),
-    [authorImpactTargetServices, authoringTargetService, staticEdgesForBlast],
+    [authorImpactTargetServices, authoringTargetService, verifiedStaticEdgesForBlast],
   );
 
   const authoringRequiredEdge = authoring?.requiredTraceEdge ?? null;
@@ -6536,7 +6577,7 @@ export function LiveStudioWorkbench({
                   ];
                   const upstreamAffected = new Set<string>();
                   for (const rootId of rootCauseIds) {
-                    const blast = computeStaticBlastRadius(rootId, staticEdgesForBlast);
+                    const blast = computeStaticBlastRadius(rootId, verifiedStaticEdgesForBlast);
                     for (const svc of blast.upstreamImpacted) {
                       if (!rootCauseIds.includes(svc)) upstreamAffected.add(svc);
                     }
@@ -6547,7 +6588,7 @@ export function LiveStudioWorkbench({
                     .sort((a, b) => b.errorRatePercent - a.errorRatePercent || (b.p95Ms ?? 0) - (a.p95Ms ?? 0))
                     .map((e) => {
                       if (e.server && e.server.toLowerCase() !== "unknown") return e;
-                      const inferred = staticEdgesForBlast.find(
+                      const inferred = verifiedStaticEdgesForBlast.find(
                         (se) => se.from === e.client && faultedServices.includes(se.to),
                       )?.to;
                       return inferred ? { ...e, server: inferred } : null;
@@ -7459,9 +7500,16 @@ export function LiveStudioWorkbench({
               ) : (
               <div className={isLight ? "space-y-3 text-slate-900" : "dark space-y-3 text-slate-100"}>
             {authoring && (() => {
-              const endpointList = authoring.endpointOptions?.length
-                ? authoring.endpointOptions
-                : [{ path: baselineDraft || "/health", label: `GET ${baselineDraft || "/health"}` }];
+              const endpointList: EndpointOption[] = authoring.endpointOptions?.length
+                ? [...authoring.endpointOptions]
+                : [
+                    {
+                      path: baselineDraft || "/health",
+                      label: `GET ${baselineDraft || "/health"}`,
+                      verified: false,
+                      origin: baselineDraft && baselineDraft !== "/health" ? "manual" : "fallback",
+                    },
+                  ];
               const hasSelectedEndpoint = endpointList.some((ep) => ep.path === baselineDraft);
               const activeGoalTargetSvc =
                 authoring.targetChangeAction?.service ||
@@ -7472,7 +7520,7 @@ export function LiveStudioWorkbench({
                 endpointOptions: endpointList,
                 currentPath: baselineDraft,
                 targetService: activeGoalTargetSvc,
-                edges: staticEdgesForBlast,
+                edges: verifiedStaticEdgesForBlast,
               });
               const hasVerifiedRoutes = endpointList.some((ep) => ep.verified);
               const themeBox = styleCfg.subSurfaceClass;
@@ -8899,14 +8947,32 @@ export function LiveStudioWorkbench({
 
                         {/* Background Probe Endpoints (collapsed by default — auto-picked by full-cluster set cover) */}
                         {(() => {
-                          const endpointOptions =
+                          const endpointOptions: EndpointOption[] =
                             hasSelectedEndpoint || !baselineDraft
                               ? endpointList
-                              : [...endpointList, { path: baselineDraft, label: `GET ${baselineDraft}` }];
+                              : [
+                                  ...endpointList,
+                                  {
+                                    path: baselineDraft,
+                                    label: `GET ${baselineDraft}`,
+                                    verified: false,
+                                    origin: baselineDraft === "/health" ? "fallback" : "manual",
+                                  },
+                                ];
                           const primaryPath =
                             baselinePathsDraft[0] ?? baselineDraft ?? endpointOptions[0]?.path ?? "/health";
                           const primaryEp = endpointOptions.find((ep) => ep.path === primaryPath);
                           const primaryEpLabel = primaryEp ? primaryEp.label : `GET ${primaryPath}`;
+                          const primaryEpOption: EndpointOption = primaryEp ?? {
+                            path: primaryPath,
+                            label: primaryEpLabel,
+                            verified: false,
+                            origin: primaryPath === "/health" ? "fallback" : "manual",
+                          };
+                          const selectedUnverifiedPaths = baselinePathsDraft.filter((path) => {
+                            const option = endpointOptions.find((ep) => ep.path === path);
+                            return option ? option.verified !== true : true;
+                          });
                           const extraEpCount = Math.max(0, baselinePathsDraft.length - 1);
                           const visibleServices = Array.from(new Set(data.services.filter(Boolean)));
                           const allTopologyServices =
@@ -8926,12 +8992,12 @@ export function LiveStudioWorkbench({
                             selectedPaths: baselinePathsDraft,
                             endpointOptions,
                             services: allTopologyServices,
-                            edges: staticEdgesForBlast,
+                            edges: verifiedStaticEdgesForBlast,
                           });
                           const optimalCover = smartPickCoveringEndpoints({
                             endpointOptions,
                             services: allTopologyServices,
-                            edges: staticEdgesForBlast,
+                            edges: verifiedStaticEdgesForBlast,
                             targetServices: activePriorityTargets,
                             maxEndpoints: 4,
                           });
@@ -9020,6 +9086,33 @@ export function LiveStudioWorkbench({
                                   </button>
                                 </div>
                               </div>
+                              {blastEdgePartition.excludedCount > 0 && (
+                                <p
+                                  data-testid="studio-verified-edges-note"
+                                  className={`text-[10.5px] leading-snug ${themeSubtleText}`}
+                                >
+                                  {t(
+                                    `${blastEdgePartition.excludedCount} non-verified edge(s) excluded from blast radius and Auto-cover; only verified static edges count.`,
+                                    `${blastEdgePartition.excludedCount} cạnh chưa xác minh đã bị loại khỏi bán kính ảnh hưởng và Auto-cover; chỉ cạnh tĩnh đã xác minh được tính.`,
+                                  )}
+                                </p>
+                              )}
+                              {selectedUnverifiedPaths.length > 0 && (
+                                <p
+                                  role="status"
+                                  data-testid="studio-unverified-probe-warning"
+                                  className={`rounded-md border px-2 py-1.5 text-[10.5px] leading-snug ${
+                                    isLight
+                                      ? "border-amber-300 bg-amber-50/90 text-amber-900"
+                                      : "border-amber-500/40 bg-amber-500/10 text-amber-200"
+                                  }`}
+                                >
+                                  {t(
+                                    `${selectedUnverifiedPaths.length} selected probe path(s) are not confirmed in this repository. HTTP 404/405/501 may mean the route is wrong — check the path before judging service health.`,
+                                    `${selectedUnverifiedPaths.length} API kiểm thử đã chọn chưa được xác nhận từ repo. HTTP 404/405/501 có thể do sai đường dẫn — kiểm tra route trước khi kết luận service lỗi.`,
+                                  )}
+                                </p>
+                              )}
                               {probeApisExpanded && (
                               <>
                               <button
@@ -9033,7 +9126,10 @@ export function LiveStudioWorkbench({
                                 style={{ fontSize: 12, lineHeight: "1.25" }}
                                 className={`flex h-8 w-full items-center justify-between gap-2 border px-2.5 py-0 text-left font-mono font-medium shadow-none transition focus:outline-none focus:ring-1 disabled:opacity-50 ${themeRadius} ${styleCfg.inputClass}`}
                               >
-                                <span className="min-w-0 truncate">{primaryEpLabel}</span>
+                                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                  <span className="min-w-0 truncate">{primaryEpLabel}</span>
+                                  <StudioEndpointOriginBadge option={primaryEpOption} />
+                                </span>
                                 <span className="flex shrink-0 items-center gap-1.5">
                                   {extraEpCount > 0 && (
                                     <span
@@ -9081,7 +9177,7 @@ export function LiveStudioWorkbench({
                                               : "text-slate-200 hover:bg-slate-800/80"
                                         }`}
                                       >
-                                        <span className="flex min-w-0 items-center gap-2">
+                                        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
                                           <span
                                             aria-hidden="true"
                                             className={`grid size-4 shrink-0 place-items-center rounded border text-[10px] font-bold ${
@@ -9095,6 +9191,7 @@ export function LiveStudioWorkbench({
                                             {checked ? <Check className="size-3" /> : null}
                                           </span>
                                           <span className="min-w-0 truncate">{ep.label}</span>
+                                          <StudioEndpointOriginBadge option={ep} />
                                         </span>
                                         {epCovCount > 0 && (
                                           <span className={`shrink-0 text-[10px] font-medium ${themeSubtleText}`}>

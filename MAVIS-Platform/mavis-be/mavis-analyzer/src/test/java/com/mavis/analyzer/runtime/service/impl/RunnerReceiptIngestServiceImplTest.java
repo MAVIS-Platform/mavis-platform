@@ -599,6 +599,86 @@ class RunnerReceiptIngestServiceImplTest {
     }
 
     @Test
+    @DisplayName("Studio replay: external SERVER root of baseline scenario trace stays COMPLETE when warning was suppressed")
+    void studioBaselineReplayExternalRootRecognizedFromScenarioStepId() {
+        String finalTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String finalExternalParent = "0000000000000001";
+        String baselineTraceId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        String baselineExternalParent = "bbbbbbbbbbbbbbbb";
+
+        ObjectNode scenarioNode = objectMapper.createObjectNode();
+        ObjectNode finalStep = scenarioNode.putArray("steps").addObject();
+        finalStep.put("id", "step1");
+        finalStep.put("traceId", finalTraceId);
+        finalStep.put("parentSpanId", finalExternalParent);
+
+        RunnerCorrelatedSpanDTO baselineRoot = RunnerCorrelatedSpanDTO.builder()
+                .traceId(baselineTraceId).spanId("1111111111111111").parentSpanId(baselineExternalParent)
+                .kind("2").scenarioStepId("step1").runtimeService("order-service").modelServiceId(serviceAId.toString())
+                .startTimeUnixNano("1000").durationNanoseconds("20000000").httpStatusCode(502).build();
+        RunnerCorrelatedSpanDTO finalRoot = RunnerCorrelatedSpanDTO.builder()
+                .traceId(finalTraceId).spanId("2222222222222222").parentSpanId(finalExternalParent)
+                .kind("2").scenarioStepId("step1").runtimeService("order-service").modelServiceId(serviceAId.toString())
+                .startTimeUnixNano("2000").durationNanoseconds("20000000").httpStatusCode(200).build();
+        RunnerTraceCorrelationDTO trace = RunnerTraceCorrelationDTO.builder()
+                .sessionId(sessionId.toString()).modelVersionId(modelVersionId.toString())
+                .spans(List.of(baselineRoot, finalRoot))
+                .warnings(List.of("ATTRIBUTES_EVENTS_AND_SPAN_NAMES_OMITTED_FOR_REDACTION"))
+                .build();
+        RunnerOutcomeDTO outcome = RunnerOutcomeDTO.builder()
+                .executionStatus("Completed").scenarioStatus("Passed").evidenceStatus("Available").cleanupStatus("Confirmed")
+                .traceQuality("CompleteForCapturedData").mappingStatus("Mapped").scenario(scenarioNode).trace(trace).build();
+        RunnerReceiptIngestRequestDTO receipt = createValidReceiptBuilder().imageSourceCorrespondence("Verified")
+                .outcome(outcome).build();
+
+        runnerReceiptIngestService.ingestRunnerReceiptAck(sessionId, receipt);
+
+        assertThat(session.getTraceStatus()).isEqualTo("COMPLETE");
+    }
+
+    @Test
+    @DisplayName("Studio replay: broken internal parent inside baseline replay trace still forces PARTIAL")
+    void studioBaselineReplayBrokenInternalChildStillPartial() {
+        String finalTraceId = "4bf92f3577b34da6a3ce929d0e0e4736";
+        String finalExternalParent = "0000000000000001";
+        String baselineTraceId = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        String baselineExternalParent = "bbbbbbbbbbbbbbbb";
+
+        ObjectNode scenarioNode = objectMapper.createObjectNode();
+        ObjectNode finalStep = scenarioNode.putArray("steps").addObject();
+        finalStep.put("id", "step1");
+        finalStep.put("traceId", finalTraceId);
+        finalStep.put("parentSpanId", finalExternalParent);
+
+        RunnerCorrelatedSpanDTO baselineRoot = RunnerCorrelatedSpanDTO.builder()
+                .traceId(baselineTraceId).spanId("1111111111111111").parentSpanId(baselineExternalParent)
+                .kind("2").scenarioStepId("step1").runtimeService("order-service").modelServiceId(serviceAId.toString())
+                .startTimeUnixNano("1000").durationNanoseconds("20000000").httpStatusCode(502).build();
+        RunnerCorrelatedSpanDTO brokenChild = RunnerCorrelatedSpanDTO.builder()
+                .traceId(baselineTraceId).spanId("3333333333333333").parentSpanId("eeeeeeeeeeeeeeee")
+                .kind("3").scenarioStepId("step1").runtimeService("payment-service").modelServiceId(serviceBId.toString())
+                .startTimeUnixNano("1100").durationNanoseconds("10000000").httpStatusCode(502).build();
+        RunnerCorrelatedSpanDTO finalRoot = RunnerCorrelatedSpanDTO.builder()
+                .traceId(finalTraceId).spanId("2222222222222222").parentSpanId(finalExternalParent)
+                .kind("2").scenarioStepId("step1").runtimeService("order-service").modelServiceId(serviceAId.toString())
+                .startTimeUnixNano("2000").durationNanoseconds("20000000").httpStatusCode(200).build();
+        RunnerTraceCorrelationDTO trace = RunnerTraceCorrelationDTO.builder()
+                .sessionId(sessionId.toString()).modelVersionId(modelVersionId.toString())
+                .spans(List.of(baselineRoot, brokenChild, finalRoot))
+                .warnings(List.of("ATTRIBUTES_EVENTS_AND_SPAN_NAMES_OMITTED_FOR_REDACTION"))
+                .build();
+        RunnerOutcomeDTO outcome = RunnerOutcomeDTO.builder()
+                .executionStatus("Completed").scenarioStatus("Passed").evidenceStatus("Available").cleanupStatus("Confirmed")
+                .traceQuality("Partial").mappingStatus("Mapped").scenario(scenarioNode).trace(trace).build();
+        RunnerReceiptIngestRequestDTO receipt = createValidReceiptBuilder().imageSourceCorrespondence("Verified")
+                .outcome(outcome).build();
+
+        runnerReceiptIngestService.ingestRunnerReceiptAck(sessionId, receipt);
+
+        assertThat(session.getTraceStatus()).isEqualTo("PARTIAL");
+    }
+
+    @Test
     @DisplayName("CHẶNG 12: StartupFailure (spans rỗng) -> SKIPPED_NO_EVIDENCE, không tạo ModelVersion mới")
     void testIngestRunnerReceipt_StartupFailure_SkippedNoEvidence() {
         RunnerOutcomeDTO outcome = RunnerOutcomeDTO.builder()

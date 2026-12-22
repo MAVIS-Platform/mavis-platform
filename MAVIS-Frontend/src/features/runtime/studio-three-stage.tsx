@@ -5,6 +5,14 @@ import type * as THREE from "three";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { STUDIO_STYLES, type StudioNodeVisualPalette, type StudioStyleId } from "./studio-styles";
 import { computeFocusCameraFraming } from "./studio-smart-snapshot";
+import { StudioEdgeEvidenceTooltip } from "./studio-provenance-legend";
+import {
+  buildStudioEdgeEvidence,
+  clampStudioTooltipPosition,
+  estimateStudioTextWidth,
+  resolveStudioProvenanceKind,
+  type StudioProvenanceKind,
+} from "./studio-provenance";
 
 export type StudioThreeNode = {
   id: string;
@@ -48,6 +56,10 @@ export type StudioThreeEdge = {
   resolutionStatus?: string | undefined;
   evidenceBasis?: string | undefined;
   originLayer?: string | undefined;
+  serverMatch?: string | undefined;
+  provenanceKind?: StudioProvenanceKind | undefined;
+  httpStatus?: number | null | undefined;
+  errorRatePercent?: number | null | undefined;
 };
 
 export type StudioThreeBounds = {
@@ -754,8 +766,12 @@ function createEdgeBadgeSprite(
   const mctx = canvas.getContext("2d");
   if (!mctx) return new T.Sprite();
   mctx.font = font;
-  const textW = Math.ceil(mctx.measureText(label).width);
-  const pillW = Math.max(46 * dpr, textW + 18 * dpr);
+  // Canvas measurement is authoritative, with a conservative glyph estimate guard for fallback
+  // fonts so Vietnamese labels (e.g. "Cấu hình/triển khai") never clip against the pill edge.
+  const measuredW = Math.ceil(mctx.measureText(label).width);
+  const estimatedW = Math.ceil(estimateStudioTextWidth(label, 11.5, { bold: true, monospace: true }));
+  const textW = Math.max(measuredW, estimatedW);
+  const pillW = Math.max(46 * dpr, textW + 22 * dpr);
   const pillH = 22 * dpr;
   const pad = 4 * dpr;
 
@@ -2893,9 +2909,13 @@ function renderSharp2DLabels(
     for (const edge of edgeRigs) {
       const bm = edge.badgeMeta;
       if (!bm || !edge.curve) continue;
+      const measuredEdgeLabelW = Math.ceil(ctx.measureText(bm.label).width);
+      const estimatedEdgeLabelW = Math.ceil(
+        estimateStudioTextWidth(bm.label, edgeFontSize, { bold: true, monospace: true }),
+      );
       const bw = Math.max(
         Math.round(42 * s),
-        Math.ceil(ctx.measureText(bm.label).width) + Math.round(14 * s),
+        Math.max(measuredEdgeLabelW, estimatedEdgeLabelW) + Math.round(16 * s),
       );
       for (const fraction of [0.5, 0.34, 0.66]) {
         edge.curve.getPoint(fraction, proj);
@@ -2996,7 +3016,7 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   rightPanelInsetPx = 0,
   leftRailInsetPx = 0,
 }: StudioThreeStageProps) {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const labelCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -3011,6 +3031,8 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   const smoothedLeftInsetRef = useRef(0);
   const tourBoxRef = useRef<HTMLDivElement>(null);
   const hoveredServiceRef = useRef<string | null>(null);
+  const [edgeHover, setEdgeHover] = useState<{ edgeId: string; x: number; y: number } | null>(null);
+  const edgeHoverIdRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef("");
   const labelsDirtyRef = useRef(true);
   const [isDragging, setIsDragging] = useState(false);
@@ -4978,6 +5000,84 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   }
   updateLiveNodeAndEdgesRef.current = updateLiveNodeAndEdges;
 
+  function clearEdgeHover() {
+    if (edgeHoverIdRef.current === null) return;
+    edgeHoverIdRef.current = null;
+    setEdgeHover(null);
+  }
+
+  function showEdgeHoverAt(hit: { id: string }, clientX: number, clientY: number) {
+    const container = containerRef.current;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    if (edgeHoverIdRef.current === hit.id) {
+      setEdgeHover((prev) =>
+        prev && Math.abs(prev.x - x) < 3 && Math.abs(prev.y - y) < 3 ? prev : { edgeId: hit.id, x, y },
+      );
+    } else {
+      edgeHoverIdRef.current = hit.id;
+      setEdgeHover({ edgeId: hit.id, x, y });
+    }
+  }
+
+  const hoveredEdge = edgeHover ? edges.find((edge) => edge.id === edgeHover.edgeId) : undefined;
+  const hoveredEdgeEvidence = (() => {
+    if (!hoveredEdge || !edgeHover) return null;
+    const fromNode = nodes.find((node) => node.id === hoveredEdge.from);
+    const toNode = nodes.find((node) => node.id === hoveredEdge.to);
+    const kind = resolveStudioProvenanceKind(
+      {
+        protocol: hoveredEdge.protocol,
+        originLayer: hoveredEdge.originLayer,
+        resolutionStatus: hoveredEdge.resolutionStatus,
+        uncertain: hoveredEdge.uncertain,
+        evidenceBasis: hoveredEdge.evidenceBasis,
+        serverMatch: hoveredEdge.serverMatch,
+      },
+      {
+        explicitKind: hoveredEdge.provenanceKind,
+        observedTransport: hoveredEdge.kind === "observed",
+      },
+    );
+    return buildStudioEdgeEvidence(
+      {
+        kind,
+        from: hoveredEdge.from,
+        to: hoveredEdge.to,
+        fromLabel: fromNode?.label,
+        toLabel: toNode?.label,
+        protocol: hoveredEdge.protocol,
+        originLayer: hoveredEdge.originLayer,
+        resolutionStatus: hoveredEdge.resolutionStatus,
+        uncertain: hoveredEdge.uncertain,
+        evidenceBasis: hoveredEdge.evidenceBasis,
+        serverMatch: hoveredEdge.serverMatch,
+        label: hoveredEdge.label,
+        rps: hoveredEdge.rps,
+        errorRatePercent: hoveredEdge.errorRatePercent,
+        httpStatus: hoveredEdge.httpStatus,
+        isSevered: hoveredEdge.isSevered,
+        isDegraded: hoveredEdge.isDegraded,
+      },
+      locale,
+    );
+  })();
+  const edgeTooltipPosition =
+    edgeHover && hoveredEdgeEvidence
+      ? clampStudioTooltipPosition({
+          anchorX: edgeHover.x,
+          anchorY: edgeHover.y,
+          containerWidth: containerRef.current?.clientWidth || viewportSizeRef.current.w || 360,
+          containerHeight: containerRef.current?.clientHeight || viewportSizeRef.current.h || 280,
+          tooltipWidth: 292,
+          tooltipHeight: 280,
+          padding: 12,
+          offset: 14,
+        })
+      : null;
+
   return (
     <>
       {webglUnavailable && !engineReady && (
@@ -5035,6 +5135,7 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         onPointerDown={(event) => {
           if (![0, 1, 2].includes(event.button)) return;
           event.preventDefault();
+          clearEdgeHover();
           event.currentTarget.style.cursor = "grabbing";
 
           // Right mouse button = Orbit 3D camera 360°
@@ -5097,10 +5198,23 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             const hit = raycastServiceAt(event.clientX, event.clientY);
             if (hit !== hoveredServiceRef.current) {
               hoveredServiceRef.current = hit;
-              event.currentTarget.style.cursor = hit ? "grab" : "default";
+            }
+            if (hit) {
+              clearEdgeHover();
+              event.currentTarget.style.cursor = "grab";
+              return;
+            }
+            const hitEdge = raycastEdgeAt(event.clientX, event.clientY);
+            if (hitEdge) {
+              showEdgeHoverAt(hitEdge, event.clientX, event.clientY);
+              event.currentTarget.style.cursor = callbacksRef.current.onSelectEdge ? "pointer" : "default";
+            } else {
+              clearEdgeHover();
+              event.currentTarget.style.cursor = "default";
             }
             return;
           }
+          if (edgeHoverIdRef.current !== null) clearEdgeHover();
           if (drag.pointerId !== event.pointerId) return;
           const dx = event.clientX - drag.x;
           const dy = event.clientY - drag.y;
@@ -5188,8 +5302,10 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         onPointerCancel={() => {
           dragRef.current = null;
           setIsDragging(false);
+          clearEdgeHover();
         }}
         onPointerLeave={(event) => {
+          clearEdgeHover();
           if (!dragRef.current && hoveredServiceRef.current !== null) {
             hoveredServiceRef.current = null;
             event.currentTarget.style.cursor = "default";
@@ -5223,6 +5339,18 @@ export const StudioThreeStage = memo(function StudioThreeStage({
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
+      {edgeHover && hoveredEdge && hoveredEdgeEvidence && edgeTooltipPosition && (
+        <StudioEdgeEvidenceTooltip
+          evidence={hoveredEdgeEvidence}
+          isLight={!STUDIO_STYLES[styleId].isDark}
+          testId="studio-3d-edge-tooltip"
+          style={{
+            position: "absolute",
+            left: edgeTooltipPosition.left,
+            top: edgeTooltipPosition.top,
+          }}
+        />
+      )}
     </div>
     </>
   );

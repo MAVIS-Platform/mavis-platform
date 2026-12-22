@@ -24,6 +24,7 @@ import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -220,6 +221,33 @@ public class RuntimeQueueCoordinator {
 
     public record RunnerLease(UUID sessionId, String ownerId, String leaseToken, long fenceToken, OffsetDateTime expiresAt) {}
 
+    /** Lightweight read-only slot/queue snapshot for Studio UX; never probes Docker, hardware or performs mutations. */
+    public record RuntimeCapacitySnapshot(
+            String allocationMode,
+            long activeSessions,
+            int maxActiveSessions,
+            long availableSlots,
+            long queuedSessions,
+            int maxQueuedSessions,
+            long oldestWaitSeconds,
+            boolean atCapacity,
+            boolean queueFull) {
+        /** Safe structured details for capacity/queue error payloads and read-only Studio state. */
+        public Map<String, Object> toDetails() {
+            Map<String, Object> details = new LinkedHashMap<>();
+            details.put("activeSessions", activeSessions);
+            details.put("maxActiveSessions", maxActiveSessions);
+            details.put("availableSlots", availableSlots);
+            details.put("queuedSessions", queuedSessions);
+            details.put("maxQueuedSessions", maxQueuedSessions);
+            details.put("oldestWaitSeconds", oldestWaitSeconds);
+            details.put("allocationMode", allocationMode);
+            details.put("atCapacity", atCapacity);
+            details.put("queueFull", queueFull);
+            return details;
+        }
+    }
+
     public boolean isRemoteWorkerMode() {
         return "REMOTE_WORKER".equalsIgnoreCase(runnerMode != null ? runnerMode.trim() : "");
     }
@@ -249,6 +277,28 @@ public class RuntimeQueueCoordinator {
             return false;
         }
         return maxActiveStudioSessions <= 0 || countActiveSessions() < maxActiveStudioSessions;
+    }
+
+    public RuntimeCapacitySnapshot capacitySnapshot() {
+        return capacitySnapshot(Instant.now());
+    }
+
+    RuntimeCapacitySnapshot capacitySnapshot(Instant now) {
+        Instant at = now == null ? Instant.now() : now;
+        long active = countActiveSessions();
+        long queued = countQueuedSessions();
+        int maxActive = getMaxActiveStudioSessions();
+        int maxQueued = getMaxQueuedStudioSessions();
+        long oldestWait = queued > 0 ? computeOldestQueuedWaitSeconds(at) : 0L;
+        long available = maxActive <= 0 ? -1L : Math.max(0L, maxActive - active);
+        boolean atCapacity = maxActive > 0 && active >= maxActive;
+        boolean queueFull = maxQueued > 0 && queued >= maxQueued;
+        String mode = maxActive <= 0 ? "ELASTIC_UNCAPPED" : "CAPPED";
+        return new RuntimeCapacitySnapshot(mode, active, maxActive, available, queued, maxQueued, oldestWait, atCapacity, queueFull);
+    }
+
+    public Map<String, Object> capacityDetails() {
+        return capacitySnapshot().toDetails();
     }
 
     public Integer queuePosition(RuntimeSession session) {
@@ -889,7 +939,7 @@ public class RuntimeQueueCoordinator {
             return new OrphanSweepResult("SKIPPED_REMOTE_WORKER", 0);
         }
         CommandOutput psOut = runHostCommand(List.of("docker", "ps", "-a", "--format", "{{.Label \"com.docker.compose.project\"}}"), 10);
-        CommandOutput netOut = runHostCommand(List.of("docker", "network", "ls", "--format", "{{.Name}}"), 10);
+        CommandOutput netOut = runHostCommand(List.of("docker", "network", "ls", "--format", "{{.Label \"com.docker.compose.project\"}}|{{.Name}}"), 10);
         if (psOut.exitCode() != 0 && netOut.exitCode() != 0) {
             throw new com.mavis.common.exception.BusinessException(
                     com.mavis.common.exception.ErrorCode.SERVICE_UNAVAILABLE,
@@ -901,7 +951,7 @@ public class RuntimeQueueCoordinator {
 
     public int sweepOrphanDockerResources(Instant now) {
         CommandOutput psOut = runHostCommand(List.of("docker", "ps", "-a", "--format", "{{.Label \"com.docker.compose.project\"}}"), 10);
-        CommandOutput netOut = runHostCommand(List.of("docker", "network", "ls", "--format", "{{.Name}}"), 10);
+        CommandOutput netOut = runHostCommand(List.of("docker", "network", "ls", "--format", "{{.Label \"com.docker.compose.project\"}}|{{.Name}}"), 10);
         if (psOut.exitCode() != 0 && netOut.exitCode() != 0) {
             return 0;
         }
@@ -920,7 +970,18 @@ public class RuntimeQueueCoordinator {
         }
         if (netOut.exitCode() == 0 && netOut.stdout() != null) {
             for (String line : netOut.stdout().split("\\R")) {
-                String name = line.trim();
+                String trimmed = line.trim();
+                if (trimmed.isEmpty()) continue;
+                String labelProject = "";
+                String name = trimmed;
+                int separator = trimmed.indexOf('|');
+                if (separator >= 0) {
+                    labelProject = trimmed.substring(0, separator).trim();
+                    name = trimmed.substring(separator + 1).trim();
+                }
+                if (MAVISRUN_PROJECT_PATTERN.matcher(labelProject).matches()) {
+                    projects.add(labelProject);
+                }
                 if (name.endsWith("_default")) {
                     String candidate = name.substring(0, name.length() - "_default".length());
                     if (MAVISRUN_PROJECT_PATTERN.matcher(candidate).matches()) {
@@ -974,6 +1035,18 @@ public class RuntimeQueueCoordinator {
             }
         }
         runHostCommand(List.of("docker", "network", "rm", project + "_default"), 10);
+        // Also remove custom Compose networks belonging to this exact orphaned Studio project, not just *_default.
+        CommandOutput labelledNetworks = runHostCommand(List.of("docker", "network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project), 10);
+        if (labelledNetworks.exitCode() == 0 && labelledNetworks.stdout() != null && !labelledNetworks.stdout().isBlank()) {
+            List<String> netCmd = new ArrayList<>();
+            netCmd.add("docker");
+            netCmd.add("network");
+            netCmd.add("rm");
+            for (String id : labelledNetworks.stdout().split("\\R")) {
+                if (!id.isBlank()) netCmd.add(id.trim());
+            }
+            if (netCmd.size() > 3) runHostCommand(netCmd, 10);
+        }
         CommandOutput vols = runHostCommand(List.of("docker", "volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project), 10);
         if (vols.exitCode() == 0 && vols.stdout() != null && !vols.stdout().isBlank()) {
             List<String> volCmd = new ArrayList<>();

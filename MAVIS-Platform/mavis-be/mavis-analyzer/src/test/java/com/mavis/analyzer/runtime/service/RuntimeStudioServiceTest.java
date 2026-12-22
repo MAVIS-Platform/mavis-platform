@@ -2219,6 +2219,48 @@ class RuntimeStudioServiceTest {
         assertEquals(expired, session.getRunnerLeaseExpiresAt());
     }
 
+    @Test void stateExposesTraceLifecycleFieldsAndReadOnlyCapacitySnapshot() {
+        session.setExecutionStatus("RUNNING");
+        session.setTraceStatus("PARTIAL");
+        session.setEvidenceStatus("AVAILABLE");
+        session.setTraceQuality("Partial");
+        session.setMappingStatus("Mapped");
+        ObjectNode receipt = mapper.createObjectNode();
+        receipt.putObject("outcome").putObject("trace").putArray("spans").addObject().put("spanId", "s1");
+        session.setRunnerReceiptJson(receipt);
+
+        var capacityRepo = mock(RuntimeSessionRepository.class);
+        var coordinator = new RuntimeQueueCoordinator(capacityRepo,
+                mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class), mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(coordinator, "maxActiveStudioSessions", 2);
+        org.springframework.test.util.ReflectionTestUtils.setField(coordinator, "maxQueuedStudioSessions", 30);
+        when(capacityRepo.countActiveNonSimulated(any())).thenReturn(1L);
+        when(capacityRepo.countByExecutionStatusIn(java.util.List.of("QUEUED"))).thenReturn(4L);
+        var oldest = RuntimeSession.builder().executionStatus("QUEUED")
+                .createdAt(java.time.OffsetDateTime.now(java.time.ZoneOffset.UTC).minusSeconds(25)).build();
+        when(capacityRepo.findByExecutionStatusAndCancelRequestedAtIsNullOrderByCreatedAtAsc("QUEUED"))
+                .thenReturn(java.util.List.of(oldest));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "queueCoordinator", coordinator);
+
+        JsonNode state = service.state(id);
+        assertEquals("PARTIAL", state.path("traceStatus").asText());
+        assertEquals("AVAILABLE", state.path("evidenceStatus").asText());
+        assertEquals("Partial", state.path("traceQuality").asText());
+        assertEquals("Mapped", state.path("mappingStatus").asText());
+        assertEquals(1, state.path("capturedSpanCount").asInt());
+        JsonNode capacity = state.path("capacity");
+        assertTrue(capacity.isObject());
+        assertEquals(1L, capacity.path("activeSessions").asLong());
+        assertEquals(2, capacity.path("maxActiveSessions").asInt());
+        assertEquals(1L, capacity.path("availableSlots").asLong());
+        assertEquals(4L, capacity.path("queuedSessions").asLong());
+        assertEquals(30, capacity.path("maxQueuedSessions").asInt());
+        assertTrue(capacity.path("oldestWaitSeconds").asLong() >= 24L);
+        assertEquals("CAPPED", capacity.path("allocationMode").asText());
+        assertFalse(capacity.path("atCapacity").asBoolean());
+        assertFalse(capacity.path("queueFull").asBoolean());
+    }
+
     private RuntimeQueueCoordinator newCoordinator() {
         return new RuntimeQueueCoordinator(sessions,
                 mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class), mapper);

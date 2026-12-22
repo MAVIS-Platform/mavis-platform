@@ -486,11 +486,24 @@ class CourseLabStudentServiceTest {
         when(runtimeSessions.findByAssignmentIdAndTriggeredBy_IdOrderByCreatedAtDesc(labId, student.getId())).thenReturn(List.of());
         // Default uncapped mode (0) does NOT enforce an artificial queue wall; explicit positive cap still rejects.
         org.springframework.test.util.ReflectionTestUtils.setField(service, "maxQueuedStudioSessions", 30);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "maxActiveStudioSessions", 2);
         when(runtimeSessions.countByExecutionStatusIn(java.util.Set.of("QUEUED"))).thenReturn(30L);
+        when(runtimeSessions.countActiveNonSimulated(any())).thenReturn(2L);
 
         assertThatThrownBy(() -> service.startLabStudioSession(workspaceId, labId))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        ex -> assertThat(ex.getStableCode()).isEqualTo("STUDIO_QUEUE_FULL"));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStableCode()).isEqualTo("STUDIO_QUEUE_FULL");
+                    assertThat(ex.getDetails())
+                            .containsEntry("queuedSessions", 30L)
+                            .containsEntry("maxQueuedSessions", 30)
+                            .containsEntry("activeSessions", 2L)
+                            .containsEntry("maxActiveSessions", 2)
+                            .containsEntry("availableSlots", 0L)
+                            .containsEntry("atCapacity", true)
+                            .containsEntry("queueFull", true)
+                            .containsEntry("allocationMode", "CAPPED")
+                            .containsEntry("oldestWaitSeconds", 0L);
+                });
     }
 
     @Test
@@ -500,18 +513,37 @@ class CourseLabStudentServiceTest {
         when(runtimeSessions.findByProject_Workspace_IdAndTriggeredBy_IdOrderByCreatedAtDesc(workspaceId, student.getId())).thenReturn(List.of());
 
         // Active session in another Lab blocks starting a second one
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "maxQueuedStudioSessions", 30);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "maxActiveStudioSessions", 2);
         when(runtimeSessions.countActiveNonSimulatedByUser(any(), any())).thenReturn(1L);
+        when(runtimeSessions.findLatestActiveNonSimulatedSessionIdByUser(any(), any())).thenReturn("active-session-other-lab");
+        when(runtimeSessions.countActiveNonSimulated(any())).thenReturn(2L);
         assertThatThrownBy(() -> service.startLabStudioSession(workspaceId, labId))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        ex -> assertThat(ex.getStableCode()).isEqualTo("USER_ACTIVE_SESSION_LIMIT"));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStableCode()).isEqualTo("USER_ACTIVE_SESSION_LIMIT");
+                    assertThat(ex.getDetails())
+                            .containsEntry("activeSessionId", "active-session-other-lab")
+                            .containsEntry("activeUserSessions", 1L)
+                            .containsEntry("maxActiveUserSessions", 1)
+                            .containsEntry("activeSessions", 2L)
+                            .containsEntry("maxActiveSessions", 2)
+                            .containsEntry("availableSlots", 0L)
+                            .containsEntry("queuedSessions", 0L)
+                            .containsEntry("maxQueuedSessions", 30)
+                            .containsEntry("atCapacity", true)
+                            .containsEntry("queueFull", false);
+                });
 
         // Even with 0 active sessions, rapid restart within cooldown is rejected
         when(runtimeSessions.countActiveNonSimulatedByUser(any(), any())).thenReturn(0L);
         when(runtimeSessions.findLatestNonSimulatedCreatedEpochSecondsByUser(student.getId()))
                 .thenReturn(java.time.Instant.now().getEpochSecond() - 3);
         assertThatThrownBy(() -> service.startLabStudioSession(workspaceId, labId))
-                .isInstanceOfSatisfying(BusinessException.class,
-                        ex -> assertThat(ex.getStableCode()).isEqualTo("RUN_COOLDOWN_ACTIVE"));
+                .isInstanceOfSatisfying(BusinessException.class, ex -> {
+                    assertThat(ex.getStableCode()).isEqualTo("RUN_COOLDOWN_ACTIVE");
+                    assertThat(ex.getDetails()).containsKey("retryAfterSeconds");
+                    assertThat(((Number) ex.getDetails().get("retryAfterSeconds")).longValue()).isBetween(1L, 15L);
+                });
     }
 
     @Test
