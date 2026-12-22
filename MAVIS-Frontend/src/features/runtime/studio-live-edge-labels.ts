@@ -83,3 +83,120 @@ export function formatStudioEdgeLatencyLabel(
   const prefix = simulated ? "≈ " : "";
   return `${prefix}${durationMs > 0 && durationMs < 0.1 ? "<0.1" : Number(durationMs.toFixed(durationMs < 10 ? 1 : 0))} ms`;
 }
+
+export type StudioEdgeHealthSeverity = "healthy" | "degraded" | "down";
+
+export type StudioEdgeHealthState = {
+  severity: StudioEdgeHealthSeverity;
+  down: boolean;
+  degraded: boolean;
+  goodErrorStreak: number;
+  p95Windows: number[];
+  errorWindows: number[];
+  lastSeenAtMs: number;
+};
+
+export type StudioEdgeHealthTracker = {
+  sessionId: string;
+  byPair: Map<string, StudioEdgeHealthState>;
+};
+
+export const STUDIO_EDGE_HEALTH_WINDOW = 3;
+export const STUDIO_EDGE_P95_DEGRADED_MS = 250;
+export const STUDIO_EDGE_P95_RECOVERED_MS = 220;
+export const STUDIO_EDGE_ERROR_DEGRADED_PERCENT = 1;
+export const STUDIO_EDGE_ERROR_RECOVERED_PERCENT = 0.5;
+export const STUDIO_EDGE_ERROR_DOWN_PERCENT = 5;
+
+export function createStudioEdgeHealthTracker(): StudioEdgeHealthTracker {
+  return { sessionId: "", byPair: new Map() };
+}
+
+function average(values: readonly number[]): number | null {
+  if (values.length === 0) return null;
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function classifyEdgeHealth(state: StudioEdgeHealthState): StudioEdgeHealthSeverity {
+  if (state.down) return "down";
+  return state.degraded ? "degraded" : "healthy";
+}
+
+function applyFreshHealthSample(state: StudioEdgeHealthState, row: StudioServiceGraphRow): void {
+  const p95 = row.p95Ms;
+  if (typeof p95 === "number" && Number.isFinite(p95)) {
+    state.p95Windows.push(Math.max(0, p95));
+    while (state.p95Windows.length > STUDIO_EDGE_HEALTH_WINDOW) state.p95Windows.shift();
+  }
+  const errorRate = Number.isFinite(row.errorRatePercent) ? Math.max(0, row.errorRatePercent) : 0;
+  state.errorWindows.push(errorRate);
+  while (state.errorWindows.length > STUDIO_EDGE_HEALTH_WINDOW) state.errorWindows.shift();
+
+  const recentHighErrors = state.errorWindows.filter((value) => value >= STUDIO_EDGE_ERROR_DOWN_PERCENT).length;
+  if (errorRate < 2) state.goodErrorStreak += 1;
+  else state.goodErrorStreak = 0;
+
+  // A single hard failure (>=50%, e.g. the only request at 1 RPS) turns red immediately;
+  // lower observations need repetition. Recovery always needs two calm windows.
+  if (!state.down) {
+    if (errorRate >= 50 || (errorRate >= STUDIO_EDGE_ERROR_DOWN_PERCENT && recentHighErrors >= 2)) {
+      state.down = true;
+    }
+  } else if (state.goodErrorStreak >= 2) {
+    state.down = false;
+  }
+
+  const smoothedP95 = average(state.p95Windows);
+  const smoothedError = average(state.errorWindows) ?? 0;
+  const p95Threshold = state.degraded ? STUDIO_EDGE_P95_RECOVERED_MS : STUDIO_EDGE_P95_DEGRADED_MS;
+  const errorThreshold = state.degraded
+    ? STUDIO_EDGE_ERROR_RECOVERED_PERCENT
+    : STUDIO_EDGE_ERROR_DEGRADED_PERCENT;
+  state.degraded =
+    (smoothedP95 !== null && smoothedP95 >= p95Threshold) || smoothedError >= errorThreshold;
+  state.severity = classifyEdgeHealth(state);
+}
+
+/**
+ * Hysteresis-smoothed edge health for live wires. Fresh serviceGraph windows feed a 3-window
+ * classifier with a 250/220ms p95 band and 5%/1%/0.5% error bands; stale replay rows keep the
+ * previous decided state instead of triggering a color flip. Returns null until the first sample.
+ */
+export function resolveStudioEdgeHealth(
+  tracker: StudioEdgeHealthTracker,
+  sessionId: string,
+  pair: string,
+  row: StudioServiceGraphRow | null | undefined,
+  observedAtMs: number,
+  holdMs = STUDIO_EDGE_GRAPH_HOLD_MS,
+): StudioEdgeHealthSeverity | null {
+  if (tracker.sessionId !== sessionId) {
+    tracker.sessionId = sessionId;
+    tracker.byPair.clear();
+  }
+  const nowMs = Number.isFinite(observedAtMs) ? observedAtMs : Date.now();
+  let state = tracker.byPair.get(pair);
+  if (state && nowMs - state.lastSeenAtMs > holdMs) {
+    tracker.byPair.delete(pair);
+    state = undefined;
+  }
+  if (row) {
+    if (!state) {
+      state = {
+        severity: "healthy",
+        down: false,
+        degraded: false,
+        goodErrorStreak: 0,
+        p95Windows: [],
+        errorWindows: [],
+        lastSeenAtMs: nowMs,
+      };
+      tracker.byPair.set(pair, state);
+      applyFreshHealthSample(state, row);
+    } else if (!row.stale) {
+      applyFreshHealthSample(state, row);
+      state.lastSeenAtMs = nowMs;
+    }
+  }
+  return state?.severity ?? null;
+}

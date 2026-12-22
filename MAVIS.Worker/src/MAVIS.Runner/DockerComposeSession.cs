@@ -466,6 +466,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             var probeHandle = await StartLiveProbeAsync(probeName, telemetryStop.Token);
             _probeStream = probeHandle as ILineStreamHandle;
             var telemetryLoop = RunTelemetryLoopAsync(telemetryStop.Token);
+            _ = RunLiveTraceLoopAsync(telemetryStop.Token);
             var snapshotLoop = RunServiceSnapshotLoopAsync(telemetryStop.Token);
             PendingAcknowledgement? pendingAck = null;
             LastStudioAckFailure = null;
@@ -1766,7 +1767,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             foreach (var step in outcome.Steps) _studioTraceSteps[step.TraceId] = step.StepId;
     }
 
-    private static readonly TimeSpan TelemetryInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan TelemetryInterval = TimeSpan.FromSeconds(1);
     private readonly SemaphoreSlim _telemetryGate = new(1, 1);
     private readonly object _probeLock = new();
     private readonly ConcurrentDictionary<string, int> _activeCpuLimits = new(StringComparer.Ordinal);
@@ -1820,8 +1821,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private JsonNode? _latestProbeNode;
     private DateTimeOffset _latestProbeObservedAt = DateTimeOffset.MinValue;
     private JsonNode? _latestServiceGraphNode;
-    private TraceCorrelationResult? _lastLiveTrace;
-    private int _telemetryPublishCount;
+    private volatile TraceCorrelationResult? _lastLiveTrace;
     private volatile bool _forceTraceRefresh = true;
     private static readonly TimeSpan ServiceSnapshotRefreshInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan ServiceSnapshotMaxAge = TimeSpan.FromSeconds(6);
@@ -1995,6 +1995,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     private async Task RunTelemetryLoopAsync(CancellationToken ct)
     {
         var failures = 0;
+        var nextDue = Stopwatch.GetTimestamp();
         while (!ct.IsCancellationRequested)
         {
             try
@@ -2005,10 +2006,47 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             }
             catch (RunnerOwnershipLostException) { return; }
             catch (OperationCanceledException) { return; }
-            // Publish first, then wait: the first live frame no longer waits a full TelemetryInterval after LIVE.
-            var delay = failures == 0 ? TelemetryInterval : TimeSpan.FromSeconds(Math.Min(15, 3 * failures));
-            try { await Task.Delay(delay, ct); }
+            // Fixed-phase cadence: work time is absorbed by the wait instead of being added to the interval.
+            // Missed phases are skipped rather than immediately caught up, so SSE never emits stale bursts.
+            var periodSeconds = failures == 0 ? TelemetryInterval.TotalSeconds : Math.Min(15, 3 * failures);
+            var periodTicks = (long)(periodSeconds * Stopwatch.Frequency);
+            nextDue += periodTicks;
+            var now = Stopwatch.GetTimestamp();
+            while (nextDue <= now) nextDue += periodTicks;
+            try { await Task.Delay(TimeSpan.FromSeconds((nextDue - now) / (double)Stopwatch.Frequency), ct); }
             catch (OperationCanceledException) { return; }
+        }
+    }
+
+    // Trace copy/correlation is a slow docker cp + NDJSON parse; keep it off the telemetry publication path so
+    // probe/serviceGraph frames stay on a true 1s cadence. Spans refresh every ~0.5s during warm-up, then on demand.
+    private async Task RunLiveTraceLoopAsync(CancellationToken ct)
+    {
+        var warmCopies = 0;
+        var lastAttempt = 0L;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                var forced = _forceTraceRefresh;
+                var warming = _lastLiveTrace is null || warmCopies < 4;
+                if (forced || warming)
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    if (forced || now - lastAttempt >= Stopwatch.Frequency / 2)
+                    {
+                        _forceTraceRefresh = false;
+                        lastAttempt = now;
+                        var trace = await ReadTraceEvidenceAsync(ct, live: true);
+                        if (trace is not null && warming) warmCopies++;
+                        try { await Task.Delay(200, ct); } catch (OperationCanceledException) { return; }
+                        continue;
+                    }
+                }
+                await Task.Delay(250, ct);
+            }
+            catch (OperationCanceledException) { return; }
+            catch { /* Live trace refresh is best-effort and must never fail a Studio session. */ }
         }
     }
 
@@ -2156,11 +2194,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 cpuQuotaObservedPercent = quotaObservation?.ObservedPercent, cpuQuotaVerified = quotaObservation?.Verified,
                 cpuQuotaError = quotaObservation?.Error, stats, logs = text });
         }
-        var publishCount = ++_telemetryPublishCount;
-        // Refresh traces every frame during initial warmup (first 4 frames) so all edges converge together, then every 2nd frame.
-        var shouldCopyTrace = _forceTraceRefresh || _lastLiveTrace is null || publishCount <= 4 || (publishCount % 2 == 1);
-        _forceTraceRefresh = false;
-        var trace = shouldCopyTrace ? await ReadTraceEvidenceAsync(ct, live: true) : _lastLiveTrace;
+        var trace = _lastLiveTrace;
         // Correlator output is causal (topological) order; the live view needs the most recent spans by start time.
         var recentSpans = trace?.Spans.OrderBy(s => ulong.TryParse(s.StartTimeUnixNano, out var t) ? t : 0UL).TakeLast(200).ToArray() ?? [];
         var startBySpan = recentSpans.ToDictionary(s => (s.TraceId, s.SpanId), s => ulong.TryParse(s.StartTimeUnixNano, out var t) ? t : 0UL);

@@ -36,8 +36,10 @@ import { parseMemoryMiB, summarizeServiceStats } from "./live-sandbox-parity";
 import { computeMultiTargetBlastRadius } from "./studio-authoring-helpers";
 import {
   createStudioEdgeGraphHold,
+  createStudioEdgeHealthTracker,
   formatStudioEdgeLatencyLabel,
   holdStudioServiceGraph,
+  resolveStudioEdgeHealth,
   type StudioServiceGraphRow,
 } from "./studio-live-edge-labels";
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
@@ -1620,6 +1622,8 @@ export const StudioObservability = memo(function StudioObservability({
   // Keep the last serviceGraph row per edge for a short grace window so a scrape gap does not flip a
   // live badge from "rps · p95ms" back to a single trace span "ms" and then back again.
   const liveEdgeGraphHoldRef = useRef(createStudioEdgeGraphHold());
+  // Hysteresis-smoothed wire health so one noisy 1s window never flips green/amber/red and back.
+  const liveEdgeHealthTrackerRef = useRef(createStudioEdgeHealthTracker());
 
   // Shared across 2D & 3D: keep upstream impacted services highlighted amber whenever any live target is STOPPED/PAUSED, independent of node selection.
   const liveImpactedUpstream = useMemo(() => {
@@ -1866,13 +1870,17 @@ export const StudioObservability = memo(function StudioObservability({
       (data.executionStatus === "COMPLETED" && Boolean(traceId));
     // Live edges stay on the serviceGraph metric vocabulary for a short grace window. A collector
     // flush / store-TTL gap must not drop the badge to a single trace-span duration and back again.
+    const observedAtMs = Date.parse(telemetry?.observedAt ?? "");
+    const freshSgByPair = new Map<string, StudioServiceGraphRow>(
+      (telemetry?.serviceGraph ?? []).map((sg) => [`${sg.client}->${sg.server}`, sg]),
+    );
     const sgByPair: ReadonlyMap<string, StudioServiceGraphRow> =
       data.executionStatus === "RUNNING" && !traceId
         ? holdStudioServiceGraph(
             liveEdgeGraphHoldRef.current,
             data.sessionId ?? "",
             telemetry?.serviceGraph ?? [],
-            Date.parse(telemetry?.observedAt ?? ""),
+            observedAtMs,
           )
         : new Map<string, StudioServiceGraphRow>(
             (showLiveTelemetryEdges ? (telemetry?.serviceGraph ?? []) : []).map((sg) => [
@@ -1913,6 +1921,21 @@ export const StudioObservability = memo(function StudioObservability({
       continuity.sessionId = currentSessionKey;
       continuity.byPair.clear();
     }
+    const liveHealthActive = data.executionStatus === "RUNNING" && !traceId;
+    const resolvedHealthByPair = new Map<string, ReturnType<typeof resolveStudioEdgeHealth>>();
+    const healthForPair = (pairKey: string, row: StudioServiceGraphRow | undefined) => {
+      if (!liveHealthActive) return null;
+      if (resolvedHealthByPair.has(pairKey)) return resolvedHealthByPair.get(pairKey) ?? null;
+      const health = resolveStudioEdgeHealth(
+        liveEdgeHealthTrackerRef.current,
+        currentSessionKey,
+        pairKey,
+        row,
+        observedAtMs,
+      );
+      resolvedHealthByPair.set(pairKey, health);
+      return health;
+    };
 
     const liveBuiltEdges: StudioThreeEdge[] = [];
     deduped.forEach((edge, idx) => {
@@ -1922,6 +1945,7 @@ export const StudioObservability = memo(function StudioObservability({
       const protocol = staticProtocolByPair.get(pairKey) ?? null;
       const status = span?.httpStatusCode;
       const httpError = typeof status === "number" && status >= 400 && status <= 599;
+      const health = healthForPair(pairKey, freshSgByPair.get(pairKey));
       const targetStopped =
         replicasFor(edge.toService) === 0 ||
         Boolean(authorHighlights?.authorStoppedServices?.has(edge.toService));
@@ -1930,11 +1954,13 @@ export const StudioObservability = memo(function StudioObservability({
         httpError ||
         span?.spanStatus?.toUpperCase() === "ERROR" ||
         (sg !== undefined && sg.errorRatePercent >= 5);
-      const edgeSevered = targetStopped || hasTelemetryError;
+      const edgeSevered = health !== null ? targetStopped || health === "down" : targetStopped || hasTelemetryError;
       const edgeDegraded =
         !edgeSevered &&
-        (targetPaused ||
-          (sg !== undefined && (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250)));
+        (health !== null
+          ? targetPaused || health === "degraded"
+          : targetPaused ||
+            (sg !== undefined && (sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250)));
       const faultLabel = span?.circuitOpen
         ? "CIRCUIT OPEN"
         : httpError
@@ -1959,8 +1985,8 @@ export const StudioObservability = memo(function StudioObservability({
       const edgeRps =
         sg?.rps != null && sg.rps > 0
           ? sg.rps
-          : telemetry?.probe?.rps != null && telemetry.probe.rps > 0
-            ? telemetry.probe.rps
+          : (telemetry?.probe?.sentRps ?? telemetry?.probe?.rps) != null && (telemetry?.probe?.sentRps ?? telemetry?.probe?.rps)! > 0
+            ? (telemetry?.probe?.sentRps ?? telemetry?.probe?.rps)!
             : (telemetry?.probe?.targetRps ?? null);
       const { speedSec: rpsSpeedSec } = computeTrafficPacketDynamics(edgeRps);
       liveBuiltEdges.push({
@@ -1983,13 +2009,18 @@ export const StudioObservability = memo(function StudioObservability({
     sgOnlyEdges.forEach((sg, idx) => {
       const pairKey = `${sg.client}->${sg.server}`;
       const protocol = staticProtocolByPair.get(pairKey) ?? null;
+      const health = healthForPair(pairKey, freshSgByPair.get(pairKey) ?? sg);
       const targetStopped =
         replicasFor(sg.server) === 0 ||
         Boolean(authorHighlights?.authorStoppedServices?.has(sg.server));
       const targetPaused = !targetStopped && pausedServices.has(sg.server);
-      const edgeSevered = targetStopped || sg.errorRatePercent >= 5;
+      const edgeSevered =
+        health !== null ? targetStopped || health === "down" : targetStopped || sg.errorRatePercent >= 5;
       const edgeDegraded =
-        !edgeSevered && (targetPaused || sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250);
+        !edgeSevered &&
+        (health !== null
+          ? targetPaused || health === "degraded"
+          : targetPaused || sg.errorRatePercent > 0 || (sg.p95Ms ?? 0) >= 250);
       const edgeColor = edgeSevered
         ? "#e11d48"
         : edgeDegraded
@@ -2000,8 +2031,10 @@ export const StudioObservability = memo(function StudioObservability({
       const label =
         targetStopped && sg.errorRatePercent < 5
           ? t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")
-          : edgeSevered
+          : edgeSevered && sg.errorRatePercent >= 5
             ? `${Number(sg.rps.toFixed(1))} rps · ${Math.round(sg.errorRatePercent)}% err`
+            : edgeSevered
+              ? t("CALL FAILED", "CALL FAILED")
             : targetPaused
               ? t("PAUSED", "TẠM DỪNG")
               : `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`;
@@ -3384,8 +3417,8 @@ export const StudioObservability = memo(function StudioObservability({
               const edgeLiveRps =
                 sg?.rps != null && sg.rps > 0
                   ? sg.rps
-                  : telemetry?.probe?.rps != null && telemetry.probe.rps > 0
-                    ? telemetry.probe.rps
+                  : (telemetry?.probe?.sentRps ?? telemetry?.probe?.rps) != null && (telemetry?.probe?.sentRps ?? telemetry?.probe?.rps)! > 0
+                    ? (telemetry?.probe?.sentRps ?? telemetry?.probe?.rps)!
                     : (telemetry?.probe?.targetRps ?? 1);
               const { packetCount: svgPacketCount, speedSec: dynSpeedSec } =
                 computeTrafficPacketDynamics(edgeLiveRps);

@@ -4724,7 +4724,7 @@ test("P2-2/P2-3: SSE-healthy RUNNING uses the 30s heartbeat only; history keeps 
 test("P2-6/P2-7: live KPI rounding is unified and VI action labels/plural/badge spacing are fixed", () => {
   const wb = fs.readFileSync(path.join(root, "src/features/runtime/live-studio-workbench.tsx"), "utf8");
   assert.match(wb, /Number\(liveProbeMetrics\.p95Ms\.toFixed\(1\)\)/);
-  assert.match(wb, /metric1\(data\.telemetry\.probe\.rps\)/);
+  assert.match(wb, /metric1\(data\.telemetry\.probe\.sentRps \?\? data\.telemetry\.probe\.rps\)/);
   assert.match(wb, /metric1\(data\.telemetry\.probe\.p95Ms\)/);
   const panel = fs.readFileSync(path.join(root, "src/features/runtime/studio-exercise-panel.tsx"), "utf8");
   assert.match(panel, /case "PAUSE":/);
@@ -4997,4 +4997,46 @@ test("Live edge badges keep one metric vocabulary across serviceGraph scrape gap
   const threeSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"), "utf8");
   assert.ok(!threeSrc.includes("lastLabelPaintMsRef"), "idle label canvas heartbeat must be gone");
   assert.match(threeSrc, /const shouldPaintLabels =\s+labelsDirtyRef\.current \|\|\s+isCameraSettling \|\|/);
+});
+
+test("Live wire health uses hysteresis and ignores stale noisy windows", () => {
+  const {
+    createStudioEdgeHealthTracker,
+    resolveStudioEdgeHealth,
+  } = require("../src/features/runtime/studio-live-edge-labels.ts");
+  const tracker = createStudioEdgeHealthTracker();
+  const pair = "api-gateway->order-service";
+  const t0 = Date.parse("2026-12-22T00:00:00Z");
+  const row = (patch) => ({ client: "api-gateway", server: "order-service", rps: 5, p95Ms: 235, errorRatePercent: 0, stale: false, ...patch });
+  const at = (offsetSec, patch) => resolveStudioEdgeHealth(tracker, "session-a", pair, row(patch), t0 + offsetSec * 1000);
+
+  assert.equal(at(0, {}), "healthy");
+  assert.equal(at(1, { p95Ms: 242 }), "healthy");
+  // Three-window average (235+242+375)/3 > 250 enters degraded; one lower window does not flip it back.
+  assert.equal(at(2, { p95Ms: 375 }), "degraded");
+  assert.equal(at(3, { p95Ms: 239 }), "degraded");
+  // Stale replay carrying a huge p95/error value must not change the decided state.
+  assert.equal(at(4, { stale: true, p95Ms: 2000, errorRatePercent: 100 }), "degraded");
+  // A single hard error (>=50%) goes red immediately and cannot clear on one calm window.
+  assert.equal(at(5, { p95Ms: 375, errorRatePercent: 100 }), "down");
+  assert.equal(at(6, { p95Ms: 235, errorRatePercent: 0 }), "down");
+  // Two calm windows clear red, but smoothed latency remains amber until the 3-window mean < 220ms.
+  assert.equal(at(7, { p95Ms: 235, errorRatePercent: 0 }), "degraded");
+  assert.equal(at(8, { p95Ms: 150, errorRatePercent: 0 }), "healthy");
+
+  // A moderate isolated error at 5 RPS (20%) never triggers red; it recovers smoothly after 3 calm windows.
+  const t2 = createStudioEdgeHealthTracker();
+  const at2 = (offsetSec, errorRatePercent) =>
+    resolveStudioEdgeHealth(t2, "session-b", pair, row({ p95Ms: 100, errorRatePercent }), t0 + offsetSec * 1000);
+  assert.equal(at2(0, 0), "healthy");
+  assert.equal(at2(1, 20), "degraded");
+  assert.equal(at2(2, 0), "degraded");
+  assert.equal(at2(3, 0), "degraded");
+  assert.equal(at2(4, 0), "healthy");
+  // Session changes reset history instead of leaking the previous lab's colors.
+  assert.equal(resolveStudioEdgeHealth(t2, "session-c", pair, row({ p95Ms: 100, errorRatePercent: 0 }), t0 + 9000), "healthy");
+
+  const obsSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-observability.tsx"), "utf8");
+  assert.ok(obsSrc.includes("createStudioEdgeHealthTracker()") && obsSrc.includes("resolveStudioEdgeHealth("));
+  assert.ok(obsSrc.includes("freshSgByPair.get(pairKey)"));
 });

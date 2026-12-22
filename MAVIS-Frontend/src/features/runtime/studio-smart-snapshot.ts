@@ -228,7 +228,8 @@ export function buildSmartSnapshotPlan(
   const confirmed = (data.actions ?? []).filter((a) => a.status === "CONFIRMED");
   const firstConfirmed = confirmed[0];
   const lastConfirmed = confirmed[confirmed.length - 1];
-  const probe = data.telemetry?.probe ?? null;
+    const probe = data.telemetry?.probe ?? null;
+    const probeRps = probe?.sentRps ?? probe?.rps ?? null;
   const exerciseType = detectExerciseType(data, options?.authoringExerciseType);
 
   const liveErrPct =
@@ -534,7 +535,7 @@ export function buildSmartSnapshotPlan(
       ),
     );
     const rawEffectiveRps =
-      probe?.rps != null || maxGraphRps > 0 ? Math.max(probe?.rps ?? 0, maxGraphRps) : null;
+      probeRps != null || maxGraphRps > 0 ? Math.max(probeRps ?? 0, maxGraphRps) : null;
     const rpsNow = fmtNum(rawEffectiveRps, 1);
     const targetRps =
       probe?.targetRps ??
@@ -724,7 +725,7 @@ export function buildSmartSnapshotPlan(
       primaryService = null;
       focusCandidates = [];
       const liveRpsLabel = probe
-        ? `${fmtNum(probe.rps, 1) ?? "0"} req/s${probe.targetRps ? ` (target ${probe.targetRps})` : ""}`
+        ? `${fmtNum(probeRps, 1) ?? "0"} req/s${probe.targetRps ? ` (target ${probe.targetRps})` : ""}`
         : "—";
       stats = [
         {
@@ -828,7 +829,7 @@ export function buildSmartSnapshotPlan(
             ? `${targetStatuses[0]!.svc} · Quota ${targetStatuses[0]!.quota}%`
             : targetStatuses.map((s) => s.label).join(" · ");
       const svcLive = readServiceCpuMem(data, primaryService);
-      const rpsSuffix = probe ? `${fmtNum(probe.rps, 1) ?? "0"} rps` : null;
+      const rpsSuffix = probe ? `${fmtNum(probeRps, 1) ?? "0"} rps` : null;
 
       stats = [
         {
@@ -860,7 +861,7 @@ export function buildSmartSnapshotPlan(
     accentColor = "#6366f1";
     const isBlindPhase = Boolean(options?.blindActive);
     const liveRpsLabel = probe
-      ? `${fmtNum(probe.rps, 1) ?? "0"} req/s${probe.targetRps ? ` (${t("target", "mục tiêu")} ${probe.targetRps})` : ""}`
+        ? `${fmtNum(probeRps, 1) ?? "0"} req/s${probe.targetRps ? ` (${t("target", "mục tiêu")} ${probe.targetRps})` : ""}`
       : data.minLoadRps
         ? `${t("Target", "Mục tiêu")} ${data.minLoadRps} req/s`
         : "—";
@@ -989,7 +990,7 @@ export function buildSmartSnapshotPlan(
       },
       {
         label: t("Traffic (RPS)", "Lưu lượng"),
-        value: probe ? `${fmtNum(probe.rps, 1) ?? "0"} req/s` : "—",
+        value: probe ? `${fmtNum(probeRps, 1) ?? "0"} req/s` : "—",
         tone: "neutral",
       },
       {

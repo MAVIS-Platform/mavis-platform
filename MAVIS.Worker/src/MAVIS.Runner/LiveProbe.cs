@@ -36,7 +36,10 @@ public sealed record LiveProbeMetrics(
     double? P50Ms,
     double? P95Ms,
     double? P99Ms,
-    IReadOnlyList<LiveProbeRouteMetrics> Routes);
+    IReadOnlyList<LiveProbeRouteMetrics> Routes,
+    double SentRps = 0,
+    int SentRequests = 0,
+    int BackpressureDrops = 0);
 
 public sealed record ServiceGraphEdgeMetrics(
     string Client,
@@ -60,6 +63,19 @@ public sealed class LiveProbeRunner
 {
     private sealed record Sample(HttpScenarioStep Step, double ElapsedMs, bool Passed);
 
+    private sealed class DispatchWindowCounters
+    {
+        private long _sent;
+        private long _backpressure;
+
+        public void RecordDispatch() => Interlocked.Increment(ref _sent);
+
+        public void RecordBackpressure() => Interlocked.Increment(ref _backpressure);
+
+        public (int Sent, int Drops) Drain() =>
+            ((int)Interlocked.Exchange(ref _sent, 0), (int)Interlocked.Exchange(ref _backpressure, 0));
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
@@ -73,6 +89,7 @@ public sealed class LiveProbeRunner
             .ToArray();
         using var client = HttpScenarioRunner.CreateClient();
         var samples = new ConcurrentQueue<Sample>();
+        var counters = new DispatchWindowCounters();
         var scraper = new PrometheusServiceGraphScraper(envelope.Endpoints.Keys);
         using var inFlight = new SemaphoreSlim(32);
 
@@ -82,26 +99,70 @@ public sealed class LiveProbeRunner
             : Task.CompletedTask;
 
         var loadTask = safeSteps.Length > 0
-            ? RunLoadLoopAsync(client, safeSteps, envelope.Endpoints, envelope.Secrets, () => Volatile.Read(ref currentTargetRps), inFlight, samples, ct)
+            ? RunLoadLoopAsync(client, safeSteps, envelope.Endpoints, envelope.Secrets, () => Volatile.Read(ref currentTargetRps), inFlight, samples, counters, ct)
             : Task.CompletedTask;
 
+        using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        Task? scrapeTask = null;
         try
         {
-            using var emitTimer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            var lastEmit = Stopwatch.StartNew();
-            while (await emitTimer.WaitForNextTickAsync(ct))
+            // Scraping is kept off the emitter so a slow collector can never delay telemetry or shrink the metric window.
+            var latestEdgesLock = new object();
+            IReadOnlyList<ServiceGraphEdgeMetrics> latestEdges = [];
+            scrapeTask = Task.Run(async () =>
             {
-                var windowSeconds = Math.Max(0.2, lastEmit.Elapsed.TotalSeconds);
-                lastEmit.Restart();
+                var intervalTicks = Stopwatch.Frequency;
+                var lastScrape = Stopwatch.GetTimestamp();
+                while (!sessionCts.IsCancellationRequested)
+                {
+                    var started = Stopwatch.GetTimestamp();
+                    var windowSeconds = Math.Clamp((started - lastScrape) / (double)Stopwatch.Frequency, 0.2, 5.0);
+                    lastScrape = started;
+                    try
+                    {
+                        var edges = await ScrapeServiceGraphAsync(client, envelope.CollectorMetricsUrl, scraper, windowSeconds, sessionCts.Token);
+                        lock (latestEdgesLock) latestEdges = edges;
+                    }
+                    catch (OperationCanceledException) when (sessionCts.IsCancellationRequested) { return; }
+                    var next = started + intervalTicks;
+                    var now = Stopwatch.GetTimestamp();
+                    while (next <= now) next += intervalTicks; // skip missed ticks instead of emitting a burst
+                    await Task.Delay(TimeSpan.FromSeconds((next - now) / (double)Stopwatch.Frequency), sessionCts.Token);
+                }
+            }, CancellationToken.None);
+
+            // Fixed-phase 1s emitter. Wall time is always measured between real emission boundaries, and missed ticks
+            // are skipped rather than caught up, so RPS is never divided by a clamped 0.2s micro-window.
+            var interval = Stopwatch.Frequency; // 1 second
+            var lastBoundary = Stopwatch.GetTimestamp();
+            var nextEmit = lastBoundary + interval;
+            while (!ct.IsCancellationRequested)
+            {
+                var now = Stopwatch.GetTimestamp();
+                if (now < nextEmit)
+                {
+                    var waitMs = Math.Max(1L, (long)Math.Ceiling((nextEmit - now) * 1000.0 / Stopwatch.Frequency));
+                    await Task.Delay((int)Math.Min(int.MaxValue, waitMs), ct);
+                    continue;
+                }
+                var emitAt = Stopwatch.GetTimestamp();
+                var windowSeconds = Math.Max(0.2, (emitAt - lastBoundary) / (double)Stopwatch.Frequency);
+                lastBoundary = emitAt;
                 var drained = new List<Sample>();
                 while (samples.TryDequeue(out var s)) drained.Add(s);
+                var (sent, drops) = counters.Drain();
 
                 var activeTargetRps = Volatile.Read(ref currentTargetRps);
-                var probe = AggregateProbe(activeTargetRps, windowSeconds, safeSteps, drained);
-                var edges = await ScrapeServiceGraphAsync(client, envelope.CollectorMetricsUrl, scraper, windowSeconds, ct);
+                var probe = AggregateProbe(activeTargetRps, windowSeconds, safeSteps, drained, sent, drops);
+                IReadOnlyList<ServiceGraphEdgeMetrics> edges;
+                lock (latestEdgesLock) edges = latestEdges;
                 var frame = new LiveProbeFrame(DateTimeOffset.UtcNow, probe, edges);
                 await output.WriteLineAsync(JsonSerializer.Serialize(frame, JsonOptions));
                 await output.FlushAsync(ct);
+
+                nextEmit += interval;
+                var after = Stopwatch.GetTimestamp();
+                while (nextEmit <= after) nextEmit += interval;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -109,6 +170,11 @@ public sealed class LiveProbeRunner
         }
         finally
         {
+            sessionCts.Cancel();
+            if (scrapeTask is not null)
+            {
+                try { await scrapeTask.WaitAsync(TimeSpan.FromMilliseconds(1000)); } catch { }
+            }
             try { await loadTask; } catch (OperationCanceledException) { }
             try { await controlTask.WaitAsync(TimeSpan.FromMilliseconds(250)); } catch { }
         }
@@ -157,12 +223,22 @@ public sealed class LiveProbeRunner
         Func<int> getTargetRps,
         SemaphoreSlim inFlight,
         ConcurrentQueue<Sample> samples,
+        DispatchWindowCounters counters,
         CancellationToken ct)
     {
         using var ticker = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
-        var clock = Stopwatch.StartNew();
         // Fire all configured probe routes together on startup (up to 4) so all live edges warm up in one wave.
-        var tokens = (double)Math.Min(steps.Length, 4);
+        // These warm-up requests are counted as sent attempts but do not consume the steady-state token budget.
+        var warmCount = Math.Min(steps.Length, 4);
+        for (var warmIndex = 0; warmIndex < warmCount; warmIndex++)
+        {
+            if (!inFlight.Wait(0)) break;
+            var warmStep = steps[warmIndex % steps.Length];
+            counters.RecordDispatch();
+            _ = SendOneAsync(client, warmStep, endpoints[warmStep.Service], secrets, inFlight, samples, ct);
+        }
+        var clock = Stopwatch.StartNew();
+        var tokens = 0.0;
         var index = 0;
         while (await ticker.WaitForNextTickAsync(ct))
         {
@@ -170,12 +246,17 @@ public sealed class LiveProbeRunner
             clock.Restart();
             var targetRps = Math.Clamp(getTargetRps(), 1, 50);
             var maxBurst = Math.Max(2.0, targetRps * 0.25);
-            tokens = tokens > maxBurst ? tokens : Math.Min(maxBurst, tokens + elapsed * targetRps);
+            tokens = Math.Min(maxBurst, tokens + elapsed * targetRps);
             while (tokens >= 1.0)
             {
+                if (!inFlight.Wait(0))
+                {
+                    counters.RecordBackpressure(); // Keep the token; never silently discard requested load.
+                    break;
+                }
                 tokens -= 1.0;
-                if (!inFlight.Wait(0)) break; // Backpressure: never pile up unbounded tasks if services stall.
                 var step = steps[index++ % steps.Length];
+                counters.RecordDispatch();
                 _ = SendOneAsync(client, step, endpoints[step.Service], secrets, inFlight, samples, ct);
             }
         }
@@ -243,7 +324,8 @@ public sealed class LiveProbeRunner
         inFlight.Release();
     }
 
-    private static LiveProbeMetrics AggregateProbe(int targetRps, double windowSeconds, HttpScenarioStep[] steps, List<Sample> drained)
+    private static LiveProbeMetrics AggregateProbe(int targetRps, double windowSeconds, HttpScenarioStep[] steps, List<Sample> drained,
+        int sentRequests = 0, int backpressureDrops = 0)
     {
         var allLatencies = drained.Select(s => s.ElapsedMs).Order().ToArray();
         var total = drained.Count;
@@ -270,7 +352,10 @@ public sealed class LiveProbeRunner
             Percentile(allLatencies, 0.50),
             Percentile(allLatencies, 0.95),
             Percentile(allLatencies, 0.99),
-            routes);
+            routes,
+            Math.Round(sentRequests / windowSeconds, 2),
+            sentRequests,
+            backpressureDrops);
     }
 
     private static async Task<IReadOnlyList<ServiceGraphEdgeMetrics>> ScrapeServiceGraphAsync(
@@ -284,6 +369,7 @@ public sealed class LiveProbeRunner
             var text = await client.GetStringAsync(metricsUrl, scrapeCts.Token);
             return scraper.Update(text, windowSeconds);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             if (Environment.GetEnvironmentVariable("MAVIS_RUNNER_DEBUG") == "1")

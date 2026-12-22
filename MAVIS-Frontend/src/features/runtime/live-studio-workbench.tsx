@@ -3035,8 +3035,8 @@ export function LiveStudioWorkbench({
         ? Number(Number(lastConfirmed.result.metricsAfter["errorRatePercent"]).toFixed(1))
         : null;
   const liveRps =
-    liveProbeMetrics != null && Number.isFinite(liveProbeMetrics.rps)
-      ? Number(liveProbeMetrics.rps.toFixed(1))
+    liveProbeMetrics != null && Number.isFinite(liveProbeMetrics.sentRps ?? liveProbeMetrics.rps)
+      ? Number((liveProbeMetrics.sentRps ?? liveProbeMetrics.rps).toFixed(1))
       : null;
   const stoppedServiceNames = services.filter(
     (svc) => runningFor(data, svc) === 0 && servicePhase(data, svc) === "stopped",
@@ -5016,7 +5016,7 @@ export function LiveStudioWorkbench({
                     }`}
                     title="Continuous live probe RED metrics"
                   >
-                    <span>{metric1(data.telemetry.probe.rps)} RPS</span>
+                    <span>{metric1(data.telemetry.probe.sentRps ?? data.telemetry.probe.rps)} RPS</span>
                     {data.telemetry.probe.p95Ms != null && (
                       <span>· p95 {metric1(data.telemetry.probe.p95Ms)}ms</span>
                     )}

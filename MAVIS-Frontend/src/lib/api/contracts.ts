@@ -857,6 +857,9 @@ export const contracts = {
               p50Ms: z.number().nullable().optional(),
               p95Ms: z.number().nullable().optional(),
               p99Ms: z.number().nullable().optional(),
+              sentRps: z.number().optional(),
+              sentRequests: z.number().int().optional(),
+              backpressureDrops: z.number().int().optional(),
               routes: z
                 .array(
                   z.object({
