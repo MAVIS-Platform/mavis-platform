@@ -69,11 +69,15 @@ public static class ElasticResourceAllocator
         var sessionCpu = usableCpu / n;
         var sessionRamMiB = usableRamMiB / (double)n;
 
-        // Allow 2x burst over strict equal-share per container (microservices burst asynchronously),
-        // bounded by both the session's total CPU slice and the base profile ceiling.
+        // Microservices rarely peak together: one hot service (e.g. pricing during a live load spike) must be
+        // able to use idle CPU from its session slice instead of being artificially capped at an equal share.
+        // Allow up to 4x fair-share burst per container, bounded by 40% of the session CPU slice (and the
+        // absolute container cap). A configured base profile above that floor is still honored.
         var maxProfileCpu = Math.Clamp(double.IsFinite(baseProfile.Cpus) ? baseProfile.Cpus : 1.0, MinContainerCpus, MaxContainerCpus);
-        var burstContainerCpu = (sessionCpu / effectiveUnits) * 2.0;
-        var rawCpu = Math.Min(maxProfileCpu, Math.Min(sessionCpu, burstContainerCpu));
+        var elasticBurstCeiling = Math.Min(MaxContainerCpus, sessionCpu * 0.40);
+        var burstCpuCeiling = Math.Max(maxProfileCpu, elasticBurstCeiling);
+        var burstContainerCpu = (sessionCpu / effectiveUnits) * 4.0;
+        var rawCpu = Math.Min(burstCpuCeiling, Math.Min(sessionCpu, burstContainerCpu));
         var cpus = Math.Clamp(Math.Round(rawCpu, 2, MidpointRounding.AwayFromZero), MinContainerCpus, MaxContainerCpus);
 
         // Proportional CFS shares keep scheduling fair even under heavy oversubscription (10..35+ users).

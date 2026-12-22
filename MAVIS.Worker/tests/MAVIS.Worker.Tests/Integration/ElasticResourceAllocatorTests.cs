@@ -128,6 +128,22 @@ public sealed class ElasticResourceAllocatorTests
     }
 
     [Fact]
+    public void LowProfileCeilingDoesNotStarveHotServiceOnSingleSession3CoreWorker()
+    {
+        // Production-like Studio profile: 10 Java services, runtime cpus=0.5, host 3 cores. The old 2x
+        // equal-share formula capped every container at 0.50 and pinned pricing-service until timeouts.
+        var profile = EnterpriseBaseProfile() with { Cpus = 0.5 };
+        var host = new HostHardwareSnapshot(CpuCores: 3, RamTotalMiB: 5925, RamAvailableMiB: 3078, DiskTotalMiB: 40200, DiskFreeMiB: 19744);
+        var single = ElasticResourceAllocator.ComputeSlice(host, profile, appContainerCount: 10, infraContainerCount: 0, activeSessions: 1);
+        var dual = ElasticResourceAllocator.ComputeSlice(host with { RamAvailableMiB = 3136 }, profile, appContainerCount: 10, infraContainerCount: 0, activeSessions: 2);
+
+        Assert.InRange(single.Cpus, 0.9, 1.3); // 40% of 2.7 usable cores = 1.08
+        Assert.True(single.Cpus > profile.Cpus, "Single-session elastic burst must exceed the low profile ceiling");
+        Assert.InRange(dual.Cpus, 0.45, 0.65); // half the session slice -> 0.54
+        Assert.True(single.Cpus > dual.Cpus * 1.5);
+    }
+
+    [Fact]
     public async Task ClaimWorkerJobSendsHostHardwareTelemetryPayload()
     {
         string? capturedBody = null;
