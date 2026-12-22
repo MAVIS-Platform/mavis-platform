@@ -25,6 +25,8 @@ import {
   Layers,
   Lightbulb,
   Maximize2,
+  Mic,
+  MicOff,
   Minimize2,
   Palette,
   PanelLeft,
@@ -1313,6 +1315,8 @@ export function LiveStudioWorkbench({
   const [liveReplays, setLiveReplays] = useState<LiveRuntimeReplay[]>([]);
   const [recordingSteps, setRecordingSteps] = useState(0);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [micEnabled, setMicEnabled] = useState(false);
+  const [recordingStarting, setRecordingStarting] = useState(false);
   const [savingReplay, setSavingReplay] = useState(false);
   const queryClient = useQueryClient();
   const [smartAutoFocus, setSmartAutoFocus] = useState(true);
@@ -1327,6 +1331,9 @@ export function LiveStudioWorkbench({
   } | null>(null);
   const videoRecorderRef = useRef<ReturnType<typeof startStudioRecording> | null>(null);
   const recordingSessionRef = useRef<string | null>(null);
+  const startingRecordingRef = useRef(false);
+  const activeSessionIdRef = useRef(activeSessionId);
+  activeSessionIdRef.current = activeSessionId;
 
   useEffect(() => {
     let active = true;
@@ -1353,6 +1360,7 @@ export function LiveStudioWorkbench({
   const savingReplayRef = useRef(false);
   // The 20s timer is created once when recording starts. A ref keeps it on the latest data/explanation closure.
   const stopAndSaveLiveReplayRef = useRef<() => Promise<void>>(async () => {});
+  const beginLiveReplayRecordingRef = useRef<(audioTrack?: MediaStreamTrack) => void>(() => {});
   useEffect(() => {
     if (!recordingSteps) return;
     const started = replayCaptureRef.current?.started ?? performance.now();
@@ -1404,7 +1412,12 @@ export function LiveStudioWorkbench({
 
   useEffect(
     () => () => {
-      void videoRecorderRef.current?.stop().catch(() => undefined);
+      if (replayCaptureRef.current) {
+        // SPA route changes unmount this component but keep the app/API alive; save like a normal stop.
+        void stopAndSaveLiveReplayRef.current();
+      } else {
+        void videoRecorderRef.current?.stop().catch(() => undefined);
+      }
     },
     [],
   );
@@ -1805,11 +1818,14 @@ export function LiveStudioWorkbench({
     }
   }, [confirmedActions, data.telemetry?.observedAt, data.telemetry?.interactions.length, runtimeFlows, captureLiveReplayFrame]);
 
-  function startLiveReplayRecording() {
-    if (savingReplayRef.current || videoRecorderRef.current) return;
-    setReplayError(null);
+  function beginLiveReplayRecording(audioTrack?: MediaStreamTrack) {
+    if (savingReplayRef.current || videoRecorderRef.current) {
+      audioTrack?.stop();
+      return;
+    }
     const frame = captureLiveReplayFrame("Initial live state", 0);
     if (!frame) {
+      audioTrack?.stop();
       setReplayError({
         en: "Render the live topology canvas before starting a replay recording.",
         vi: "Hãy mở sơ đồ kiến trúc trực tiếp trước khi quay lại.",
@@ -1835,11 +1851,15 @@ export function LiveStudioWorkbench({
           },
           // Read the live overlay every frame so the video header follows actions during the clip.
           getSmartOverlay: () => activeSmartOverlayRef.current,
+          ...(audioTrack ? { audioTrack } : {}),
         });
       } catch {
+        audioTrack?.stop();
         videoRecorderRef.current = null;
         videoEngineFailed = true;
       }
+    } else {
+      audioTrack?.stop();
     }
     if (videoEngineFailed) {
       setReplayError({
@@ -1857,6 +1877,56 @@ export function LiveStudioWorkbench({
     };
     recordingSessionRef.current = activeSessionId;
     setRecordingSteps(1);
+  }
+  // Refresh every render so a mic-permission await always continues with the latest telemetry closure.
+  beginLiveReplayRecordingRef.current = beginLiveReplayRecording;
+
+  async function startLiveReplayRecording() {
+    if (savingReplayRef.current || videoRecorderRef.current || startingRecordingRef.current) return;
+    setReplayError(null);
+    const requestedSession = activeSessionIdRef.current;
+    if (!graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]")) {
+      beginLiveReplayRecordingRef.current();
+      return;
+    }
+    let audioTrack: MediaStreamTrack | undefined;
+    if (micEnabled) {
+      startingRecordingRef.current = true;
+      setRecordingStarting(true);
+      try {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error("Microphone capture is unavailable.");
+        }
+        const micStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+        audioTrack = micStream.getAudioTracks()[0];
+        if (!audioTrack) {
+          micStream.getTracks().forEach((track) => track.stop());
+          throw new Error("No microphone track was returned.");
+        }
+      } catch {
+        setMicEnabled(false);
+        setReplayError({
+          en: "Microphone access was unavailable, so this clip will record without audio.",
+          vi: "Không truy cập được micro, nên video này sẽ được ghi không có âm thanh.",
+        });
+      } finally {
+        startingRecordingRef.current = false;
+        setRecordingStarting(false);
+      }
+      if (
+        activeSessionIdRef.current !== requestedSession ||
+        !graphRef.current?.querySelector("svg[data-studio-graph]") ||
+        savingReplayRef.current ||
+        videoRecorderRef.current
+      ) {
+        audioTrack?.stop();
+        return;
+      }
+    }
+    beginLiveReplayRecordingRef.current(audioTrack);
   }
 
   async function stopAndSaveLiveReplay() {
@@ -6047,6 +6117,48 @@ export function LiveStudioWorkbench({
                 />
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {recordingSteps === 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      aria-pressed={micEnabled}
+                      disabled={
+                        isPreviewMode ||
+                        data.executionStatus !== "RUNNING" ||
+                        recordingStarting ||
+                        savingReplay
+                      }
+                      title={
+                        micEnabled
+                          ? t(
+                              "Microphone narration is on for the next clip",
+                              "Mic sẽ được ghi trong video tiếp theo",
+                            )
+                          : t(
+                              "Record microphone narration with the next video (optional)",
+                              "Bật mic để ghi âm thanh kèm video tiếp theo (tùy chọn)",
+                            )
+                      }
+                      onClick={() => setMicEnabled((enabled) => !enabled)}
+                      className={`h-9 px-2.5 text-xs font-medium disabled:opacity-40 ${
+                        micEnabled
+                          ? isLight
+                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            : "border-emerald-500/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25"
+                          : isLight
+                            ? "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                            : "border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
+                      }`}
+                    >
+                      {micEnabled ? (
+                        <Mic aria-hidden="true" className="mr-1.5 size-3.5" />
+                      ) : (
+                        <MicOff aria-hidden="true" className="mr-1.5 size-3.5" />
+                      )}
+                      {micEnabled ? t("Mic on", "Mic đang bật") : t("Mic off", "Mic đang tắt")}
+                    </Button>
+                  )}
                   {recordingSteps === 0 ? (
                     <Button
                       type="button"
@@ -6056,11 +6168,14 @@ export function LiveStudioWorkbench({
                         isPreviewMode ||
                         data.executionStatus !== "RUNNING" ||
                         savingReplay ||
+                        recordingStarting ||
                         telemetryBehindLastAction ||
                         (data.snapshots?.length ?? 0) >= 8
                       }
                       title={
-                        (data.snapshots?.length ?? 0) >= 8
+                        recordingStarting
+                          ? t("Waiting for microphone permission…", "Đang chờ quyền truy cập micro…")
+                        : (data.snapshots?.length ?? 0) >= 8
                           ? t(
                               "Maximum 8 verified snapshots/videos reached for this session",
                               "Đã đạt tối đa 8 ảnh/video xác thực trong phiên này",
@@ -6080,7 +6195,7 @@ export function LiveStudioWorkbench({
                                 "Quay video 3D HD đính kèm bài nộp cho Giảng viên (tối đa 20 giây)",
                               )
                       }
-                      onClick={startLiveReplayRecording}
+                      onClick={() => void startLiveReplayRecording()}
                       className={`h-9 px-3 text-xs font-medium disabled:opacity-40 ${
                         isLight
                           ? "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
@@ -6088,7 +6203,9 @@ export function LiveStudioWorkbench({
                       }`}
                     >
                       <Video aria-hidden="true" className="mr-1.5 size-3.5" />
-                      {t("Record 3D video", "Quay video 3D")}
+                      {recordingStarting
+                        ? t("Preparing…", "Đang chuẩn bị…")
+                        : t("Record 3D video", "Quay video 3D")}
                     </Button>
                   ) : (
                     <>

@@ -14,6 +14,9 @@ import com.mavis.common.security.AccessPolicyService;
 import com.mavis.common.security.CourseLabPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -79,12 +82,8 @@ class RuntimeStudioServiceTest {
             new RuntimeStudioService.CaptureRequest("Corrupt WebP", invalidWebp, "2026-11-23T00:00:00Z")));
         assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST, badWebpEx.getErrorCode());
 
-        // Valid WebM video clip is accepted, persisted with hasVideo=true, and stripped from lightweight state summary
-        byte[] validWebmBytes = new byte[] {
-            0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0x01, 0x00, 0x00, 0x00,
-            0x42, (byte) 0x86, (byte) 0x81, 0x01, 0x42, (byte) 0xF7, (byte) 0x81, 0x01
-        };
-        String validWebm = "data:video/webm;base64," + java.util.Base64.getEncoder().encodeToString(validWebmBytes);
+        // Valid WebM video clip is accepted only when its Segment/Info carries a readable duration.
+        String validWebm = "data:video/webm;base64," + java.util.Base64.getEncoder().encodeToString(webmClip(1500.0));
         var videoCap = service.capture(id,
             new RuntimeStudioService.CaptureRequest("Recorded 3D clip", validWebp, "2026-11-23T00:00:00Z", validWebm));
         assertEquals(validWebm, videoCap.path("videoData").asText());
@@ -2314,4 +2313,78 @@ class RuntimeStudioServiceTest {
         assertFalse(reread.has("exerciseEvaluation"));
         assertEquals(25, session.getStudioControl().path("telemetry").path("services").get(0).path("cpuQuotaPercent").asInt());
     }
+
+    @Test void snapshotVideoMetadataMustProveAReadableBoundedDurationForWebmAndMp4() {
+        ObjectNode control = mapper.createObjectNode();
+        control.putObject("telemetry").put("observedAt", "2026-11-23T00:00:00Z");
+        session.setStudioControl(control);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+
+        String shortWebm = "data:video/webm;base64," + java.util.Base64.getEncoder().encodeToString(webmClip(1500.0));
+        String shortMp4 = "data:video/mp4;base64," + java.util.Base64.getEncoder().encodeToString(mp4Clip(1500));
+        String toleratedWebm = "data:video/webm;base64," + java.util.Base64.getEncoder().encodeToString(webmClip(21_900.0));
+        assertDoesNotThrow(() -> service.capture(id, new RuntimeStudioService.CaptureRequest("Short WebM", null,
+                "2026-11-23T00:00:00Z", shortWebm)));
+        assertDoesNotThrow(() -> service.capture(id, new RuntimeStudioService.CaptureRequest("Short MP4", null,
+                "2026-11-23T00:00:00Z", shortMp4)));
+        assertDoesNotThrow(() -> service.capture(id, new RuntimeStudioService.CaptureRequest("20s client cap + encoder overhead", null,
+                "2026-11-23T00:00:00Z", toleratedWebm)));
+
+        String longWebm = "data:video/webm;base64," + java.util.Base64.getEncoder().encodeToString(webmClip(23_000.0));
+        String longMp4 = "data:video/mp4;base64," + java.util.Base64.getEncoder().encodeToString(mp4Clip(23_000));
+        String missingDuration = "data:video/webm;base64," + java.util.Base64.getEncoder().encodeToString(webmClip(null));
+        for (String bad : java.util.List.of(longWebm, longMp4, missingDuration)) {
+            var rejected = assertThrows(BusinessException.class, () -> service.capture(id,
+                    new RuntimeStudioService.CaptureRequest("Unverifiable or overlong clip", null,
+                            "2026-11-23T00:00:00Z", bad)));
+            assertEquals(com.mavis.common.exception.ErrorCode.BAD_REQUEST, rejected.getErrorCode());
+        }
+        assertEquals(3, session.getStudioControl().path("snapshots").size());
+    }
+
+    private static byte[] ebmlVint(int width, long value) {
+        long encoded = (1L << (7 * width)) | value;
+        byte[] out = new byte[width];
+        for (int i = width - 1; i >= 0; i--) { out[i] = (byte) (encoded & 0xFF); encoded >>>= 8; }
+        return out;
+    }
+
+    private static byte[] joinBytes(byte[]... parts) {
+        var out = new ByteArrayOutputStream();
+        for (byte[] part : parts) out.writeBytes(part);
+        return out.toByteArray();
+    }
+
+    /** Minimal well-formed EBML: header, unknown-size Segment, Info{TimecodeScale[,Duration]}. */
+    private static byte[] webmClip(Double durationMs) {
+        var info = new ByteArrayOutputStream();
+        info.writeBytes(new byte[]{0x2A, (byte) 0xD7, (byte) 0xB1, (byte) 0x83, 0x0F, 0x42, 0x40});
+        if (durationMs != null) {
+            info.writeBytes(new byte[]{0x44, (byte) 0x89, (byte) 0x88});
+            info.writeBytes(ByteBuffer.allocate(8).putDouble(durationMs).array());
+        }
+        return joinBytes(
+                new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, (byte) 0x80},
+                new byte[]{0x18, 0x53, (byte) 0x80, 0x67, 0x01, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+                        (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF},
+                new byte[]{0x15, 0x49, (byte) 0xA9, 0x66}, ebmlVint(1, info.size()), info.toByteArray());
+    }
+
+    private static byte[] mp4Box(String type, byte[] payload) {
+        byte[] out = new byte[8 + payload.length];
+        ByteBuffer.wrap(out).putInt(out.length).put(type.getBytes(StandardCharsets.US_ASCII));
+        System.arraycopy(payload, 0, out, 8, payload.length);
+        return out;
+    }
+
+    /** Minimal MP4 with ftyp + moov/mvhd (timescale 1000) for server-side duration verification tests. */
+    private static byte[] mp4Clip(long durationMs) {
+        byte[] ftyp = mp4Box("ftyp", joinBytes("isom".getBytes(StandardCharsets.US_ASCII),
+                new byte[]{0, 0, 0, 0}, "isom".getBytes(StandardCharsets.US_ASCII)));
+        // Chrome/Safari MediaRecorder commonly emit mvhd version 1 (64-bit times).
+        byte[] mvhd = mp4Box("mvhd", ByteBuffer.allocate(32).putInt(1 << 24).putLong(0).putLong(0)
+                .putInt(1000).putLong(durationMs).array());
+        return joinBytes(ftyp, mp4Box("moov", mvhd));
+    }
+
 }

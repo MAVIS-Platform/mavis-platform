@@ -22,6 +22,8 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class RuntimeStudioService {
+    /** Client stops at 20s; +2s tolerates encoder rounding while still blocking elongated uploads. */
+    private static final double STUDIO_VIDEO_MAX_SECONDS = 22.0;
     private final RuntimeSessionRepository sessions;
     private final AccessPolicyService access;
     private final CourseLabPolicy labs;
@@ -302,7 +304,7 @@ public class RuntimeStudioService {
                 evidence.put("videoData", request.videoData());
                 evidence.put("hasVideo", true);
             } catch (IllegalArgumentException invalid) {
-                throw error(ErrorCode.BAD_REQUEST, "Recorded Studio video must be a bounded WebM or MP4 clip.");
+                throw error(ErrorCode.BAD_REQUEST, "Recorded Studio video must be a readable WebM/MP4 clip with a duration within the limit.");
             }
         }
         try {
@@ -2303,6 +2305,238 @@ public class RuntimeStudioService {
                 throw new IllegalArgumentException();
             }
         }
+        Double seconds = isWebm ? webmDurationSeconds(bytes) : mp4DurationSeconds(bytes);
+        if (seconds == null || !Double.isFinite(seconds)
+                || seconds <= 0.05 || seconds > STUDIO_VIDEO_MAX_SECONDS) {
+            throw new IllegalArgumentException();
+        }
+    }
+
+    private record EbmlSize(long value, int width, boolean unknown) {}
+    private record Mp4Box(String type, int payload, int end, int next) {}
+
+    private static int ebmlWidth(int first) {
+        if (first == 0) return 0;
+        int mask = 0x80;
+        for (int width = 1; width <= 8; width++, mask >>= 1) {
+            if ((first & mask) != 0) return width;
+        }
+        return 0;
+    }
+
+    private static long ebmlId(byte[] data, int pos, int width) {
+        long value = 0;
+        for (int i = 0; i < width; i++) value = (value << 8) | (data[pos + i] & 0xFFL);
+        return value;
+    }
+
+    private static EbmlSize ebmlSize(byte[] data, int pos) {
+        if (pos < 0 || pos >= data.length) return null;
+        int width = ebmlWidth(data[pos] & 0xFF);
+        if (width == 0 || pos + width > data.length) return null;
+        int lowerMask = 0xFF >> width;
+        long value = (data[pos] & 0xFF) & lowerMask;
+        boolean allOnes = value == lowerMask;
+        for (int i = 1; i < width; i++) {
+            int b = data[pos + i] & 0xFF;
+            value = (value << 8) | b;
+            allOnes &= b == 0xFF;
+        }
+        return new EbmlSize(value, width, allOnes);
+    }
+
+    private static long readUnsigned(byte[] data, int pos, int length) {
+        long value = 0;
+        for (int i = 0; i < length; i++) value = (value << 8) | (data[pos + i] & 0xFFL);
+        return value;
+    }
+
+    /** Reads Segment > Info > Duration/TimecodeScale; rejects metadata-free or malformed WebM. */
+    private static Double webmDurationSeconds(byte[] data) {
+        if (data.length < 12) return null;
+        int headerWidth = ebmlWidth(data[0] & 0xFF);
+        if (headerWidth == 0 || ebmlId(data, 0, headerWidth) != 0x1A45DFA3L) return null;
+        EbmlSize headerSize = ebmlSize(data, headerWidth);
+        if (headerSize == null || headerSize.unknown) return null;
+        long afterHeader = (long) headerWidth + headerSize.width + headerSize.value;
+        if (afterHeader + 4 > data.length) return null;
+        int segmentPos = (int) afterHeader;
+        int segmentWidth = ebmlWidth(data[segmentPos] & 0xFF);
+        if (segmentWidth == 0 || ebmlId(data, segmentPos, segmentWidth) != 0x18538067L) return null;
+        EbmlSize segmentSize = ebmlSize(data, segmentPos + segmentWidth);
+        if (segmentSize == null) return null;
+        int segmentData = segmentPos + segmentWidth + segmentSize.width;
+        long segmentEnd = segmentSize.unknown ? data.length
+                : Math.min((long) data.length, (long) segmentData + segmentSize.value);
+        int pos = segmentData;
+        int infoStart = -1, infoEnd = -1;
+        while (pos + 1 < segmentEnd) {
+            int idWidth = ebmlWidth(data[pos] & 0xFF);
+            if (idWidth == 0 || pos + idWidth >= segmentEnd) return null;
+            long id = ebmlId(data, pos, idWidth);
+            EbmlSize size = ebmlSize(data, pos + idWidth);
+            if (size == null) return null;
+            long payload = (long) pos + idWidth + size.width;
+            long next = payload + size.value;
+            if (id == 0x1549A966L) {
+                if (size.unknown || next > data.length) return null;
+                infoStart = (int) payload;
+                infoEnd = (int) next;
+                break;
+            }
+            if (size.unknown || id == 0x1F43B675L || next <= pos || next > segmentEnd) return null;
+            pos = (int) next;
+        }
+        if (infoStart < 0) return null;
+        long timecodeScale = 1_000_000L;
+        double durationUnits = Double.NaN;
+        pos = infoStart;
+        while (pos + 1 < infoEnd) {
+            int idWidth = ebmlWidth(data[pos] & 0xFF);
+            if (idWidth == 0 || pos + idWidth >= infoEnd) return null;
+            long id = ebmlId(data, pos, idWidth);
+            if (id == 0x2AD7B1L) {
+                EbmlSize size = ebmlSize(data, pos + idWidth);
+                if (size == null || size.unknown || size.value < 1 || size.value > 8) return null;
+                int payload = pos + idWidth + size.width;
+                if (payload + size.value > infoEnd) return null;
+                timecodeScale = readUnsigned(data, payload, (int) size.value);
+                pos = payload + (int) size.value;
+            } else if (id == 0x4489L) {
+                EbmlSize size = ebmlSize(data, pos + idWidth);
+                if (size == null || size.unknown || (size.value != 4 && size.value != 8)) return null;
+                int payload = pos + idWidth + size.width;
+                if (payload + size.value > infoEnd) return null;
+                long bits = readUnsigned(data, payload, (int) size.value);
+                durationUnits = size.value == 4 ? Float.intBitsToFloat((int) bits) : Double.longBitsToDouble(bits);
+                pos = payload + (int) size.value;
+            } else {
+                EbmlSize size = ebmlSize(data, pos + idWidth);
+                if (size == null || size.unknown) return null;
+                long next = (long) pos + idWidth + size.width + size.value;
+                if (next > infoEnd || next <= pos) return null;
+                pos = (int) next;
+            }
+        }
+        if (Double.isNaN(durationUnits) || timecodeScale <= 0) return null;
+        return durationUnits * timecodeScale / 1_000_000_000.0;
+    }
+
+    private static Mp4Box readMp4Box(byte[] data, int pos, int limit) {
+        if (pos + 8 > limit) return null;
+        long size = ((data[pos] & 0xFFL) << 24) | ((data[pos + 1] & 0xFFL) << 16)
+                | ((data[pos + 2] & 0xFFL) << 8) | (data[pos + 3] & 0xFFL);
+        int header = 8;
+        if (size == 1) {
+            if (pos + 16 > limit) return null;
+            size = readUnsigned(data, pos + 8, 8);
+            header = 16;
+        } else if (size == 0) {
+            size = limit - pos;
+        }
+        if (size < header || size > Integer.MAX_VALUE || pos + size > limit) return null;
+        String type = new String(data, pos + 4, 4, java.nio.charset.StandardCharsets.US_ASCII);
+        return new Mp4Box(type, pos + header, (int) (pos + size), (int) (pos + size));
+    }
+
+    private static double mp4MovieHeaderSeconds(byte[] data, Mp4Box box) {
+        int p = box.payload;
+        if (p + 20 > box.end) return 0;
+        int version = data[p] & 0xFF;
+        int timeScaleOffset = version == 1 ? 20 : 12;
+        int durationOffset = version == 1 ? 24 : 16;
+        if (p + (version == 1 ? 32 : 20) > box.end) return 0;
+        long scale = readUnsigned(data, p + timeScaleOffset, 4);
+        long duration = version == 1 ? readUnsigned(data, p + durationOffset, 8)
+                : readUnsigned(data, p + durationOffset, 4);
+        if (scale <= 0 || duration <= 0 || (version == 0 && duration == 0xFFFFFFFFL)) return 0;
+        return (double) duration / scale;
+    }
+
+    private static double mp4MediaHeaderSeconds(byte[] data, Mp4Box box) {
+        int p = box.payload;
+        if (p + 20 > box.end) return 0;
+        int version = data[p] & 0xFF;
+        int timeScaleOffset = version == 1 ? 20 : 12;
+        int durationOffset = version == 1 ? 24 : 16;
+        if (p + (version == 1 ? 32 : 20) > box.end) return 0;
+        long scale = readUnsigned(data, p + timeScaleOffset, 4);
+        long duration = version == 1 ? readUnsigned(data, p + durationOffset, 8)
+                : readUnsigned(data, p + durationOffset, 4);
+        if (scale <= 0 || duration <= 0 || (version == 0 && duration == 0xFFFFFFFFL)) return 0;
+        return (double) duration / scale;
+    }
+
+    private static double mp4FragmentDurationUnits(byte[] data, Mp4Box box) {
+        int p = box.payload;
+        if (p + 8 > box.end) return 0;
+        int version = data[p] & 0xFF;
+        if (version == 1) return p + 16 <= box.end ? readUnsigned(data, p + 4, 8) : 0;
+        return p + 8 <= box.end ? readUnsigned(data, p + 4, 4) : 0;
+    }
+
+    private static double findMdhdSeconds(byte[] data, int start, int end) {
+        int pos = start;
+        while (pos + 8 <= end) {
+            Mp4Box box = readMp4Box(data, pos, end);
+            if (box == null) return 0;
+            if (box.type.equals("mdhd")) return mp4MediaHeaderSeconds(data, box);
+            pos = box.next;
+        }
+        return 0;
+    }
+
+    /** Reads moov > mvhd/mdhd and fragmented mehd durations, converting each to seconds. */
+    private static Double mp4DurationSeconds(byte[] data) {
+        int len = data.length, pos = 0;
+        Mp4Box moov = null;
+        while (pos + 8 <= len) {
+            Mp4Box box = readMp4Box(data, pos, len);
+            if (box == null) return null;
+            if (box.type.equals("moov")) { moov = box; break; }
+            pos = box.next;
+        }
+        if (moov == null) return null;
+        double maxSeconds = 0;
+        double movieScale = 0;
+        double fragmentUnits = 0;
+        int p = moov.payload;
+        while (p + 8 <= moov.end) {
+            Mp4Box box = readMp4Box(data, p, moov.end);
+            if (box == null) return null;
+            if (box.type.equals("mvhd")) {
+                int payload = box.payload;
+                if (payload + 4 <= box.end) {
+                    int version = data[payload] & 0xFF;
+                    int timeScaleOffset = version == 1 ? 20 : 12;
+                    if (payload + (version == 1 ? 32 : 20) <= box.end) {
+                        movieScale = readUnsigned(data, payload + timeScaleOffset, 4);
+                        maxSeconds = Math.max(maxSeconds, mp4MovieHeaderSeconds(data, box));
+                    }
+                }
+            } else if (box.type.equals("trak")) {
+                int q = box.payload;
+                while (q + 8 <= box.end) {
+                    Mp4Box child = readMp4Box(data, q, box.end);
+                    if (child == null) return null;
+                    if (child.type.equals("mdia")) {
+                        maxSeconds = Math.max(maxSeconds, findMdhdSeconds(data, child.payload, child.end));
+                    }
+                    q = child.next;
+                }
+            } else if (box.type.equals("mvex")) {
+                int q = box.payload;
+                while (q + 8 <= box.end) {
+                    Mp4Box child = readMp4Box(data, q, box.end);
+                    if (child == null) return null;
+                    if (child.type.equals("mehd")) fragmentUnits = Math.max(fragmentUnits, mp4FragmentDurationUnits(data, child));
+                    q = child.next;
+                }
+            }
+            p = box.next;
+        }
+        if (fragmentUnits > 0 && movieScale > 0) maxSeconds = Math.max(maxSeconds, fragmentUnits / movieScale);
+        return maxSeconds > 0 ? maxSeconds : null;
     }
 
     private static BusinessException error(ErrorCode code, String message) { return new BusinessException(code, message); }

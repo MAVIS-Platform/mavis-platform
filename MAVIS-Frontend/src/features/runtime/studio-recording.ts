@@ -13,6 +13,8 @@ export type StudioVideoRecordingOptions = {
   smartOverlay?: SmartSnapshotOverlay;
   /** Live overlay getter so the recording HUD follows actions instead of freezing at the start frame. */
   getSmartOverlay?: () => SmartSnapshotOverlay | undefined;
+  /** Optional microphone/narration track. The caller owns acquisition and permission consent; it is stopped with the recording. */
+  audioTrack?: MediaStreamTrack | null;
 };
 
 export type StudioVideoRecordingResult = {
@@ -131,25 +133,40 @@ export function startStudioRecording(
   context.fillStyle = bgFill;
   context.fillRect(0, 0, canvas.width, canvas.height);
 
+  const stream = canvas.captureStream(15);
+  const requestedAudio =
+    options?.audioTrack && options.audioTrack.readyState === "live" ? options.audioTrack : null;
+  let attachedAudio = false;
+  if (requestedAudio) {
+    try {
+      stream.addTrack(requestedAudio);
+      attachedAudio = true;
+    } catch {
+      requestedAudio.stop();
+    }
+  }
+
   // Prefer VP8 WebM first for universal Chrome/Edge playback & instant seeking without VP9 keyframe stalls.
-  const mimeType = [
-    "video/webm;codecs=vp8",
-    "video/webm;codecs=vp9",
-    "video/webm",
-    "video/mp4",
-  ].find((type) =>
+  // Safari records MP4; list its H.264/AAC codec spelling before the generic MP4 fallback when audio is present.
+  const mimeCandidates = attachedAudio
+    ? [
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9,opus",
+        "video/webm",
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "video/mp4",
+      ]
+    : ["video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm", "video/mp4"];
+  const mimeType = mimeCandidates.find((type) =>
     typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(type),
   );
-
-  const stream = canvas.captureStream(15);
   let recorder: MediaRecorder;
   try {
-    recorder = new MediaRecorder(
-      stream,
-      mimeType
-        ? { mimeType, videoBitsPerSecond: 1_100_000 }
-        : { videoBitsPerSecond: 1_100_000 },
-    );
+    recorder = new MediaRecorder(stream, {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 1_100_000,
+      ...(attachedAudio ? { audioBitsPerSecond: 64_000 } : {}),
+    });
   } catch (cause) {
     stream.getTracks().forEach((track) => track.stop());
     throw cause;

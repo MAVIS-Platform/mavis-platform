@@ -1,7 +1,9 @@
 /**
  * MediaRecorder WebM (Chrome/Edge) often omits Segment > Info > Duration and leaves the Segment size unknown.
  * Players then report duration = Infinity and show a broken seek bar even though the bytes are valid.
- * This tiny EBML repair adds/writes Duration and closes the Segment size; unsupported layouts pass through.
+ * This tiny EBML repair adds/writes Duration only; unsupported layouts pass through. Keeping the Segment
+ * size unknown is intentional: MediaRecorder emits unknown-size Clusters inside it, which Matroska readers
+ * reject/warn about when the parent Segment is later given a finite size.
  */
 const ID_EBML = 0x1a45dfa3;
 const ID_SEGMENT = 0x18538067;
@@ -140,11 +142,8 @@ export async function withWebmDuration(blob: Blob, durationMs: number): Promise<
       if (!writeSize(out, info.sizePos, info.sizeWidth, newInfoSize)) return blob;
     }
 
-    // Unknown-size segments are normal from MediaRecorder. Since the finished blob is now in memory,
-    // close the Segment too so players can compute duration/seek boundaries immediately.
-    if (segmentSize.unknown || segmentSize.value !== out.length - segmentDataStart) {
-      if (!writeSize(out, segmentSizePos, segmentSize.width, out.length - segmentDataStart)) return blob;
-    }
+    // Leave the Segment size untouched: MediaRecorder's Cluster elements may themselves be unknown-size.
+    // Writing Duration alone is enough for Chrome/ffprobe to report a finite, seekable Range.
     return new Blob([out.buffer as ArrayBuffer], { type: blob.type || "video/webm" });
   } catch {
     return blob;
