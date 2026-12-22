@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -10,8 +11,26 @@ public static class WorkerPoolLoop
 {
     public const string DefaultInstrumentationVolume = "mavis-agents-java-2-32-0-dotnet-1-17-0-bundle-3";
     public const string SeedHelperImage = "mcr.microsoft.com/dotnet/aspnet@sha256:d5633778c754e89a386882eddf8dbee6942447a8a4b8267c19cf1e1158d0b0ac";
-    public const string ScenarioRunnerImageTag = "mavis-poc-runner:6";
+    // Content-addressed by the Runner assembly: any probe/scenario change gets a new tag, so a restarted
+    // remote Worker can never keep executing a stale cached live-probe image under an old fixed tag.
+    public static readonly string ScenarioRunnerImageTag = ResolveScenarioRunnerImageTag();
     public const string PlaceholderRunnerSuffix = "0000000000000000000000000000000000000000000000000000000000000001";
+
+    private static string ResolveScenarioRunnerImageTag()
+    {
+        try
+        {
+            var assemblyPath = typeof(WorkerPoolLoop).Assembly.Location;
+            if (!string.IsNullOrWhiteSpace(assemblyPath) && File.Exists(assemblyPath))
+            {
+                var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(assemblyPath)))
+                    .ToLowerInvariant()[..16];
+                return "mavis-poc-runner:" + hash;
+            }
+        }
+        catch { /* fall through to the explicit bumped release tag */ }
+        return "mavis-poc-runner:7";
+    }
 
     private static readonly Regex MavisRunProjectPattern = new("^mavisrun-[0-9a-f]{32}$", RegexOptions.Compiled);
     private static readonly Regex Sha256ImageIdPattern = new("^sha256:[0-9a-f]{64}$", RegexOptions.Compiled);

@@ -91,11 +91,12 @@ public sealed class WorkerPoolHardeningTests : IDisposable
 
         var expectedId = "sha256:" + new string('b', 64);
         var built = false;
+        var imageTag = WorkerPoolLoop.ScenarioRunnerImageTag;
         var docker = new FakeDocker(args =>
         {
-            if (args is ["image", "inspect", "--format", "{{.Id}}", WorkerPoolLoop.ScenarioRunnerImageTag])
+            if (args is ["image", "inspect", "--format", "{{.Id}}", var requestedTag] && requestedTag == imageTag)
                 return built ? new DockerCommandResult(0, expectedId + "\n") : new DockerCommandResult(1, "");
-            if (args is ["build", "--quiet", "--file", _, "-t", WorkerPoolLoop.ScenarioRunnerImageTag, _])
+            if (args is ["build", "--quiet", "--file", _, "-t", var builtTag, _] && builtTag == imageTag)
             {
                 built = true;
                 return new DockerCommandResult(0, expectedId);
