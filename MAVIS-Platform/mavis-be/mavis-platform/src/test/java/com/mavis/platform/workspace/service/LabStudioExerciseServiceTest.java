@@ -246,8 +246,7 @@ class LabStudioExerciseServiceTest {
         lab.setStudioExerciseSnapshot(json.readTree("""
                 {"allowedActions":["START"],"instructions":"Old","revision":2}
                 """));
-        LabStudioExercise draft = LabStudioExercise.builder().assignment(lab)
-                .allowedActions(json.readTree("["START"]")).revision(5).build();
+        LabStudioExercise draft = LabStudioExercise.builder().assignment(lab).revision(5).build();
         var actor = User.builder().id(UUID.randomUUID()).fullName("Lecturer").build();
         when(assignments.findById(labId)).thenReturn(Optional.of(lab));
         when(access.requireCurrentActiveUser()).thenReturn(actor);
