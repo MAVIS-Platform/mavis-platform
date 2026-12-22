@@ -2,9 +2,12 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Box,
   ChevronDown,
   ChevronUp,
+  LayoutGrid,
   Maximize2,
   Minus,
   Plus,
@@ -2479,6 +2482,21 @@ export const StudioObservability = memo(function StudioObservability({
               className={`mx-0.5 h-4 w-px ${styleCfg.dividerClass}`}
               aria-hidden="true"
             />
+            {view === "3D" && (
+              <button
+                type="button"
+                data-testid="studio-3d-auto-layout"
+                title={t("Auto-layout", "Tự sắp xếp")}
+                aria-label={t("Auto-layout", "Tự sắp xếp")}
+                onClick={() => {
+                  setCustomOffsets({});
+                  setPinnedPositions({});
+                }}
+                className={`p-1 transition ${styleCfg.railIdleClass}`}
+              >
+                <LayoutGrid className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
               title={t("Fit to view", "Vừa khung hình")}
@@ -2537,6 +2555,36 @@ export const StudioObservability = memo(function StudioObservability({
                   className={`p-1 transition ${styleCfg.railIdleClass}`}
                 >
                   <RotateCw className="size-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="studio-3d-tilt-up"
+                  title={t("Tilt up", "Nâng góc")}
+                  aria-label={t("Tilt up", "Nâng góc")}
+                  onClick={() =>
+                    setCamera((value) => ({
+                      ...value,
+                      pitch: Math.min(PITCH_MAX, Number((value.pitch + 0.14).toFixed(3))),
+                    }))
+                  }
+                  className={`p-1 transition ${styleCfg.railIdleClass}`}
+                >
+                  <ArrowUp className="size-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="studio-3d-tilt-down"
+                  title={t("Tilt down", "Hạ góc")}
+                  aria-label={t("Tilt down", "Hạ góc")}
+                  onClick={() =>
+                    setCamera((value) => ({
+                      ...value,
+                      pitch: Math.max(PITCH_MIN, Number((value.pitch - 0.14).toFixed(3))),
+                    }))
+                  }
+                  className={`p-1 transition ${styleCfg.railIdleClass}`}
+                >
+                  <ArrowDown className="size-3.5" aria-hidden="true" />
                 </button>
               </>
             )}
@@ -4501,6 +4549,43 @@ function fitCanvasText(ctx: CanvasRenderingContext2D, text: string, maxWidth: nu
   return low > 0 ? `${text.slice(0, low).trimEnd()}…` : "…";
 }
 
+export function computeSnapshotSafeZone(
+  width: number,
+  height: number,
+  hasHud: boolean,
+  includeStats: boolean,
+  hasWatermark: boolean,
+): {
+  topBarH: number;
+  statsRowH: number;
+  hudTotalH: number;
+  watermarkH: number;
+  safeTop: number;
+  safeBottom: number;
+  safeLeft: number;
+  safeRight: number;
+} {
+  const topBarH = hasHud ? Math.max(36, Math.min(46, Math.round(height * 0.048))) : 0;
+  const statsRowH =
+    hasHud && includeStats ? Math.max(40, Math.min(50, Math.round(height * 0.054))) : 0;
+  const hudTotalH = hasHud ? topBarH + (includeStats ? statsRowH + 10 : 4) : 0;
+  const watermarkH = hasWatermark ? Math.max(28, Math.min(44, Math.round(height * 0.046))) : 0;
+  const safeTop = hudTotalH + Math.max(26, Math.round(height * 0.03));
+  const safeBottom = height - watermarkH - Math.max(18, Math.round(height * 0.02));
+  const safeLeft = Math.max(40, Math.round(width * 0.03));
+  const safeRight = width - safeLeft;
+  return {
+    topBarH,
+    statsRowH,
+    hudTotalH,
+    watermarkH,
+    safeTop,
+    safeBottom,
+    safeLeft,
+    safeRight,
+  };
+}
+
 function stampSmartSnapshotHud(
   ctx: CanvasRenderingContext2D,
   width: number,
@@ -4510,35 +4595,39 @@ function stampSmartSnapshotHud(
   if (!overlay) return;
   const includeStats = overlay.includeStats !== false && overlay.stats.length > 0;
   const padX = Math.max(12, Math.round(width * 0.014));
-  const topBarH = Math.max(28, Math.min(40, Math.round(height * 0.044)));
-  const statsRowH = includeStats ? Math.max(36, Math.min(48, Math.round(height * 0.056))) : 0;
-  const totalH = topBarH + (includeStats ? statsRowH + 8 : 0);
+  const { topBarH, statsRowH, hudTotalH: totalH } = computeSnapshotSafeZone(
+    width,
+    height,
+    true,
+    includeStats,
+    false,
+  );
 
   ctx.save();
   // Translucent top header backdrop (compact so the centered 3D architecture stays unobstructed)
-  ctx.fillStyle = "rgba(15, 23, 42, 0.86)";
+  ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
   ctx.fillRect(0, 0, width, totalH);
   ctx.fillStyle = overlay.accentColor || "#0ea5e9";
   ctx.fillRect(0, 0, width, 3);
   ctx.fillStyle = "rgba(148, 163, 184, 0.25)";
   ctx.fillRect(0, totalH - 1, width, 1);
 
-  const badgeFont = Math.max(10, Math.min(13, Math.round(topBarH * 0.35)));
-  const midTopY = topBarH / 2 + 1.5;
+  const badgeFont = Math.max(10, Math.min(13, Math.round((topBarH - 3) * 0.34)));
+  const badgeH = Math.max(20, Math.round((topBarH - 3) * 0.62));
+  const badgeY = Math.round(3 + (topBarH - 3 - badgeH) / 2);
+  const midTopY = badgeY + badgeH / 2 + 0.5;
 
-  // Exercise badge pill on top-left
+  // Exercise badge pill on top-left (generous cushion below the 3px accent stripe)
   ctx.font = `700 ${badgeFont}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
   const badgeText = overlay.badge.toUpperCase();
-  const badgeW = Math.min(width * 0.34, ctx.measureText(badgeText).width + 18);
-  const badgeH = Math.max(18, Math.round(topBarH * 0.62));
-  const badgeY = (topBarH - badgeH) / 2 + 1;
+  const badgeW = Math.min(width * 0.34, ctx.measureText(badgeText).width + 20);
   ctx.fillStyle = overlay.accentColor || "#0ea5e9";
   drawRoundedRect(ctx, padX, badgeY, badgeW, badgeH, 6);
   ctx.fill();
   ctx.fillStyle = "#0f172a";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
-  ctx.fillText(fitCanvasText(ctx, badgeText, badgeW - 14), padX + 9, midTopY);
+  ctx.fillText(fitCanvasText(ctx, badgeText, badgeW - 14), padX + 10, midTopY);
 
   // Focus summary beside badge
   const focusX = padX + badgeW + 10;
@@ -4577,7 +4666,7 @@ function stampSmartSnapshotHud(
     const items = (overlay.imageStats ?? overlay.stats).slice(0, 3);
     const gap = Math.max(8, Math.round(width * 0.008));
     const cardW = (width - padX * 2 - gap * (items.length - 1)) / items.length;
-    const cardY = topBarH + 2;
+    const cardY = topBarH + 3;
     const cardH = statsRowH - 2;
     const lblSize = Math.max(9, Math.min(11, Math.round(cardH * 0.25)));
     const valSize = Math.max(11, Math.min(14, Math.round(cardH * 0.33)));
@@ -4718,20 +4807,40 @@ export async function captureStudioImage(
           captureWidth?: number;
           captureHeight?: number;
           capturePixelRatio?: number;
+          safeTop?: number;
+          safeBottom?: number;
+          safeLeft?: number;
+          safeRight?: number;
         },
       ) => { focusedIds: string[]; restore?: () => void } | void;
       __mavisDrawLabels2D?: (
         ctx: CanvasRenderingContext2D,
         viewW: number,
         viewH: number,
-        options?: { scale?: number | undefined },
+        options?: {
+          scale?: number | undefined;
+          clipX?: number | undefined;
+          clipY?: number | undefined;
+          clipW?: number | undefined;
+          clipH?: number | undefined;
+        },
       ) => void;
     };
+    const hasHud = Boolean(smartOverlay);
+    const hasHudStats = Boolean(
+      smartOverlay && smartOverlay.includeStats !== false && smartOverlay.stats.length > 0,
+    );
+    const hasWatermark = Boolean(watermark);
+    const captureSafeZone = computeSnapshotSafeZone(1600, 960, hasHud, hasHudStats, hasWatermark);
     const renderResult = typedCanvas.__mavisRenderNow?.(focusServices, {
       maxAspect: 1.85,
       captureWidth: 1600,
       captureHeight: 960,
       capturePixelRatio: 1.5,
+      safeTop: captureSafeZone.safeTop,
+      safeBottom: captureSafeZone.safeBottom,
+      safeLeft: captureSafeZone.safeLeft,
+      safeRight: captureSafeZone.safeRight,
     });
     const naturalW = webglCanvas.width;
     const naturalH = webglCanvas.height;
@@ -4769,8 +4878,19 @@ export async function captureStudioImage(
       firstCtx.fillStyle = bgFill;
       firstCtx.fillRect(0, 0, outCanvas.width, outCanvas.height);
       firstCtx.drawImage(sourceCanvas, 0, 0, outCanvas.width, outCanvas.height);
+      const outSafeZone = computeSnapshotSafeZone(
+        outCanvas.width,
+        outCanvas.height,
+        hasHud,
+        hasHudStats,
+        hasWatermark,
+      );
       typedCanvas.__mavisDrawLabels2D?.(firstCtx, outCanvas.width, outCanvas.height, {
         scale: Math.max(0.85, outCanvas.width / 1280),
+        clipX: 0,
+        clipY: outSafeZone.hudTotalH + 6,
+        clipW: outCanvas.width,
+        clipH: Math.max(120, outCanvas.height - outSafeZone.hudTotalH - outSafeZone.watermarkH - 12),
       });
       stampSmartSnapshotHud(firstCtx, outCanvas.width, outCanvas.height, smartOverlay);
       stampSnapshotWatermark(firstCtx, outCanvas.width, outCanvas.height, watermark);

@@ -2628,6 +2628,9 @@ function renderSharp2DLabels(
       const baseY = offsetY + (-proj.y * 0.5 + 0.5) * viewH;
       const anchorX = offsetX + (anchorProj.x * 0.5 + 0.5) * viewW;
       const anchorY = offsetY + (-anchorProj.y * 0.5 + 0.5) * viewH;
+      if (options?.clipY !== undefined && options.clipY > 0 && anchorY < boundsY - 6) {
+        continue;
+      }
       if (
         anchorX < boundsX - 120 ||
         anchorX > boundsX + boundsW + 120 ||
@@ -3484,6 +3487,10 @@ export const StudioThreeStage = memo(function StudioThreeStage({
                 captureWidth?: number;
                 captureHeight?: number;
                 capturePixelRatio?: number;
+                safeTop?: number;
+                safeBottom?: number;
+                safeLeft?: number;
+                safeRight?: number;
               },
             ) => { focusedIds: string[]; restore?: (() => void) | undefined } | void;
           }
@@ -3494,6 +3501,10 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             captureWidth?: number;
             captureHeight?: number;
             capturePixelRatio?: number;
+            safeTop?: number;
+            safeBottom?: number;
+            safeLeft?: number;
+            safeRight?: number;
           },
         ) => {
           if (contextLost || renderer.getContext().isContextLost()) return undefined;
@@ -3503,6 +3514,7 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           const prevDpr = renderer.getPixelRatio();
           const prevCamPos = perspCam.position.clone();
           const prevCamQuat = perspCam.quaternion.clone();
+          const prevHaloVisibility: Array<{ halo: THREE.Object3D; visible: boolean }> = [];
           let resizedForCapture = false;
           if (options?.captureWidth && options?.captureHeight) {
             const capW = options.captureWidth;
@@ -3514,28 +3526,124 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             perspCam.updateProjectionMatrix();
             resizedForCapture = true;
           }
-          const restore = resizedForCapture
-            ? () => {
-                captureZoomOverride = null;
-                if (contextLost || renderer.getContext().isContextLost()) return;
-                renderer.setPixelRatio(prevDpr);
-                renderer.setSize(prevW, prevH, false);
-                perspCam.aspect = prevAspect;
-                perspCam.updateProjectionMatrix();
-                perspCam.position.copy(prevCamPos);
-                perspCam.quaternion.copy(prevCamQuat);
-                perspCam.updateMatrixWorld();
-                layoutLabelsForCamera(
-                  liveCamRef.current.yaw,
-                  Math.max(THREE_PITCH_MIN, Math.min(THREE_PITCH_MAX, liveCamRef.current.pitch)),
-                  liveCamRef.current.zoom,
-                );
-                renderer.render(scene, perspCam);
-                paintLive2DLabels(liveCamRef.current.zoom);
+          const restore = () => {
+            captureZoomOverride = null;
+            for (const entry of prevHaloVisibility) {
+              entry.halo.visible = entry.visible;
+            }
+            if (!resizedForCapture) return;
+            if (contextLost || renderer.getContext().isContextLost()) return;
+            perspCam.clearViewOffset();
+            renderer.setPixelRatio(prevDpr);
+            renderer.setSize(prevW, prevH, false);
+            perspCam.aspect = prevAspect;
+            perspCam.updateProjectionMatrix();
+            perspCam.position.copy(prevCamPos);
+            perspCam.quaternion.copy(prevCamQuat);
+            perspCam.updateMatrixWorld();
+            layoutLabelsForCamera(
+              liveCamRef.current.yaw,
+              Math.max(THREE_PITCH_MIN, Math.min(THREE_PITCH_MAX, liveCamRef.current.pitch)),
+              liveCamRef.current.zoom,
+            );
+            renderer.render(scene, perspCam);
+            paintLive2DLabels(liveCamRef.current.zoom);
+          };
+
+          const capW = options?.captureWidth ?? prevW;
+          const capH = options?.captureHeight ?? prevH;
+          const safeTop = resizedForCapture
+            ? Math.max(0, Math.min(capH * 0.35, options?.safeTop ?? capH * 0.14))
+            : 0;
+          const safeBottom = resizedForCapture
+            ? Math.max(safeTop + 120, Math.min(capH, options?.safeBottom ?? capH * 0.935))
+            : capH;
+          const safeLeft = resizedForCapture
+            ? Math.max(0, Math.min(capW * 0.18, options?.safeLeft ?? capW * 0.03))
+            : 0;
+          const safeRight = resizedForCapture
+            ? Math.max(safeLeft + 200, Math.min(capW, options?.safeRight ?? capW * 0.97))
+            : capW;
+
+          const applySafeViewOffset = () => {
+            if (!resizedForCapture) return;
+            const verticalOffsetPx = Math.round(capH / 2 - (safeTop + safeBottom) / 2);
+            perspCam.setViewOffset(capW, capH, 0, verticalOffsetPx, capW, capH);
+            perspCam.updateProjectionMatrix();
+          };
+
+          const fitCaptureCameraToSafeZone = (
+            targetRigs: readonly AnimatedNodeRig[],
+            lookX: number,
+            lookZ: number,
+            yaw: number,
+            pitch: number,
+            initialDist: number,
+            maxAllowedDist: number,
+          ): number => {
+            let d = initialDist;
+            const place = (dist: number) => {
+              perspCam.position.set(
+                lookX + dist * Math.cos(pitch) * Math.sin(yaw),
+                0.32 + dist * Math.sin(pitch),
+                lookZ + dist * Math.cos(pitch) * Math.cos(yaw),
+              );
+              perspCam.lookAt(lookX, 0.32, lookZ);
+              perspCam.updateMatrixWorld();
+            };
+            if (!resizedForCapture || targetRigs.length === 0) {
+              place(d);
+              return d;
+            }
+            applySafeViewOffset();
+            const tmpBase = new T.Vector3();
+            const tmpTop = new T.Vector3();
+            for (let iter = 0; iter < 5; iter++) {
+              place(d);
+              let scaleNeeded = 1;
+              for (const rig of targetRigs) {
+                tmpBase.set(rig.group.position.x, 0, rig.group.position.z).project(perspCam);
+                tmpTop.set(rig.group.position.x, rig.labelBaseY + 0.35, rig.group.position.z).project(perspCam);
+                const bx = (tmpBase.x * 0.5 + 0.5) * capW;
+                const by = (-tmpBase.y * 0.5 + 0.5) * capH;
+                const tx = (tmpTop.x * 0.5 + 0.5) * capW;
+                const ty = (-tmpTop.y * 0.5 + 0.5) * capH;
+                const halfH = Math.max(1, (safeBottom - safeTop) / 2);
+                const midY = (safeTop + safeBottom) / 2;
+                const halfW = Math.max(1, (safeRight - safeLeft) / 2);
+                const midX = (safeLeft + safeRight) / 2;
+                const topNeed = ty - 44 < safeTop ? (midY - (ty - 44)) / halfH : 1;
+                const botNeed = by + 18 > safeBottom ? (by + 18 - midY) / halfH : 1;
+                const leftNeed = Math.min(bx, tx) - 108 < safeLeft ? (midX - (Math.min(bx, tx) - 108)) / halfW : 1;
+                const rightNeed = Math.max(bx, tx) + 108 > safeRight ? (Math.max(bx, tx) + 108 - midX) / halfW : 1;
+                scaleNeeded = Math.max(scaleNeeded, topNeed, botNeed, leftNeed, rightNeed);
               }
-            : () => {
-                captureZoomOverride = null;
-              };
+              if (scaleNeeded <= 1.02) break;
+              const nextD = Math.min(maxAllowedDist, d * Math.min(1.45, scaleNeeded + 0.04));
+              if (nextD <= d + 0.01) break;
+              d = nextD;
+            }
+            // Gently pull back up to 1.25x if an upper non-focused node peeks behind the HUD strip.
+            if (targetRigs.length < nodeRigsRef.current.length) {
+              let hasHudCollision = false;
+              for (const rig of nodeRigsRef.current) {
+                tmpTop.set(rig.group.position.x, rig.labelBaseY + 0.25, rig.group.position.z).project(perspCam);
+                const tx = (tmpTop.x * 0.5 + 0.5) * capW;
+                const ty = (-tmpTop.y * 0.5 + 0.5) * capH;
+                if (tx >= 0 && tx <= capW && ty >= 0 && ty < safeTop - 4) {
+                  hasHudCollision = true;
+                  break;
+                }
+              }
+              if (hasHudCollision) {
+                const softD = Math.min(maxAllowedDist, d * 1.22);
+                place(softD);
+                d = softD;
+              }
+            }
+            return d;
+          };
+
           if (focusServices && focusServices.length > 0 && nodeRigsRef.current.length > 0) {
             const deck = deckRigRef.current;
             const stageSpan = deck ? Math.max(deck.baseW, deck.baseD * 1.15) : 7.5;
@@ -3552,29 +3660,46 @@ export const StudioThreeStage = memo(function StudioThreeStage({
                 fovDeg: perspCam.fov,
                 currentYaw: liveCamRef.current.yaw,
                 baseDist,
+                safeTopRatio: safeTop / Math.max(1, capH),
+                safeBottomRatio: (capH - safeBottom) / Math.max(1, capH),
               },
             );
             if (framing) {
-              captureZoomOverride = framing.zoom;
-              const fCamX = framing.lookX + framing.dist * Math.cos(framing.pitch) * Math.sin(framing.yaw);
-              const fCamY = 0.32 + framing.dist * Math.sin(framing.pitch);
-              const fCamZ = framing.lookZ + framing.dist * Math.cos(framing.pitch) * Math.cos(framing.yaw);
-              perspCam.position.set(fCamX, fCamY, fCamZ);
-              perspCam.lookAt(framing.lookX, 0.32, framing.lookZ);
-              perspCam.updateMatrixWorld();
-              layoutLabelsForCamera(framing.yaw, framing.pitch, framing.zoom);
+              const focusSet = new Set(framing.focusedIds);
+              const focusedRigs = nodeRigsRef.current.filter((rig) => focusSet.has(rig.id));
+              for (const rig of focusedRigs) {
+                if (rig.halo) {
+                  prevHaloVisibility.push({ halo: rig.halo, visible: rig.halo.visible });
+                  rig.halo.visible = true;
+                }
+              }
+              const fittedDist = fitCaptureCameraToSafeZone(
+                focusedRigs,
+                framing.lookX,
+                framing.lookZ,
+                framing.yaw,
+                framing.pitch,
+                framing.dist,
+                Math.max(framing.dist, baseDist * 1.65),
+              );
+              const fittedZoom = Math.max(
+                0.5,
+                Math.min(2.1, Number((baseDist / Math.max(0.1, fittedDist)).toFixed(3))),
+              );
+              captureZoomOverride = fittedZoom;
+              layoutLabelsForCamera(framing.yaw, framing.pitch, fittedZoom);
               renderer.render(scene, perspCam);
 
               // Glide the live viewport to match the smart focused framing so the user sees the focus confirmation.
               targetCamRef.current = {
                 yaw: framing.yaw,
                 pitch: framing.pitch,
-                zoom: framing.zoom,
+                zoom: fittedZoom,
                 panX: framing.panX,
                 panY: framing.panY,
               };
               callbacksRef.current.onCameraChange({ yaw: framing.yaw, pitch: framing.pitch });
-              callbacksRef.current.onZoomChange(framing.zoom);
+              callbacksRef.current.onZoomChange(fittedZoom);
               callbacksRef.current.onPanChange({ x: framing.panX, y: framing.panY });
               return { focusedIds: framing.focusedIds, restore };
             }
@@ -3601,15 +3726,17 @@ export const StudioThreeStage = memo(function StudioThreeStage({
             }
             const deck = deckRigRef.current;
             const stageSpan = deck ? Math.max(deck.baseW, deck.baseD * 1.15) : 7.5;
-            // Always center full 1600x960 Snapshots with ZERO right/left panel inset or shift.
+            // Always center full 1600x960 Snapshots cleanly inside the HUD safe zone with ZERO panel inset.
             const captureDist = computeStudioBaseDistance(stageSpan, perspCam.aspect);
-            perspCam.position.set(
-              cx + captureDist * Math.cos(clampedPitch) * Math.sin(yaw),
-              0.32 + captureDist * Math.sin(clampedPitch),
-              cz + captureDist * Math.cos(clampedPitch) * Math.cos(yaw),
+            fitCaptureCameraToSafeZone(
+              rigs,
+              cx,
+              cz,
+              yaw,
+              clampedPitch,
+              captureDist,
+              captureDist * 1.65,
             );
-            perspCam.lookAt(cx, 0.32, cz);
-            perspCam.updateMatrixWorld();
             captureZoomOverride = 1;
             layoutLabelsForCamera(yaw, clampedPitch, 1);
           }

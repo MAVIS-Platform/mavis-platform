@@ -1353,7 +1353,7 @@ export function StudioSubmissionEvidence({
             className="relative flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border bg-background shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between gap-3 border-b px-4 py-2.5">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2.5">
               <span className="text-sm font-semibold">{lightbox.title}</span>
               <div className="flex items-center gap-2">
                 <Button
@@ -1381,15 +1381,15 @@ export function StudioSubmissionEvidence({
                 </Button>
               </div>
             </div>
-            <div className="overflow-auto bg-muted/20 p-3">
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/20 p-3">
               <img
                 src={lightbox.src}
                 alt={lightbox.title}
-                className="mx-auto max-h-[76vh] w-auto rounded-lg border object-contain"
+                className="max-h-full max-w-full rounded-lg border object-contain"
               />
             </div>
             {lightbox.note && (
-              <p className="border-t bg-muted/20 px-4 py-2.5 text-xs text-foreground">
+              <p className="shrink-0 border-t bg-muted/20 px-4 py-2.5 text-xs text-foreground">
                 {lightbox.note}
               </p>
             )}

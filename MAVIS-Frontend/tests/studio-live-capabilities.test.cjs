@@ -1112,7 +1112,7 @@ test("3D node drag live-tracks architectural trust zones and deck floor at 60fps
   assert.ok(stageSrc.includes("const liveLayouts = computeLiveZoneRects(zoneRigs, liveNodePosRef.current"));
 });
 
-test("Floating 2D/3D viewport pill stays compact: mode switch, fit, zoom and 3D rotate only", () => {
+test("Floating 2D/3D viewport pill restores 3D Auto-layout and Tilt up/down controls with VI/EN labels", () => {
   const obsSrc = fs.readFileSync(
     path.join(__dirname, "../src/features/runtime/studio-observability.tsx"),
     "utf8",
@@ -1123,8 +1123,11 @@ test("Floating 2D/3D viewport pill stays compact: mode switch, fit, zoom and 3D 
   assert.ok(!obsSrc.includes('aria-label={t("3D Camera"'), "Separate floating 3D Camera card should stay removed");
   assert.ok(pill.includes('aria-label={t("Rotate left"') && pill.includes('aria-label={t("Rotate right"'));
   assert.ok(pill.includes('aria-label={t("Fit to view"') && pill.includes('aria-label={t("Zoom in"') && pill.includes('aria-label={t("Zoom out"'));
-  assert.ok(!pill.includes('aria-label={t("Auto-layout"'), "Auto-layout button removed from the compact pill");
-  assert.ok(!pill.includes('aria-label={t("Tilt up"') && !pill.includes('aria-label={t("Tilt down"'), "Tilt arrows removed from the compact pill");
+  assert.ok(pill.includes('data-testid="studio-3d-auto-layout"') && pill.includes('<LayoutGrid'), "Auto-layout 4-square button restored in 3D pill");
+  assert.ok(pill.includes('aria-label={t("Auto-layout", "Tự sắp xếp")}'));
+  assert.ok(pill.includes('data-testid="studio-3d-tilt-up"') && pill.includes('<ArrowUp'), "Tilt up button restored in 3D pill");
+  assert.ok(pill.includes('data-testid="studio-3d-tilt-down"') && pill.includes('<ArrowDown'), "Tilt down button restored in 3D pill");
+  assert.ok(pill.includes('aria-label={t("Tilt up", "Nâng góc")}') && pill.includes('aria-label={t("Tilt down", "Hạ góc")}'));
   assert.ok(!pill.includes("Right-drag to orbit"), "Verbose 2-line mouse hint should stay removed");
 });
 
@@ -4855,4 +4858,91 @@ test("Snapshot evidence integrity: exact frame fallback, frozen state, required 
   assert.ok(obs.includes("function fitCanvasText("));
   assert.ok(obs.includes("overlay.actionLabel ??"));
   assert.ok(obs.includes("fitCanvasText(ctx, stat.value, cardW - 18)"));
+});
+
+test("Snapshot context focus follows selectedService, reserves HUD safe zone, and lightbox never clips top banner", () => {
+  const { buildSmartSnapshotPlan } = require("../src/features/runtime/studio-smart-snapshot.ts");
+  const obsSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-observability.tsx"), "utf8");
+  const threeSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"), "utf8");
+  const runtimeEvidence = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-evidence.tsx"), "utf8");
+  const subEvidence = fs.readFileSync(path.join(__dirname, "../src/features/submissions/studio-evidence.tsx"), "utf8");
+
+  const baseData = {
+    executionStatus: "RUNNING",
+    services: ["api-gateway", "order-service", "pricing-service", "inventory-service", "cart-service"],
+    actions: [],
+    exerciseCriteria: {
+      exerciseType: "CHANGE_IMPACT",
+      targetChangeAction: { action: "PAUSE", service: "pricing-service" },
+    },
+    topology: {
+      version: 1,
+      blocks: [
+        { service: "api-gateway", label: "gateway", initiallyStopped: false },
+        { service: "order-service", label: "order", initiallyStopped: false },
+        { service: "pricing-service", label: "pricing", initiallyStopped: false },
+        { service: "inventory-service", label: "inventory", initiallyStopped: false },
+      ],
+      connections: [
+        { from: "api-gateway", to: "order-service", protocol: "HTTP" },
+        { from: "order-service", to: "pricing-service", protocol: "HTTP" },
+        { from: "order-service", to: "inventory-service", protocol: "HTTP" },
+      ],
+    },
+    telemetry: {
+      observedAt: "2026-12-22T00:00:00Z",
+      services: [
+        { service: "api-gateway", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        { service: "order-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        { service: "pricing-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+        { service: "inventory-service", replicas: 1, runningReplicas: 1, stats: [], logs: "" },
+      ],
+      spans: [],
+      interactions: [],
+      serviceGraph: [],
+      probe: { rps: 2, errorRatePercent: 0, p95Ms: 95, routes: [] },
+    },
+  };
+
+  // Baseline CHANGE_IMPACT follows the user's selected service instead of locking onto pricing-service.
+  const invPlan = buildSmartSnapshotPlan(baseData, { locale: "vi", selectedService: "inventory-service" });
+  const gwPlan = buildSmartSnapshotPlan(baseData, { locale: "vi", selectedService: "api-gateway" });
+  assert.equal(invPlan.primaryService, "inventory-service");
+  assert.equal(gwPlan.primaryService, "api-gateway");
+  assert.notDeepEqual(invPlan.focusServices, gwPlan.focusServices);
+  assert.ok(invPlan.focusServices.includes("inventory-service"));
+  assert.ok(gwPlan.focusServices.includes("api-gateway"));
+  assert.match(invPlan.actionLabel, /inventory-service/);
+  assert.match(gwPlan.actionLabel, /api-gateway/);
+
+  // During a real fault, selectedService is included alongside target + observed affected nodes.
+  const faultPlan = buildSmartSnapshotPlan(
+    {
+      ...baseData,
+      actions: [{ actionId: "a1", action: "PAUSE", service: "pricing-service", status: "CONFIRMED" }],
+      telemetry: {
+        ...baseData.telemetry,
+        serviceGraph: [{ client: "order-service", server: "pricing-service", rps: 2, errorsPerSec: 2, errorRatePercent: 100, p95Ms: 250 }],
+      },
+    },
+    { locale: "vi", selectedService: "inventory-service" },
+  );
+  assert.ok(faultPlan.focusServices.includes("pricing-service"));
+  assert.ok(faultPlan.focusServices.includes("order-service"));
+  assert.ok(faultPlan.focusServices.includes("inventory-service"));
+
+  // Snapshot HUD safe-zone helper + Three.js viewOffset + restore cleanup.
+  assert.ok(obsSrc.includes("export function computeSnapshotSafeZone("));
+  assert.ok(obsSrc.includes("safeTop: captureSafeZone.safeTop"));
+  assert.ok(obsSrc.includes("clipY: outSafeZone.hudTotalH + 6"));
+  assert.ok(threeSrc.includes("perspCam.setViewOffset(capW, capH, 0, verticalOffsetPx, capW, capH)"));
+  assert.ok(threeSrc.includes("perspCam.clearViewOffset()"));
+  assert.ok(threeSrc.includes("fitCaptureCameraToSafeZone("));
+  assert.ok(threeSrc.includes("if (options?.clipY !== undefined && options.clipY > 0 && anchorY < boundsY - 6)"));
+
+  // Lightbox modals constrain images with max-h-full + overflow-hidden so flex items-center never clips top HUD.
+  assert.ok(runtimeEvidence.includes('className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#070b14] p-3"'));
+  assert.ok(runtimeEvidence.includes('className="max-h-full max-w-full rounded-lg object-contain"'));
+  assert.ok(!runtimeEvidence.includes("max-h-[84vh]"));
+  assert.ok(subEvidence.includes('className="max-h-full max-w-full rounded-lg border object-contain"'));
 });

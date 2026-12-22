@@ -426,7 +426,7 @@ export function StudioSnapshotPreviewCard({
             <img
               src={imageSrc}
               alt={`Studio Snapshot #${index + 1}: ${snapshot.explanation}`}
-              className={largeImage ? "block h-auto w-full" : "max-h-60 w-full object-contain"}
+              className={largeImage ? "block h-auto w-full object-contain" : "max-h-60 w-full object-contain"}
             />
             <span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-slate-950/80 px-2 py-0.5 text-[10px] font-semibold text-white opacity-0 transition group-hover:opacity-100">
               <Maximize2 aria-hidden="true" className="size-3" />
@@ -567,7 +567,7 @@ export function StudioSnapshotPreviewCard({
               onClick={(event) => event.stopPropagation()}
               className="flex max-h-[94vh] w-full max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-slate-700 bg-slate-950 text-slate-100 shadow-2xl"
             >
-              <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-800 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="rounded bg-emerald-500/20 px-2 py-0.5 font-mono text-[11px] font-semibold text-emerald-300">
@@ -606,11 +606,11 @@ export function StudioSnapshotPreviewCard({
                   </button>
                 </div>
               </div>
-              <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[#070b14] p-3">
+              <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#070b14] p-3">
                 <img
                   src={imageSrc}
                   alt={`Studio Snapshot #${index + 1}`}
-                  className="max-h-[84vh] w-auto max-w-full rounded-lg object-contain"
+                  className="max-h-full max-w-full rounded-lg object-contain"
                 />
               </div>
             </div>

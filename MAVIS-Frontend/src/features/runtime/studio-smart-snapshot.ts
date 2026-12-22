@@ -219,6 +219,10 @@ export function buildSmartSnapshotPlan(
   const isVi = (options?.locale ?? "vi") === "vi";
   const t = (en: string, vi: string) => (isVi ? vi : en);
   const known = new Set(data.services ?? []);
+  const validSelected =
+    options?.selectedService && (known.size === 0 || known.has(options.selectedService))
+      ? options.selectedService
+      : null;
   const criteria = (data.exerciseCriteria ?? null) as ExerciseCriteriaLike | null;
   const evaluation = data.exerciseEvaluation ?? null;
   const confirmed = (data.actions ?? []).filter((a) => a.status === "CONFIRMED");
@@ -294,6 +298,7 @@ export function buildSmartSnapshotPlan(
   let accentColor = "#10b981";
   let stats: SmartSnapshotStat[] = [];
 
+  let actionLabelOverride: string | null = null;
   if (exerciseType === "CHANGE_IMPACT") {
     badge = t("CHANGE IMPACT", "PHÂN TÍCH ẢNH HƯỞNG");
     accentColor = "#f59e0b";
@@ -310,7 +315,7 @@ export function buildSmartSnapshotPlan(
       targetServices[0] ??
       faultService ??
       options?.authoringTargetService ??
-      options?.selectedService ??
+      validSelected ??
       null;
     const targetSet = new Set(targetServices.length > 0 ? targetServices : primaryService ? [primaryService] : []);
 
@@ -345,22 +350,48 @@ export function buildSmartSnapshotPlan(
         : liveDerivedAffected;
     const liveProbeErr = data.telemetry?.probe?.errorRatePercent ?? 0;
     const hasLiveErrorSignal = observedAffected.length > 0 || liveProbeErr > 0;
+    const hasLiveImpact =
+      observedAffected.length > 0 ||
+      failingEdges.length > 0 ||
+      confirmed.some((a) => ["PAUSE", "STOP", "THROTTLE_CPU"].includes(a.action));
     const predicted = evaluation?.predictedServices ?? data.prediction?.predictedServices ?? [];
-    const upstreamFallback = Array.from(
+    const fallbackNeighbors = Array.from(
       new Set(
         (targetServices.length > 0 ? targetServices : primaryService ? [primaryService] : []).flatMap(
-          (tgt) => findDirectNeighbors(tgt, data, "upstream"),
+          (tgt) => [
+            ...findDirectNeighbors(tgt, data, "upstream"),
+            ...findDirectNeighbors(tgt, data, "both"),
+          ],
         ),
       ),
     );
 
-    focusCandidates = [
-      ...(targetServices.length > 0 ? targetServices : [primaryService]),
-      ...observedAffected,
-      ...failingEdges,
-      ...(observedAffected.length === 0 ? predicted.slice(0, 3) : []),
-      ...(observedAffected.length === 0 && predicted.length === 0 ? upstreamFallback.slice(0, 3) : []),
-    ];
+    const baselineSelectedMode = !hasLiveImpact && Boolean(validSelected);
+    if (baselineSelectedMode && validSelected) {
+      primaryService = validSelected;
+      focusCandidates = [
+        validSelected,
+        ...findDirectNeighbors(validSelected, data, "both").slice(0, 3),
+        ...predicted.slice(0, 2),
+      ];
+      actionLabelOverride = t(
+        `Baseline · Focus: ${validSelected}`,
+        `Ban đầu · Tiêu điểm: ${validSelected}`,
+      );
+    } else if (hasLiveImpact) {
+      focusCandidates = [
+        ...(validSelected ? [validSelected] : []),
+        ...(targetServices.length > 0 ? targetServices : [primaryService]),
+        ...observedAffected,
+        ...failingEdges,
+      ];
+    } else {
+      focusCandidates = [
+        ...(targetServices.length > 0 ? targetServices : [primaryService]),
+        ...predicted.slice(0, 3),
+        ...(predicted.length === 0 ? fallbackNeighbors.slice(0, 3) : []),
+      ];
+    }
 
     const describeTargetState = (svcName: string) => {
       const act = [...confirmed].reverse().find((a) => a.service === svcName);
@@ -370,9 +401,18 @@ export function buildSmartSnapshotPlan(
       if (liveInfo.runningReplicas !== null) return `RUNNING ×${liveInfo.runningReplicas}`;
       return "READY";
     };
-    const targetStates = (targetServices.length > 0 ? targetServices : primaryService ? [primaryService] : []).map(
-      (svcName) => ({ svc: svcName, state: describeTargetState(svcName) }),
-    );
+    const displayedTargets =
+      baselineSelectedMode && validSelected
+        ? [validSelected]
+        : targetServices.length > 0
+          ? targetServices
+          : primaryService
+            ? [primaryService]
+            : [];
+    const targetStates = displayedTargets.map((svcName) => ({
+      svc: svcName,
+      state: describeTargetState(svcName),
+    }));
     const anyTargetFaulted = targetStates.some((item) => item.state === "PAUSED" || item.state === "STOPPED");
     const targetSummaryValue =
       targetStates.length === 0
@@ -449,7 +489,16 @@ export function buildSmartSnapshotPlan(
     const upstream = Array.from(
       new Set(effectiveTargets.flatMap((tgt) => findDirectNeighbors(tgt, data, "upstream"))),
     );
-    focusCandidates = [...effectiveTargets, ...upstream.slice(0, 2)];
+    if (confirmed.length === 0 && validSelected) {
+      primaryService = validSelected;
+      focusCandidates = [validSelected, ...findDirectNeighbors(validSelected, data, "both").slice(0, 3)];
+    } else {
+      focusCandidates = [
+        ...(validSelected ? [validSelected] : []),
+        ...effectiveTargets,
+        ...upstream.slice(0, 2),
+      ];
+    }
 
     const firstScaleAction = confirmed.find((a) => a.action === "SCALE");
     const scaleBeforeP95Ms =
@@ -586,7 +635,18 @@ export function buildSmartSnapshotPlan(
       const upstream = Array.from(
         new Set(effectiveTargets.flatMap((tgt) => findDirectNeighbors(tgt, data, "upstream"))),
       );
-      focusCandidates = [...effectiveTargets, reqEdge?.from, reqEdge?.to, ...upstream.slice(0, 2)];
+      if (confirmed.length === 0 && liveDownServices.length === 0 && validSelected) {
+        primaryService = validSelected;
+        focusCandidates = [validSelected, ...findDirectNeighbors(validSelected, data, "both").slice(0, 3)];
+      } else {
+        focusCandidates = [
+          ...(validSelected ? [validSelected] : []),
+          ...effectiveTargets,
+          reqEdge?.from,
+          reqEdge?.to,
+          ...upstream.slice(0, 2),
+        ];
+      }
 
       const firstRecoveryAction = confirmed.find((a) => a.action === "START" || a.action === "RESUME");
       const recoveryBeforeErrPct =
@@ -719,7 +779,16 @@ export function buildSmartSnapshotPlan(
       const upstream = Array.from(
         new Set(effectiveTargets.flatMap((tgt) => findDirectNeighbors(tgt, data, "upstream"))),
       );
-      focusCandidates = [...effectiveTargets, ...upstream.slice(0, 2)];
+      if (confirmed.length === 0 && liveThrottledServices.length === 0 && validSelected) {
+        primaryService = validSelected;
+        focusCandidates = [validSelected, ...findDirectNeighbors(validSelected, data, "both").slice(0, 3)];
+      } else {
+        focusCandidates = [
+          ...(validSelected ? [validSelected] : []),
+          ...effectiveTargets,
+          ...upstream.slice(0, 2),
+        ];
+      }
 
       const firstCpuAction = confirmed.find((a) => a.action === "THROTTLE_CPU");
       const cpuBeforeP95Ms =
@@ -842,8 +911,17 @@ export function buildSmartSnapshotPlan(
       );
       const faultSvcs = Array.from(new Set([...liveDownSvcs, ...startedSvcs, ...liveCappedSvcs, ...cpuActSvcs]));
       const allTargets = Array.from(new Set([...faultSvcs, ...scaledSvcs]));
-      primaryService = allTargets[0] ?? lastConfirmed?.service ?? options?.selectedService ?? null;
-      focusCandidates = [...allTargets, ...(primaryService ? findDirectNeighbors(primaryService, data, "upstream").slice(0, 1) : [])];
+      if (confirmed.length === 0 && faultSvcs.length === 0 && validSelected) {
+        primaryService = validSelected;
+        focusCandidates = [validSelected, ...findDirectNeighbors(validSelected, data, "both").slice(0, 3)];
+      } else {
+        primaryService = allTargets[0] ?? lastConfirmed?.service ?? validSelected ?? null;
+        focusCandidates = [
+          ...(validSelected ? [validSelected] : []),
+          ...allTargets,
+          ...(primaryService ? findDirectNeighbors(primaryService, data, "upstream").slice(0, 1) : []),
+        ];
+      }
 
       const faultParts: string[] = [];
       for (const s of Array.from(new Set([...liveDownSvcs, ...startedSvcs]))) {
@@ -954,9 +1032,11 @@ export function buildSmartSnapshotPlan(
     if (item.action === "SWAP_VERSION") return `SWAP_VERSION${service}`;
     return `${item.action}${service}`;
   };
-  const actionLabel = lastConfirmed
-    ? t(`After: ${describeAction(lastConfirmed)}`, `Sau: ${describeAction(lastConfirmed)}`)
-    : t("Baseline · no action yet", "Ban đầu · chưa can thiệp");
+  const actionLabel =
+    actionLabelOverride ??
+    (lastConfirmed
+      ? t(`After: ${describeAction(lastConfirmed)}`, `Sau: ${describeAction(lastConfirmed)}`)
+      : t("Baseline · no action yet", "Ban đầu · chưa can thiệp"));
 
   const pickStats = (...indexes: number[]) =>
     indexes.map((index) => stats[index]).filter((item): item is SmartSnapshotStat => Boolean(item));
@@ -1006,6 +1086,8 @@ export function computeFocusCameraFraming(
     fovDeg: number;
     currentYaw: number;
     baseDist: number;
+    safeTopRatio?: number;
+    safeBottomRatio?: number;
   },
 ): FocusCameraFraming | null {
   if (!focusServices.length || nodes.length === 0) return null;
@@ -1027,32 +1109,61 @@ export function computeFocusCameraFraming(
   }
 
   // Pad around block plinth (1.22x0.90), stacked replicas, and floating service tag pills
-  const padX = matched.length === 1 ? 1.55 : 1.35;
-  const padZ = matched.length === 1 ? 1.45 : 1.25;
+  const padX = matched.length === 1 ? 1.55 : 1.4;
+  const padZ = matched.length === 1 ? 1.45 : 1.3;
   const lookX = (minX + maxX) / 2;
   const lookZ = (minZ + maxZ) / 2;
   const spanX = maxX - minX + padX * 2;
   const spanZ = maxZ - minZ + padZ * 2;
 
-  const yaw = Number.isFinite(options.currentYaw) ? options.currentYaw : 0.62;
-  const pitch = 0.60; // ~34° isometric angle: crisp block tops, side replicas, and readable tags
+  const baseYaw = Number.isFinite(options.currentYaw) ? options.currentYaw : 0.62;
+  const pitch = matched.length >= 3 ? 0.64 : 0.58;
+  let yaw = baseYaw;
+  if (matched.length >= 2) {
+    const candidateYaws = [baseYaw, 0.58, 0.82, 0.36, -0.45];
+    let bestScore = -Infinity;
+    for (const cy of candidateYaws) {
+      const c = Math.cos(cy);
+      const s = Math.sin(cy);
+      let minSep = Infinity;
+      for (let i = 0; i < matched.length; i++) {
+        for (let j = i + 1; j < matched.length; j++) {
+          const dx = matched[i]!.x - matched[j]!.x;
+          const dz = matched[i]!.z - matched[j]!.z;
+          const sx = dx * c - dz * s;
+          const sy = (dx * s + dz * c) * Math.sin(pitch);
+          const sep = Math.hypot(sx, sy);
+          if (sep < minSep) minSep = sep;
+        }
+      }
+      const score = minSep + (cy === baseYaw ? 0.25 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        yaw = cy;
+      }
+    }
+  }
   const cosY = Math.abs(Math.cos(yaw));
   const sinY = Math.abs(Math.sin(yaw));
   const projectedW = spanX * cosY + spanZ * sinY;
   const projectedD = spanX * sinY + spanZ * cosY;
-  // Vertical screen height spans projected depth foreshortened by sin(pitch) + block/tag vertical height (~1.65)
-  const projectedH = projectedD * Math.sin(pitch) + 1.85;
+  // Vertical screen height spans projected depth foreshortened by sin(pitch) + block/tag vertical height
+  const projectedH = projectedD * Math.sin(pitch) + 2.1;
 
   const halfFovRad = ((options.fovDeg || 34) * Math.PI) / 360;
   const tanV = Math.max(0.15, Math.tan(halfFovRad));
   const aspect = Math.max(0.7, Math.min(2.6, options.aspect || 1.6));
   const tanH = tanV * aspect;
 
-  // Leave ~14% top HUD + ~6% bottom MSSV bar clearance so zero focused nodes get hidden behind overlays
-  const distForH = (projectedH / 2 / tanV) * 1.42;
+  const safeTopRatio = Math.max(0, Math.min(0.32, options.safeTopRatio ?? 0.145));
+  const safeBottomRatio = Math.max(0, Math.min(0.2, options.safeBottomRatio ?? 0.065));
+  const usableH = Math.max(0.55, 1 - safeTopRatio - safeBottomRatio);
+
+  // Reserve clean top HUD + bottom watermark band so zero focused nodes sit behind overlays
+  const distForH = (projectedH / 2 / tanV) / (usableH * 0.9);
   const distForW = (projectedW / 2 / tanH) * 1.28;
-  const minDist = matched.length === 1 ? 5.6 : 6.6;
-  const maxDist = Math.max(minDist, options.baseDist);
+  const minDist = matched.length === 1 ? 6.0 : 7.0;
+  const maxDist = Math.max(minDist, options.baseDist * 1.18);
   const dist = Math.max(minDist, Math.min(maxDist, Math.max(distForH, distForW)));
 
   const panScale = 0.0085;
