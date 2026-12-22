@@ -372,13 +372,18 @@ export function modelView(metadata: unknown, graph: unknown, details: unknown) {
       const sourceStatus = nodeStatusById.get(e.sourceNodeId);
       const targetStatus = nodeStatusById.get(e.targetNodeId);
       const edgeProps = e.properties as Record<string, unknown> | null | undefined;
+      const serverMatch =
+        typeof edgeProps?.["serverMatch"] === "string" ? edgeProps["serverMatch"].trim().toUpperCase() : "";
+      const aiInferred = String(edgeProps?.["evidenceBasis"] ?? "").toUpperCase().includes("AI_C4_SKILL");
       const isUncertain =
         e.resolutionStatus !== "RESOLVED" ||
         sourceStatus === "UNCERTAIN_MAPPING" ||
         sourceStatus === "NEEDS_REVIEW" ||
         targetStatus === "UNCERTAIN_MAPPING" ||
         targetStatus === "NEEDS_REVIEW" ||
-        edgeProps?.["uncertain"] === true;
+        edgeProps?.["uncertain"] === true ||
+        aiInferred ||
+        (serverMatch !== "" && serverMatch !== "MATCHED_METHOD_PATH");
 
       let protocol = e.kind;
       const origin = (e.originLayer ?? "").toUpperCase();

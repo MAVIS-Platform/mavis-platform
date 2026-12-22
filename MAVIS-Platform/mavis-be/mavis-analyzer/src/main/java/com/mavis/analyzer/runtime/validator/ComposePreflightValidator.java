@@ -1510,7 +1510,8 @@ public class ComposePreflightValidator {
         }
 
         // 2. Java Controller endpoints (skip @FeignClient / @HttpExchange client interfaces)
-        if (lowerPath.endsWith(".java") && content.contains("Mapping") && !content.contains("@FeignClient") && !content.contains("@HttpExchange")) {
+        if (lowerPath.endsWith(".java") && content.contains("Mapping") && !content.contains("@FeignClient") && !content.contains("@HttpExchange")
+                && (content.contains("@RestController") || content.contains("@Controller"))) {
             int classDeclIdx = content.indexOf("class ");
             if (classDeclIdx < 0) classDeclIdx = content.indexOf("interface ");
             String classHeader = classDeclIdx > 0 ? content.substring(0, classDeclIdx) : "";
@@ -1523,6 +1524,9 @@ public class ComposePreflightValidator {
             while (matcher.find()) {
                 String ann = matcher.group(1);
                 String args = matcher.group(2) != null ? matcher.group(2) : "";
+                // A dynamic/concatenated mapping cannot be turned into a literal route; guessing its prefix creates
+                // a fabricated endpoint. Leave it unresolved for the AST/source benchmark instead of inventing a path.
+                if (mappingPathIsDynamic(args)) continue;
                 if ("RequestMapping".equals(ann)) {
                     if (classDeclIdx > 0 && matcher.start() < classDeclIdx) {
                         continue;
@@ -1634,6 +1638,15 @@ public class ComposePreflightValidator {
                 }
             }
         }
+    }
+
+    private static boolean mappingPathIsDynamic(String args) {
+        if (args == null) return false;
+        String trimmed = args.trim();
+        if (trimmed.isEmpty()) return false;
+        if (trimmed.contains("+") || trimmed.contains("${")) return true;
+        if (trimmed.matches("(?s).*\\b(?:value|path)\\s*=\\s*[A-Za-z_$].*")) return true;
+        return trimmed.matches("(?s)^[A-Za-z_$][\\w$.]*\\s*(?:,|$).*");
     }
 
     private static String extractHandlerWindow(String content, int matchStart, int matchEnd, Pattern nextEndpointPattern) {

@@ -710,7 +710,7 @@ public class RuntimePlanningService {
   if(maybeKey.isPresent()&&!goalCandidates.isEmpty()){
    try{
     GeneratedScenarioDraftView aiDraft=callAiScenarioGenerator(
-      id,snapshotId,modelId,maybeKey.get(),goal,repairFeedback,sandboxBearer,allowedServices,savedProfile,pre,goalCandidates,relationshipSummaries,new ArrayList<>(inheritedKeys),runnableList);
+      id,snapshotId,modelId,maybeKey.get(),goal,repairFeedback,sandboxBearer,allowedServices,savedProfile,pre,goalCandidates,candidates,relationshipSummaries,new ArrayList<>(inheritedKeys),runnableList);
     if(aiDraft!=null&&!aiDraft.steps().isEmpty()){
      return aiDraft;
     }
@@ -1007,15 +1007,18 @@ public class RuntimePlanningService {
    JsonNode savedProfile,
    PreflightCheckResponseDTO pre,
    List<DetectedEndpointDTO> candidates,
+   List<DetectedEndpointDTO> repoEndpoints,
    List<String> relationships,
    List<String> inheritedKeys,
    List<String> runnableList) throws Exception {
 
+  List<DetectedEndpointDTO> groundingPool=repoEndpoints!=null?repoEndpoints:candidates;
   Map<String,DetectedEndpointDTO> endpointLookup=new LinkedHashMap<>();
-  for(DetectedEndpointDTO ep:candidates){
+  for(DetectedEndpointDTO ep:groundingPool){
    endpointLookup.putIfAbsent(ep.getService()+":"+ep.getMethod()+":"+ep.getPath(),ep);
    endpointLookup.putIfAbsent(canonicalRouteKey(ep.getService(),ep.getMethod(),ep.getPath()),ep);
   }
+  int ungroundedRejected=0;
 
   int aiStepCap=Math.min(24,Math.max(12,(int)(allowedServices.stream().filter(s->!isDiscoveryRegistryService(s)).count()*3)));
   StringBuilder prompt=new StringBuilder();
@@ -1033,6 +1036,7 @@ public class RuntimePlanningService {
   prompt.append("4. Respect `validationHints` and `dtoSample` so every POST/PUT/PATCH body passes Bean Validation (@NotBlank, @Email, @Positive, etc.) on the first try.\n");
   prompt.append("5. NEVER invent a POST/PUT/PATCH verb for a path that is only listed as GET in Discovered endpoints (some write routes require multipart/form-data file uploads and are excluded; use the listed GET route or a listed POST route instead).\n");
   prompt.append("6. Before calling cart/order creation (e.g. POST /api/order/cart/add), include a catalog read step (e.g. GET /api/catalog/products) if available. Avoid redundant direct external calls to internal service-to-service endpoints (such as /inventory/deduct or /inventory/restore) when top-level business workflows (/checkout or /cancel) already invoke them internally.\n");
+  prompt.append("7. STRICT ENDPOINT GROUNDING: Every step MUST match a discovered endpoint's service, HTTP method and path shape exactly (path variables may use {{VAR}} or {param}). Never invent a route; steps that do not match a discovered endpoint are rejected.\n");
   prompt.append("Allowed services: ").append(String.join(", ",allowedServices)).append("\n");
   if(!relationships.isEmpty()){
    prompt.append("Architecture C4 relationships (target these cross-service paths):\n");
@@ -1239,7 +1243,7 @@ public class RuntimePlanningService {
      String p=n.path("path").asText("").trim();
      if(s!=null){
       aiCovered.add(s);
-      DetectedEndpointDTO mEp=matchCandidateEndpoint(s,v,p,endpointLookup,candidates);
+      DetectedEndpointDTO mEp=matchCandidateEndpoint(s,v,p,endpointLookup,groundingPool);
       if(mEp!=null){
        aiCovered.add(resolveEndpointDomainService(mEp,allowedServices));
        if(mEp.getDownstreamTargets()!=null)aiCovered.addAll(mEp.getDownstreamTargets());
@@ -1284,14 +1288,14 @@ public class RuntimePlanningService {
    if(!Set.of("GET","POST","PUT","PATCH","DELETE").contains(verb))continue;
    if(!rawPath.startsWith("/")||rawPath.startsWith("//")||rawPath.contains("\\")||rawPath.contains("\n")||rawPath.contains("\r"))continue;
    if(status<100||status>599)status=200;
-   if(primaryGateway!=null&&!primaryGateway.equals(svc)&&matchCandidateEndpoint(primaryGateway,verb,rawPath,endpointLookup,candidates)!=null){
+   if(primaryGateway!=null&&!primaryGateway.equals(svc)&&matchCandidateEndpoint(primaryGateway,verb,rawPath,endpointLookup,groundingPool)!=null){
     svc=primaryGateway;
    }
 
-   DetectedEndpointDTO matchedEp=matchCandidateEndpoint(svc,verb,rawPath,endpointLookup,candidates);
+   DetectedEndpointDTO matchedEp=matchCandidateEndpoint(svc,verb,rawPath,endpointLookup,groundingPool);
    if(matchedEp==null&&rawPath.matches("^/api/[A-Za-z0-9_.-]+/api/.*")){
     String dedupedPath=rawPath.replaceFirst("^/api/[A-Za-z0-9_.-]+(?=/api/)","");
-    DetectedEndpointDTO dedupedMatch=matchCandidateEndpoint(svc,verb,dedupedPath,endpointLookup,candidates);
+    DetectedEndpointDTO dedupedMatch=matchCandidateEndpoint(svc,verb,dedupedPath,endpointLookup,groundingPool);
     if(dedupedMatch!=null){
      rawPath=dedupedPath;
      matchedEp=dedupedMatch;
@@ -1299,7 +1303,7 @@ public class RuntimePlanningService {
    }
    if(matchedEp==null&&Set.of("POST","PUT","PATCH").contains(verb)){
     String cleanPrefix=rawPath.endsWith("/")?rawPath.substring(0,rawPath.length()-1):rawPath;
-    for(DetectedEndpointDTO cand:candidates){
+    for(DetectedEndpointDTO cand:groundingPool){
      if(svc.equalsIgnoreCase(cand.getService())&&verb.equalsIgnoreCase(cand.getMethod())
        &&cand.getPath()!=null&&cand.getPath().startsWith(cleanPrefix+"/")
        &&!cand.getPath().substring(cleanPrefix.length()+1).contains("/")){
@@ -1311,7 +1315,7 @@ public class RuntimePlanningService {
    }
    boolean snappedWriteToGet=false;
    if(matchedEp==null&&Set.of("POST","PUT","PATCH").contains(verb)){
-    DetectedEndpointDTO getCand=matchCandidateEndpoint(svc,"GET",rawPath,endpointLookup,candidates);
+    DetectedEndpointDTO getCand=matchCandidateEndpoint(svc,"GET",rawPath,endpointLookup,groundingPool);
     if(getCand!=null){
      verb="GET";
      rawPath=getCand.getPath();
@@ -1319,6 +1323,11 @@ public class RuntimePlanningService {
      status=getCand.getExpectedStatus()!=null?getCand.getExpectedStatus():200;
      snappedWriteToGet=true;
     }
+   }
+
+   if(matchedEp==null){
+    ungroundedRejected++;
+    continue;
    }
 
    String resRoot=resourceEntityToken(matchedEp!=null&&matchedEp.getPath()!=null?matchedEp.getPath():rawPath);
@@ -1547,6 +1556,9 @@ public class RuntimePlanningService {
   String suggestedName=SecretRedactor.redactString(parsed.path("suggestedName").asText("AI Architecture Verification Scenario")).trim();
   if(suggestedName.isEmpty())suggestedName="AI Architecture Verification Scenario";
   String summary=SecretRedactor.redactString(parsed.path("summary").asText("Scenario synthesized by System + AI from Step 1 endpoints and architecture relationships.")).trim();
+  if(ungroundedRejected>0){
+   summary=summary+" [Grounding check rejected "+ungroundedRejected+" unverified AI step(s) with routes not found in repository endpoints.]";
+  }
   return new GeneratedScenarioDraftView(
     projectId,snapshotId,modelId,
     suggestedName.length()>100?suggestedName.substring(0,100):suggestedName,

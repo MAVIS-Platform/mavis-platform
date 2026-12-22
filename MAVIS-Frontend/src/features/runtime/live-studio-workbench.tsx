@@ -2209,6 +2209,8 @@ export function LiveStudioWorkbench({
     { enabled: Boolean(data.modelVersionId && data.projectId) },
   );
 
+  // Pure static/config blast graph: NEVER merge runtime telemetry interactions or RUNTIME-only model edges here.
+  // Runtime evidence belongs to the live overlay; keeping this set static makes prediction contracts reproducible.
   const staticEdgesForBlast = useMemo(() => {
     const seen = new Set<string>();
     const edges: Array<{ from: string; to: string }> = [];
@@ -2221,13 +2223,11 @@ export function LiveStudioWorkbench({
     };
     for (const c of data.topology?.connections ?? []) add(c.from, c.to);
     for (const m of resolveModelServiceEdges(referenceModel.data, data.serviceMappings, services)) {
+      if (String(m.originLayer ?? "").toUpperCase().includes("RUNTIME")) continue;
       add(m.from, m.to);
     }
-    for (const inter of data.telemetry?.interactions ?? []) {
-      add(inter.fromService, inter.toService);
-    }
     return edges;
-  }, [data.topology?.connections, referenceModel.data, data.serviceMappings, services, data.telemetry?.interactions]);
+  }, [data.topology?.connections, referenceModel.data, data.serviceMappings, services]);
 
   const activeGoalId = useMemo<StudioGoalId | null>(() => {
     if (!authoring) return null;

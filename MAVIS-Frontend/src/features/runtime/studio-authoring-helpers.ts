@@ -223,6 +223,51 @@ export function computeMultiTargetBlastRadius(
   };
 }
 
+
+export type StaticEdgeVisualKind = "verified" | "config" | "runtime" | "unverified" | "ai";
+
+export type StaticEdgeProvenance = {
+  protocol?: string | null | undefined;
+  originLayer?: string | null | undefined;
+  resolutionStatus?: string | null | undefined;
+  uncertain?: boolean | null | undefined;
+  evidenceBasis?: string | null | undefined;
+  serverMatch?: string | null | undefined;
+};
+
+const STATIC_CONFIG_RELATIONS = new Set([
+  "DECLARED_COMPOSE",
+  "DECLARED_LINK",
+  "STARTUP_DEPENDENCY",
+  "DEPLOYMENT",
+  "CONFIG",
+  "CONFIGURED_ENDPOINT",
+  "GATEWAY_ROUTE",
+  "DATABASE_ACCESS",
+  "MESSAGE_PUBLISH",
+  "MESSAGE_SUBSCRIBE",
+]);
+
+/**
+ * Classify a Studio static edge so gray dashed lines are not treated as one homogeneous proof.
+ * AI-inferred C4 relations, unresolved/ambiguous evidence, runtime-verified pairs and deployment/config
+ * relations must remain distinguishable from plain static code evidence.
+ */
+export function classifyStaticStudioEdge(edge: StaticEdgeProvenance): StaticEdgeVisualKind {
+  const origin = String(edge.originLayer ?? "").toUpperCase();
+  if (origin.includes("RUNTIME")) return "runtime";
+  if (String(edge.evidenceBasis ?? "").toUpperCase().includes("AI_C4_SKILL")) return "ai";
+  const resolution = String(edge.resolutionStatus ?? "").trim().toUpperCase();
+  const serverMatch = String(edge.serverMatch ?? "").trim().toUpperCase();
+  const unresolved = edge.uncertain === true || (resolution !== "" && resolution !== "RESOLVED") || (serverMatch !== "" && serverMatch !== "MATCHED_METHOD_PATH");
+  if (unresolved) return "unverified";
+  const relation = String(edge.protocol ?? "").toUpperCase();
+  if (origin === "DEPLOYMENT" || origin === "CONFIG" || [...STATIC_CONFIG_RELATIONS].some((token) => relation.includes(token))) {
+    return "config";
+  }
+  return "verified";
+}
+
 /**
  * Static Reverse BFS on directed service edges (caller `from` depends on callee `to`).
  * Terminates safely on cycles and returns all upstream services & edges affected when `target` fails.
@@ -270,13 +315,30 @@ export function resolveModelServiceEdges(
   model:
     | {
         elements: ReadonlyArray<{ id: string; name: string; parentId?: string | null | undefined }>;
-        edges: ReadonlyArray<{ from: string; to: string }>;
+        edges: ReadonlyArray<{
+          from: string;
+          to: string;
+          originLayer?: string | null | undefined;
+          resolutionStatus?: string | null | undefined;
+          uncertain?: boolean | null | undefined;
+          protocol?: string | null | undefined;
+          properties?: Record<string, unknown> | null | undefined;
+        }>;
       }
     | null
     | undefined,
   serviceMappings: Readonly<Record<string, string>> | null | undefined,
   services: readonly string[],
-): Array<{ from: string; to: string }> {
+): Array<{
+  from: string;
+  to: string;
+  originLayer?: string;
+  resolutionStatus?: string;
+  uncertain?: boolean;
+  protocol?: string;
+  evidenceBasis?: string;
+  serverMatch?: string;
+}> {
   if (!model?.edges?.length) return [];
   const serviceByElementId = new Map<string, string>();
   for (const [svc, id] of Object.entries(serviceMappings ?? {})) {
@@ -299,25 +361,57 @@ export function resolveModelServiceEdges(
     }
     return undefined;
   };
-  const seen = new Set<string>();
-  const resolved: Array<{ from: string; to: string }> = [];
+  const resolvedByKey = new Map<string, {
+    from: string;
+    to: string;
+    originLayer?: string;
+    resolutionStatus?: string;
+    uncertain?: boolean;
+    protocol?: string;
+    evidenceBasis?: string;
+    serverMatch?: string;
+  }>();
   for (const edge of model.edges) {
     const from = resolveService(edge.from);
     const to = resolveService(edge.to);
     if (!from || !to || from === to) continue;
     const key = `${from}->${to}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    resolved.push({ from, to });
+    const props = (edge.properties ?? {}) as Record<string, unknown>;
+    const existing = resolvedByKey.get(key);
+    if (existing) {
+      // Keep non-runtime proof alive when the same pair also appears as a runtime row.
+      if (edge.originLayer && !String(edge.originLayer).toUpperCase().includes("RUNTIME") && String(existing.originLayer ?? "").toUpperCase().includes("RUNTIME")) {
+        existing.originLayer = edge.originLayer;
+      }
+      if (edge.uncertain === true || props["uncertain"] === true) existing.uncertain = true;
+      continue;
+    }
+    const next: {
+      from: string;
+      to: string;
+      originLayer?: string;
+      resolutionStatus?: string;
+      uncertain?: boolean;
+      protocol?: string;
+      evidenceBasis?: string;
+      serverMatch?: string;
+    } = { from, to };
+    if (edge.originLayer != null) next.originLayer = edge.originLayer;
+    if (edge.resolutionStatus != null) next.resolutionStatus = edge.resolutionStatus;
+    if (edge.uncertain != null) next.uncertain = edge.uncertain;
+    if (edge.protocol != null) next.protocol = edge.protocol;
+    if (typeof props["evidenceBasis"] === "string") next.evidenceBasis = props["evidenceBasis"];
+    if (typeof props["serverMatch"] === "string") next.serverMatch = props["serverMatch"];
+    resolvedByKey.set(key, next);
   }
-  return resolved;
+  return [...resolvedByKey.values()];
 }
 
 export interface EndpointOption {
   path: string;
   label: string;
   service?: string | undefined;
-  /** True when scanned from repo detectedEndpoints or scenario steps (not a fallback/stale custom string). */
+  /** True when scanned from repo detectedEndpoints, or a scenario step proven to match one; false for fallbacks/custom paths. */
   verified?: boolean | undefined;
 }
 
@@ -376,6 +470,20 @@ export function extractRepoEndpointOptions(
       typeof raw === "string" && /(?:^|[/-])(sim|chaos|fault|fail(?:ed|ure)?|boom)(?:$|[/-])/i.test(raw);
     const isGatewayName = (svc?: string): boolean =>
       Boolean(svc && /gateway|edge|proxy|bff/i.test(svc.toLowerCase()));
+    const detected = profile["detectedEndpoints"];
+    // Canonical route key so /orders/{id} matches generated /orders/{{V0}}.
+    const routeKey = (method: string, path: string): string =>
+      `${method.toUpperCase()}:${path.split("?")[0]!.replace(/\{\{[^}]+\}\}|\{[^}]+\}/g, "{}").replace(/\/+$/, "").toLowerCase()}`;
+    const detectedKeys = new Set<string>();
+    if (Array.isArray(detected)) {
+      for (const ep of detected) {
+        if (!ep || typeof ep !== "object") continue;
+        const rec = ep as Record<string, unknown>;
+        const method = String(rec["method"] ?? "GET").toUpperCase();
+        const rawPath = rec["path"];
+        if (typeof rawPath === "string") detectedKeys.add(routeKey(method, rawPath));
+      }
+    }
     const scenario = profile["scenario"];
     if (scenario && typeof scenario === "object") {
       const steps = (scenario as Record<string, unknown>)["steps"];
@@ -387,11 +495,14 @@ export function extractRepoEndpointOptions(
           if (method !== "GET" && method !== "HEAD") continue;
           if (isFaultOrSimPath(rec["path"])) continue;
           const svc = typeof rec["service"] === "string" ? rec["service"] : undefined;
-          add(rec["path"], svc, 60, true);
+          const rawPath = typeof rec["path"] === "string" ? rec["path"] : "";
+          // Do not bless an AI-generated/legacy scenario step as repo-verified unless it matches a scanned endpoint.
+          // When a legacy profile has no detectedEndpoints at all, keep the old scenario-step fallback.
+          const verifiedByRepo = Array.isArray(detected) ? detectedKeys.has(routeKey(method, rawPath)) : true;
+          add(rawPath, svc, 60, verifiedByRepo);
         }
       }
     }
-    const detected = profile["detectedEndpoints"];
     if (Array.isArray(detected)) {
       for (const ep of detected) {
         if (!ep || typeof ep !== "object") continue;

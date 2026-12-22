@@ -998,6 +998,50 @@ test("Studio wires deduplicate static vs observed 1-to-1, unify 4-state colors, 
   assert.ok(Math.abs(clear.midZ) >= 0.55, `Expected lateral deflection away from middle node, got midZ=${clear.midZ}`);
 });
 
+test("Static Studio wires keep provenance: distinct AI/unverified/config/runtime styles and pure static blast graph", () => {
+  const { classifyStaticStudioEdge } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "STATIC", resolutionStatus: "RESOLVED", protocol: "SERVICE_HTTP_CALL" }), "verified");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "STATIC", resolutionStatus: "AMBIGUOUS", protocol: "SERVICE_HTTP_CALL" }), "unverified");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "STATIC", resolutionStatus: "UNRESOLVED", protocol: "SERVICE_HTTP_CALL" }), "unverified");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "STATIC", resolutionStatus: "RESOLVED", serverMatch: "NOT_FOUND_IN_IMPORTED_SOURCE", protocol: "SERVICE_HTTP_CALL" }), "unverified");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "STATIC", resolutionStatus: "RESOLVED", evidenceBasis: "AI_C4_SKILL", protocol: "SERVICE_HTTP_CALL" }), "ai");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "STATIC_AND_RUNTIME", resolutionStatus: "RESOLVED", protocol: "SERVICE_HTTP_CALL" }), "runtime");
+  assert.equal(classifyStaticStudioEdge({ originLayer: "DEPLOYMENT", resolutionStatus: "RESOLVED", protocol: "DECLARED_COMPOSE" }), "config");
+
+  const obsSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-observability.tsx"), "utf8");
+  assert.ok(obsSrc.includes("classifyStaticStudioEdge(edge)"), "Studio must classify static edges instead of painting one homogeneous gray");
+  for (const token of ['#d97706', '#a855f7', '#10b981', '#38bdf8']) {
+    assert.ok(obsSrc.includes(token), "Missing distinct provenance color " + token);
+  }
+  assert.ok(obsSrc.includes("AI inferred") && obsSrc.includes("Unverified edge"));
+  const staticMemo = obsSrc.slice(obsSrc.indexOf("const staticEdges = useMemo"), obsSrc.indexOf("const staticEdgeStyle ="));
+  assert.ok(staticMemo.includes("evidenceBasis") && staticMemo.includes("resolutionStatus") && staticMemo.includes("serverMatch"), "staticEdges must preserve provenance fields");
+  assert.ok(staticMemo.includes("prior.uncertain = true") && staticMemo.includes("prior.evidenceBasis"), "duplicate service-pair edges must merge uncertainty/AI provenance rather than dropping it");
+
+  const workbenchSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  const blastStart = workbenchSrc.indexOf("const staticEdgesForBlast = useMemo");
+  const blastEnd = workbenchSrc.indexOf("const activeGoalId", blastStart);
+  const blastBlock = workbenchSrc.slice(blastStart, blastEnd);
+  assert.ok(blastBlock.length > 100 && !blastBlock.includes("telemetry?.interactions"), "staticEdgesForBlast must not merge runtime telemetry interactions");
+  assert.ok(blastBlock.includes('includes("RUNTIME")'), "staticEdgesForBlast must drop RUNTIME-only model edges");
+
+  const { extractRepoEndpointOptions } = require("../src/features/runtime/studio-authoring-helpers.ts");
+  const groundedOpts = extractRepoEndpointOptions({
+    detectedEndpoints: [{ method: "GET", service: "orders-api", path: "/api/orders/checkout" }],
+    scenario: {
+      steps: [
+        { method: "GET", service: "orders-api", path: "/api/orders/checkout" },
+        { method: "GET", service: "orders-api", path: "/api/orders/ghost" },
+      ],
+    },
+  });
+  assert.equal(groundedOpts.find((o) => o.path === "/api/orders/checkout")?.verified, true, "matching scenario step stays repo-verified");
+  assert.ok(!groundedOpts.find((o) => o.path === "/api/orders/ghost")?.verified, "ungrounded scenario step must not be labeled repo-verified");
+
+  const wireSrc = fs.readFileSync(path.join(__dirname, "../src/lib/api/java-wire.ts"), "utf8");
+  assert.ok(wireSrc.includes('serverMatch') && wireSrc.includes('AI_C4_SKILL'), "java-wire must flag unmatched Feign servers and AI-inferred C4 edges as uncertain");
+});
+
 test("3D stage implements SE-standard UML/C4/CodeCity nodes, trust zones, and semantic connectors without business-name toy shapes", () => {
   const stageSrc = fs.readFileSync(
     path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"),

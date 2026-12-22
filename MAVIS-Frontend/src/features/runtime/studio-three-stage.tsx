@@ -44,6 +44,10 @@ export type StudioThreeEdge = {
   isSevered?: boolean;
   isDegraded?: boolean;
   speedSec?: number;
+  uncertain?: boolean | undefined;
+  resolutionStatus?: string | undefined;
+  evidenceBasis?: string | undefined;
+  originLayer?: string | undefined;
 };
 
 export type StudioThreeBounds = {

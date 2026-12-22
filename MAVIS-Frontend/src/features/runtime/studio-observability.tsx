@@ -33,7 +33,7 @@ import {
   type StudioThreeNode,
 } from "./studio-three-stage";
 import { parseMemoryMiB, summarizeServiceStats } from "./live-sandbox-parity";
-import { computeMultiTargetBlastRadius } from "./studio-authoring-helpers";
+import { classifyStaticStudioEdge, computeMultiTargetBlastRadius, type StaticEdgeVisualKind } from "./studio-authoring-helpers";
 import {
   createStudioEdgeGraphHold,
   createStudioEdgeHealthTracker,
@@ -45,6 +45,19 @@ import {
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
 
 type Studio = Response<"studioState">;
+
+type StudioStaticEdge = {
+  from: string;
+  to: string;
+  id: string;
+  protocol: string;
+  active?: boolean | undefined;
+  originLayer?: string | undefined;
+  resolutionStatus?: string | undefined;
+  uncertain?: boolean | undefined;
+  evidenceBasis?: string | undefined;
+  serverMatch?: string | undefined;
+};
 
 const PITCH_MIN = 0.44;
 const PITCH_MAX = 1.12;
@@ -1309,8 +1322,15 @@ export const StudioObservability = memo(function StudioObservability({
   );
   const affected = new Set(impact?.upstreamImpacted.map((item) => item.elementId) ?? []);
 
-  const staticEdges = useMemo(() => {
-    if (configuredEdges) return configuredEdges;
+  const staticEdges = useMemo<StudioStaticEdge[]>(() => {
+    if (configuredEdges) {
+      return configuredEdges.map((edge) => ({
+        ...edge,
+        originLayer: "CONFIGURED",
+        resolutionStatus: "RESOLVED",
+        uncertain: false,
+      }));
+    }
     const model = reference.data;
     if (!model?.edges?.length) return [];
     const serviceByElementId = new Map<string, string>();
@@ -1336,19 +1356,62 @@ export const StudioObservability = memo(function StudioObservability({
       }
       return undefined;
     };
-    const seenPairs = new Set<string>();
-    const resolved: Array<{ from: string; to: string; id: string; protocol: string }> = [];
+    // Preserve provenance per service pair instead of reducing every edge to a homogeneous gray line.
+    const byPair = new Map<string, StudioStaticEdge>();
     for (const edge of model.edges) {
       const from = resolveService(edge.from);
       const to = resolveService(edge.to);
       if (!from || !to || from === to) continue;
+      const props = (edge.properties ?? {}) as Record<string, unknown>;
+      const next: StudioStaticEdge = {
+        from,
+        to,
+        id: edge.id,
+        protocol: edge.protocol ?? "HTTP",
+        originLayer: edge.originLayer,
+        resolutionStatus: edge.resolutionStatus,
+        uncertain: edge.uncertain === true,
+        evidenceBasis: typeof props["evidenceBasis"] === "string" ? props["evidenceBasis"] : undefined,
+        serverMatch: typeof props["serverMatch"] === "string" ? props["serverMatch"] : undefined,
+      };
       const pairKey = `${from}->${to}`;
-      if (seenPairs.has(pairKey)) continue;
-      seenPairs.add(pairKey);
-      resolved.push({ from, to, id: edge.id, protocol: edge.protocol ?? "HTTP" });
+      const prior = byPair.get(pairKey);
+      if (!prior) {
+        byPair.set(pairKey, next);
+        continue;
+      }
+      if (next.uncertain) prior.uncertain = true;
+      if (
+        next.resolutionStatus &&
+        next.resolutionStatus.toUpperCase() !== "RESOLVED" &&
+        (!prior.resolutionStatus || prior.resolutionStatus.toUpperCase() === "RESOLVED")
+      ) {
+        prior.resolutionStatus = next.resolutionStatus;
+      }
+      if (next.evidenceBasis?.toUpperCase().includes("AI_C4_SKILL")) prior.evidenceBasis = next.evidenceBasis;
+      if (next.serverMatch && next.serverMatch.toUpperCase() !== "MATCHED_METHOD_PATH") prior.serverMatch = next.serverMatch;
+      if (next.originLayer?.toUpperCase().includes("RUNTIME")) prior.originLayer = next.originLayer;
+      if (!prior.protocol.includes(next.protocol)) prior.protocol = `${prior.protocol} + ${next.protocol}`;
     }
-    return resolved;
+    return [...byPair.values()];
   }, [reference.data, data.serviceMappings, data.services, configuredEdges]);
+
+  const staticEdgeStyle = (edge: StudioStaticEdge, interactive: boolean) => {
+    const kind: StaticEdgeVisualKind = interactive ? "verified" : classifyStaticStudioEdge(edge);
+    const color =
+      kind === "runtime"
+        ? "#10b981"
+        : kind === "unverified"
+          ? "#d97706"
+          : kind === "ai"
+            ? "#a855f7"
+            : kind === "config"
+              ? "#38bdf8"
+              : isLight
+                ? "#64748b"
+                : "#94a3b8";
+    return { kind, color, dash: kind === "unverified" ? "2 4" : kind === "ai" ? "7 4" : "5 5" };
+  };
 
   // Compute deterministic topological tier for LAYERED layout (invariant under STOP/START/SCALE so nodes never jump)
   const serviceDepth = useMemo(() => {
@@ -2116,20 +2179,35 @@ export const StudioObservability = memo(function StudioObservability({
           authorHighlights.requiredTraceEdge.from === edge.from &&
           authorHighlights.requiredTraceEdge.to === edge.to,
       );
+      const provenanceKind = isRequiredEdge || isImpactBlastEdge ? "verified" : classifyStaticStudioEdge(edge);
+      const provenanceColor =
+        provenanceKind === "runtime"
+          ? "#10b981"
+          : provenanceKind === "unverified"
+            ? "#d97706"
+            : provenanceKind === "ai"
+              ? "#a855f7"
+              : provenanceKind === "config"
+                ? "#38bdf8"
+                : isLight
+                  ? "#64748b"
+                  : "#94a3b8";
+      const provenanceLabel =
+        provenanceKind === "unverified"
+          ? t("Unverified edge", "Cạnh chưa xác minh")
+          : provenanceKind === "ai"
+            ? t("AI inferred", "AI suy luận")
+            : provenanceKind === "runtime"
+              ? t("Runtime verified", "Runtime xác minh")
+              : provenanceKind === "config"
+                ? t("Config/deploy", "Cấu hình/triển khai")
+                : null;
       builtEdges.push({
         id: `static:${edge.id}`,
         from: edge.from,
         to: edge.to,
         kind: isRequiredEdge || isImpactBlastEdge ? "observed" : "static",
-        color: targetStopped
-          ? "#e11d48"
-          : isImpactBlastEdge
-            ? "#f59e0b"
-            : isRequiredEdge
-              ? "#38bdf8"
-              : isLight
-                ? "#64748b"
-                : "#94a3b8",
+        color: targetStopped ? "#e11d48" : isImpactBlastEdge ? "#f59e0b" : isRequiredEdge ? "#38bdf8" : provenanceColor,
         dashed: !isRequiredEdge && !isImpactBlastEdge,
         protocol: edge.protocol,
         isAsync: isAsyncProtocol(edge.protocol),
@@ -2137,9 +2215,13 @@ export const StudioObservability = memo(function StudioObservability({
           ? t("Required edge", "Đường kiểm chứng")
           : isImpactBlastEdge
             ? t("Impact path", "Nhánh ảnh hưởng")
-            : null,
+            : provenanceLabel,
         isSevered: targetStopped,
         isDegraded: isImpactBlastEdge && !targetStopped,
+        uncertain: provenanceKind === "unverified",
+        resolutionStatus: edge.resolutionStatus,
+        evidenceBasis: edge.evidenceBasis,
+        originLayer: edge.originLayer,
       });
     }
 
@@ -3266,6 +3348,27 @@ export const StudioObservability = memo(function StudioObservability({
                 authorHighlights.requiredTraceEdge.from === edge.from &&
                 authorHighlights.requiredTraceEdge.to === edge.to,
             );
+            const interactiveEdgeStyle = staticEdgeStyle(edge, Boolean(configuredEdges));
+            const provenance = interactiveEdgeStyle.kind;
+            const edgeColor = targetStopped
+              ? "var(--destructive)"
+              : isRequiredStaticEdge
+                ? "#0284c7"
+                : activeWire?.from === edge.from && activeWire.to === edge.to
+                  ? "#0056D2"
+                  : interactiveEdgeStyle.color;
+            const edgeDash = targetStopped ? "6 4" : isRequiredStaticEdge ? undefined : interactiveEdgeStyle.dash;
+            const provenanceLabel =
+              provenance === "unverified"
+                ? t("Unverified edge", "Cạnh chưa xác minh")
+                : provenance === "ai"
+                  ? t("AI inferred", "AI suy luận")
+                  : provenance === "runtime"
+                    ? t("Runtime verified", "Runtime xác minh")
+                    : provenance === "config"
+                      ? t("Config/deploy", "Cấu hình/triển khai")
+                      : null;
+            const showProvenanceBadge = !targetStopped && !isRequiredStaticEdge && Boolean(provenanceLabel);
             const isInteractiveStaticEdge = Boolean(onSelectEdge || (configuredEdges && onDisconnect));
             return (
               <g key={edge.id}
@@ -3294,18 +3397,42 @@ export const StudioObservability = memo(function StudioObservability({
                 }}
                 className="cursor-pointer outline-none"
               >
-                <title>{configuredEdges ? "Configured route, awaiting observed traces" : "Static dependency"} · {edge.protocol}</title>
+                <title>{configuredEdges ? "Configured route, awaiting observed traces" : "Static dependency"} · {provenance} · {edge.protocol}</title>
                 {isInteractiveStaticEdge && <path d={staticPathD} fill="none"
                   stroke="transparent" strokeWidth="16" vectorEffect="non-scaling-stroke" pointerEvents="stroke" />}
                 <path
                   d={staticPathD}
                   fill="none"
-                  stroke={targetStopped ? "var(--destructive)" : isRequiredStaticEdge ? "#0284c7" : activeWire?.from === edge.from && activeWire.to === edge.to ? "#0056D2" : isLight ? "#94a3b8" : "#64748b"}
-                  strokeDasharray={targetStopped ? "6 4" : isRequiredStaticEdge ? undefined : "5 5"}
-                  strokeWidth={targetStopped || isRequiredStaticEdge ? "2.3" : "1.6"}
-                  opacity={targetStopped || isRequiredStaticEdge ? "0.95" : "0.75"}
+                  stroke={edgeColor}
+                  strokeDasharray={edgeDash}
+                  strokeWidth={targetStopped || isRequiredStaticEdge ? "2.3" : provenance === "unverified" ? "2" : "1.6"}
+                  opacity={targetStopped || isRequiredStaticEdge || provenance !== "verified" ? "0.95" : "0.75"}
                 />
-                {renderWireArrow(isSkipColumn ? { x: ctrlX, y: ctrlY } : from, to, getNodeLabel(nodeNames?.[edge.to] ?? edge.to, view), targetStopped ? "var(--destructive)" : "#94a3b8", false, view === "3D" ? sculptureScale(resolveLiveReplicas(edge.to)) * Math.max(0.86, Math.min(1.12, to.persp)) : 1)}
+                {renderWireArrow(isSkipColumn ? { x: ctrlX, y: ctrlY } : from, to, getNodeLabel(nodeNames?.[edge.to] ?? edge.to, view), edgeColor, false, view === "3D" ? sculptureScale(resolveLiveReplicas(edge.to)) * Math.max(0.86, Math.min(1.12, to.persp)) : 1)}
+                {showProvenanceBadge && provenanceLabel && (
+                  <g pointerEvents="none">
+                    <rect
+                      x={midX - (provenanceLabel.length * 2.7 + 12)}
+                      y={midY - 10}
+                      width={provenanceLabel.length * 5.4 + 24}
+                      height="19"
+                      rx="9.5"
+                      fill={isLight ? "#ffffff" : "#0b1220"}
+                      stroke={interactiveEdgeStyle.color}
+                      strokeWidth="1.2"
+                    />
+                    <text
+                      x={midX}
+                      y={midY + 3}
+                      textAnchor="middle"
+                      fontSize="9.5"
+                      fontWeight="600"
+                      fill={interactiveEdgeStyle.color}
+                    >
+                      {provenanceLabel}
+                    </text>
+                  </g>
+                )}
                 {targetStopped && !hasObservedOverlay && (
                   <g>
                     <rect

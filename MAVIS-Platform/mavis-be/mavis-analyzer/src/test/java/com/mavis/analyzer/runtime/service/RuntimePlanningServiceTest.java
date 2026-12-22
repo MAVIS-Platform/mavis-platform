@@ -186,7 +186,7 @@ class RuntimePlanningServiceTest {
                       "candidates": [{
                         "content": {
                           "parts": [{
-                            "text": "{\\"suggestedName\\":\\"Luồng Đặt hàng & Thanh toán AI\\",\\"summary\\":\\"Kiểm thử luồng đặt hàng\\",\\"steps\\":[{\\"service\\":\\"orders-api\\",\\"method\\":\\"POST\\",\\"path\\":\\"/api/orders/checkout\\",\\"expectedStatus\\":201,\\"rationale\\":\\"Tạo đơn hàng mới\\",\\"sampleJsonBody\\":\\"{\\\\\\"itemId\\\\\\":\\\\\\"sku-99\\\\\\",\\\\\\"qty\\\\\\":2}\\"},{\\"service\\":\\"hallucinated-service\\",\\"method\\":\\"GET\\",\\"path\\":\\"/hack\\",\\"expectedStatus\\":200,\\"rationale\\":\\"Service không tồn tại\\"}]}"
+                            "text": "{\\"suggestedName\\":\\"Luồng Đặt hàng & Thanh toán AI\\",\\"summary\\":\\"Kiểm thử luồng đặt hàng\\",\\"steps\\":[{\\"service\\":\\"orders-api\\",\\"method\\":\\"POST\\",\\"path\\":\\"/api/orders/checkout\\",\\"expectedStatus\\":201,\\"rationale\\":\\"Tạo đơn hàng mới\\",\\"sampleJsonBody\\":\\"{\\\\\\"itemId\\\\\\":\\\\\\"sku-99\\\\\\",\\\\\\"qty\\\\\\":2}\\"},{\\"service\\":\\"hallucinated-service\\",\\"method\\":\\"GET\\",\\"path\\":\\"/hack\\",\\"expectedStatus\\":200,\\"rationale\\":\\"Service không tồn tại\\"},{\\"service\\":\\"orders-api\\",\\"method\\":\\"GET\\",\\"path\\":\\"/api/orders/checkout/extra/hallucinated\\",\\"expectedStatus\\":200,\\"rationale\\":\\"Hallucinated route on allowed service\\"}]}"
                           }]
                         }
                       }]
@@ -213,6 +213,7 @@ class RuntimePlanningServiceTest {
             assertThat(aiDraft.steps().get(0).service()).isEqualTo("orders-api");
             assertThat(aiDraft.steps().get(0).expectedStatus()).isEqualTo(201);
             assertThat(aiDraft.sampleInputs().get("ORDERS_API_BODY_1")).contains("sku-99");
+            assertThat(aiDraft.summary()).contains("Grounding check rejected 1 unverified AI step");
         } finally {
             mockGemini.stop(0);
         }
