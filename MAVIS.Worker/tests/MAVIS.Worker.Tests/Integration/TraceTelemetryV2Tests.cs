@@ -492,6 +492,44 @@ public sealed class TraceTelemetryV2Tests
     }
 
     [Fact]
+    public void ServiceGraphScraperHoldsEdgesThatTemporarilyLeaveTheExposition()
+    {
+        var scraper = new PrometheusServiceGraphScraper(["api-gateway", "order-service"], maxStaleScrapes: 2);
+        var baseline = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 10
+            traces_service_graph_request_failed_total{client="api-gateway",server="order-service"} 0
+            """;
+        Assert.Empty(scraper.Update(baseline, 1.0));
+
+        var increased = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 15
+            traces_service_graph_request_failed_total{client="api-gateway",server="order-service"} 0
+            """;
+        var fresh = Assert.Single(scraper.Update(increased, 1.0));
+        Assert.Equal(5.0, fresh.Rps);
+        Assert.False(fresh.Stale);
+
+        // The connector evicts a series from the exposition for a tick (store TTL / staggered flush).
+        // It must be held as stale for the same bounded grace as an unchanged counter, not blink out.
+        var held1 = Assert.Single(scraper.Update("", 1.0));
+        Assert.True(held1.Stale);
+        Assert.Equal("api-gateway", held1.Client);
+        Assert.Equal(5.0, held1.Rps);
+        var held2 = Assert.Single(scraper.Update("", 1.0));
+        Assert.True(held2.Stale);
+        Assert.Empty(scraper.Update("", 1.0));
+
+        // Grace expired. When the series returns with new traffic, only the fresh delta is reported.
+        var returned = """
+            traces_service_graph_request_total{client="api-gateway",server="order-service"} 20
+            traces_service_graph_request_failed_total{client="api-gateway",server="order-service"} 0
+            """;
+        var resumed = Assert.Single(scraper.Update(returned, 1.0));
+        Assert.False(resumed.Stale);
+        Assert.Equal(5.0, resumed.Rps);
+    }
+
+    [Fact]
     public async Task LiveProbeEmitsFramesAndAppliesDynamicTargetRpsEvenWithSynchronizedBlockingStdin()
     {
         // Regression test: SyncTextReader (Console.In) blocks synchronously on ReadLineAsync; LiveProbeRunner must still emit frames and react to SET_LOAD.

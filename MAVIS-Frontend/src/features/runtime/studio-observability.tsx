@@ -34,6 +34,12 @@ import {
 } from "./studio-three-stage";
 import { parseMemoryMiB, summarizeServiceStats } from "./live-sandbox-parity";
 import { computeMultiTargetBlastRadius } from "./studio-authoring-helpers";
+import {
+  createStudioEdgeGraphHold,
+  formatStudioEdgeLatencyLabel,
+  holdStudioServiceGraph,
+  type StudioServiceGraphRow,
+} from "./studio-live-edge-labels";
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
 
 type Studio = Response<"studioState">;
@@ -1611,6 +1617,9 @@ export const StudioObservability = memo(function StudioObservability({
     sessionId: string;
     byPair: Map<string, { edge: StudioThreeEdge; lastSeenMs: number }>;
   }>({ sessionId: "", byPair: new Map() });
+  // Keep the last serviceGraph row per edge for a short grace window so a scrape gap does not flip a
+  // live badge from "rps · p95ms" back to a single trace span "ms" and then back again.
+  const liveEdgeGraphHoldRef = useRef(createStudioEdgeGraphHold());
 
   // Shared across 2D & 3D: keep upstream impacted services highlighted amber whenever any live target is STOPPED/PAUSED, independent of node selection.
   const liveImpactedUpstream = useMemo(() => {
@@ -1855,12 +1864,22 @@ export const StudioObservability = memo(function StudioObservability({
     const showLiveTelemetryEdges =
       data.executionStatus === "RUNNING" ||
       (data.executionStatus === "COMPLETED" && Boolean(traceId));
-    const sgByPair = new Map(
-      (showLiveTelemetryEdges ? (telemetry?.serviceGraph ?? []) : []).map((sg) => [
-        `${sg.client}->${sg.server}`,
-        sg,
-      ]),
-    );
+    // Live edges stay on the serviceGraph metric vocabulary for a short grace window. A collector
+    // flush / store-TTL gap must not drop the badge to a single trace-span duration and back again.
+    const sgByPair: ReadonlyMap<string, StudioServiceGraphRow> =
+      data.executionStatus === "RUNNING" && !traceId
+        ? holdStudioServiceGraph(
+            liveEdgeGraphHoldRef.current,
+            data.sessionId ?? "",
+            telemetry?.serviceGraph ?? [],
+            Date.parse(telemetry?.observedAt ?? ""),
+          )
+        : new Map<string, StudioServiceGraphRow>(
+            (showLiveTelemetryEdges ? (telemetry?.serviceGraph ?? []) : []).map((sg) => [
+              `${sg.client}->${sg.server}`,
+              sg,
+            ]),
+          );
     const rawEdges = showLiveTelemetryEdges
       ? (telemetry?.interactions ?? []).filter((edge) => !traceId || edge.traceId === traceId)
       : [];
@@ -1925,15 +1944,9 @@ export const StudioObservability = memo(function StudioObservability({
             : targetStopped && !hasTelemetryError
               ? t("TARGET DOWN (0x)", "ĐÍCH TẮT (0x)")
               : "CALL FAILED";
-      const durationNs = span?.durationNanoseconds?.trim();
-      const durationMs = durationNs ? Number(durationNs) / 1_000_000 : NaN;
       const latencyLabel = targetPaused
         ? t("PAUSED", "TẠM DỪNG")
-        : sg
-          ? `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`
-          : Number.isFinite(durationMs) && durationMs >= 0
-            ? `${simulated ? "≈ " : ""}${durationMs > 0 && durationMs < 0.1 ? "<0.1" : Number(durationMs.toFixed(durationMs < 10 ? 1 : 0))} ms`
-            : null;
+        : formatStudioEdgeLatencyLabel(sg, span?.durationNanoseconds, simulated);
       const targetReplicas = replicasFor(edge.toService);
       // Unified 4-state wire palette: Rose=error, Amber=degraded, Emerald=healthy live traffic, Dashed Gray=static only
       const edgeColor = edgeSevered
@@ -3295,9 +3308,17 @@ export const StudioObservability = memo(function StudioObservability({
               data.executionStatus === "RUNNING" ||
               (data.executionStatus === "COMPLETED" && Boolean(traceId));
             if (!showLiveTelemetryEdges) return null;
-            const sgByPair = new Map(
-              (telemetry?.serviceGraph ?? []).map((sg) => [`${sg.client}->${sg.server}`, sg]),
-            );
+            const sgByPair: ReadonlyMap<string, StudioServiceGraphRow> =
+              data.executionStatus === "RUNNING" && !traceId
+                ? holdStudioServiceGraph(
+                    liveEdgeGraphHoldRef.current,
+                    data.sessionId ?? "",
+                    telemetry?.serviceGraph ?? [],
+                    Date.parse(telemetry?.observedAt ?? ""),
+                  )
+                : new Map<string, StudioServiceGraphRow>(
+                    (telemetry?.serviceGraph ?? []).map((sg) => [`${sg.client}->${sg.server}`, sg]),
+                  );
             const rawEdges = (telemetry?.interactions ?? []).filter(
               (edge) => !traceId || edge.traceId === traceId,
             );
@@ -3328,13 +3349,11 @@ export const StudioObservability = memo(function StudioObservability({
                   : httpError
                     ? `${status} ✕`
                     : "CALL FAILED";
-              const durationNs = span?.durationNanoseconds?.trim();
-              const durationMs = durationNs ? Number(durationNs) / 1_000_000 : NaN;
-              const latencyLabel = sg
-                ? `${Number(sg.rps.toFixed(1))} rps${sg.p95Ms != null ? ` · ${Math.round(sg.p95Ms)}ms` : ""}`
-                : Number.isFinite(durationMs) && durationMs >= 0
-                  ? `${simulated ? "≈ " : ""}${durationMs > 0 && durationMs < 0.1 ? "<0.1" : Number(durationMs.toFixed(durationMs < 10 ? 1 : 0))} ms`
-                  : null;
+              const latencyLabel = formatStudioEdgeLatencyLabel(
+                sg,
+                span?.durationNanoseconds,
+                simulated,
+              );
               const wireLabel = edgeSevered ? faultLabel : latencyLabel;
               const badgeWidth = wireLabel ? Math.max(42, wireLabel.length * 6 + 12) : 0;
               const targetReplicas = resolveLiveReplicas(edge.toService);

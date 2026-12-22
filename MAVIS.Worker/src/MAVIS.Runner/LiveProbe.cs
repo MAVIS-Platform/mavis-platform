@@ -429,6 +429,33 @@ public sealed class PrometheusServiceGraphScraper
             }
         }
 
+        // The servicegraph connector evicts an idle series from its store after the configured TTL, so the
+        // whole series can vanish from the exposition even though sibling edges still flush. The loop above
+        // only walks `current`; without this pass such an edge disappears at once instead of getting the same
+        // bounded stale grace as an unchanged counter. Low-rate edges then flicker out of the live graph (and
+        // the UI falls back to a single-span duration badge) between collector flushes.
+        foreach (var (key, state) in _edgeStates
+                     .Where(kv => !current.ContainsKey(kv.Key))
+                     .OrderBy(kv => kv.Key.Client, StringComparer.Ordinal)
+                     .ThenBy(kv => kv.Key.Server, StringComparer.Ordinal)
+                     .ToArray())
+        {
+            if (state.LastMetric is null) continue;
+            state.UnchangedScrapes++;
+            if (state.UnchangedScrapes <= _maxStaleScrapes)
+            {
+                state.AccumulatedWindowSeconds += duration;
+                results.Add(state.LastMetric with { Stale = true });
+            }
+            else
+            {
+                // Stay in the state map with the last cumulative sample so resumed traffic computes a delta.
+                state.LastMetric = null;
+                state.AccumulatedWindowSeconds = 0.0;
+                state.UnchangedScrapes = 0;
+            }
+        }
+
         return results;
     }
 

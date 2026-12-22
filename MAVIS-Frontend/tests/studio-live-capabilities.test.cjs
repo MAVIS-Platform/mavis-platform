@@ -4946,3 +4946,55 @@ test("Snapshot context focus follows selectedService, reserves HUD safe zone, an
   assert.ok(!runtimeEvidence.includes("max-h-[84vh]"));
   assert.ok(subEvidence.includes('className="block max-h-[calc(92vh-148px)] w-auto max-w-full rounded-lg border object-contain"'));
 });
+
+test("Live edge badges keep one metric vocabulary across serviceGraph scrape gaps", () => {
+  const {
+    STUDIO_EDGE_GRAPH_HOLD_MS,
+    createStudioEdgeGraphHold,
+    formatStudioEdgeLatencyLabel,
+    holdStudioServiceGraph,
+  } = require("../src/features/runtime/studio-live-edge-labels.ts");
+
+  const t0 = Date.parse("2026-12-22T00:00:00Z");
+  const hold = createStudioEdgeGraphHold();
+  const pair = "api-gateway->order-service";
+  const row = { client: "api-gateway", server: "order-service", rps: 0.5, p95Ms: 10, errorRatePercent: 0 };
+
+  // Frame 1: serviceGraph has the edge -> rps + p95 badge.
+  let byPair = holdStudioServiceGraph(hold, "session-a", [row], t0);
+  assert.equal(formatStudioEdgeLatencyLabel(byPair.get(pair), "51000000"), "0.5 rps · 10ms");
+
+  // Frame 2/3: the connector drops the series for a scrape -> the badge must not flip to the span ms.
+  byPair = holdStudioServiceGraph(hold, "session-a", [], t0 + 2000);
+  assert.equal(byPair.get(pair)?.rps, 0.5);
+  assert.equal(formatStudioEdgeLatencyLabel(byPair.get(pair), "51000000"), "0.5 rps · 10ms");
+  byPair = holdStudioServiceGraph(hold, "session-a", [], t0 + STUDIO_EDGE_GRAPH_HOLD_MS);
+  assert.equal(formatStudioEdgeLatencyLabel(byPair.get(pair), "51000000"), "0.5 rps · 10ms");
+
+  // A fresh graph sample replaces the held row immediately (including a p95-less reading).
+  byPair = holdStudioServiceGraph(hold, "session-a", [{ ...row, rps: 2, p95Ms: 50 }], t0 + STUDIO_EDGE_GRAPH_HOLD_MS + 1);
+  assert.equal(formatStudioEdgeLatencyLabel(byPair.get(pair), "51000000"), "2 rps · 50ms");
+  byPair = holdStudioServiceGraph(hold, "session-a", [{ ...row, rps: 3, p95Ms: null }], t0 + STUDIO_EDGE_GRAPH_HOLD_MS + 2001);
+  assert.equal(formatStudioEdgeLatencyLabel(byPair.get(pair), "51000000"), "3 rps");
+
+  // After the grace window with no sample the ms-only fallback is allowed again (never mid-gap).
+  byPair = holdStudioServiceGraph(hold, "session-a", [], t0 + 2 * STUDIO_EDGE_GRAPH_HOLD_MS + 2002);
+  assert.equal(byPair.get(pair), undefined);
+  assert.equal(formatStudioEdgeLatencyLabel(undefined, "51000000"), "51 ms");
+  assert.equal(formatStudioEdgeLatencyLabel(undefined, "6400000"), "6.4 ms");
+  assert.equal(formatStudioEdgeLatencyLabel(undefined, "50000"), "<0.1 ms");
+  assert.equal(formatStudioEdgeLatencyLabel(undefined, "51000000", true), "≈ 51 ms");
+  assert.equal(formatStudioEdgeLatencyLabel(undefined, ""), null);
+
+  // A different session must never inherit the previous session's stale row.
+  byPair = holdStudioServiceGraph(hold, "session-b", [], t0 + 2 * STUDIO_EDGE_GRAPH_HOLD_MS + 4000);
+  assert.equal(byPair.get(pair), undefined);
+
+  // The live canvas path must actually use the hold + shared formatter, and stop the idle 6-7Hz repaint.
+  const obsSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-observability.tsx"), "utf8");
+  assert.ok(obsSrc.includes("holdStudioServiceGraph(") && obsSrc.includes("formatStudioEdgeLatencyLabel("));
+  assert.ok(obsSrc.includes("const liveEdgeGraphHoldRef = useRef(createStudioEdgeGraphHold())"));
+  const threeSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-three-stage.tsx"), "utf8");
+  assert.ok(!threeSrc.includes("lastLabelPaintMsRef"), "idle label canvas heartbeat must be gone");
+  assert.match(threeSrc, /const shouldPaintLabels =\s+labelsDirtyRef\.current \|\|\s+isCameraSettling \|\|/);
+});

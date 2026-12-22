@@ -3009,7 +3009,6 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   const hoveredServiceRef = useRef<string | null>(null);
   const lastSceneSigRef = useRef("");
   const labelsDirtyRef = useRef(true);
-  const lastLabelPaintMsRef = useRef(0);
   const [isDragging, setIsDragging] = useState(false);
   const [dropHoverService, setDropHoverService] = useState<string | null>(null);
   const [engineReady, setEngineReady] = useState(false);
@@ -3275,7 +3274,6 @@ export const StudioThreeStage = memo(function StudioThreeStage({
               renderer.render(scene, perspCam);
               paintLive2DLabels(liveCamRef.current.zoom);
               labelsDirtyRef.current = false;
-              lastLabelPaintMsRef.current = performance.now();
             }
           });
         });
@@ -3873,20 +3871,21 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           const isInsetSettling =
             Math.abs(insetTarget - smoothedInsetRef.current) > 0.5 ||
             Math.abs(leftInsetTarget - smoothedLeftInsetRef.current) > 0.5;
+          // Repaint the vector label canvas only when something it renders has actually changed. The old
+          // 150 ms heartbeat re-rasterised every pill and edge badge (with shadow blur) 6-7 times/second even
+          // while the camera and data were completely idle, stealing frame time from the 3D packet loop.
           const shouldPaintLabels =
             labelsDirtyRef.current ||
             isCameraSettling ||
             isInsetSettling ||
             Boolean(dragRef.current) ||
-            isWheeling ||
-            now - lastLabelPaintMsRef.current >= 150;
+            isWheeling;
 
           if (!contextLost && !renderer.getContext().isContextLost()) {
             renderer.render(scene, perspCam);
             if (shouldPaintLabels) {
               paintLive2DLabels(live.zoom);
               labelsDirtyRef.current = false;
-              lastLabelPaintMsRef.current = now;
             }
           }
 
