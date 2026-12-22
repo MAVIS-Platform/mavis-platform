@@ -1,0 +1,23 @@
+{
+  "provenance": {
+    "artifact": ".artifacts/studio-followup/state-before-capture.json",
+    "projectId": "34853db3-df3a-4186-84df-a5494269cd41",
+    "sessionId": "a1d7a023-b0ac-473c-abb0-9581ff8fbb94",
+    "note": "Observed service-to-service pairs from production Studio telemetry (serviceGraph + interactions), excluding user->* external edges and order-service->unknown failed target."
+  },
+  "observedPairs": [
+    "api-gateway->auth-service",
+    "api-gateway->cart-service",
+    "api-gateway->catalog-service",
+    "api-gateway->order-service",
+    "cart-service->inventory-service",
+    "cart-service->pricing-service",
+    "catalog-service->inventory-service",
+    "catalog-service->pricing-service",
+    "order-service->auth-service",
+    "order-service->inventory-service",
+    "order-service->notification-worker",
+    "order-service->payment-service",
+    "order-service->pricing-service"
+  ]
+}

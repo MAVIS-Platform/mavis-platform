@@ -39,6 +39,7 @@ public class ComposePreflightValidator {
     private static final Pattern SPRING_MAPPING_PATTERN = Pattern.compile("@(GetMapping|PostMapping|PutMapping|DeleteMapping|PatchMapping|RequestMapping)\\s*(?:\\(([^)]*)\\))?");
     private static final Pattern QUOTED_STRING_PATTERN = Pattern.compile("\"([^\"]+)\"");
     private static final Pattern DOTNET_ROUTE_ATTR_PATTERN = Pattern.compile("\\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\\s*(?:\\(\\s*\"([^\"]*)\"\\s*\\))?\\]");
+    private static final Pattern DOTNET_ROUTE_ATTR_PATTERN_EXTENDED = Pattern.compile("\\[(HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route)\\s*(?:\\(([^)]*)\\))?\\]");
     private static final Pattern DOTNET_MINIMAL_API_PATTERN = Pattern.compile("\\.Map(Get|Post|Put|Delete|Patch)\\s*\\(\\s*\"([^\"]+)\"");
     private static final Pattern MAP_HEALTH_CHECKS_PATTERN = Pattern.compile("\\.(?:MapHealthChecks|UseHealthChecks)\\s*\\(\\s*\"(/[^\"]*)\"");
     private static final Pattern JAVA_HEALTH_ROUTE_PATTERN = Pattern.compile("(?:@(?:GetMapping|RequestMapping)\\s*\\(\\s*(?:value\\s*=\\s*|path\\s*=\\s*)?|createContext\\s*\\(\\s*)\"(/health[A-Za-z/]*)\"");
@@ -828,6 +829,7 @@ public class ComposePreflightValidator {
         Map<String, String> enumFirstValues = new LinkedHashMap<>();
         List<GatewayRouteRule> gatewayRoutes = new ArrayList<>();
         Map<String, Set<String>> serviceOutboundTargets = new LinkedHashMap<>();
+        SourceMappingFacts mappingFacts = new SourceMappingFacts();
 
         try {
             if (Files.isRegularFile(storagePath) && storagePath.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
@@ -848,12 +850,22 @@ public class ComposePreflightValidator {
                     for (int i = 0; i < limit; i++) {
                         ZipEntry entry = candidates.get(i);
                         String entryName = entry.getName().replace('\\', '/');
+                        if ((entryName.endsWith(".java") || entryName.endsWith(".cs")) && entry.getSize() <= 256_000) {
+                            try (InputStream is = zipFile.getInputStream(entry)) {
+                                mappingFacts.scanFile(entryName, new String(is.readNBytes(256_000), StandardCharsets.UTF_8));
+                            } catch (Exception ignored) {}
+                        }
+                    }
+                    mappingFacts.finish();
+                    for (int i = 0; i < limit; i++) {
+                        ZipEntry entry = candidates.get(i);
+                        String entryName = entry.getName().replace('\\', '/');
                         try (InputStream is = zipFile.getInputStream(entry)) {
                             String content = new String(is.readNBytes(256_000), StandardCharsets.UTF_8);
                             inspectFileContent(entryName, content, dto, envMap, dbChecks, endpoints, endpointKeys,
                                     explicitHealth, actuatorServices, springSecurityServices, actuatorPermittedServices,
                                     contextPaths, actuatorBasePaths, actuatorPorts, sourcePorts,
-                                    dtoSchemas, responseSchemas, dtoValidationHints, enumFirstValues, gatewayRoutes, serviceOutboundTargets);
+                                    dtoSchemas, responseSchemas, dtoValidationHints, enumFirstValues, gatewayRoutes, serviceOutboundTargets, mappingFacts);
                         }
                     }
                 }
@@ -874,13 +886,22 @@ public class ComposePreflightValidator {
                     }
                     for (Path file : candidates) {
                         try {
+                            String rel = dirToScan.relativize(file).toString().replace('\\', '/');
+                            if ((rel.endsWith(".java") || rel.endsWith(".cs")) && Files.size(file) <= 256_000) {
+                                mappingFacts.scanFile(rel, Files.readString(file, StandardCharsets.UTF_8));
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                    mappingFacts.finish();
+                    for (Path file : candidates) {
+                        try {
                             if (Files.size(file) <= 256_000) {
                                 String rel = dirToScan.relativize(file).toString().replace('\\', '/');
                                 String content = Files.readString(file, StandardCharsets.UTF_8);
                                 inspectFileContent(rel, content, dto, envMap, dbChecks, endpoints, endpointKeys,
                                         explicitHealth, actuatorServices, springSecurityServices, actuatorPermittedServices,
                                         contextPaths, actuatorBasePaths, actuatorPorts, sourcePorts,
-                                        dtoSchemas, responseSchemas, dtoValidationHints, enumFirstValues, gatewayRoutes, serviceOutboundTargets);
+                                        dtoSchemas, responseSchemas, dtoValidationHints, enumFirstValues, gatewayRoutes, serviceOutboundTargets, mappingFacts);
                             }
                         } catch (Exception ignored) {}
                     }
@@ -1208,7 +1229,8 @@ public class ComposePreflightValidator {
             Map<String, List<String>> dtoValidationHints,
             Map<String, String> enumFirstValues,
             List<GatewayRouteRule> gatewayRoutes,
-            Map<String, Set<String>> serviceOutboundTargets) {
+            Map<String, Set<String>> serviceOutboundTargets,
+            SourceMappingFacts mappingFacts) {
 
         String cleanRelPath = stripGitHubRootPrefix(relativePath);
         String lowerPath = cleanRelPath.toLowerCase(Locale.ROOT);
@@ -1515,69 +1537,109 @@ public class ComposePreflightValidator {
             int classDeclIdx = content.indexOf("class ");
             if (classDeclIdx < 0) classDeclIdx = content.indexOf("interface ");
             String classHeader = classDeclIdx > 0 ? content.substring(0, classDeclIdx) : "";
-            String basePath = "";
-            Matcher classMapping = Pattern.compile("@RequestMapping\\s*\\(\\s*(?:(?:value|path)\\s*=\\s*)?\\{?\\s*\"([^\"]+)\"").matcher(content);
-            if (classMapping.find() && (classDeclIdx < 0 || classMapping.start() < classDeclIdx)) {
-                basePath = classMapping.group(1);
-            }
+            int classBodyOpen = classDeclIdx >= 0 ? content.indexOf('{', classDeclIdx) : -1;
+            String classDecl = classDeclIdx >= 0 && classBodyOpen > classDeclIdx ? content.substring(classDeclIdx, classBodyOpen) : "";
+            List<String> basePaths = resolveSpringBasePaths(content.substring(0, classDeclIdx >= 0 ? classDeclIdx : 0), mappingFacts);
             Matcher matcher = SPRING_MAPPING_PATTERN.matcher(content);
             while (matcher.find()) {
                 String ann = matcher.group(1);
                 String args = matcher.group(2) != null ? matcher.group(2) : "";
-                // A dynamic/concatenated mapping cannot be turned into a literal route; guessing its prefix creates
-                // a fabricated endpoint. Leave it unresolved for the AST/source benchmark instead of inventing a path.
-                if (mappingPathIsDynamic(args)) continue;
-                if ("RequestMapping".equals(ann)) {
-                    if (classDeclIdx > 0 && matcher.start() < classDeclIdx) {
-                        continue;
-                    }
-                    if (!basePath.isEmpty() && args.contains(basePath)) {
-                        continue;
-                    }
-                }
-                String method = switch (ann) {
-                    case "PostMapping" -> "POST";
-                    case "PutMapping" -> "PUT";
-                    case "DeleteMapping" -> "DELETE";
-                    case "PatchMapping" -> "PATCH";
-                    case "RequestMapping" -> {
-                        String u = args.toUpperCase(Locale.ROOT);
-                        if (u.contains("POST")) yield "POST";
-                        if (u.contains("PUT")) yield "PUT";
-                        if (u.contains("DELETE")) yield "DELETE";
-                        if (u.contains("PATCH")) yield "PATCH";
-                        yield "GET";
-                    }
-                    default -> "GET";
-                };
-                String subPath = "";
-                Matcher qm = QUOTED_STRING_PATTERN.matcher(args);
-                if (qm.find()) {
-                    subPath = qm.group(1);
-                }
-                String fullPath = normalizeEndpointPath(basePath, subPath);
+                if ("RequestMapping".equals(ann) && classDeclIdx > 0 && matcher.start() < classDeclIdx) continue;
+                // Skip annotation declarations inside a controller file (e.g. same-file composed annotations).
+                if (isAnnotationTypeDeclarationBefore(content, matcher.end())) continue;
+                MappingResolution mr = resolveMappingArgs(args, mappingFacts);
+                if (mr.dynamic()) continue;
+                List<String> subPaths = mr.paths().isEmpty() ? List.of("") : mr.paths();
+                String method = springAnnotationMethod(ann, args);
                 String handlerWindow = extractHandlerWindow(content, matcher.start(), matcher.end(), SPRING_MAPPING_PATTERN);
                 String upperArgs = args.toUpperCase(Locale.ROOT);
                 boolean isMultipartOnly = (upperArgs.contains("MULTIPART_FORM_DATA") && !upperArgs.contains("APPLICATION_JSON"))
                         || ((handlerWindow.contains("@RequestPart") || handlerWindow.contains("MultipartFile")) && !handlerWindow.contains("@RequestBody"));
-                if (isMultipartOnly && Set.of("POST", "PUT", "PATCH").contains(method)) {
-                    continue;
+                if (isMultipartOnly && Set.of("POST", "PUT", "PATCH").contains(method)) continue;
+                for (String basePath : basePaths) for (String subPath : subPaths) {
+                    String fullPath = normalizeEndpointPath(basePath, subPath);
+                    recordSpringEndpoint(inferredService, cleanRelPath, classHeader, endpoints, endpointKeys,
+                            method, fullPath, handlerWindow);
                 }
-                String fullPathWithQuery = appendRequiredQueryParams(fullPath, handlerWindow);
-                String key = (inferredService + ":" + method + ":" + fullPathWithQuery).toLowerCase(Locale.ROOT);
-                if (endpointKeys.add(key)) {
-                    endpoints.add(DetectedEndpointDTO.builder()
-                            .service(inferredService)
-                            .method(method)
-                            .path(fullPathWithQuery)
-                            .source(cleanRelPath)
-                            .expectedStatus(inferExpectedHttpStatus(method, handlerWindow))
-                            .requestBodyType(extractJavaRequestBodyType(handlerWindow))
-                            .responseBodyType(extractJavaResponseBodyType(handlerWindow))
-                            .responseFields(extractInlineResponseFields(handlerWindow))
-                            .requiresAuth(detectEndpointAuth(classHeader, handlerWindow))
-                            .requiredRoles(extractRequiredRoles(classHeader, handlerWindow))
-                            .build());
+            }
+            // Composed Spring annotations declared in the repository (e.g. @MyGet meta-annotated with @GetMapping).
+            for (Map.Entry<String, ComposedAnnotationSpec> entry : mappingFacts.composedAnnotations.entrySet()) {
+                String annotationName = entry.getKey();
+                if (Set.of("GetMapping", "PostMapping", "PutMapping", "DeleteMapping", "PatchMapping", "RequestMapping").contains(annotationName)) continue;
+                Pattern usage = Pattern.compile("@" + Pattern.quote(annotationName) + "\\b\\s*(?:\\(([^)]*)\\))?");
+                Matcher cm = usage.matcher(content);
+                while (cm.find()) {
+                    if (classDeclIdx > 0 && cm.start() < classDeclIdx) continue;
+                    if (isAnnotationTypeDeclarationBefore(content, cm.end())) continue;
+                    ComposedAnnotationSpec spec = entry.getValue();
+                    String usageArgs = cm.group(1) != null ? cm.group(1) : "";
+                    MappingResolution mr = resolveMappingArgs(usageArgs, mappingFacts);
+                    if (mr.dynamic()) continue;
+                    List<String> usePaths;
+                    if (mr.explicit()) {
+                        usePaths = mr.paths();
+                    } else if (!spec.prototypePath().isEmpty()) {
+                        usePaths = List.of(spec.prototypePath());
+                    } else if (!spec.defaultPath().isEmpty()) {
+                        usePaths = List.of(spec.defaultPath());
+                    } else {
+                        usePaths = List.of("");
+                    }
+                    String method = spec.method();
+                    String handlerWindow = extractHandlerWindow(content, cm.start(), cm.end(), usage);
+                    boolean isMultipartOnly = (spec.prototypePath().isEmpty() && handlerWindow.contains("MultipartFile") && !handlerWindow.contains("@RequestBody"));
+                    if (isMultipartOnly && Set.of("POST", "PUT", "PATCH").contains(method)) continue;
+                    for (String basePath : basePaths) for (String subPath : usePaths) {
+                        String fullPath = normalizeEndpointPath(basePath, subPath);
+                        recordSpringEndpoint(inferredService, cleanRelPath, classHeader, endpoints, endpointKeys,
+                                method, fullPath, handlerWindow);
+                    }
+                }
+            }
+            // Inherited interface mappings: Spring controller implements an interface whose method carries the mapping.
+            if (classDeclIdx >= 0 && classBodyOpen > classDeclIdx && !classDecl.isEmpty()) {
+                Matcher implMatcher = Pattern.compile("\\bimplements\\s+([^\\{]+)").matcher(classDecl);
+                if (implMatcher.find()) {
+                    int bodyClose = findMatchingBrace(content, classBodyOpen);
+                    if (bodyClose > classBodyOpen) {
+                        String classBody = content.substring(classBodyOpen + 1, bodyClose);
+                        for (String rawIface : implMatcher.group(1).split(",")) {
+                            String iface = rawIface.replaceAll("<.*>", "").trim();
+                            if (iface.contains(".")) iface = iface.substring(iface.lastIndexOf('.') + 1);
+                            Map<String, List<MappingSpec>> ifaceMethods = mappingFacts.interfaceMethods.get(iface);
+                            if (ifaceMethods == null || ifaceMethods.isEmpty()) continue;
+                            String ifaceBase = mappingFacts.interfaceBasePaths.getOrDefault(iface, "");
+                            List<String> inheritedBases = new ArrayList<>();
+                            for (String basePath : basePaths) {
+                                inheritedBases.add(!basePath.isEmpty() && !ifaceBase.isEmpty()
+                                        ? normalizeEndpointPath(basePath, ifaceBase) : (!basePath.isEmpty() ? basePath : ifaceBase));
+                            }
+                            for (Map.Entry<String, List<MappingSpec>> methodEntry : ifaceMethods.entrySet()) {
+                                Pattern declPattern = Pattern.compile("\\b" + Pattern.quote(methodEntry.getKey()) + "\\s*\\(");
+                                Matcher dm = declPattern.matcher(classBody);
+                                while (dm.find()) {
+                                    int braceDepth = braceDepthAt(classBody, dm.start());
+                                    if (braceDepth != 0) continue;
+                                    char prevNonSpace = previousNonSpaceChar(classBody, dm.start());
+                                    if (prevNonSpace == '.') continue;
+                                    // A method with its own mapping annotation is handled by the direct scan above.
+                                    String before = classBody.substring(Math.max(0, classBody.lastIndexOf('}', dm.start()) + 1), dm.start());
+                                    int lastSemi = before.lastIndexOf(';');
+                                    if (lastSemi >= 0) before = before.substring(lastSemi + 1);
+                                    if (SPRING_MAPPING_PATTERN.matcher(before).find()) continue;
+                                    int handlerStart = classBodyOpen + 1 + dm.start();
+                                    int handlerEnd = classBodyOpen + 1 + dm.end();
+                                    String handlerWindow = extractHandlerWindow(content, handlerStart, handlerEnd, SPRING_MAPPING_PATTERN);
+                                    for (String inheritedBase : inheritedBases) for (MappingSpec spec : methodEntry.getValue()) {
+                                        if (spec.dynamic()) continue;
+                                        String fullPath = normalizeEndpointPath(inheritedBase, spec.path());
+                                        recordSpringEndpoint(inferredService, cleanRelPath, classHeader, endpoints, endpointKeys,
+                                                spec.method(), fullPath, handlerWindow);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1586,34 +1648,49 @@ public class ComposePreflightValidator {
         if (lowerPath.endsWith(".cs")) {
             int csClassIdx = content.indexOf("class ");
             String csClassHeader = csClassIdx > 0 ? content.substring(0, csClassIdx) : "";
+            Matcher ctrlClass = Pattern.compile("\\bclass\\s+(\\w+Controller)\\b").matcher(content);
+            String controllerName = ctrlClass.find() ? ctrlClass.group(1).replaceAll("Controller$", "") : "";
             String baseRoute = "";
-            Matcher routeAttr = Pattern.compile("\\[Route\\s*\\(\\s*\"([^\"]+)\"\\s*\\)\\]").matcher(content);
+            boolean hasClassRouteAttribute = false;
+            Matcher routeAttr = Pattern.compile("\\[Route\\s*(?:\\(([^)]*)\\))?\\]").matcher(content);
             if (routeAttr.find()) {
-                String controllerName = cleanRelPath.substring(cleanRelPath.lastIndexOf('/') + 1).replace("Controller.cs", "").toLowerCase(Locale.ROOT);
-                baseRoute = routeAttr.group(1).replace("[controller]", controllerName);
+                hasClassRouteAttribute = true;
+                String rawRoute = resolveCSharpAttributeRoute(routeAttr.group(1), mappingFacts);
+                if (rawRoute != null) {
+                    String controllerSegment = controllerName.isEmpty()
+                            ? cleanRelPath.substring(cleanRelPath.lastIndexOf('/') + 1).replace("Controller.cs", "")
+                            : controllerName;
+                    baseRoute = rawRoute.replace("[controller]", controllerSegment.toLowerCase(Locale.ROOT));
+                }
             }
-            Matcher attrMatcher = DOTNET_ROUTE_ATTR_PATTERN.matcher(content);
+            Matcher attrMatcher = DOTNET_ROUTE_ATTR_PATTERN_EXTENDED.matcher(content);
             while (attrMatcher.find()) {
                 String verbAttr = attrMatcher.group(1);
                 if ("Route".equals(verbAttr)) continue;
                 String method = verbAttr.replace("Http", "").toUpperCase(Locale.ROOT);
-                String sub = attrMatcher.group(2) != null ? attrMatcher.group(2) : "";
+                String rawArgs = attrMatcher.group(2) != null ? attrMatcher.group(2) : "";
+                String sub = resolveCSharpAttributeRoute(rawArgs, mappingFacts);
+                if (sub == null) continue; // dynamic attribute route must never be guessed from a prefix
                 String fullPath = normalizeEndpointPath(baseRoute, sub);
-                String key = (inferredService + ":" + method + ":" + fullPath).toLowerCase(Locale.ROOT);
-                if (endpointKeys.add(key)) {
-                    String handlerWindow = extractHandlerWindow(content, attrMatcher.start(), attrMatcher.end(), DOTNET_ROUTE_ATTR_PATTERN);
-                    endpoints.add(DetectedEndpointDTO.builder()
-                            .service(inferredService)
-                            .method(method)
-                            .path(fullPath)
-                            .source(cleanRelPath)
-                            .expectedStatus(inferExpectedHttpStatus(method, handlerWindow))
-                            .requestBodyType(extractCsharpRequestBodyType(handlerWindow))
-                            .responseBodyType(extractCsharpResponseBodyType(handlerWindow))
-                            .responseFields(extractInlineResponseFields(handlerWindow))
-                            .requiresAuth(detectEndpointAuth(csClassHeader, handlerWindow))
-                            .requiredRoles(extractRequiredRoles(csClassHeader, handlerWindow))
-                            .build());
+                String handlerWindow = extractHandlerWindow(content, attrMatcher.start(), attrMatcher.end(), DOTNET_ROUTE_ATTR_PATTERN_EXTENDED);
+                recordCSharpEndpoint(inferredService, cleanRelPath, csClassHeader, endpoints, endpointKeys, method, fullPath, handlerWindow);
+            }
+            // Conventional ASP.NET Core routes are inferred only when MapControllerRoute is configured AND the
+            // controller has no [Route] attribute (attribute-routed controllers do not participate in conventions).
+            if (!hasClassRouteAttribute && !controllerName.isEmpty() && !mappingFacts.cSharpConventionalPattern.isEmpty()) {
+                Matcher convMethod = Pattern.compile("(?m)^[ \\t]*(?:(?:public|private|protected|internal|static|virtual|override|async|sealed|new)\\s+)*(?:Task\\s*<\\s*)?(?:IActionResult|ActionResult(?:\\s*<[^>]+>)?|ViewResult|JsonResult|string|object|void|bool|int|long)(?:\\s*>)?\\s+(\\w+)\\s*\\(").matcher(content);
+                while (convMethod.find()) {
+                    String actionName = convMethod.group(1);
+                    if (actionName.equals(controllerName + "Controller")) continue;
+                    String method = inferConventionalCSharpMethod(actionName);
+                    if (method == null) continue;
+                    int memberStart = Math.max(0, content.lastIndexOf('}', convMethod.start()) + 1);
+                    String memberPrefix = content.substring(memberStart, convMethod.start());
+                    if (memberPrefix.contains("[Http") || memberPrefix.contains("[NonAction") || memberPrefix.contains("[Route")) continue;
+                    String conventionalPath = expandCSharpConventionalPattern(mappingFacts.cSharpConventionalPattern, controllerName, actionName);
+                    if (conventionalPath == null) continue;
+                    String handlerWindow = extractHandlerWindow(content, convMethod.start(), convMethod.end(), DOTNET_ROUTE_ATTR_PATTERN_EXTENDED);
+                    recordCSharpEndpoint(inferredService, cleanRelPath, csClassHeader, endpoints, endpointKeys, method, conventionalPath, handlerWindow);
                 }
             }
             Matcher minimalMatcher = DOTNET_MINIMAL_API_PATTERN.matcher(content);
@@ -1640,13 +1717,540 @@ public class ComposePreflightValidator {
         }
     }
 
-    private static boolean mappingPathIsDynamic(String args) {
-        if (args == null) return false;
-        String trimmed = args.trim();
-        if (trimmed.isEmpty()) return false;
-        if (trimmed.contains("+") || trimmed.contains("${")) return true;
-        if (trimmed.matches("(?s).*\\b(?:value|path)\\s*=\\s*[A-Za-z_$].*")) return true;
-        return trimmed.matches("(?s)^[A-Za-z_$][\\w$.]*\\s*(?:,|$).*");
+    private record MappingSpec(String method, String path, boolean dynamic) {}
+
+    private record MappingResolution(List<String> paths, boolean dynamic, boolean explicit) {}
+
+    private record ComposedAnnotationSpec(String method, String prototypePath, String defaultPath) {}
+
+    /** Static facts gathered in a first pass over Java/C# source files so mappings can resolve constants,
+     * custom composed annotations and interface-inherited routes across files. */
+    private static final class SourceMappingFacts {
+        private final List<String[]> files = new ArrayList<>();
+        final Map<String, String> constants = new HashMap<>();
+        final Set<String> ambiguousConstants = new HashSet<>();
+        final Map<String, ComposedAnnotationSpec> composedAnnotations = new LinkedHashMap<>();
+        final Map<String, Map<String, List<MappingSpec>>> interfaceMethods = new LinkedHashMap<>();
+        final Map<String, String> interfaceBasePaths = new HashMap<>();
+        String cSharpConventionalPattern = "";
+
+        void scanFile(String relativePath, String content) {
+            if (relativePath == null || content == null) return;
+            files.add(new String[]{relativePath, content});
+            if (relativePath.endsWith(".java") || relativePath.endsWith(".cs")) scanConstants(relativePath, content);
+        }
+
+        void finish() {
+            for (String[] file : files) {
+                if (file[0].endsWith(".java")) scanJavaMappings(file[1]);
+                else if (file[0].endsWith(".cs")) scanCSharpConventions(file[1]);
+            }
+            files.clear();
+        }
+
+        private void putConstant(String key, String expr) {
+            String prev = constants.get(key);
+            if (prev == null) constants.put(key, expr);
+            else if (!prev.equals(expr)) ambiguousConstants.add(key);
+        }
+
+        private void scanConstants(String relativePath, String content) {
+            String className = "";
+            Matcher cls = Pattern.compile("\\b(?:class|interface|enum|record)\\s+([A-Za-z_$][\\w$]*)").matcher(content);
+            if (cls.find()) className = cls.group(1);
+            if (relativePath.endsWith(".java")) {
+                Matcher m = Pattern.compile("(?m)(?:^|[;{}]\\s*)(?:(?:public|protected|private|static|final|transient|volatile)\\s+)*String\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*([^;]+);").matcher(content);
+                while (m.find()) {
+                    String name = m.group(1);
+                    String expr = m.group(2).trim();
+                    if (isConstantExpressionCandidate(expr)) {
+                        putConstant(name, expr);
+                        if (!className.isEmpty()) putConstant(className + "." + name, expr);
+                    }
+                }
+            } else {
+                Matcher m = Pattern.compile("\\bconst\\s+string\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*([^;]+);").matcher(content);
+                while (m.find()) {
+                    String name = m.group(1);
+                    String expr = m.group(2).trim();
+                    if (isConstantExpressionCandidate(expr)) {
+                        putConstant(name, expr);
+                        if (!className.isEmpty()) putConstant(className + "." + name, expr);
+                    }
+                }
+            }
+        }
+
+        private void scanJavaMappings(String content) {
+            // Composed annotations: @GetMapping/@PostMapping/... placed on an @interface declaration.
+            Matcher decl = Pattern.compile("@interface\\s+([A-Za-z_$][\\w$]*)").matcher(content);
+            while (decl.find()) {
+                int from = Math.max(0, decl.start() - 900);
+                String prefix = content.substring(from, decl.start());
+                int cut = Math.max(prefix.lastIndexOf('}'), prefix.lastIndexOf(';'));
+                if (cut >= 0) prefix = prefix.substring(cut + 1);
+                Matcher meta = SPRING_MAPPING_PATTERN.matcher(prefix);
+                String metaAnn = null;
+                String metaArgs = "";
+                while (meta.find()) {
+                    metaAnn = meta.group(1);
+                    metaArgs = meta.group(2) != null ? meta.group(2) : "";
+                }
+                if (metaAnn == null) continue;
+                MappingResolution mr = resolveMappingArgs(metaArgs, this);
+                if (mr.dynamic()) continue;
+                String method = springAnnotationMethod(metaAnn, metaArgs);
+                String prototype = !mr.paths().isEmpty() ? mr.paths().get(0) : "";
+                String defaultPath = "";
+                int bodyOpen = content.indexOf('{', decl.end());
+                if (bodyOpen > 0) {
+                    int bodyClose = findMatchingBrace(content, bodyOpen);
+                    String body = bodyClose > bodyOpen ? content.substring(bodyOpen + 1, bodyClose) : content.substring(bodyOpen + 1);
+                    Matcher def = Pattern.compile("String\\s+value\\s*\\(\\s*\\)\\s+default\\s+([^;]+);").matcher(body);
+                    if (def.find()) {
+                        String value = evaluateConcatenation(def.group(1).trim(), this, new HashSet<>());
+                        if (value != null && !value.contains("$" + "{")) defaultPath = value;
+                    }
+                }
+                composedAnnotations.put(decl.group(1), new ComposedAnnotationSpec(method, prototype, defaultPath));
+            }
+            // Interface method mappings (inherited by Spring controllers via implements).
+            Matcher iface = Pattern.compile("\\binterface\\s+([A-Za-z_$][\\w$]*)").matcher(content);
+            while (iface.find()) {
+                if (iface.start() > 0 && content.charAt(iface.start() - 1) == '@') continue;
+                int open = content.indexOf('{', iface.end());
+                if (open < 0) continue;
+                int close = findMatchingBrace(content, open);
+                if (close < 0) close = content.length();
+                int headerFrom = Math.max(0, content.lastIndexOf('}', iface.start()) + 1);
+                String header = content.substring(headerFrom, iface.start());
+                int semi = header.lastIndexOf(';');
+                if (semi >= 0) header = header.substring(semi + 1);
+                List<String> bases = resolveSpringBasePaths(header, this);
+                if (!bases.isEmpty() && !bases.get(0).isEmpty()) interfaceBasePaths.put(iface.group(1), bases.get(0));
+                String body = content.substring(open + 1, close);
+                Matcher ann = SPRING_MAPPING_PATTERN.matcher(body);
+                while (ann.find()) {
+                    String annName = ann.group(1);
+                    String annArgs = ann.group(2) != null ? ann.group(2) : "";
+                    String method = springAnnotationMethod(annName, annArgs);
+                    MappingResolution mr = resolveMappingArgs(annArgs, this);
+                    String methodName = methodNameFromSignature(skipAnnotationsAndModifiers(body.substring(ann.end())));
+                    if (methodName == null) continue;
+                    List<MappingSpec> specs = interfaceMethods
+                            .computeIfAbsent(iface.group(1), k -> new LinkedHashMap<>())
+                            .computeIfAbsent(methodName, k -> new ArrayList<>());
+                    if (mr.dynamic()) specs.add(new MappingSpec(method, "", true));
+                    else for (String path : (mr.paths().isEmpty() ? List.of("") : mr.paths())) specs.add(new MappingSpec(method, path, false));
+                }
+            }
+        }
+
+        private void scanCSharpConventions(String content) {
+            if (!cSharpConventionalPattern.isEmpty()) return;
+            Matcher m = Pattern.compile("Map(?:Area)?ControllerRoute\\s*\\(\\s*[^;]*?pattern\\s*:\\s*\"([^\"]+)\"", Pattern.DOTALL).matcher(content);
+            if (m.find()) { cSharpConventionalPattern = m.group(1); return; }
+            Matcher m2 = Pattern.compile("Map(?:Area)?ControllerRoute\\s*\\(\\s*\"[^\"]*\"\\s*,\\s*\"([^\"]+)\"").matcher(content);
+            if (m2.find()) cSharpConventionalPattern = m2.group(1);
+        }
+    }
+
+    private static boolean isConstantExpressionCandidate(String expr) {
+        if (expr == null || expr.isEmpty() || expr.length() > 500) return false;
+        return !expr.contains("(") && !expr.contains(")") && !expr.contains(";") && !expr.contains("new ");
+    }
+
+    private static List<String> splitTopLevel(String text, char delimiter) {
+        List<String> parts = new ArrayList<>();
+        if (text == null) return parts;
+        int start = 0, paren = 0, brace = 0, bracket = 0;
+        boolean quoted = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quoted) {
+                if (c == '\\' && i + 1 < text.length()) { i++; continue; }
+                if (c == '"') quoted = false;
+                continue;
+            }
+            if (c == '"') { quoted = true; continue; }
+            if (c == '(') paren++;
+            else if (c == ')') paren--;
+            else if (c == '{') brace++;
+            else if (c == '}') brace--;
+            else if (c == '[') bracket++;
+            else if (c == ']') bracket--;
+            else if (c == delimiter && paren == 0 && brace == 0 && bracket == 0) {
+                parts.add(text.substring(start, i));
+                start = i + 1;
+            }
+        }
+        parts.add(text.substring(start));
+        return parts;
+    }
+
+    private static int topLevelEquals(String text) {
+        int paren = 0, brace = 0, bracket = 0;
+        boolean quoted = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quoted) {
+                if (c == '\\' && i + 1 < text.length()) { i++; continue; }
+                if (c == '"') quoted = false;
+                continue;
+            }
+            if (c == '"') { quoted = true; continue; }
+            if (c == '(') paren++;
+            else if (c == ')') paren--;
+            else if (c == '{') brace++;
+            else if (c == '}') brace--;
+            else if (c == '[') bracket++;
+            else if (c == ']') bracket--;
+            else if (c == '=' && paren == 0 && brace == 0 && bracket == 0) {
+                char next = i + 1 < text.length() ? text.charAt(i + 1) : '\0';
+                if (next != '=') return i;
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> mappingPathExpressions(String args) {
+        if (args == null || args.isBlank()) return List.of();
+        List<String> segments = splitTopLevel(args, ',');
+        String expression = null;
+        boolean positionalSeen = false;
+        for (String raw : segments) {
+            String seg = raw.trim();
+            if (seg.isEmpty()) continue;
+            int eq = topLevelEquals(seg);
+            if (eq < 0) {
+                if (!positionalSeen && expression == null) expression = seg;
+                positionalSeen = true;
+            } else {
+                String attr = seg.substring(0, eq).trim();
+                if ("value".equals(attr) || "path".equals(attr)) {
+                    expression = seg.substring(eq + 1).trim();
+                    break;
+                }
+            }
+        }
+        if (expression == null || expression.isEmpty()) return List.of();
+        if (expression.startsWith("{") && expression.endsWith("}")) {
+            String inner = expression.substring(1, expression.length() - 1).trim();
+            if (inner.isEmpty()) return List.of();
+            return splitTopLevel(inner, ',');
+        }
+        return List.of(expression);
+    }
+
+    private static MappingResolution resolveMappingArgs(String args, SourceMappingFacts facts) {
+        List<String> expressions = mappingPathExpressions(args);
+        if (expressions.isEmpty()) return new MappingResolution(List.of(""), false, false);
+        List<String> paths = new ArrayList<>();
+        for (String expression : expressions) {
+            String resolved = evaluateConcatenation(expression.trim(), facts, new HashSet<>());
+            if (resolved == null || resolved.contains("$" + "{") || resolved.contains("#{") || resolved.contains("{{")) {
+                return new MappingResolution(List.of(), true, true);
+            }
+            paths.add(resolved);
+        }
+        return new MappingResolution(paths, false, true);
+    }
+
+    private static String evaluateConcatenation(String expression, SourceMappingFacts facts, Set<String> visiting) {
+        if (expression == null) return null;
+        String t = expression.trim();
+        if (t.isEmpty()) return null;
+        while (t.startsWith("(") && t.endsWith(")") && outerParensWrap(t)) t = t.substring(1, t.length() - 1).trim();
+        List<String> parts = splitTopLevel(t, '+');
+        if (parts.size() > 1) {
+            StringBuilder sb = new StringBuilder();
+            for (String part : parts) {
+                String value = evaluateConcatenation(part.trim(), facts, visiting);
+                if (value == null) return null;
+                sb.append(value);
+            }
+            return sb.toString();
+        }
+        return evaluateAtom(t, facts, visiting);
+    }
+
+    private static boolean outerParensWrap(String text) {
+        int depth = 0;
+        boolean quoted = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (quoted) {
+                if (c == '\\' && i + 1 < text.length()) { i++; continue; }
+                if (c == '"') quoted = false;
+                continue;
+            }
+            if (c == '"') { quoted = true; continue; }
+            if (c == '(') depth++;
+            else if (c == ')') {
+                depth--;
+                if (depth == 0 && i < text.length() - 1) return false;
+            }
+        }
+        return depth == 0;
+    }
+
+    private static String evaluateAtom(String atom, SourceMappingFacts facts, Set<String> visiting) {
+        if (atom == null || atom.isEmpty()) return null;
+        if (atom.startsWith("@\"") && atom.endsWith("\"") && atom.length() >= 3) {
+            return atom.substring(2, atom.length() - 1).replace("\"\"", "\"");
+        }
+        if (atom.startsWith("\"")) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 1; i < atom.length(); i++) {
+                char c = atom.charAt(i);
+                if (c == '"') return i == atom.length() - 1 ? sb.toString() : null;
+                if (c == '\\' && i + 1 < atom.length()) {
+                    char e = atom.charAt(++i);
+                    switch (e) {
+                        case 'n' -> sb.append('\n');
+                        case 't' -> sb.append('\t');
+                        case 'r' -> sb.append('\r');
+                        default -> sb.append(e);
+                    }
+                } else sb.append(c);
+            }
+            return null;
+        }
+        if (!atom.matches("[A-Za-z_$][\\w$]*(?:\\.[A-Za-z_$][\\w$]*)*")) return null;
+        if (facts.ambiguousConstants.contains(atom)) return null;
+        String raw = facts.constants.get(atom);
+        if (raw == null || !visiting.add(atom)) return null;
+        String value = evaluateConcatenation(raw, facts, visiting);
+        visiting.remove(atom);
+        return value;
+    }
+
+    private static String springAnnotationMethod(String ann, String args) {
+        return switch (ann) {
+            case "PostMapping" -> "POST";
+            case "PutMapping" -> "PUT";
+            case "DeleteMapping" -> "DELETE";
+            case "PatchMapping" -> "PATCH";
+            case "RequestMapping" -> {
+                Matcher m = Pattern.compile("RequestMethod\\.(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)", Pattern.CASE_INSENSITIVE).matcher(args == null ? "" : args);
+                if (m.find()) yield m.group(1).toUpperCase(Locale.ROOT);
+                String u = args == null ? "" : args.toUpperCase(Locale.ROOT);
+                if (u.contains("POST")) yield "POST";
+                if (u.contains("PUT")) yield "PUT";
+                if (u.contains("DELETE")) yield "DELETE";
+                if (u.contains("PATCH")) yield "PATCH";
+                yield "GET";
+            }
+            default -> "GET";
+        };
+    }
+
+    private static List<String> resolveSpringBasePaths(String header, SourceMappingFacts facts) {
+        Matcher m = SPRING_MAPPING_PATTERN.matcher(header);
+        String args = null;
+        int lastStart = -1;
+        while (m.find()) {
+            if ("RequestMapping".equals(m.group(1))) {
+                lastStart = m.start();
+                args = m.group(2) != null ? m.group(2) : "";
+            }
+        }
+        if (lastStart < 0 || args == null) return List.of("");
+        String tail = header.substring(lastStart);
+        if (tail.matches("(?s).*\\b(?:class|interface|enum|record)\\b.*")) return List.of("");
+        MappingResolution mr = resolveMappingArgs(args, facts);
+        if (mr.dynamic() || mr.paths().isEmpty()) return List.of("");
+        return mr.paths();
+    }
+
+    private static boolean isAnnotationTypeDeclarationBefore(String content, int pos) {
+        int i = pos;
+        while (i < content.length() && Character.isWhitespace(content.charAt(i))) i++;
+        if (content.startsWith("public", i)) {
+            int j = i + 6;
+            if (j < content.length() && Character.isWhitespace(content.charAt(j))) {
+                i = j;
+                while (i < content.length() && Character.isWhitespace(content.charAt(i))) i++;
+            }
+        }
+        return content.startsWith("@interface", i) || content.startsWith("interface ", i);
+    }
+
+    private static String skipAnnotationsAndModifiers(String tail) {
+        String t = tail == null ? "" : tail.stripLeading();
+        while (true) {
+            if (t.startsWith("@")) {
+                int i = 1;
+                while (i < t.length() && (Character.isLetterOrDigit(t.charAt(i)) || t.charAt(i) == '_' || t.charAt(i) == '$' || t.charAt(i) == '.')) i++;
+                i++;
+                while (i < t.length() && Character.isWhitespace(t.charAt(i))) i++;
+                if (i < t.length() && t.charAt(i) == '(') {
+                    int depth = 0;
+                    boolean quoted = false;
+                    for (; i < t.length(); i++) {
+                        char c = t.charAt(i);
+                        if (quoted) {
+                            if (c == '\\' && i + 1 < t.length()) { i++; continue; }
+                            if (c == '"') quoted = false;
+                            continue;
+                        }
+                        if (c == '"') quoted = true;
+                        else if (c == '(') depth++;
+                        else if (c == ')') { depth--; if (depth == 0) { i++; break; } }
+                    }
+                }
+                t = t.substring(Math.min(i, t.length())).stripLeading();
+                continue;
+            }
+            Matcher mod = Pattern.compile("^(?:public|protected|private|default|static|final|abstract|synchronized|native|strictfp)\\b\\s*").matcher(t);
+            if (mod.find()) { t = t.substring(mod.end()); continue; }
+            break;
+        }
+        return t;
+    }
+
+    private static String methodNameFromSignature(String signature) {
+        if (signature == null || signature.isEmpty()) return null;
+        Matcher m = Pattern.compile("^(?:<[^>]+>\\s*)?(?:[A-Za-z_$][\\w$<>\\[\\],.?\\s]*?)\\s+([A-Za-z_$][\\w$]*)\\s*\\(").matcher(signature);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String resolveCSharpAttributeRoute(String args, SourceMappingFacts facts) {
+        if (args == null || args.isBlank()) return "";
+        String t = args.trim();
+        int eq = topLevelEquals(t);
+        if (eq > 0) {
+            String name = t.substring(0, eq).trim();
+            if (!"template".equals(name) && !"value".equals(name)) return null;
+            t = t.substring(eq + 1).trim();
+        }
+        List<String> segments = splitTopLevel(t, ',');
+        if (segments.isEmpty()) return "";
+        String resolved = evaluateConcatenation(segments.get(0).trim(), facts, new HashSet<>());
+        if (resolved == null || resolved.contains("$" + "{") || resolved.contains("{{")) return null;
+        return resolved;
+    }
+
+    private static String inferConventionalCSharpMethod(String actionName) {
+        String low = actionName == null ? "" : actionName.toLowerCase(Locale.ROOT);
+        if (low.startsWith("get") || low.equals("index") || low.startsWith("list") || low.startsWith("details")) return "GET";
+        if (low.startsWith("post") || low.startsWith("create") || low.startsWith("add")) return "POST";
+        if (low.startsWith("put") || low.startsWith("update") || low.startsWith("edit")) return "PUT";
+        if (low.startsWith("delete") || low.startsWith("remove")) return "DELETE";
+        if (low.startsWith("patch")) return "PATCH";
+        return null;
+    }
+
+    private static String expandCSharpConventionalPattern(String pattern, String controllerName, String actionName) {
+        if (pattern == null || pattern.isBlank()) return null;
+        List<String> out = new ArrayList<>();
+        for (String raw : pattern.split("/")) {
+            String seg = raw.trim();
+            if (seg.isEmpty()) continue;
+            if (seg.matches("\\{controller(?:=[^}]*)?\\}")) out.add(controllerName);
+            else if (seg.matches("\\{action(?:=[^}]*)?\\}")) out.add(actionName);
+            else if (seg.matches("\\{[^}]*\\?\\}")) continue;
+            else if (seg.contains("{") || seg.contains("}")) return null;
+            else out.add(seg);
+        }
+        return normalizeEndpointPath("", String.join("/", out));
+    }
+
+    private void recordSpringEndpoint(String inferredService, String cleanRelPath, String classHeader,
+                                      List<DetectedEndpointDTO> endpoints, Set<String> endpointKeys,
+                                      String method, String fullPath, String handlerWindow) {
+        String fullPathWithQuery = appendRequiredQueryParams(fullPath, handlerWindow);
+        String key = (inferredService + ":" + method + ":" + fullPathWithQuery).toLowerCase(Locale.ROOT);
+        if (endpointKeys.add(key)) {
+            endpoints.add(DetectedEndpointDTO.builder()
+                    .service(inferredService)
+                    .method(method)
+                    .path(fullPathWithQuery)
+                    .source(cleanRelPath)
+                    .expectedStatus(inferExpectedHttpStatus(method, handlerWindow))
+                    .requestBodyType(extractJavaRequestBodyType(handlerWindow))
+                    .responseBodyType(extractJavaResponseBodyType(handlerWindow))
+                    .responseFields(extractInlineResponseFields(handlerWindow))
+                    .requiresAuth(detectEndpointAuth(classHeader, handlerWindow))
+                    .requiredRoles(extractRequiredRoles(classHeader, handlerWindow))
+                    .build());
+        }
+    }
+
+    private void recordCSharpEndpoint(String inferredService, String cleanRelPath, String classHeader,
+                                      List<DetectedEndpointDTO> endpoints, Set<String> endpointKeys, String method, String fullPath, String handlerWindow) {
+        String key = (inferredService + ":" + method + ":" + fullPath).toLowerCase(Locale.ROOT);
+        if (endpointKeys.add(key)) {
+            endpoints.add(DetectedEndpointDTO.builder()
+                    .service(inferredService)
+                    .method(method)
+                    .path(fullPath)
+                    .source(cleanRelPath)
+                    .expectedStatus(inferExpectedHttpStatus(method, handlerWindow))
+                    .requestBodyType(extractCsharpRequestBodyType(handlerWindow))
+                    .responseBodyType(extractCsharpResponseBodyType(handlerWindow))
+                    .responseFields(extractInlineResponseFields(handlerWindow))
+                    .requiresAuth(detectEndpointAuth(classHeader, handlerWindow))
+                    .requiredRoles(extractRequiredRoles(classHeader, handlerWindow))
+                    .build());
+        }
+    }
+
+    private static int braceDepthAt(String text, int position) {
+        int depth = 0;
+        boolean quoted = false;
+        boolean lineComment = false;
+        boolean blockComment = false;
+        int limit = Math.min(position, text.length());
+        for (int i = 0; i < limit; i++) {
+            char c = text.charAt(i);
+            char next = i + 1 < limit ? text.charAt(i + 1) : '\0';
+            if (lineComment) { if (c == '\n') lineComment = false; continue; }
+            if (blockComment) { if (c == '*' && next == '/') { blockComment = false; i++; } continue; }
+            if (quoted) {
+                if (c == '\\') { i++; continue; }
+                if (c == '"') quoted = false;
+                continue;
+            }
+            if (c == '/' && next == '/') { lineComment = true; i++; continue; }
+            if (c == '/' && next == '*') { blockComment = true; i++; continue; }
+            if (c == '"') { quoted = true; continue; }
+            if (c == '{') depth++;
+            else if (c == '}') depth--;
+        }
+        return depth;
+    }
+
+    private static int findMatchingBrace(String text, int openIndex) {
+        if (openIndex < 0 || openIndex >= text.length() || text.charAt(openIndex) != '{') return -1;
+        int depth = 0;
+        boolean quoted = false;
+        boolean lineComment = false;
+        boolean blockComment = false;
+        for (int i = openIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            char next = i + 1 < text.length() ? text.charAt(i + 1) : '\0';
+            if (lineComment) { if (c == '\n') lineComment = false; continue; }
+            if (blockComment) { if (c == '*' && next == '/') { blockComment = false; i++; } continue; }
+            if (quoted) {
+                if (c == '\\') { i++; continue; }
+                if (c == '"') quoted = false;
+                continue;
+            }
+            if (c == '/' && next == '/') { lineComment = true; i++; continue; }
+            if (c == '/' && next == '*') { blockComment = true; i++; continue; }
+            if (c == '"') { quoted = true; continue; }
+            if (c == '{') depth++;
+            else if (c == '}') { depth--; if (depth == 0) return i; }
+        }
+        return -1;
+    }
+
+    private static char previousNonSpaceChar(String text, int position) {
+        for (int i = Math.min(position, text.length()) - 1; i >= 0; i--) {
+            if (!Character.isWhitespace(text.charAt(i))) return text.charAt(i);
+        }
+        return '\0';
     }
 
     private static String extractHandlerWindow(String content, int matchStart, int matchEnd, Pattern nextEndpointPattern) {
