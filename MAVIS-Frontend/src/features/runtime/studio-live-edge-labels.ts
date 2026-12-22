@@ -103,7 +103,9 @@ export type StudioEdgeHealthTracker = {
 
 export const STUDIO_EDGE_HEALTH_WINDOW = 3;
 export const STUDIO_EDGE_P95_DEGRADED_MS = 250;
-export const STUDIO_EDGE_P95_RECOVERED_MS = 220;
+// Recover at the same 250ms threshold after the 3-window mean clears. A lower 220ms band made a
+// healthy recovered edge (real p95 ~235-243ms) stay amber forever because its baseline is above 220.
+export const STUDIO_EDGE_P95_RECOVERED_MS = 250;
 export const STUDIO_EDGE_ERROR_DEGRADED_PERCENT = 1;
 export const STUDIO_EDGE_ERROR_RECOVERED_PERCENT = 0.5;
 export const STUDIO_EDGE_ERROR_DOWN_PERCENT = 5;
@@ -158,8 +160,8 @@ function applyFreshHealthSample(state: StudioEdgeHealthState, row: StudioService
 }
 
 /**
- * Hysteresis-smoothed edge health for live wires. Fresh serviceGraph windows feed a 3-window
- * classifier with a 250/220ms p95 band and 5%/1%/0.5% error bands; stale replay rows keep the
+ * Smoothed edge health for live wires. Fresh serviceGraph windows feed a 3-window classifier with
+ * a 250ms p95 threshold and 5%/1%/0.5% error bands; stale replay rows keep the
  * previous decided state instead of triggering a color flip. Returns null until the first sample.
  */
 export function resolveStudioEdgeHealth(

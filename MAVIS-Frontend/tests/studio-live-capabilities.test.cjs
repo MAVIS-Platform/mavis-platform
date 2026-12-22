@@ -5036,6 +5036,19 @@ test("Live wire health uses hysteresis and ignores stale noisy windows", () => {
   // Session changes reset history instead of leaking the previous lab's colors.
   assert.equal(resolveStudioEdgeHealth(t2, "session-c", pair, row({ p95Ms: 100, errorRatePercent: 0 }), t0 + 9000), "healthy");
 
+  // Regression E2E Live: healthy baseline p95 is ~235-243ms. After a transient spike turns amber, three
+  // fresh baseline windows must clear it; a sub-220ms recovery band left the healthy edge amber forever.
+  const e2e = createStudioEdgeHealthTracker();
+  const at3 = (offsetSec, p95Ms) =>
+    resolveStudioEdgeHealth(e2e, "session-e2e", pair, row({ p95Ms, errorRatePercent: 0 }), t0 + offsetSec * 1000);
+  assert.equal(at3(0, 242), "healthy");
+  assert.equal(at3(1, 242), "healthy");
+  assert.equal(at3(2, 242), "healthy");
+  assert.equal(at3(3, 2200), "degraded");
+  assert.equal(at3(4, 242), "degraded");
+  assert.equal(at3(5, 242), "degraded");
+  assert.equal(at3(6, 242), "healthy");
+
   const obsSrc = fs.readFileSync(path.join(__dirname, "../src/features/runtime/studio-observability.tsx"), "utf8");
   assert.ok(obsSrc.includes("createStudioEdgeHealthTracker()") && obsSrc.includes("resolveStudioEdgeHealth("));
   assert.ok(obsSrc.includes("freshSgByPair.get(pairKey)"));
