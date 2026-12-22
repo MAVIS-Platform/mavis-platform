@@ -694,7 +694,7 @@ public class CourseLabStudentService {
         }
         if (hideFaultSetup && copy.hasNonNull("instructions")) {
             String sanitized = copy.path("instructions").asText("");
-            String placeholder = isOutageRecovery ? "service đang dừng" : "service gặp sự cố";
+            String placeholder = hiddenServicePlaceholder(sanitized, isOutageRecovery);
             for (String svc : hiddenFaultServices) {
                 if (svc.isEmpty()) continue;
                 String quoted = java.util.regex.Pattern.quote(svc);
@@ -704,6 +704,27 @@ public class CourseLabStudentService {
             copy.put("instructions", sanitized);
         }
         return copy;
+    }
+
+    /**
+     * Placeholder for a hidden fault service must match the language of the authored instruction text. The UI
+     * locale can differ from the lecturer's free-form instructions, so keep Vietnamese wording only for Vietnamese
+     * instructions and never inject it into English instructions.
+     */
+    static String hiddenServicePlaceholder(String instructions, boolean isOutageRecovery) {
+        if (containsVietnamese(instructions)) {
+            return isOutageRecovery ? "service đang dừng" : "service gặp sự cố";
+        }
+        return "affected service";
+    }
+
+    private static boolean containsVietnamese(String text) {
+        if (text == null || text.isEmpty()) return false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = Character.toLowerCase(text.charAt(i));
+            if ("ăâđêôơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ".indexOf(c) >= 0) return true;
+        }
+        return false;
     }
 
     private record StudioStartPrecheck(

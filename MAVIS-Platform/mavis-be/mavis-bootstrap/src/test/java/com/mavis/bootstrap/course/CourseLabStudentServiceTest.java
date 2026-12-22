@@ -534,7 +534,44 @@ class CourseLabStudentServiceTest {
         assertThat(redacted.path("successCriteria").has("targetChangeAction")).isFalse();
         assertThat(redacted.path("instructions").asText())
                 .doesNotContainIgnoringCase("inventory-service")
-                .contains("Bước 1:");
+                .contains("Bước 1:")
+                .contains("service đang dừng");
+    }
+
+    @Test
+    void redactStudioExerciseForStudentKeepsEnglishInstructionsEnglishForScaleUnderLoad() throws Exception {
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var raw = mapper.readTree("""
+                {
+                  "exerciseType": "SCALE_UNDER_LOAD",
+                  "instructions": "Start the stopped payment-service so the storefront live flow succeeds through api-gateway, then scale order-service to 2 replicas.",
+                  "initialState": { "stoppedServices": ["payment-service"], "stoppedControllers": [] },
+                  "successCriteria": {
+                    "exerciseType": "SCALE_UNDER_LOAD",
+                    "targetChangeAction": { "action": "SCALE", "service": "order-service", "replicas": 2 }
+                  }
+                }
+                """);
+        var redacted = CourseLabStudentService.redactStudioExerciseForStudent(raw);
+        String instructions = redacted.path("instructions").asText();
+        assertThat(instructions)
+                .doesNotContain("payment-service")
+                .doesNotContain("order-service")
+                .doesNotContain("gặp sự cố")
+                .doesNotContain("đang dừng")
+                .contains("affected service")
+                .contains("Start the stopped")
+                .contains("api-gateway");
+    }
+
+    @Test
+    void hiddenServicePlaceholderSelectsLanguageByInstructionTextNotOutageFlag() {
+        assertThat(CourseLabStudentService.hiddenServicePlaceholder("Start payment-service", false))
+                .isEqualTo("affected service");
+        assertThat(CourseLabStudentService.hiddenServicePlaceholder("Khởi động lại payment-service", true))
+                .isEqualTo("service đang dừng");
+        assertThat(CourseLabStudentService.hiddenServicePlaceholder("Khởi động lại payment-service", false))
+                .isEqualTo("service gặp sự cố");
     }
 
     @Test
