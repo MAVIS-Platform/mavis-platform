@@ -239,6 +239,33 @@ class LabStudioExerciseServiceTest {
     }
 
     @Test
+    void explicitApplyUpdatesFrozenSnapshotForActiveCourse() throws Exception {
+        workspace.setCourseMode(true);
+        workspace.setStatus("ACTIVE");
+        lab.setLabOrder(3);
+        lab.setStudioExerciseSnapshot(json.readTree("""
+                {"allowedActions":["START"],"instructions":"Old","revision":2}
+                """));
+        LabStudioExercise draft = LabStudioExercise.builder().assignment(lab)
+                .allowedActions(json.readTree("["START"]")).revision(5).build();
+        var actor = User.builder().id(UUID.randomUUID()).fullName("Lecturer").build();
+        when(assignments.findById(labId)).thenReturn(Optional.of(lab));
+        when(access.requireCurrentActiveUser()).thenReturn(actor);
+        when(exercises.findByAssignmentId(labId)).thenReturn(Optional.of(draft));
+        when(exercises.save(any(LabStudioExercise.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var request = new LabStudioExerciseService.ExerciseRequest(null, null, null, List.of(), null,
+                List.of("START", "STOP", "SCALE", "SET_LOAD"), null, "Apply load controls while class is live");
+        var view = service.save(workspaceId, labId, request, true);
+
+        assertEquals(6, view.revision());
+        assertTrue(view.allowedActions().contains("SET_LOAD"));
+        assertEquals(6, lab.getStudioExerciseRevision());
+        assertTrue(lab.getStudioExerciseSnapshot().path("allowedActions").toString().contains("SET_LOAD"));
+        verify(assignments).save(lab);
+    }
+
+    @Test
     void savesComposableHardExamFieldsAndRejectsNonPositiveMaxP95() {
         var actor = User.builder().id(UUID.randomUUID()).fullName("Lecturer").build();
         when(assignments.findById(labId)).thenReturn(Optional.of(lab));

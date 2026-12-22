@@ -1143,14 +1143,14 @@ function StandaloneStudioContent() {
         }
 
         if (runtimeProjectId && runtimeModelId && runtimeSnapshotId) {
-          const putExerciseOnce = (baseExercise: StudioExerciseView | undefined) => {
+          const putExerciseOnce = (baseExercise: StudioExerciseView | undefined, applyToActiveCourse = false) => {
             const payload = buildNextExercisePayload(baseExercise, input, {
               runtimeProjectId,
               runtimeModelId,
               runtimeSnapshotId,
             });
             return api<StudioExerciseView>(
-              `workspaces/${workspaceId}/course-labs/${assignmentId}/studio-exercise`,
+              `workspaces/${workspaceId}/course-labs/${assignmentId}/studio-exercise${applyToActiveCourse ? "?applyToActiveCourse=true" : ""}`,
               {
                 method: "PUT",
                 body: JSON.stringify(payload),
@@ -1161,6 +1161,16 @@ function StandaloneStudioContent() {
             const savedExercise = await putExerciseOnce(curEx);
             return { savedExercise };
           } catch (cause) {
+            if (cause instanceof ApiError && cause.code === "STUDIO_EXERCISE_FROZEN") {
+              const apply = window.confirm(
+                t(
+                  "This Studio exercise belongs to an active class. Apply these changes to the active course now? Existing student submissions keep their frozen evidence.",
+                  "Bài Studio này thuộc lớp đang hoạt động. Áp dụng thay đổi vào lớp ngay bây giờ? Bài nộp đã đóng băng của sinh viên vẫn được giữ nguyên.",
+                ),
+              );
+              if (apply) return { savedExercise: await putExerciseOnce(curEx, true) };
+              throw cause;
+            }
             const isConflict =
               (cause instanceof ApiError && cause.status === 409) ||
               (cause instanceof Error && /version has changed|conflict|409/i.test(cause.message));

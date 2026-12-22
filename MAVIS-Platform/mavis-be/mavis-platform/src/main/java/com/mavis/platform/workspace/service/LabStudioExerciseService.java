@@ -160,14 +160,24 @@ public class LabStudioExerciseService {
 
     @Transactional
     public ExerciseView save(UUID workspaceId, UUID assignmentId, ExerciseRequest request) {
+        return save(workspaceId, assignmentId, request, false);
+    }
+
+    /**
+     * Saves the Studio exercise. Active frozen courses reject implicit edits so live student evidence cannot
+     * change underneath them; an explicit lecturer-confirmed {@code applyToActiveCourse} updates the frozen
+     * snapshot atomically to the new revision (student submissions keep their own frozen copies).
+     */
+    @Transactional
+    public ExerciseView save(UUID workspaceId, UUID assignmentId, ExerciseRequest request, boolean applyToActiveCourse) {
         access.requireWorkspaceLecturer(workspaceId);
         Assignment lab = lab(workspaceId, assignmentId);
         if (lab.getWorkspace() != null && "ARCHIVED".equalsIgnoreCase(lab.getWorkspace().getStatus())) {
             throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
         }
-        if (isFrozenActiveCourseLab(lab)) {
+        if (isFrozenActiveCourseLab(lab) && !applyToActiveCourse) {
             throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_EXERCISE_FROZEN",
-                    "This Lab belongs to an active published course whose Studio exercise is frozen.");
+                    "This Lab belongs to an active published course whose Studio exercise is frozen. Confirm applying changes to the active course to publish a new exercise revision.");
         }
         validateSource(workspaceId, request);
         List<BaselineRequest> baseline = normalizeBaseline(request == null ? null : request.baselineRequests());

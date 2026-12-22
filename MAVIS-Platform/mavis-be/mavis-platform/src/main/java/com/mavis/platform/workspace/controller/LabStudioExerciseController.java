@@ -23,7 +23,8 @@ public class LabStudioExerciseController {
     @PutMapping
     public ApiResponse<LabStudioExerciseService.ExerciseView> save(
             @PathVariable UUID workspaceId, @PathVariable UUID assignmentId,
+            @RequestParam(defaultValue = "false") boolean applyToActiveCourse,
             @RequestBody LabStudioExerciseService.ExerciseRequest request) {
-        return ApiResponse.success(exercises.save(workspaceId, assignmentId, request));
+        return ApiResponse.success(exercises.save(workspaceId, assignmentId, request, applyToActiveCourse));
     }
 }

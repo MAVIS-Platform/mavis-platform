@@ -16,7 +16,8 @@
     "test:mainflow": "node scripts/check-mainflow.mjs",
     "format": "prettier --write .",
     "test:course-setup": "node tests/course-setup.browser.cjs",
-    "test:lecturer-lms": "node tests/lecturer-lms.browser.cjs"
+    "test:lecturer-lms": "node tests/lecturer-lms.browser.cjs",
+    "test:studio-visual": "node tests/studio-live-e2e-visual.cjs"
   },
   "overrides": {
     "rolldown": "1.2.1",

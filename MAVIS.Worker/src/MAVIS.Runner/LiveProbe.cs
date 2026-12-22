@@ -63,6 +63,9 @@ public sealed class LiveProbeRunner
 {
     private sealed record Sample(HttpScenarioStep Step, double ElapsedMs, bool Passed);
 
+    // Allow overload backpressure to settle instead of turning a 2.5-3.2s queue delay into a synthetic error.
+    private static readonly TimeSpan ProbeRequestTimeout = TimeSpan.FromSeconds(6);
+
     private sealed class DispatchWindowCounters
     {
         private long _sent;
@@ -288,7 +291,7 @@ public sealed class LiveProbeRunner
                 if (secrets.TryGetValue(h.Reference, out var val)) request.Headers.TryAddWithoutValidation(h.Name, val);
 
             using var reqCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            reqCts.CancelAfter(TimeSpan.FromSeconds(3));
+            reqCts.CancelAfter(ProbeRequestTimeout);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, reqCts.Token);
             // Drain bounded body so keep-alive connections are cleanly reused.
             await using var stream = await response.Content.ReadAsStreamAsync(reqCts.Token);

@@ -2019,31 +2019,30 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
     }
 
     // Trace copy/correlation is a slow docker cp + NDJSON parse; keep it off the telemetry publication path so
-    // probe/serviceGraph frames stay on a true 1s cadence. Spans refresh every ~0.5s during warm-up, then on demand.
+    // probe/serviceGraph frames stay on a true 1s cadence. Warm-up refreshes every ~0.5s, then continuously
+    // every 2s so Logs & Traces, span fallbacks and Capture never freeze after the initial four warm copies.
     private async Task RunLiveTraceLoopAsync(CancellationToken ct)
     {
         var warmCopies = 0;
-        var lastAttempt = 0L;
+        var intervalTicks = Stopwatch.Frequency * 2;
+        var warmIntervalTicks = Stopwatch.Frequency / 2;
+        var nextDue = Stopwatch.GetTimestamp();
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var forced = _forceTraceRefresh;
-                var warming = _lastLiveTrace is null || warmCopies < 4;
-                if (forced || warming)
+                var now = Stopwatch.GetTimestamp();
+                if (forced || _lastLiveTrace is null || now >= nextDue)
                 {
-                    var now = Stopwatch.GetTimestamp();
-                    if (forced || now - lastAttempt >= Stopwatch.Frequency / 2)
-                    {
-                        _forceTraceRefresh = false;
-                        lastAttempt = now;
-                        var trace = await ReadTraceEvidenceAsync(ct, live: true);
-                        if (trace is not null && warming) warmCopies++;
-                        try { await Task.Delay(200, ct); } catch (OperationCanceledException) { return; }
-                        continue;
-                    }
+                    _forceTraceRefresh = false;
+                    var trace = await ReadTraceEvidenceAsync(ct, live: true);
+                    if (trace is not null && warmCopies < 4) warmCopies++;
+                    nextDue = Stopwatch.GetTimestamp() + (warmCopies < 4 ? warmIntervalTicks : intervalTicks);
+                    continue;
                 }
-                await Task.Delay(250, ct);
+                var remainingMs = Math.Max(50L, (nextDue - now) * 1000L / Stopwatch.Frequency);
+                await Task.Delay((int)Math.Min(250L, remainingMs), ct);
             }
             catch (OperationCanceledException) { return; }
             catch { /* Live trace refresh is best-effort and must never fail a Studio session. */ }
