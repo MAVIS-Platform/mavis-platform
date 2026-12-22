@@ -2965,6 +2965,19 @@ export const StudioObservability = memo(function StudioObservability({
         </div>
       )}
 
+      {/* In normal Studio views the legend sits in-flow above the graph so it never covers nodes or gets clipped; in canvas-only Live it is a compact collapsible overlay. */}
+      {!canvasOnly && (
+        <div data-testid="studio-provenance-legend-dock" className="mb-2 flex justify-end">
+          <StudioProvenanceLegend
+            isLight={isLight}
+            defaultOpen
+            className="!max-h-none"
+            cardClassName={styleCfg.floatingCardClass}
+            subtleClassName={styleCfg.subtleTextClass}
+          />
+        </div>
+      )}
+
       {/* Interactive 2D/3D Studio Canvas (Real Three.js WebGL 3D when view === "3D" + crisp 2D SVG) */}
       <div
         ref={canvasWrapRef}
@@ -4392,18 +4405,20 @@ export const StudioObservability = memo(function StudioObservability({
           </g>
         </svg>
 
-        {/* Provenance legend overlay: visible in 2D & 3D, canvasOnly & normal, light/dark. */}
-        <div
-          className="pointer-events-none absolute top-3 z-30"
-          style={{ right: rightPanelInsetPx > 0 ? rightPanelInsetPx + 12 : 12 }}
-        >
-          <StudioProvenanceLegend
-            isLight={isLight}
-            defaultOpen={!canvasOnly}
-            cardClassName={styleCfg.floatingCardClass}
-            subtleClassName={styleCfg.subtleTextClass}
-          />
-        </div>
+        {/* Provenance legend overlay in canvas-only Live: compact five-color key, expands on demand. */}
+        {canvasOnly && (
+          <div
+            className="pointer-events-none absolute top-3 z-30"
+            style={{ right: rightPanelInsetPx > 0 ? rightPanelInsetPx + 12 : 12 }}
+          >
+            <StudioProvenanceLegend
+              isLight={isLight}
+              defaultOpen={false}
+              cardClassName={styleCfg.floatingCardClass}
+              subtleClassName={styleCfg.subtleTextClass}
+            />
+          </div>
+        )}
 
         {edgeTooltip && (() => {
           const wrap = canvasWrapRef.current;

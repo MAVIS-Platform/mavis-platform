@@ -49,7 +49,7 @@ export function StudioProvenanceLegendView({
       data-provenance-open={open ? "true" : "false"}
       open={open}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className={`pointer-events-auto max-h-[min(46vh,338px)] w-[264px] max-w-[calc(100%-16px)] overflow-y-auto overscroll-contain px-2.5 py-2 text-left backdrop-blur-md ${cardClassName ? "" : "rounded-lg border"} ${surface} ${className}`}
+      className={`pointer-events-auto max-h-[min(52vh,380px)] w-[320px] max-w-[calc(100%-16px)] overflow-y-auto overscroll-contain px-2.5 py-2 text-left backdrop-blur-md ${cardClassName ? "" : "rounded-lg border"} ${surface} ${className}`}
     >
       <summary
         data-testid="studio-provenance-legend-summary"

@@ -7,7 +7,7 @@ Scope: Mavis Studio only (authoring, Live graph, Smart Snapshot/evidence, capaci
 
 - Added `studio-provenance.ts` / `studio-provenance-legend.tsx`:
   - Shared meta for all five kinds: **Static verified** (gray), **AI inferred** (purple), **Unverified edge** (amber), **Config/deploy** (sky), **Runtime verified** (emerald), with EN/VI labels, short meanings and evidence explanations.
-  - `StudioProvenanceLegend` is a compact collapsible HTML overlay in the shared 2D/3D canvas wrapper, visible in normal and `canvasOnly` Studio Live, light/dark. Collapsed as a labelled five-dot key in canvasOnly Live to avoid covering nodes; keyboard-focusable summary.
+  - `StudioProvenanceLegend` is visible in 2D & 3D and light/dark: in normal Studio views it sits in-flow above the graph (all five items visible, never covering nodes or clipping); in `canvasOnly` Studio Live it is a compact five-color key in the shared wrapper that expands on demand; keyboard-focusable summary.
   - Shared `StudioEdgeEvidenceTooltip` shows provenance kind, route, protocol, why it was flagged, evidence basis/origin layer/resolution/server match, and observed metrics when available.
 - `studio-observability.tsx`:
   - 2D static and observed edges now expose multi-line native `<title>`, `aria-label`, focus/pointer/click HTML tooltip, Escape dismissal and wide hit target.
@@ -18,7 +18,8 @@ Scope: Mavis Studio only (authoring, Live graph, Smart Snapshot/evidence, capaci
   - 3D edge badge sprites and 2D overlay labels use measured text widths for Vietnamese labels.
 - Browser fixture test `tests/studio-provenance.browser.cjs` (`npm run test:studio-provenance`):
   - Fixture renders all five edge kinds through `StudioControls`.
-  - Checks legend items/labels in 2D and 3D, each 2D edge's focused tooltip reason, 3D raycast hover tooltip found, VI locale labels in both views, zero page errors.
+  - Checks legend items/labels in 2D and 3D, each 2D edge's focused tooltip reason, 3D raycast hover tooltip attachment, VI locale labels in both views, student-role legend/tooltip coverage, zero page errors.
+  - Visual inspection of the generated 2D full-page screenshot found the original expanded overlay covering right-side nodes and clipping the last legend items behind an internal scroll; fixed by moving the full legend in-flow above the graph for normal Studio, widening it to 320px and keeping canvas-only Live collapsed as a compact key. Browser test now asserts the legend reports no internal clip and does not overlap the 2D graph.
   - Result: **PASS**; output artifacts under `.artifacts/studio-provenance-browser/`.
 - `tests/studio-provenance-ui.test.cjs`: **8 tests pass** (metadata, evidence builder, badge width, tooltip clamping, SSR legend/tooltip, 2D/3D mount).
   - 3D tooltip is pointer-hover only; 2D edges and legend are keyboard-accessible.
@@ -73,6 +74,15 @@ Scope: Mavis Studio only (authoring, Live graph, Smart Snapshot/evidence, capaci
 - `npm run test:studio-provenance`: browser fixture PASS (2D/3D, EN/VI, all 5 kinds, 3D hover tooltip, 0 page errors).
 - Backend focused Maven: `RuntimeQueueCoordinatorTest, RunnerReceiptIngestServiceImplTest, RuntimeStudioServiceTest, RuntimePlanningServiceTest, RuntimeSessionServiceImplTest, CourseLabStudentServiceTest`: **226 tests, 0 failures**, BUILD SUCCESS (209 analyzer + 17 bootstrap).
 - New tests wired into `package.json` `npm test`; browser fixture wired to `npm run test:studio-provenance`.
+
+## 6. Production deployment status (blocked by external database DNS)
+
+- Release `87619919` was pushed to `main`; CI `verify` (6m5s), `runtime-docker / studio` (8m48s) and all four image builds passed.
+- The production deploy job failed twice at pre-replacement course schema backup because Aiven PostgreSQL hostnames no longer resolve:
+  - current VPS host `pg-mavis79-trietleminh3939.j.aivencloud.com` → NXDOMAIN (Google DNS, Cloudflare DNS, VPS and container);
+  - alternate backup host `pg-3979-trietleminh7979-se181979.c.aivencloud.com` → NXDOMAIN.
+- Production therefore remains on `dddad3ee`; containers stay Docker-healthy but the backend returns 500 with `UnknownHostException: pg-mavis79-trietleminh3939.j.aivencloud.com` because the database endpoint is gone. Production Studio acceptance (live session, Smart Snapshot, trace/capacity badge verification, golden screenshot refresh) cannot run until Aiven PostgreSQL is restored or `/opt/mavis/.env.production` receives a reachable `MAVIS_DB_URL`.
+- Once DB access is restored: rerun `gh run rerun 51108745878 --failed`, verify `/opt/mavis/.release.env`, then run the prepared production acceptance script (AI draft grounding rejection + student Live session + screenshots) and refresh the Studio visual baseline.
 
 ## Remaining boundaries / follow-ups
 

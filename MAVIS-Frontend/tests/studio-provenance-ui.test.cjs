@@ -513,26 +513,25 @@ test("Studio canvas mounts the legend in 2D and 3D (canvasOnly and normal) and w
     "utf8",
   );
 
-  // Legend is a single overlay inside the shared 2D/3D canvas wrapper, not a conditional
-  // inside the SVG-only or !canvasOnly blocks.
+  // Normal Studio renders the full legend in-flow above the graph (never covering nodes);
+  // canvas-only Live keeps a compact labeled key in the shared 2D/3D wrapper that expands on demand.
   const wrapStart = obsSrc.indexOf("ref={canvasWrapRef}");
   const wrapEnd = obsSrc.indexOf("Floating Direct Node Controller Bar", wrapStart);
   const wrapBlock = obsSrc.slice(wrapStart, wrapEnd);
   assert.ok(wrapStart > 0 && wrapEnd > wrapStart);
   assert.ok(
     wrapBlock.includes("<StudioProvenanceLegend"),
-    "legend must be mounted in the shared canvas wrapper",
+    "legend must be mounted in the shared 2D/3D wrapper for canvasOnly Live",
   );
   assert.ok(wrapBlock.includes("<StudioThreeStage"), "wrapper must host the 3D stage");
   assert.ok(wrapBlock.includes("<svg"), "wrapper must host the 2D SVG");
-  const legendMount = wrapBlock.slice(
-    wrapBlock.indexOf("<StudioProvenanceLegend") - 120,
-    wrapBlock.indexOf("<StudioProvenanceLegend") + 80,
-  );
-  assert.ok(!legendMount.includes("!canvasOnly"), "legend must remain visible in canvasOnly mode");
   assert.ok(
-    obsSrc.includes("defaultOpen={!canvasOnly}"),
-    "normal mode expands the legend; canvasOnly starts as a compact labeled key",
+    obsSrc.includes('data-testid="studio-provenance-legend-dock"'),
+    "normal Studio must render the full legend in-flow above the graph",
+  );
+  assert.ok(
+    obsSrc.includes("defaultOpen={false}"),
+    "canvasOnly Live starts as a compact labeled key and expands on demand",
   );
   assert.ok(
     legendSrc.includes("<details") && legendSrc.includes("<summary"),

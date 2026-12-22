@@ -29,6 +29,7 @@ import {QueryClient,QueryClientProvider} from '@tanstack/react-query';
 import {ApiContext} from '@/providers/app-context';
 import {LocaleProvider} from '@/lib/i18n/locale-context';
 import {StudioControls} from '@/features/runtime/studio-controls';
+const role=new URLSearchParams(location.search).get('role')==='student'?'student':'lecturer';
 const services=['gateway','orders','ai-svc','cfg-svc','unv-svc','rt-svc'];
 const model={id:'model-prov',projectId:'project-prov',snapshotId:'source-prov',revision:1,label:'Provenance fixture',elements:services.map(s=>({id:s+'-id',name:s,elementType:'SERVICE_CONTAINER',layer:'domain',description:'',evidence:[]})),edges:[
  {id:'edge-verified',from:'gateway-id',to:'orders-id',protocol:'SERVICE_HTTP_CALL',originLayer:'STATIC',resolutionStatus:'RESOLVED',uncertain:false,properties:{serverMatch:'MATCHED_METHOD_PATH'},evidence:[]},
@@ -42,7 +43,7 @@ const state={sessionId:'fixture',interactive:true,services,executionStatus:'RUNN
  limits:{memoryMiB:512,cpus:1,timeoutSeconds:300,services:Object.fromEntries(services.map(s=>[s,{runtime:'java',containerPort:8080,readinessPath:'/health'}]))},
  telemetry:{observedAt:new Date().toISOString(),services:services.map(s=>({service:s,replicas:1,runningReplicas:1,stats:[],logs:'ready'})),spans:[],interactions:[]}};
 const api={mode:'backend',async execute(op,input){
- if(op==='session')return {user:{id:'lecturer',role:'lecturer'}};
+ if(op==='session')return {user:{id:role,role}};
  if(op==='model')return model;
  if(op==='impact')return {modelId:model.id,targetId:input.targetId,paths:[],limitations:''};
  if(op==='runtimeReadSessions'||op==='runtimeReadSession')return state;
@@ -100,6 +101,11 @@ async function main() {
     for (const kind of ["verified","ai","unverified","config","runtime"]) {
       assert.equal(await legend.locator('[data-provenance-kind="' + kind + '"]').count(), 1, "legend must include " + kind);
     }
+    const legendMetrics = await legend.evaluate((el) => ({ clientHeight: el.clientHeight, scrollHeight: el.scrollHeight }));
+    assert.ok(legendMetrics.clientHeight >= legendMetrics.scrollHeight - 1, "legend must show all five items without clipping: " + JSON.stringify(legendMetrics));
+    const dockBox = await page.locator('[data-testid="studio-provenance-legend-dock"]').boundingBox();
+    const svgBox = await page.locator('svg[data-studio-graph]').boundingBox();
+    if (dockBox && svgBox) assert.ok(dockBox.y + dockBox.height <= svgBox.y + 2, "legend must not overlap the 2D graph");
     assert.ok((await legend.innerText()).includes("AI inferred"), "EN AI label");
     assert.ok((await legend.innerText()).includes("Unverified edge"), "EN unverified label");
     const expected = {
@@ -164,6 +170,20 @@ async function main() {
     await page.waitForTimeout(700);
     assert.equal(await page.locator('[data-testid="studio-provenance-legend"] [data-provenance-kind]').count(), 5, "VI 3D legend has 5 kinds");
     await page.screenshot({ path: path.join(output, "studio-provenance-3d-vi.png"), fullPage: true, animations: "disabled" });
+    assert.ok(errors.length === 0, "page errors: " + errors.join("; "));
+    // Student role: same provenance legend and evidence tooltip must stay available.
+    await page.evaluate(() => localStorage.setItem("mavis.locale", "en"));
+    await page.goto("http://127.0.0.1:" + server.address().port + "?role=student", { waitUntil: "domcontentloaded" });
+    await page.locator('[data-testid="studio-provenance-legend"]').waitFor({ timeout: 30000 });
+    assert.equal(await page.locator('[data-testid="studio-provenance-legend"] [data-provenance-kind]').count(), 5, "student legend has 5 kinds");
+    const studentEdge = page.locator('[data-studio-edge-from="gateway"][data-studio-edge-to="cfg-svc"]');
+    if (await studentEdge.count()) {
+      await studentEdge.first().focus();
+      const studentTip = page.locator('[data-testid="studio-edge-tooltip"]');
+      await studentTip.waitFor({ state: "visible", timeout: 5000 });
+      assert.ok((await studentTip.innerText()).toLowerCase().includes("config/deploy"), "student tooltip shows config/deploy provenance");
+      await page.screenshot({ path: path.join(output, "studio-provenance-2d-student.png"), animations: "disabled" });
+    }
     assert.ok(errors.length === 0, "page errors: " + errors.join("; "));
     console.log("STUDIO-PROVENANCE-BROWSER-OK", JSON.stringify({ output, hovered3d }));
   } finally {
