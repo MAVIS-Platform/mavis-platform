@@ -94,12 +94,24 @@ class StaticEndpointScannerAuditBenchmarkTest {
                 app.MapControllerRoute(name: "default", pattern: "{controller=Home}/{action=Index}/{id?}");
                 app.Run();
                 """);
+        write(root, "checkout-service/.env", "ENV_STATUS_PATH=from-env\n");
+        write(root, "checkout-service/docker-compose.yml", """
+                services:
+                  checkout-service:
+                    image: example/checkout
+                    environment:
+                      COMPOSE_ROUTE: "/compose-route"
+                """);
         write(root, "checkout-service/src/controllers/checkout.controller.ts", """
                 import { Controller, Get, Post } from '@nestjs/common';
+                const FALLBACK_PATH = 'fallback';
                 @Controller('checkout')
                 export class CheckoutController {
                     @Get('status') status() { return {}; }
                     @Post('pay') pay() { return {}; }
+                    @Get(process.env.ENV_STATUS_PATH ?? 'status') fromEnv() { return {}; }
+                    @Get(process.env.MISSING_PATH ?? FALLBACK_PATH) fallback() { return {}; }
+                    @Get(process.env.COMPOSE_ROUTE) fromCompose() { return {}; }
                     @Get(process.env.PATH) dynamic() { return {}; }
                 }
                 """);
@@ -123,7 +135,7 @@ class StaticEndpointScannerAuditBenchmarkTest {
         expected.put("inventory-service", Set.of(
                 "get /api/inventory", "get /api/inventory/{id}", "post /api/inventory/reserve",
                 "get /api/inventory/report", "get /legacy/getlegacy", "get /legacy/index"));
-        expected.put("checkout-service", Set.of("get /checkout/status", "post /checkout/pay"));
+        expected.put("checkout-service", Set.of("get /checkout/status", "post /checkout/pay", "get /checkout/from-env", "get /checkout/fallback", "get /checkout/compose-route"));
         // Only runtime-dynamic route remains: Nest @Get(process.env.PATH) is unknowable without process env.
         Set<String> knownRecallGaps = Set.of("checkout-service get /checkout/dynamic");
 
@@ -154,9 +166,9 @@ class StaticEndpointScannerAuditBenchmarkTest {
         System.out.print(report);
 
         assertThat(fp).as("scanner must not emit fabricated/unmatched endpoints:\n" + report).isZero();
-        assertThat(tp).as("scanner should resolve direct + composed + inherited + constant + conventional routes:\n" + report)
-                .isEqualTo(19);
-        assertThat(tp / (double) fullGroundTruth).as(report.toString()).isEqualTo(0.95);
+        assertThat(tp).as("scanner should resolve direct + composed + inherited + constant + conventional + env routes:\n" + report)
+                .isEqualTo(22);
+        assertThat(tp / (double) fullGroundTruth).as(report.toString()).isEqualTo(22.0 / 23.0);
         assertThat(actualByService.getOrDefault("order-service", Set.of()))
                 .contains("get /api/orders/composed", "post /api/orders/custom-post", "get /api/orders/inherited",
                         "get /api/orders/const/dynamic", "get /api/orders/multi-a", "get /api/orders/multi-b")
@@ -165,6 +177,7 @@ class StaticEndpointScannerAuditBenchmarkTest {
                 .contains("get /api/inventory/report", "get /legacy/getlegacy", "get /legacy/index")
                 .doesNotContain("get /api/inventory/getlegacy");
         assertThat(actualByService.getOrDefault("checkout-service", Set.of()))
+                .contains("get /checkout/from-env", "get /checkout/fallback", "get /checkout/compose-route")
                 .doesNotContain("get /checkout/dynamic");
     }
 

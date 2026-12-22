@@ -43,7 +43,7 @@ public class ComposePreflightValidator {
     private static final Pattern DOTNET_MINIMAL_API_PATTERN = Pattern.compile("\\.Map(Get|Post|Put|Delete|Patch)\\s*\\(\\s*\"([^\"]+)\"");
     private static final Pattern MAP_HEALTH_CHECKS_PATTERN = Pattern.compile("\\.(?:MapHealthChecks|UseHealthChecks)\\s*\\(\\s*\"(/[^\"]*)\"");
     private static final Pattern JAVA_HEALTH_ROUTE_PATTERN = Pattern.compile("(?:@(?:GetMapping|RequestMapping)\\s*\\(\\s*(?:value\\s*=\\s*|path\\s*=\\s*)?|createContext\\s*\\(\\s*)\"(/health[A-Za-z/]*)\"");
-    private static final Pattern EXPRESS_FASTAPI_GIN_ROUTE_PATTERN = Pattern.compile("(?:@?(?:app|router|r|group)\\.(get|post|put|delete|patch|GET|POST|PUT|DELETE|PATCH))\\s*\\(\\s*[\"'](/[^\"']*)[\"']");
+    private static final Pattern EXPRESS_FASTAPI_GIN_ROUTE_PATTERN = Pattern.compile("(?<![A-Za-z0-9_$])@?(?:app|router|r|group)\\.(get|post|put|delete|patch|GET|POST|PUT|DELETE|PATCH)\\s*\\(\\s*[\"'](/[^\"']*)[\"']");
     private static final Pattern HEALTHCHECK_URL_PATTERN = Pattern.compile("https?://(?:localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)(?::\\d+)?(/[^\\s\"'|;&]*)");
     private static final Pattern ASPNETCORE_URL_PORT_PATTERN = Pattern.compile(":(\\d{2,5})");
     private static final Pattern PINNED_IMAGE_PATTERN = Pattern.compile(".+@sha256:[0-9a-fA-F]{64}|sha256:[0-9a-fA-F]{64}");
@@ -850,7 +850,7 @@ public class ComposePreflightValidator {
                     for (int i = 0; i < limit; i++) {
                         ZipEntry entry = candidates.get(i);
                         String entryName = entry.getName().replace('\\', '/');
-                        if ((entryName.endsWith(".java") || entryName.endsWith(".cs")) && entry.getSize() <= 256_000) {
+                        if (isMappingFactSource(entryName) && entry.getSize() <= 256_000) {
                             try (InputStream is = zipFile.getInputStream(entry)) {
                                 mappingFacts.scanFile(entryName, new String(is.readNBytes(256_000), StandardCharsets.UTF_8));
                             } catch (Exception ignored) {}
@@ -887,7 +887,7 @@ public class ComposePreflightValidator {
                     for (Path file : candidates) {
                         try {
                             String rel = dirToScan.relativize(file).toString().replace('\\', '/');
-                            if ((rel.endsWith(".java") || rel.endsWith(".cs")) && Files.size(file) <= 256_000) {
+                            if (isMappingFactSource(rel) && Files.size(file) <= 256_000) {
                                 mappingFacts.scanFile(rel, Files.readString(file, StandardCharsets.UTF_8));
                             }
                         } catch (Exception ignored) {}
@@ -1504,7 +1504,7 @@ public class ComposePreflightValidator {
             if (healthChecks.find()) explicitHealth.putIfAbsent(inferredService, healthChecks.group(1));
         }
         if (lowerPath.endsWith(".js") || lowerPath.endsWith(".ts") || lowerPath.endsWith(".py") || lowerPath.endsWith(".go")) {
-            extractNestJsControllerEndpoints(inferredService, cleanRelPath, lowerPath, content, endpoints, endpointKeys, explicitHealth);
+            extractNestJsControllerEndpoints(inferredService, cleanRelPath, lowerPath, content, endpoints, endpointKeys, explicitHealth, mappingFacts);
             Matcher routeMatcher = EXPRESS_FASTAPI_GIN_ROUTE_PATTERN.matcher(content);
             while (routeMatcher.find()) {
                 String method = routeMatcher.group(1).toUpperCase(Locale.ROOT);
@@ -1649,20 +1649,11 @@ public class ComposePreflightValidator {
             int csClassIdx = content.indexOf("class ");
             String csClassHeader = csClassIdx > 0 ? content.substring(0, csClassIdx) : "";
             Matcher ctrlClass = Pattern.compile("\\bclass\\s+(\\w+Controller)\\b").matcher(content);
-            String controllerName = ctrlClass.find() ? ctrlClass.group(1).replaceAll("Controller$", "") : "";
-            String baseRoute = "";
-            boolean hasClassRouteAttribute = false;
-            Matcher routeAttr = Pattern.compile("\\[Route\\s*(?:\\(([^)]*)\\))?\\]").matcher(content);
-            if (routeAttr.find()) {
-                hasClassRouteAttribute = true;
-                String rawRoute = resolveCSharpAttributeRoute(routeAttr.group(1), mappingFacts);
-                if (rawRoute != null) {
-                    String controllerSegment = controllerName.isEmpty()
-                            ? cleanRelPath.substring(cleanRelPath.lastIndexOf('/') + 1).replace("Controller.cs", "")
-                            : controllerName;
-                    baseRoute = rawRoute.replace("[controller]", controllerSegment.toLowerCase(Locale.ROOT));
-                }
-            }
+            String className = ctrlClass.find() ? ctrlClass.group(1) : "";
+            String controllerName = className.replaceAll("Controller$", "");
+            CSharpRouteInfo routeInfo = resolveCSharpControllerRouteInfo(content, className, mappingFacts);
+            String baseRoute = routeInfo.template();
+            boolean hasClassRouteAttribute = routeInfo.hasClassRoute();
             Matcher attrMatcher = DOTNET_ROUTE_ATTR_PATTERN_EXTENDED.matcher(content);
             while (attrMatcher.find()) {
                 String verbAttr = attrMatcher.group(1);
@@ -1671,7 +1662,10 @@ public class ComposePreflightValidator {
                 String rawArgs = attrMatcher.group(2) != null ? attrMatcher.group(2) : "";
                 String sub = resolveCSharpAttributeRoute(rawArgs, mappingFacts);
                 if (sub == null) continue; // dynamic attribute route must never be guessed from a prefix
-                String fullPath = normalizeEndpointPath(baseRoute, sub);
+                String actionName = csharpActionNameAfter(content, attrMatcher.end());
+                if (baseRoute.contains("[action]") && actionName.isEmpty()) continue;
+                String materializedBase = baseRoute.replace("[action]", actionName);
+                String fullPath = normalizeEndpointPath(materializedBase, sub);
                 String handlerWindow = extractHandlerWindow(content, attrMatcher.start(), attrMatcher.end(), DOTNET_ROUTE_ATTR_PATTERN_EXTENDED);
                 recordCSharpEndpoint(inferredService, cleanRelPath, csClassHeader, endpoints, endpointKeys, method, fullPath, handlerWindow);
             }
@@ -1684,9 +1678,8 @@ public class ComposePreflightValidator {
                     if (actionName.equals(controllerName + "Controller")) continue;
                     String method = inferConventionalCSharpMethod(actionName);
                     if (method == null) continue;
-                    int memberStart = Math.max(0, content.lastIndexOf('}', convMethod.start()) + 1);
-                    String memberPrefix = content.substring(memberStart, convMethod.start());
-                    if (memberPrefix.contains("[Http") || memberPrefix.contains("[NonAction") || memberPrefix.contains("[Route")) continue;
+                    String beforeMethod = content.substring(Math.max(0, convMethod.start() - 600), convMethod.start());
+                    if (Pattern.compile("\\[(?:HttpGet|HttpPost|HttpPut|HttpDelete|HttpPatch|Route|NonAction)\\b[^\\]]*\\]\\s*(?:\\[[^\\]]*\\]\\s*)*$", Pattern.DOTALL).matcher(beforeMethod).find()) continue;
                     String conventionalPath = expandCSharpConventionalPattern(mappingFacts.cSharpConventionalPattern, controllerName, actionName);
                     if (conventionalPath == null) continue;
                     String handlerWindow = extractHandlerWindow(content, convMethod.start(), convMethod.end(), DOTNET_ROUTE_ATTR_PATTERN_EXTENDED);
@@ -1717,6 +1710,95 @@ public class ComposePreflightValidator {
         }
     }
 
+    private record CSharpRouteInfo(boolean hasClassRoute, String template) {}
+
+    private static boolean isEnvFile(String path) {
+        if (path == null) return false;
+        String clean = path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        String base = clean.contains("/") ? clean.substring(clean.lastIndexOf('/') + 1) : clean;
+        return base.equals(".env") || base.startsWith(".env.");
+    }
+
+    private static boolean isComposeFile(String path) {
+        String clean = path == null ? "" : path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        String base = clean.contains("/") ? clean.substring(clean.lastIndexOf('/') + 1) : clean;
+        return (base.startsWith("docker-compose") || base.startsWith("compose.")) && (base.endsWith(".yml") || base.endsWith(".yaml"));
+    }
+
+    private static boolean isMappingFactSource(String path) {
+        if (path == null) return false;
+        String clean = path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        return clean.endsWith(".java") || clean.endsWith(".cs") || clean.endsWith(".ts") || clean.endsWith(".js") || isEnvFile(clean) || isComposeFile(clean);
+    }
+
+    private static CSharpRouteInfo resolveCSharpControllerRouteInfo(String content, String className, SourceMappingFacts facts) {
+        int classIdx = className.isEmpty() ? -1 : content.indexOf("class " + className);
+        if (classIdx < 0) classIdx = content.indexOf("class ");
+        String prefix = classIdx >= 0 ? content.substring(0, classIdx) : "";
+        Matcher route = Pattern.compile("\\[Route\\s*(?:\\(([^)]*)\\))?\\]").matcher(prefix);
+        String ownArgs = null;
+        while (route.find()) ownArgs = route.group(1);
+        if (ownArgs != null || prefix.contains("[Route")) {
+            String resolved = ownArgs == null ? "" : resolveCSharpAttributeRoute(ownArgs, facts);
+            String template = resolved == null ? "" : resolved;
+            if (!className.isEmpty()) template = template.replace("[controller]", className.replaceAll("Controller$", "").toLowerCase(Locale.ROOT));
+            return new CSharpRouteInfo(true, template);
+        }
+        Matcher parentMatcher = Pattern.compile("\\bclass\\s+" + Pattern.quote(className.isEmpty() ? "\\w+" : className) + "\\s*(?:<[^>]+>)?\\s*:\\s*([A-Za-z_$][\\w$.]*)").matcher(content);
+        String parent = null;
+        if (!className.isEmpty() && parentMatcher.find()) {
+            parent = parentMatcher.group(1);
+            int dot = parent.lastIndexOf('.');
+            if (dot >= 0) parent = parent.substring(dot + 1);
+        } else if (!className.isEmpty()) {
+            parent = facts.csharpClassParents.get(className);
+        }
+        Set<String> visited = new HashSet<>();
+        while (parent != null && visited.add(parent)) {
+            String inherited = facts.csharpClassRoutes.get(parent);
+            if (inherited != null) {
+                String template = inherited.replace("[controller]", className.replaceAll("Controller$", "").toLowerCase(Locale.ROOT));
+                return new CSharpRouteInfo(true, template);
+            }
+            parent = facts.csharpClassParents.get(parent);
+        }
+        return new CSharpRouteInfo(false, "");
+    }
+
+    private static String csharpActionNameAfter(String content, int position) {
+        int i = position;
+        while (i < content.length()) {
+            while (i < content.length() && Character.isWhitespace(content.charAt(i))) i++;
+            if (i < content.length() && content.charAt(i) == '[') {
+                i = skipSquareBrackets(content, i);
+                continue;
+            }
+            break;
+        }
+        int paren = content.indexOf('(', i);
+        if (paren < 0) return "";
+        String head = content.substring(i, paren).trim();
+        Matcher m = Pattern.compile("([A-Za-z_$][\\w$]*)\\s*$").matcher(head);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static int skipSquareBrackets(String content, int openIndex) {
+        int depth = 0;
+        char quote = 0;
+        for (int i = openIndex; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (quote != 0) {
+                if (c == '\\') { i++; continue; }
+                if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '"' || c == '\'') { quote = c; continue; }
+            if (c == '[') depth++;
+            else if (c == ']') { depth--; if (depth == 0) return i + 1; }
+        }
+        return content.length();
+    }
+
     private record MappingSpec(String method, String path, boolean dynamic) {}
 
     private record MappingResolution(List<String> paths, boolean dynamic, boolean explicit) {}
@@ -1732,20 +1814,133 @@ public class ComposePreflightValidator {
         final Map<String, ComposedAnnotationSpec> composedAnnotations = new LinkedHashMap<>();
         final Map<String, Map<String, List<MappingSpec>>> interfaceMethods = new LinkedHashMap<>();
         final Map<String, String> interfaceBasePaths = new HashMap<>();
+        final Map<String, String> tsConstants = new LinkedHashMap<>();
+        final Map<String, String> envGlobal = new LinkedHashMap<>();
+        final Map<String, Map<String, String>> envByService = new LinkedHashMap<>();
+        final Map<String, String> csharpClassRoutes = new LinkedHashMap<>();
+        final Map<String, String> csharpClassParents = new LinkedHashMap<>();
         String cSharpConventionalPattern = "";
 
         void scanFile(String relativePath, String content) {
             if (relativePath == null || content == null) return;
-            files.add(new String[]{relativePath, content});
-            if (relativePath.endsWith(".java") || relativePath.endsWith(".cs")) scanConstants(relativePath, content);
+            String clean = relativePath.replace('\\', '/');
+            if (clean.endsWith(".java") || clean.endsWith(".cs")) {
+                files.add(new String[]{clean, content});
+                scanConstants(clean, content);
+            } else if (clean.endsWith(".ts") || clean.endsWith(".js")) {
+                scanTsConstants(clean, content);
+            } else if (isEnvFile(clean)) {
+                scanEnvFile(clean, content);
+            } else if (isComposeFile(clean)) {
+                scanComposeEnv(clean, content);
+            }
         }
 
         void finish() {
             for (String[] file : files) {
                 if (file[0].endsWith(".java")) scanJavaMappings(file[1]);
-                else if (file[0].endsWith(".cs")) scanCSharpConventions(file[1]);
+                else if (file[0].endsWith(".cs")) { scanCSharpConventions(file[1]); scanCSharpClassRoutes(file[1]); }
             }
             files.clear();
+        }
+
+        String envValue(String service, String name) {
+            if (service != null) {
+                Map<String, String> scoped = envByService.get(service);
+                if (scoped != null && scoped.containsKey(name)) return scoped.get(name);
+            }
+            return envGlobal.get(name);
+        }
+
+        private void scanTsConstants(String relativePath, String content) {
+            Matcher m = Pattern.compile("(?m)(?:^|[;{}]\\s*)(?:export\\s+)?const\\s+([A-Za-z_$][\\w$]*)\\s*(?::\\s*[^=\\n]+)?=\\s*([^;\\n]+);").matcher(content);
+            while (m.find()) {
+                String value = m.group(2).trim();
+                if (!value.isEmpty()) tsConstants.putIfAbsent(m.group(1), value);
+            }
+        }
+
+        private void scanEnvFile(String relativePath, String content) {
+            Map<String, String> values = new LinkedHashMap<>();
+            for (String rawLine : content.split("\\R")) {
+                String line = rawLine.trim();
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                int eq = line.indexOf('=');
+                if (eq <= 0) continue;
+                String key = line.substring(0, eq).trim();
+                if (!key.matches("[A-Za-z_][A-Za-z0-9_]*")) continue;
+                String value = line.substring(eq + 1).trim();
+                if ((value.startsWith("\"") && value.endsWith("\"") && value.length() >= 2)
+                        || (value.startsWith("'") && value.endsWith("'") && value.length() >= 2)) {
+                    value = value.substring(1, value.length() - 1);
+                }
+                int comment = value.indexOf(" #");
+                if (comment >= 0) value = value.substring(0, comment).trim();
+                values.put(key, value);
+            }
+            if (values.isEmpty()) return;
+            int slash = relativePath.lastIndexOf('/');
+            if (slash < 0) { envGlobal.putAll(values); return; }
+            String dir = relativePath.substring(0, slash);
+            envByService.computeIfAbsent(dir, k -> new LinkedHashMap<>()).putAll(values);
+            for (String seg : dir.split("/")) {
+                if (!seg.isBlank()) envByService.computeIfAbsent(seg, k -> new LinkedHashMap<>()).putAll(values);
+            }
+        }
+
+        private void scanComposeEnv(String relativePath, String content) {
+            try {
+                Object loaded = new Yaml(new SafeConstructor(new LoaderOptions())).load(content);
+                if (!(loaded instanceof Map<?, ?> root)) return;
+                Object services = root.get("services");
+                if (!(services instanceof Map<?, ?> serviceMap)) return;
+                for (Map.Entry<?, ?> entry : serviceMap.entrySet()) {
+                    String service = String.valueOf(entry.getKey()).trim().toLowerCase(Locale.ROOT);
+                    if (service.isEmpty() || !(entry.getValue() instanceof Map<?, ?> cfg)) continue;
+                    Object env = cfg.get("environment");
+                    Map<String, String> values = new LinkedHashMap<>();
+                    if (env instanceof Map<?, ?> envMap) {
+                        for (Map.Entry<?, ?> e : envMap.entrySet()) {
+                            if (e.getKey() == null || e.getValue() == null) continue;
+                            String value = String.valueOf(e.getValue()).trim();
+                            if (!value.contains("$" + "{") && !value.contains("$(")) values.put(String.valueOf(e.getKey()).trim(), value);
+                        }
+                    } else if (env instanceof List<?> envList) {
+                        for (Object item : envList) {
+                            if (item == null) continue;
+                            String line = String.valueOf(item).trim();
+                            int eq = line.indexOf('=');
+                            if (eq <= 0) continue;
+                            String value = line.substring(eq + 1).trim();
+                            if (!value.contains("$" + "{") && !value.contains("$(")) values.put(line.substring(0, eq).trim(), value);
+                        }
+                    }
+                    if (!values.isEmpty()) envByService.computeIfAbsent(service, k -> new LinkedHashMap<>()).putAll(values);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        private void scanCSharpClassRoutes(String content) {
+            Matcher cls = Pattern.compile("\\bclass\\s+([A-Za-z_$][\\w$]*)\\s*(?:<[^>]+>)?\\s*(?::\\s*([A-Za-z_$][\\w$.]*))?").matcher(content);
+            while (cls.find()) {
+                String name = cls.group(1);
+                String parent = cls.group(2);
+                if (parent != null) {
+                    int dot = parent.lastIndexOf('.');
+                    csharpClassParents.put(name, dot >= 0 ? parent.substring(dot + 1) : parent);
+                }
+                int from = Math.max(0, cls.start() - 900);
+                String prefix = content.substring(from, cls.start());
+                int cut = prefix.lastIndexOf('}');
+                if (cut >= 0) prefix = prefix.substring(cut + 1);
+                Matcher route = Pattern.compile("\\[Route\\s*(?:\\(([^)]*)\\))?\\]").matcher(prefix);
+                String args = null;
+                while (route.find()) args = route.group(1);
+                if (args != null) {
+                    String resolved = resolveCSharpAttributeRoute(args, this);
+                    if (resolved != null) csharpClassRoutes.put(name, resolved);
+                }
+            }
         }
 
         private void putConstant(String key, String expr) {
@@ -2829,22 +3024,35 @@ public class ComposePreflightValidator {
             String content,
             List<DetectedEndpointDTO> endpoints,
             Set<String> endpointKeys,
-            Map<String, String> explicitHealth) {
+            Map<String, String> explicitHealth,
+            SourceMappingFacts mappingFacts) {
         if (!lowerPath.endsWith(".ts") || !content.contains("@Controller")) return;
-        Matcher ctrl = Pattern.compile("@Controller\\s*\\(\\s*(?:['\"]([^'\"]*)['\"])?\\s*\\)").matcher(content);
+        Matcher ctrl = Pattern.compile("@Controller\\s*\\(\\s*(?:['\"]([^'\"]*)['\"]|`([^`]*)`)?\\s*\\)").matcher(content);
         if (!ctrl.find()) return;
-        String basePath = ctrl.group(1) != null ? ctrl.group(1) : "";
+        String basePath = ctrl.group(1) != null ? ctrl.group(1) : (ctrl.group(2) != null ? ctrl.group(2) : "");
         String classHeader = content.substring(0, Math.min(content.length(), ctrl.end() + 120));
-        Pattern nestRoute = Pattern.compile("@(Get|Post|Put|Delete|Patch)\\s*\\(\\s*(?:['\"]([^'\"]*)['\"])?\\s*\\)");
-        Matcher m = nestRoute.matcher(content);
+        Pattern decorator = Pattern.compile("@(Get|Post|Put|Delete|Patch)\\s*\\(");
+        Matcher m = decorator.matcher(content);
         while (m.find()) {
+            int open = content.indexOf('(', m.start());
+            int close = findMatchingParen(content, open);
+            if (open < 0 || close < 0) continue;
+            String rawArgs = content.substring(open + 1, close).trim();
+            String resolved;
+            if (rawArgs.isEmpty()) {
+                resolved = "";
+            } else {
+                List<String> args = splitTopLevel(rawArgs, ',');
+                if (args.isEmpty()) continue;
+                resolved = resolveNestRouteExpression(args.get(0).trim(), service, mappingFacts, new HashSet<>());
+                if (resolved == null) continue; // dynamic/unresolvable env or template route: never guess a prefix
+            }
             String method = m.group(1).toUpperCase(Locale.ROOT);
-            String sub = m.group(2) != null ? m.group(2) : "";
-            String fullPath = normalizeEndpointPath(basePath, sub).replaceAll(":([a-zA-Z_][a-zA-Z0-9_]*)", "{$1}");
+            String fullPath = normalizeEndpointPath(basePath, resolved).replaceAll(":([a-zA-Z_][a-zA-Z0-9_]*)", "{$1}");
             if (fullPath.startsWith("/health") || fullPath.equals("/ready")) explicitHealth.putIfAbsent(service, fullPath);
             String key = (service + ":" + method + ":" + fullPath).toLowerCase(Locale.ROOT);
             if (endpointKeys.add(key)) {
-                String window = extractHandlerWindow(content, m.start(), m.end(), nestRoute);
+                String window = extractHandlerWindow(content, m.start(), close + 1, decorator);
                 endpoints.add(DetectedEndpointDTO.builder()
                         .service(service)
                         .method(method)
@@ -2859,6 +3067,73 @@ public class ComposePreflightValidator {
                         .build());
             }
         }
+    }
+
+    private static String resolveNestRouteExpression(String expr, String service, SourceMappingFacts facts, Set<String> visiting) {
+        if (expr == null) return null;
+        String t = expr.trim();
+        if (t.isEmpty()) return null;
+        while (t.startsWith("(") && t.endsWith(")") && outerParensWrap(t)) t = t.substring(1, t.length() - 1).trim();
+        List<String> parts = splitTopLevel(t, '+');
+        if (parts.size() > 1) {
+            StringBuilder sb = new StringBuilder();
+            for (String part : parts) {
+                String v = resolveNestRouteExpression(part.trim(), service, facts, visiting);
+                if (v == null) return null;
+                sb.append(v);
+            }
+            return sb.toString();
+        }
+        if ((t.startsWith("'") && t.endsWith("'") && t.length() >= 2) || (t.startsWith("\"") && t.endsWith("\"") && t.length() >= 2)) {
+            return t.substring(1, t.length() - 1);
+        }
+        if (t.startsWith("`") && t.endsWith("`") && t.length() >= 2) {
+            String body = t.substring(1, t.length() - 1);
+            if (body.contains("$" + "{")) return null;
+            return body;
+        }
+        Matcher env = Pattern.compile("^process\\.env(?:\\.([A-Za-z_$][\\w$]*)|\\[\\s*['\"]([^'\"]+)['\"]\\s*\\])\\s*(?:(\\?\\?|\\|\\|)\\s*(.+))?$", Pattern.DOTALL).matcher(t);
+        if (env.matches()) {
+            String name = env.group(1) != null ? env.group(1) : env.group(2);
+            String envValue = facts.envValue(service, name);
+            if (envValue != null) return envValue;
+            String fallback = env.group(4);
+            if (fallback != null) return resolveNestRouteExpression(fallback, service, facts, visiting);
+            return null;
+        }
+        if (t.matches("[A-Za-z_$][\\w$]*")) {
+            if (!visiting.add(t)) return null;
+            String raw = facts.tsConstants.get(t);
+            String value = raw == null ? null : resolveNestRouteExpression(raw, service, facts, visiting);
+            visiting.remove(t);
+            return value;
+        }
+        return null;
+    }
+
+    private static int findMatchingParen(String text, int openIndex) {
+        if (openIndex < 0 || openIndex >= text.length() || text.charAt(openIndex) != '(') return -1;
+        int depth = 0;
+        char quote = 0;
+        boolean lineComment = false;
+        boolean blockComment = false;
+        for (int i = openIndex; i < text.length(); i++) {
+            char c = text.charAt(i);
+            char next = i + 1 < text.length() ? text.charAt(i + 1) : '\0';
+            if (lineComment) { if (c == '\n') lineComment = false; continue; }
+            if (blockComment) { if (c == '*' && next == '/') { blockComment = false; i++; } continue; }
+            if (quote != 0) {
+                if (c == '\\') { i++; continue; }
+                if (c == quote) quote = 0;
+                continue;
+            }
+            if (c == '/' && next == '/') { lineComment = true; i++; continue; }
+            if (c == '/' && next == '*') { blockComment = true; i++; continue; }
+            if (c == '"' || c == '\'' || c == '`') { quote = c; continue; }
+            if (c == '(') depth++;
+            else if (c == ')') { depth--; if (depth == 0) return i; }
+        }
+        return -1;
     }
 
     private static Integer inferPolyglotHttpStatus(String method, String window) {

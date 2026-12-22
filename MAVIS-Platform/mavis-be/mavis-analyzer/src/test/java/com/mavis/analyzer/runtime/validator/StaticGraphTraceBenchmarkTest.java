@@ -35,17 +35,20 @@ class StaticGraphTraceBenchmarkTest {
         String raw = System.getProperty("mavis.audit.hypermeshRepo", "");
         Assumptions.assumeTrue(!raw.isBlank() && Files.isDirectory(Paths.get(raw)), "Set -Dmavis.audit.hypermeshRepo to run trace benchmark");
         Path repo = Paths.get(raw);
-        Set<String> observedTracePairs = new LinkedHashSet<>();
+        java.util.List<JsonNode> snapshots = new java.util.ArrayList<>();
         try (var in = StaticGraphTraceBenchmarkTest.class.getResourceAsStream("/audit/hypermesh-observed-trace-pairs.json")) {
             if (in != null) {
-                JsonNode pairs = new ObjectMapper().readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8)).path("observedPairs");
-                pairs.forEach(node -> observedTracePairs.add(node.asText()));
+                JsonNode root = new ObjectMapper().readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                root.path("snapshots").forEach(snapshots::add);
             }
         }
-        if (observedTracePairs.isEmpty()) observedTracePairs.addAll(Set.of(
-                "api-gateway->auth-service", "api-gateway->cart-service", "api-gateway->catalog-service", "api-gateway->order-service",
-                "cart-service->inventory-service", "cart-service->pricing-service", "catalog-service->inventory-service", "catalog-service->pricing-service",
-                "order-service->auth-service", "order-service->inventory-service", "order-service->notification-worker", "order-service->payment-service", "order-service->pricing-service"));
+        if (snapshots.isEmpty()) {
+            snapshots.add(new ObjectMapper().createObjectNode().put("id", "final-snapshot").put("phase", "final-snapshot")
+                    .set("observedPairs", new ObjectMapper().valueToTree(java.util.List.of(
+                            "api-gateway->auth-service", "api-gateway->cart-service", "api-gateway->catalog-service", "api-gateway->order-service",
+                            "cart-service->inventory-service", "cart-service->pricing-service", "catalog-service->inventory-service", "catalog-service->pricing-service",
+                            "order-service->auth-service", "order-service->inventory-service", "order-service->notification-worker", "order-service->payment-service", "order-service->pricing-service"))));
+        }
         Set<String> allDeclared = new LinkedHashSet<>();
         Set<String> gatewayRouteLike = new LinkedHashSet<>();
         Set<String> meshRuntimeDeclared = new LinkedHashSet<>();
@@ -85,30 +88,52 @@ class StaticGraphTraceBenchmarkTest {
             }
         }
 
-        int tpAll = (int) observedTracePairs.stream().filter(allDeclared::contains).count();
-        int tpGateway = (int) observedTracePairs.stream().filter(gatewayRouteLike::contains).count();
+        Set<String> unionObserved = new LinkedHashSet<>();
+        int totalObservations = 0, totalTp = 0, totalGatewayTp = 0;
+        StringBuilder report = new StringBuilder("\nSTATIC-GRAPH-VS-TRACE-BENCHMARK (production HyperMesh trace snapshots)\n");
+        report.append(String.format(Locale.ROOT,
+                "declaredStaticDependencies=%d meshRuntimeDeclarations=%d gatewayHttpProofLike=%d snapshots=%d%n",
+                allDeclared.size(), meshRuntimeDeclared.size(), gatewayRouteLike.size(), snapshots.size()));
+        for (JsonNode snap : snapshots) {
+            Set<String> observed = new LinkedHashSet<>();
+            snap.path("observedPairs").forEach(n -> observed.add(n.asText()));
+            unionObserved.addAll(observed);
+            int snapTp = (int) observed.stream().filter(allDeclared::contains).count();
+            int snapGatewayTp = (int) observed.stream().filter(gatewayRouteLike::contains).count();
+            totalObservations += observed.size();
+            totalTp += snapTp;
+            totalGatewayTp += snapGatewayTp;
+            report.append(String.format(Locale.ROOT,
+                    "snapshot=%s phase=%s observedPairs=%d declaredRecall=%.3f traceCoverageOfDeclared=%.3f gatewayLayerRecall=%.3f%n",
+                    snap.path("id").asText(), snap.path("phase").asText(), observed.size(),
+                    snapTp / (double) observed.size(), snapTp / (double) allDeclared.size(), snapGatewayTp / (double) observed.size()));
+            assertThat(observed).as("snapshot " + snap.path("id").asText() + " must be covered by declared static deps").allMatch(allDeclared::contains);
+        }
         Set<String> unobservedDeclared = new LinkedHashSet<>(allDeclared);
-        unobservedDeclared.removeAll(observedTracePairs);
-        double declaredRecall = tpAll / (double) observedTracePairs.size();
-        double declaredPrecisionAgainstTrace = allDeclared.isEmpty() ? 1.0 : tpAll / (double) allDeclared.size();
-        double gatewayHttpProofRecall = tpGateway / (double) observedTracePairs.size();
-        StringBuilder report = new StringBuilder("\nSTATIC-GRAPH-VS-TRACE-BENCHMARK (production HyperMesh trace)\n");
+        unobservedDeclared.removeAll(unionObserved);
+        int unionTp = (int) unionObserved.stream().filter(allDeclared::contains).count();
+        int unionGatewayTp = (int) unionObserved.stream().filter(gatewayRouteLike::contains).count();
+        double declaredRecall = unionTp / (double) unionObserved.size();
+        double traceCoverageOfDeclared = unionTp / (double) allDeclared.size();
+        double aggregateObservationRecall = totalTp / (double) totalObservations;
+        double gatewayRecall = unionGatewayTp / (double) unionObserved.size();
         report.append(String.format(Locale.ROOT,
-                "observedTracePairs=%d declaredStaticDependencies=%d meshRuntimeDeclarations=%d gatewayRouteLikeHttpProofs=%d%n",
-                observedTracePairs.size(), allDeclared.size(), meshRuntimeDeclared.size(), gatewayRouteLike.size()));
+                "uniqueObservedPairs=%d pairObservations=%d declaredRecallUnique=%.3f declaredRecallObservations=%.3f traceCoverageOfDeclared=%.3f%n",
+                unionObserved.size(), totalObservations, declaredRecall, aggregateObservationRecall, traceCoverageOfDeclared));
         report.append(String.format(Locale.ROOT,
-                "declaredAll: recallOfObserved=%.3f traceCoverageOfDeclared=%.3f tp=%d unobservedDeclared=%s%n",
-                declaredRecall, declaredPrecisionAgainstTrace, tpAll, unobservedDeclared));
-        report.append(String.format(Locale.ROOT,
-                "gatewayHttpRouteLayerOnly: recallOfObserved=%.3f tp=%d (remaining %d pairs are env CONFIGURED_ENDPOINT/custom runtime calls, not HTTP proof)%n",
-                gatewayHttpProofRecall, tpGateway, observedTracePairs.size() - tpGateway));
+                "unobservedDeclared=%s%ngatewayHttpRouteLayerOnly: recallUnique=%.3f tp=%d of %d unique pairs%n",
+                unobservedDeclared, gatewayRecall, unionGatewayTp, unionObserved.size()));
         System.out.print(report);
 
-        assertThat(allDeclared).as(report.toString()).containsAll(observedTracePairs);
+        assertThat(allDeclared).as(report.toString()).containsAll(unionObserved);
+        assertThat(unionObserved).as(report.toString()).hasSize(13);
+        assertThat(snapshots).as(report.toString()).hasSize(3);
+        assertThat(totalObservations).as(report.toString()).isEqualTo(36);
         assertThat(declaredRecall).as(report.toString()).isEqualTo(1.0);
+        assertThat(aggregateObservationRecall).as(report.toString()).isEqualTo(1.0);
         assertThat(allDeclared.size()).isEqualTo(18);
-        assertThat(tpGateway).as(report.toString()).isEqualTo(4);
-        assertThat(gatewayHttpProofRecall).as(report.toString()).isEqualTo(4.0 / 13.0);
+        assertThat(unionGatewayTp).as(report.toString()).isEqualTo(4);
+        assertThat(gatewayRecall).as(report.toString()).isEqualTo(4.0 / 13.0);
         assertThat(meshRuntimeDeclared).isNotEmpty();
     }
 }

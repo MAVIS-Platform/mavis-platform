@@ -12,6 +12,7 @@ import com.mavis.analyzer.runtime.dto.PreflightCheckResponseDTO.DetectedEndpoint
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -138,4 +139,71 @@ class RealRepositoryScannerBenchmarkTest {
         boolean multipartParam = (parameters.contains("MultipartFile") || parameters.contains("@RequestPart")) && !parameters.contains("@RequestBody");
         return explicitMultipart || multipartParam;
     }
+    @Test
+    void comparesScannerAgainstRealCSharpAndNestRepositoryManifests() throws Exception {
+        String csharpRaw = System.getProperty("mavis.audit.csharpRepo", "");
+        String nestRaw = System.getProperty("mavis.audit.nestRepo", "");
+        Assumptions.assumeTrue((!csharpRaw.isBlank() && Files.isDirectory(Paths.get(csharpRaw)))
+                || (!nestRaw.isBlank() && Files.isDirectory(Paths.get(nestRaw))),
+                "Set -Dmavis.audit.csharpRepo and/or -Dmavis.audit.nestRepo to run C#/Nest real-repo benchmark");
+        StringBuilder report = new StringBuilder("\nREAL-REPOSITORY-CSHARP-NEST-BENCHMARK\n");
+        int allTp = 0, allFp = 0, allTruth = 0, allFound = 0;
+        if (!csharpRaw.isBlank() && Files.isDirectory(Paths.get(csharpRaw))) {
+            int[] m = compareManifest(Paths.get(csharpRaw), "/audit/northwind-traders-routes.txt", "NorthwindTraders (ASP.NET Core)", report);
+            allTp += m[0]; allFp += m[1]; allTruth += m[2]; allFound += m[3];
+        }
+        if (!nestRaw.isBlank() && Files.isDirectory(Paths.get(nestRaw))) {
+            int[] m = compareManifest(Paths.get(nestRaw), "/audit/nestjs-realworld-routes.txt", "nestjs-realworld", report);
+            allTp += m[0]; allFp += m[1]; allTruth += m[2]; allFound += m[3];
+        }
+        double precision = allFound == 0 ? 1.0 : allTp / (double) allFound;
+        double recall = allTruth == 0 ? 1.0 : allTp / (double) allTruth;
+        report.append(String.format(Locale.ROOT, "aggregate truth=%d found=%d tp=%d fp=%d precision=%.3f recall=%.3f%n",
+                allTruth, allFound, allTp, allFp, precision, recall));
+        System.out.print(report);
+        assertThat(allTruth).as(report.toString()).isGreaterThan(0);
+        assertThat(precision).as(report.toString()).isGreaterThanOrEqualTo(0.95);
+        assertThat(recall).as(report.toString()).isGreaterThanOrEqualTo(0.95);
+    }
+
+    private static int[] compareManifest(Path repo, String resource, String label, StringBuilder report) throws Exception {
+        Set<String> truth = new LinkedHashSet<>();
+        try (var in = RealRepositoryScannerBenchmarkTest.class.getResourceAsStream(resource)) {
+            if (in != null) {
+                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\R")) {
+                    String t = line.trim().toLowerCase(Locale.ROOT);
+                    if (!t.isEmpty()) truth.add(t);
+                }
+            }
+        }
+        PreflightCheckResponseDTO dto = PreflightCheckResponseDTO.builder().build();
+        new ComposePreflightValidator().inspectSnapshotSource(repo, dto);
+        Set<String> found = new LinkedHashSet<>();
+        Map<String, String> sourceByRoute = new LinkedHashMap<>();
+        for (DetectedEndpointDTO ep : dto.getDetectedEndpoints()) {
+            String path = ep.getPath() == null ? "" : ep.getPath().split("\\?", 2)[0];
+            String route = (ep.getMethod() + " " + path).toLowerCase(Locale.ROOT);
+            found.add(route);
+            sourceByRoute.putIfAbsent(route, ep.getSource());
+        }
+        int tp = (int) truth.stream().filter(found::contains).count();
+        int fp = (int) found.stream().filter(x -> !truth.contains(x)).count();
+        double precision = found.isEmpty() ? 1.0 : tp / (double) found.size();
+        double recall = truth.isEmpty() ? 1.0 : tp / (double) truth.size();
+        report.append(String.format(Locale.ROOT,
+                "repo=%s manifestRoutes=%d scannerRoutes=%d tp=%d fp=%d precision=%.3f recall=%.3f%n",
+                label, truth.size(), found.size(), tp, fp, precision, recall));
+        Set<String> scannerOnly = new LinkedHashSet<>(found);
+        scannerOnly.removeAll(truth);
+        if (!scannerOnly.isEmpty()) {
+            report.append("  scannerOnly=");
+            for (String route : scannerOnly) report.append(route).append(" [").append(sourceByRoute.get(route)).append("] ");
+            report.append("\n");
+        }
+        Set<String> manifestOnly = new LinkedHashSet<>(truth);
+        manifestOnly.removeAll(found);
+        if (!manifestOnly.isEmpty()) report.append("  manifestOnly=").append(manifestOnly).append("\n");
+        return new int[]{tp, fp, truth.size(), found.size()};
+    }
+
 }

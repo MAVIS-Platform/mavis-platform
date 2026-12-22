@@ -2,40 +2,47 @@
 
 Date: 2026-12-22 (Asia/Saigon)
 
-This document records the original audit follow-up and the second-round improvements for scanner recall, real-repository benchmarking and static-graph-versus-trace measurement.
+This document records the three audit follow-up rounds: provenance/grounding, scanner recall, and finally NestJS runtime-env resolution, real C#/NestJS repo benchmarks and multi-window trace benchmarking.
 
-## 1. Scanner recall improvements
+## 1. Scanner recall and precision improvements
 
 Changes in `ComposePreflightValidator`:
 
-- Two-pass source fact collection (`SourceMappingFacts`) over all Java/C# source files before endpoint extraction:
-  - Java string constants (`static final String ... = "literal"` and concatenations) across files, including `Class.CONSTANT` references.
-  - Composed Spring annotations: custom `@interface` declarations meta-annotated with `@GetMapping/@PostMapping/@PutMapping/@DeleteMapping/@PatchMapping/@RequestMapping`, including usage arguments or default value.
-  - Interface method mappings inherited by Spring controllers via `implements` (literal annotations on the interface method combined with controller/interface base path).
-  - C# `const string` attribute expressions and `MapControllerRoute` conventional routes for controllers without `[Route]`.
-- Multiple class-level `@RequestMapping({"/a", "/b"})` base paths are now expanded for every method.
-- Spring annotation argument parsing handles named/positional `value`/`path`, arrays of paths and constant concatenation.
-- Unresolvable/dynamic expressions (for example `@Get(process.env.PATH)`, unknown constants, property placeholders) are still skipped instead of guessed; unknown paths never become fabricated endpoints.
-- Java controller scan still requires `@RestController`/`@Controller` to avoid turning annotation declarations/interfaces into endpoints.
+- Two-pass source fact collection (`SourceMappingFacts`):
+  - Java string constants and concatenations across files (`Class.CONSTANT`).
+  - Composed Spring annotations (`@interface` meta-annotated with `@GetMapping` etc.).
+  - Interface method mappings inherited through `implements`.
+  - Multiple class-level `@RequestMapping({"/a", "/b"})` base paths.
+  - C# `const string` attribute expressions, inherited base-controller `[Route]` templates, and `[action]` token expansion using the action method name.
+  - C# conventional routes from `MapControllerRoute` for controllers without `[Route]`; attribute-routed actions are excluded even when the route template contains braces inside attribute strings.
+  - **NestJS runtime-env routes**: `process.env.NAME` is resolved when:
+    - `NAME` is declared in a repo `.env` / `.env.example` file (service-scoped or root), or
+    - a service's `docker-compose*.yml` `environment:` provides a literal value, or
+    - the expression has an explicit fallback such as `process.env.NAME ?? '/status'`, `process.env.NAME || FALLBACK_CONST` (TS `const` values supported).
+    - An undeclared external env var with no fallback is still skipped — never guessed.
+- Express/FastAPI/Gin route regex now requires a word boundary before `app/router/r/group`, fixing a real false positive where Angular e2e `browser.get('/')` became `GET /`.
+- Unresolvable/dynamic expressions continue to produce no endpoint; unknown constants never yield a partial fabricated route.
 
 ## 2. Fixture scanner benchmark
 
 Test: `StaticEndpointScannerAuditBenchmarkTest`
 
-| Repository shape | Ground truth captured | Found | False positives | Recall |
+| Repository shape | Ground truth captured | Found | FP | Recall |
 |---|---:|---:|---:|---:|
-| order-service (Spring: direct, composed, inherited, constant concat, multi-path) | 11 | 11 | 0 | 100% |
-| inventory-service (ASP.NET Core: attributes, const concat, conventional routes) | 6 | 6 | 0 | 100% |
-| checkout-service (NestJS: direct routes) | 2 | 2 | 0 | 100% |
-| **Aggregate** | **19** | **19** | **0** | **100%** |
+| order-service (Spring: direct, composed, inherited, constants, multi-path) | 11 | 11 | 0 | 100% |
+| inventory-service (ASP.NET Core: attributes, constants, conventional) | 6 | 6 | 0 | 100% |
+| checkout-service (NestJS: direct, `.env`, compose env, fallback, TS const) | 5 | 5 | 0 | 100% |
+| **Aggregate supported** | **22** | **22** | **0** | **100%** |
 
-- Precision = **1.000**; supported-scope recall = **1.000**.
-- Full ground truth adds one intentionally unresolved Nest runtime-env route: `@Get(process.env.PATH)` → **19/20 = 0.950**.
-- Negative check: an unknown constant expression `@GetMapping(UnknownPaths.BASE + "/ghost")` produces **no** fabricated route.
+- Precision **1.000**, supported recall **1.000**.
+- Full ground truth adds the intentionally unresolved `process.env.PATH` with no repo declaration/fallback: **22/23 = 0.957**.
+- Negative check: `UnknownPaths.BASE + "/ghost"` produces no endpoint.
 
-## 3. Large real-repository scanner benchmark
+## 3. Real-repository benchmarks
 
-Test (optional, skipped in CI unless property is supplied): `RealRepositoryScannerBenchmarkTest`
+### 3a. Java Spring real repositories (AST ground truth)
+
+Test: `RealRepositoryScannerBenchmarkTest` (optional; skipped when audit properties are absent)
 
 Command:
 
@@ -45,23 +52,66 @@ Command:
   "-Dmavis.audit.repos=C:/.../Moc-Huong-Shop;C:/.../mavis-hypermesh-enterprise;C:/.../mavis-commerce-seed" test
 ```
 
-Ground truth: independent JavaParser AST extraction (language level JAVA_17) using `SpringHttpMappings`, excluding binary multipart-only upload routes because the scanner intentionally excludes them from JSON scenario candidates; query strings are normalized for route comparison.
+Ground truth: independent JavaParser AST extraction (JAVA_17) using `SpringHttpMappings`; binary multipart-only upload routes excluded because scanner intentionally excludes them from JSON scenarios; query strings normalized.
 
 | Real repository | AST routes | Scanner routes | TP | FP | FN | Precision | Recall |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `Moc-Huong-Shop` (237 Java files, 17 controllers) | 100 | 100 | 100 | 0 | 0 | 1.000 | 1.000 |
-| `mavis-hypermesh-enterprise` (10 Spring controllers) | 23 | 23 | 23 | 0 | 0 | 1.000 | 1.000 |
-| `mavis-commerce-seed` (4 controllers) | 15 | 15 | 15 | 0 | 0 | 1.000 | 1.000 |
+| `Moc-Huong-Shop` (237 Java, 17 controllers) | 100 | 100 | 100 | 0 | 0 | 1.000 | 1.000 |
+| `mavis-hypermesh-enterprise` | 23 | 23 | 23 | 0 | 0 | 1.000 | 1.000 |
+| `mavis-commerce-seed` | 15 | 15 | 15 | 0 | 0 | 1.000 | 1.000 |
 | **Aggregate** | **138** | **138** | **138** | **0** | **0** | **1.000** | **1.000** |
 
-During this real-repo run the first pass surfaced and fixed two real gaps: multiple class-level `@RequestMapping` base paths and correct Spring multipart/constant handling; the final run is 138/138.
+### 3b. Real C# and NestJS repositories
+
+Public pinned repositories cloned only for the benchmark (not vendored):
+
+- ASP.NET Core: `jasontaylordev/NorthwindTraders` @ `647fafc87c4c34bcb9fc67a08db422a3018a0cab`
+- NestJS: `lujakob/nestjs-realworld-example-app` @ `c1c2cc4e448b279ff083272df1ac50d20c3304fa`
+
+Ground truth manifests committed under `src/test/resources/audit/`:
+
+- `northwind-traders-routes.txt` — 19 routes audited from controllers/build/Startup: inherited base route `api/[controller]/[action]`, all five controllers, OIDC route, and `[action]` expansion.
+- `nestjs-realworld-routes.txt` — 21 routes generated independently with the TypeScript compiler AST (decorator extraction, colon params normalized to `{param}`).
+
+Command:
+
+```
+./mvnw.cmd -B -ntp -pl mavis-analyzer -am -Dtest=RealRepositoryScannerBenchmarkTest \
+  -Dsurefire.failIfNoSpecifiedTests=false \
+  "-Dmavis.audit.csharpRepo=C:/.../NorthwindTraders" \
+  "-Dmavis.audit.nestRepo=C:/.../nestjs-realworld" test
+```
+
+| Real repository | Manifest routes | Scanner routes | TP | FP | FN | Precision | Recall |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| NorthwindTraders (ASP.NET Core, inherited `[Route]` + `[action]`) | 19 | 19 | 19 | 0 | 0 | 1.000 | 1.000 |
+| nestjs-realworld (NestJS TypeScript) | 21 | 21 | 21 | 0 | 0 | 1.000 | 1.000 |
+| **Aggregate C#/Nest** | **40** | **40** | **40** | **0** | **0** | **1.000** | **1.000** |
+
+**All real repositories combined (Java + C# + Nest): 178/178 routes, precision 1.000, recall 1.000.**
+
+During these real runs:
+- Northwind exposed inherited base-controller route templates and `[action]` tokens, plus an attribute-routing false positive from the conventional route fallback; all fixed.
+- Northwind also exposed `browser.get('/')` being mistaken for an Express route; the boundary lookbehind fixed it.
+- NestJS exposed `process.env` route usage; static env/fallback/compose resolution implemented (see §1).
 
 ## 4. Static graph versus real trace benchmark
 
-Test (optional, skipped in CI unless property is supplied): `StaticGraphTraceBenchmarkTest`
+Test: `StaticGraphTraceBenchmarkTest`
 Fixture: `src/test/resources/audit/hypermesh-observed-trace-pairs.json`
 
-Provenance of trace ground truth: recorded production Studio telemetry from `state-before-capture.json` (project `34853db3-df3a-4186-84df-a5494269cd41`, session `a1d7a023-b0ac-473c-abb0-9581ff8fbb94`, 10 services). The fixture contains the **13 observed service-to-service pairs** from `serviceGraph` + `interactions`, excluding external `user -> *` callers and the unresolved `order-service -> unknown` target.
+Fixture provenance: recorded production telemetry from `state-before-capture.json` (project `34853db3-df3a-4186-84df-a5494269cd41`, session `a1d7a023-b0ac-473c-abb0-9581ff8fbb94`, 10 services). Three real telemetry snapshots/phases are included:
+
+| Trace snapshot | Phase | Observed S2S pairs | Declared recall | Trace coverage of declared | Gateway HTTP-proof layer recall |
+|---|---|---:|---:|---:|---:|
+| `telemetry-history-03` | early baseline | 11 | 1.000 | 0.611 | 0.273 |
+| `telemetry-history-05` | restored baseline | 12 | 1.000 | 0.667 | 0.333 |
+| `state-before-capture` | final snapshot | 13 | 1.000 | 0.722 | 0.308 |
+| **Unique / aggregate** | all windows | **13 unique / 36 observations** | **1.000** | **0.722** | **0.308** |
+
+Static dependency extraction: Compose service URL environment declarations + custom `MeshRuntime.DownstreamCall` literals per service. Result: **18 declared static/config dependencies**, capturing **all 13 unique observed trace pairs and all 36 pair observations** (recall 1.000). Five declared edges were not exercised in these windows: `cart->catalog`, `payment->auth`, `payment->fraud`, `payment->notification`, `order->cart`.
+
+The HTTP-proof-like gateway layer (`GATEWAY_ROUTE`) contains only 4 of 13 unique observed pairs (0.308 recall): the remaining 9 are `CONFIGURED_ENDPOINT` declarations or custom runtime calls, not Feign/RestTemplate proof. This quantifies why static/config arrows must remain visually distinct from proven HTTP calls.
 
 Command:
 
@@ -71,31 +121,20 @@ Command:
   "-Dmavis.audit.hypermeshRepo=C:/.../mavis-hypermesh-enterprise" test
 ```
 
-Measured result on the real HyperMesh source versus recorded production trace:
-
-| Lens | Edges | Recall of observed trace pairs | Trace coverage of declared edges |
-|---|---:|---:|---:|
-| Declared static/config dependencies (Compose service URLs + `MeshRuntime.DownstreamCall`) | 18 | **13/13 = 1.000** | **13/18 = 0.722** |
-| Gateway `GATEWAY_ROUTE` / HTTP-proof-like layer only | 4 | **4/13 = 0.308** | — |
-
-- All 13 observed trace pairs are represented in declared config/dependency edges: **no observed runtime call was missing from declared static dependencies**.
-- Five declared edges were not exercised in that recorded trace: `cart-service->catalog-service`, `payment-service->auth-service`, `payment-service->fraud-service`, `payment-service->notification-worker`, `order-service->cart-service`. The payment service was stopped during part of that scenario, so unobserved is not equivalent to false.
-- Only 4 of the 13 observed pairs are in the HTTP-proof-like gateway route layer. The remaining 9 are `CONFIGURED_ENDPOINT` declarations (Compose env URLs) or custom `MeshRuntime.DownstreamCall` calls that GraphBuilder does not treat as Feign/RestTemplate proof. This quantifies the earlier audit finding: static gray/config edges must not be presented as proven HTTP calls.
-
 ## 5. AI grounding and manual scenarios
 
-- `RuntimePlanningService` rejects AI-generated steps that do not match the full repository endpoint pool; summary records rejected count. Existing AI/static test coverage passes.
-- Manual scenario steps remain user-authored and syntactically validated; in Studio endpoint options a scenario step is marked repo-verified only when its canonical route matches a scanned `detectedEndpoints` entry. Legacy profiles without any detected endpoint list keep the compatibility fallback.
+- `RuntimePlanningService` rejects AI steps not matching the full repo endpoint pool; summary records rejected count.
+- Manual scenario steps remain user-authored and syntactically validated; Studio endpoint options mark a scenario step repo-verified only when its canonical route matches scanned `detectedEndpoints`. Legacy profiles without a detected list keep compatibility fallback.
 
-## 6. Verification performed
+## 6. Verification summary
 
-- Analyzer focused suite: `StaticEndpointScannerAuditBenchmarkTest`, `ComposePreflightValidatorAutoConfigTest`, `RuntimePlanningServiceTest`, `RealRepositoryScannerBenchmarkTest`, `StaticGraphTraceBenchmarkTest` — **62 tests, 0 failures** when audit properties point to the local real repos (39 planning + 20 preflight auto-config + 1 fixture benchmark + 1 real-repo benchmark + 1 trace benchmark).
-- Frontend: unchanged since 187b0778; prior round full suite 743/743 and typecheck/build passed. This round only changes backend scanner/tests/docs.
-- CI skips the two optional real-repo/trace tests when their audit system properties are absent (verified: 2 tests skipped, build success); the fixture benchmark always runs.
+- Focused analyzer suite: fixture benchmark + preflight auto-config + RuntimePlanning + optional real-repo (Java/C#/Nest) + multi-window trace benchmark: **63 tests, 0 failures** with all audit properties supplied.
+- Optional real-repo/trace tests skip cleanly without properties.
+- Prior frontend round unchanged; full frontend suite 743/743 and typecheck/build passed previously.
 
 ## 7. Remaining boundaries
 
-- NestJS runtime environment routes (`@Get(process.env.PATH)`) cannot be known statically and stay a deliberate recall gap; unknown constants never produce fabricated routes.
-- Real-repo ground truth is Java Spring AST only; C#/Nest real repos were not available beyond fixture coverage.
-- Trace benchmark covers one recorded 10-service trace; declared static/config dependencies capture all observed pairs, but the HTTP-proof layer alone covers only gateway routes (4/13). A multi-trace corpus would be needed for broad precision claims.
-- Multipart-only binary uploads are intentionally outside JSON scenario endpoint candidates and excluded from both sides of the real-repo benchmark.
+- An undeclared external `process.env.X` with no repo env file, compose value or fallback cannot be known statically and is intentionally skipped.
+- Real-repo C#/Nest ground truth uses pinned public manifests (Nest generated via TypeScript AST; Northwind audited from routes); Java ground truth is AST-based.
+- Trace corpus now has three real production windows across baseline/restored/final phases but all from one recorded HyperMesh session/repo; multi-repo trace coverage would require additional recorded sessions.
+- Multipart-only upload routes are intentionally outside JSON scenario candidates and excluded from scanner recall counts.
