@@ -57,8 +57,24 @@ function diffPng(actualBuf, expectedBuf, tolerance = 28) {
 function pct(values, p) { if (!values.length) return null; const s = [...values].sort((x, y) => x - y); return Number(s[Math.min(s.length - 1, Math.floor(s.length * p))].toFixed(1)); }
 (async () => {
   const { chromium } = require("playwright");
+  const BASE = "https://maviss.site", WS = new URL(url).searchParams.get("workspace"), LAB = new URL(url).searchParams.get("assignment");
+  const lr = await fetch(BASE + "/api/backend/auth/login", { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ email, password }) });
+  assert.equal(lr.status, 200, "login failed");
+  const cookieHeader = (lr.headers.getSetCookie ? lr.headers.getSetCookie() : []).map((c) => c.split(";")[0]).join("; ");
+  const api = async (method, path, body) => { const r = await fetch(BASE + path, { method, headers: { cookie: cookieHeader, "content-type": "application/json", origin: BASE }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
+  const sr = await api("POST", "/api/backend/workspaces/" + WS + "/course-labs/" + LAB + "/studio-sessions", {});
+  let sid = sr.json?.data?.id || sr.json?.data?.sessionId;
+  assert.ok(sid, "API did not create a Studio session");
+  let live = false;
+  for (let i = 0; i < 150 && !live; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    const st = await api("GET", "/api/mavis/studioState?input=" + encodeURIComponent(JSON.stringify({ sessionId: sid })));
+    live = /RUNNING/i.test(st.json?.executionStatus || st.json?.data?.executionStatus || "");
+  }
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addCookies(cookieHeader.split("; ").map((pair) => { const [name, ...rest] = pair.split("="); return { name, value: rest.join("="), domain: "maviss.site", path: "/" }; }));
+  const page = await context.newPage();
   await page.addInitScript(() => {
     window.__studioBench = { eventTimes: [], frames: [] };
     const Native = window.EventSource;
@@ -71,30 +87,10 @@ function pct(values, p) { if (!values.length) return null; const s = [...values]
     const loop = (t) => { window.__studioBench.frames.push(t); requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   });
-  let sid = null;
   try {
-    await page.goto("https://maviss.site/login", { waitUntil: "domcontentloaded", timeout: 60000 });
-    await page.waitForTimeout(1200);
-    if (/\/login/.test(page.url())) {
-      await page.locator("#login-email").fill(email); await page.locator("#login-password").fill(password);
-      await page.waitForTimeout(250); await page.locator("button[type=submit]").first().click();
-      await page.waitForFunction(() => !location.pathname.startsWith("/login"), { timeout: 30000 }).catch(() => {});
-      await page.waitForTimeout(1200);
-    }
-    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 }); await page.waitForTimeout(1200);
-    let clicked = false;
-    for (let i = 0; i < 55; i++) {
-      if (/[?&]session=[0-9a-f-]{36}/.test(page.url())) break;
-      if (!clicked) {
-        const b = page.locator('[data-testid="drawer-run-docker-btn"]');
-        if (await b.count().catch(() => 0)) { await b.first().click({ timeout: 5000 }).catch(() => {}); clicked = true; log("clicked Run from drawer"); }
-        else { const rb = page.getByRole("button", { name: /^Run( Docker)?$/ }).first(); if (await rb.count().catch(() => 0)) { await rb.click({ timeout: 5000 }).catch(() => {}); clicked = true; log("clicked Run"); } }
-      }
-      await page.waitForTimeout(1000);
-    }
     function log(msg) { const line = "[" + new Date().toISOString().slice(11, 23) + "] " + msg; console.log(line); fs.appendFileSync(path.join(out, "log.txt"), line + "\n"); }
-    sid = new URL(page.url()).searchParams.get("session");
-    assert.ok(sid, "Studio session did not start: " + page.url());
+    log("API session LIVE " + sid);
+    await page.goto(url + (url.includes("?") ? "&" : "?") + "session=" + encodeURIComponent(sid), { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.waitForFunction(() => /\bLIVE\b/.test((document.body.innerText || "").slice(0, 500)), null, { timeout: 180000 });
     await page.waitForSelector("canvas", { timeout: 30000 }); await page.waitForTimeout(20000);
     const clip = { x: 0, y: 50, width: 1216, height: 590 };
