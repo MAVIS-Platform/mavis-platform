@@ -610,7 +610,7 @@ export function StudioSnapshotPreviewCard({
                 <img
                   src={imageSrc}
                   alt={`Studio Snapshot #${index + 1}`}
-                  className="max-h-full max-w-full rounded-lg object-contain"
+                  className="block max-h-[calc(94vh-116px)] w-auto max-w-full rounded-lg object-contain"
                 />
               </div>
             </div>

@@ -4940,9 +4940,9 @@ test("Snapshot context focus follows selectedService, reserves HUD safe zone, an
   assert.ok(threeSrc.includes("fitCaptureCameraToSafeZone("));
   assert.ok(threeSrc.includes("if (options?.clipY !== undefined && options.clipY > 0 && anchorY < boundsY - 6)"));
 
-  // Lightbox modals constrain images with max-h-full + overflow-hidden so flex items-center never clips top HUD.
+  // Lightbox modals constrain images with explicit viewport-safe calc height + overflow-hidden so flex items-center never clips top HUD.
   assert.ok(runtimeEvidence.includes('className="flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#070b14] p-3"'));
-  assert.ok(runtimeEvidence.includes('className="max-h-full max-w-full rounded-lg object-contain"'));
+  assert.ok(runtimeEvidence.includes('className="block max-h-[calc(94vh-116px)] w-auto max-w-full rounded-lg object-contain"'));
   assert.ok(!runtimeEvidence.includes("max-h-[84vh]"));
-  assert.ok(subEvidence.includes('className="max-h-full max-w-full rounded-lg border object-contain"'));
+  assert.ok(subEvidence.includes('className="block max-h-[calc(92vh-148px)] w-auto max-w-full rounded-lg border object-contain"'));
 });

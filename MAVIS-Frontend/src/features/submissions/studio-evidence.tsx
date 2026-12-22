@@ -1385,7 +1385,7 @@ export function StudioSubmissionEvidence({
               <img
                 src={lightbox.src}
                 alt={lightbox.title}
-                className="max-h-full max-w-full rounded-lg border object-contain"
+                className="block max-h-[calc(92vh-148px)] w-auto max-w-full rounded-lg border object-contain"
               />
             </div>
             {lightbox.note && (
