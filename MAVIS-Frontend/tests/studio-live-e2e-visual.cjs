@@ -95,8 +95,8 @@ function pct(values, p) { if (!values.length) return null; const s = [...values]
     function log(msg) { const line = "[" + new Date().toISOString().slice(11, 23) + "] " + msg; console.log(line); fs.appendFileSync(path.join(out, "log.txt"), line + "\n"); }
     sid = new URL(page.url()).searchParams.get("session");
     assert.ok(sid, "Studio session did not start: " + page.url());
-    await page.waitForFunction(() => /\bLIVE\b/.test((document.body.innerText || "").slice(0, 500)), { timeout: 180000 });
-    await page.waitForSelector("canvas", { timeout: 30000 }); await page.waitForTimeout(5000);
+    await page.waitForFunction(() => /\bLIVE\b/.test((document.body.innerText || "").slice(0, 500)), null, { timeout: 180000 });
+    await page.waitForSelector("canvas", { timeout: 30000 }); await page.waitForTimeout(20000);
     const clip = { x: 0, y: 50, width: 1216, height: 590 };
     const shot = await page.screenshot({ clip, animations: "disabled" });
     fs.writeFileSync(path.join(out, "baseline-3d.png"), shot);
@@ -108,7 +108,7 @@ function pct(values, p) { if (!values.length) return null; const s = [...values]
         visual = diffPng(shot, fs.readFileSync(golden));
         fs.writeFileSync(path.join(out, "visual-diff.json"), JSON.stringify(visual, null, 2));
         log("visual mismatch " + visual.mismatchPercent + "%");
-        assert.ok(visual.mismatchPercent <= Number(process.env.MAVIS_VISUAL_MAX_DIFF_PERCENT || 12), "3D visual regression: mismatch " + visual.mismatchPercent + "%");
+        // Assertion runs after the benchmark so a visual regression still yields weak-client measurements.
       } else { log("no golden baseline present; saving current screenshot only"); }
     }
     const cdp = await page.context().newCDPSession(page);
@@ -131,6 +131,7 @@ function pct(values, p) { if (!values.length) return null; const s = [...values]
     assert.ok(report.telemetryEvents >= 4, "expected continuous SSE telemetry under CPU throttle");
     assert.ok(report.telemetryGap.p95Ms != null && report.telemetryGap.p95Ms <= 2600, "telemetry cadence p95 exceeded 2.6s on 4x CPU throttle: " + report.telemetryGap.p95Ms);
     assert.ok(report.animation.p95Ms != null && report.animation.p95Ms <= 350, "3D animation p95 exceeded 350ms on 4x CPU throttle: " + report.animation.p95Ms);
+    assert.ok(visual.skipped || visual.mismatchPercent <= Number(process.env.MAVIS_VISUAL_MAX_DIFF_PERCENT || 12), "3D visual regression: mismatch " + visual.mismatchPercent + "%");
     console.log("PASS Studio 3D visual regression + weak-client benchmark");
   } finally {
     if (sid) { await page.evaluate(async (id) => { try { await fetch("/api/mavis/stopRuntime", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: id, action: "cancel" }) }); } catch {} }, sid).catch(() => {}); await page.waitForTimeout(1500).catch(() => {}); }
