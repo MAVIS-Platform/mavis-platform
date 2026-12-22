@@ -2033,7 +2033,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             {
                 var forced = _forceTraceRefresh;
                 var now = Stopwatch.GetTimestamp();
-                if (forced || _lastLiveTrace is null || now >= nextDue)
+                if (forced || now >= nextDue)
                 {
                     _forceTraceRefresh = false;
                     var trace = await ReadTraceEvidenceAsync(ct, live: true);
