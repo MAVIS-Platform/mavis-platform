@@ -50,6 +50,7 @@ const {
   isVerifiedStaticStudioEdge,
   mergeStaticStudioEdgeProvenance,
   normalizeRejectedStepRoutes,
+  normalizedAdjustedStepCount,
   parseScenarioGroundingSummary,
   resolveScenarioGroundingRejection,
   partitionStaticStudioEdges,
@@ -384,6 +385,47 @@ test("Structured grounding fields win over summary parsing; fallback stays factu
   const empty = resolveScenarioGroundingRejection({ rejectedStepCount: 0, rejectedSteps: [], summary: "All steps grounded." });
   assert.equal(empty.structured, true);
   assert.equal(empty.rejectedStepCount, 0);
+});
+
+test("adjustedStepCount surfaces only when backend reports it; absent/invalid/equal renders unchanged", () => {
+  const withAdjusted = resolveScenarioGroundingRejection({
+    rejectedStepCount: 1,
+    rejectedSteps: [{ method: "GET", path: "/api/v1/ghost" }],
+    adjustedStepCount: 3,
+    summary: "Flow.",
+  });
+  assert.equal(withAdjusted.adjustedStepCount, 3);
+  assert.equal(withAdjusted.rejectedStepCount, 1);
+
+  // Absent on the structured path and on the summary-fallback path -> 0 (UI shows nothing).
+  assert.equal(resolveScenarioGroundingRejection({ rejectedStepCount: 0, summary: "Flow." }).adjustedStepCount, 0);
+  assert.equal(
+    resolveScenarioGroundingRejection({
+      summary: "Flow. [Grounding check rejected 1 unverified AI step(s) with routes not found in repository endpoints.]",
+    }).adjustedStepCount,
+    0,
+  );
+  // Invalid values never invent a count.
+  for (const bad of [-1, "3", Number.NaN, null, undefined]) {
+    assert.equal(resolveScenarioGroundingRejection({ adjustedStepCount: bad, summary: "Flow." }).adjustedStepCount, 0);
+  }
+  assert.equal(resolveScenarioGroundingRejection({ adjustedStepCount: 2.9, summary: "Flow." }).adjustedStepCount, 2);
+
+  // Display normalization: adjusted vs retained preview total; hidden when absent/0 or no steps.
+  assert.deepEqual(normalizedAdjustedStepCount(3, 10), { adjusted: 3, total: 10 });
+  assert.deepEqual(normalizedAdjustedStepCount(12, 10), { adjusted: 10, total: 10 }, "clamped to retained steps");
+  assert.equal(normalizedAdjustedStepCount(0, 10), null);
+  assert.equal(normalizedAdjustedStepCount(undefined, 10), null);
+  assert.equal(normalizedAdjustedStepCount(3, 0), null);
+  assert.equal(normalizedAdjustedStepCount("3", 10), null);
+
+  // Wiring: screens thread the count into the preview, which renders it only when > 0.
+  const screens = fs.readFileSync(path.join(root, "src/features/runtime/screens.tsx"), "utf8");
+  assert.ok(screens.includes("groundingAdjustedCount={groundingAdjustedCount}"));
+  assert.ok(screens.includes("adjustedStepCount?: unknown"));
+  const preview = fs.readFileSync(path.join(root, "src/features/runtime/studio-scenario-preview.tsx"), "utf8");
+  assert.ok(preview.includes('data-testid="studio-grounding-adjusted-notice"'));
+  assert.ok(preview.includes("normalizedAdjustedStepCount(groundingAdjustedCount, steps.length)"));
 });
 
 test("Baseline failure guidance separates unverified route 404/405/501 from service/infrastructure errors", () => {

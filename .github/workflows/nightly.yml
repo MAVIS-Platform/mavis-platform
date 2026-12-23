@@ -20,6 +20,12 @@ jobs:
     env:
       NORTHWIND_COMMIT: 647fafc87c4c34bcb9fc67a08db422a3018a0cab
       NEST_COMMIT: c1c2cc4e448b279ff083272df1ac50d20c3304fa
+      # Pinned HyperMesh Enterprise (multi-service Java Spring) benchmark fixture.
+      # Pin verified with `git ls-remote` 2026-12-23 (HEAD). Override via repo variables
+      # HYPERMESH_BENCHMARK_REPO_URL / HYPERMESH_BENCHMARK_COMMIT; both benches below
+      # were run locally against this pin and passed (see docs/ops/BACKUP_AND_ALERTING.md).
+      HYPERMESH_REPO_URL: ${{ vars.HYPERMESH_BENCHMARK_REPO_URL || 'https://github.com/MAVIS-Platform/mavis-hypermesh-enterprise.git' }}
+      HYPERMESH_COMMIT: ${{ vars.HYPERMESH_BENCHMARK_COMMIT || '45b2a79e52239cbc5d0466116d7143b6eb840430' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -39,6 +45,12 @@ jobs:
           git -C /tmp/nestreal fetch --depth 1 origin "$NEST_COMMIT"
           git -C /tmp/nestreal checkout --detach "$NEST_COMMIT"
           test "$(git -C /tmp/nestreal rev-parse HEAD)" = "$NEST_COMMIT"
+      - name: Fetch pinned HyperMesh Enterprise (Java Spring, multi-service)
+        run: |
+          git clone --no-checkout --depth 1 "$HYPERMESH_REPO_URL" /tmp/hypermesh
+          git -C /tmp/hypermesh fetch --depth 1 origin "$HYPERMESH_COMMIT"
+          git -C /tmp/hypermesh checkout --detach "$HYPERMESH_COMMIT"
+          test "$(git -C /tmp/hypermesh rev-parse HEAD)" = "$HYPERMESH_COMMIT"
       - name: Run scanner fixture and real C#/Nest benchmarks
         working-directory: MAVIS-Platform/mavis-be
         run: |
@@ -47,6 +59,14 @@ jobs:
             -Dsurefire.failIfNoSpecifiedTests=false \
             '-Dmavis.audit.csharpRepo=/tmp/northwind' \
             '-Dmavis.audit.nestRepo=/tmp/nestreal' test
+      - name: Run pinned Java Spring scanner and multi-service trace benchmarks (HyperMesh)
+        working-directory: MAVIS-Platform/mavis-be
+        run: |
+          bash mvnw -B -ntp -pl mavis-analyzer -am \
+            '-Dtest=RealRepositoryScannerBenchmarkTest#comparesRegexScannerAgainstAstGroundTruthOnRealRepositories,StaticGraphTraceBenchmarkTest' \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            '-Dmavis.audit.repos=/tmp/hypermesh' \
+            '-Dmavis.audit.hypermeshRepo=/tmp/hypermesh' test
 
   studio-provenance-visual:
     name: Studio provenance browser fixture (2D/3D EN/VI)

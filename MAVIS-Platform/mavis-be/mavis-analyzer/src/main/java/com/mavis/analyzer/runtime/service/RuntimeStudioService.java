@@ -92,11 +92,12 @@ public class RuntimeStudioService {
     public record CaptureRequest(@NotBlank @Size(max=4000) String explanation,
         @Size(max=450000) String imageData, @Size(max=100) String observedAt,
         @Size(max=5000000) String videoData, @Size(max=128) String frameId,
-        @Size(max=100) String videoFirstObservedAt, @Size(max=100) String videoLastObservedAt) {
-        public CaptureRequest(String explanation) {this(explanation,null,null,null,null,null,null);}
-        public CaptureRequest(String explanation, String imageData, String observedAt) {this(explanation,imageData,observedAt,null,null,null,null);}
-        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData) {this(explanation,imageData,observedAt,videoData,null,null,null);}
-        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData, String frameId) {this(explanation,imageData,observedAt,videoData,frameId,null,null);}
+        @Size(max=100) String videoFirstObservedAt, @Size(max=100) String videoLastObservedAt,
+        @Size(max=128) String videoFirstFrameId, @Size(max=128) String videoLastFrameId) {
+        public CaptureRequest(String explanation) {this(explanation,null,null,null,null,null,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt) {this(explanation,imageData,observedAt,null,null,null,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData) {this(explanation,imageData,observedAt,videoData,null,null,null,null,null);}
+        public CaptureRequest(String explanation, String imageData, String observedAt, String videoData, String frameId) {this(explanation,imageData,observedAt,videoData,frameId,null,null,null,null);}
     }
     @Transactional(readOnly = true)
     public JsonNode receipt(UUID id) {
@@ -241,7 +242,18 @@ public class RuntimeStudioService {
         }
         if (requestedObservedAt != null && !requestedObservedAt.equals(effectiveTelemetry.path("observedAt").asText()))
             throw error(ErrorCode.CONFLICT, "STUDIO_FRAME_EXPIRED");
-        for(JsonNode action:control.withArray("actions"))
+        // LIVE-05: slice actions at the pinned frame before any gate/evaluation so a still-running
+        // action submitted AFTER the pinned frame cannot block or pollute this capture, and an
+        // action that was pending at the pinned frame still blocks it.
+        int pinnedRevision = framePinned ? effectiveTelemetry.path("actionRevision").asInt(-1) : -1;
+        long pinnedSequence = framePinned ? effectiveTelemetry.path("sequence").asLong(-1) : -1;
+        ObjectNode evidenceControl = control;
+        if (framePinned && pinnedRevision >= 0) {
+            evidenceControl = control.deepCopy();
+            var slicedActions = evidenceControl.withArray("actions");
+            while (slicedActions.size() > pinnedRevision) slicedActions.remove(slicedActions.size() - 1);
+        }
+        for(JsonNode action:evidenceControl.withArray("actions"))
             if(java.util.Set.of("PENDING","RUNNING").contains(action.path("status").asText()))
                 throw new BusinessException(ErrorCode.CONFLICT, "STUDIO_ACTION_IN_PROGRESS",
                         "Wait for the action result before capturing evidence.");
@@ -267,14 +279,8 @@ public class RuntimeStudioService {
         }
         if (request.videoFirstObservedAt() != null) evidence.put("videoFirstObservedAt", request.videoFirstObservedAt());
         if (request.videoLastObservedAt() != null) evidence.put("videoLastObservedAt", request.videoLastObservedAt());
-        ObjectNode evidenceControl = control;
-        int pinnedRevision = framePinned ? effectiveTelemetry.path("actionRevision").asInt(-1) : -1;
-        long pinnedSequence = framePinned ? effectiveTelemetry.path("sequence").asLong(-1) : -1;
-        if (framePinned && pinnedRevision >= 0) {
-            evidenceControl = control.deepCopy();
-            var evidenceActions = evidenceControl.withArray("actions");
-            while (evidenceActions.size() > pinnedRevision) evidenceActions.remove(evidenceActions.size() - 1);
-        }
+        if (request.videoFirstFrameId() != null && !request.videoFirstFrameId().isBlank()) evidence.put("videoFirstFrameId", request.videoFirstFrameId());
+        if (request.videoLastFrameId() != null && !request.videoLastFrameId().isBlank()) evidence.put("videoLastFrameId", request.videoLastFrameId());
         var userActions = mapper.createArrayNode();
         for (JsonNode act : evidenceControl.withArray("actions")) {
             if (!act.path("systemSetup").asBoolean(false)) userActions.add(act.deepCopy());

@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
   ENDPOINT_ORIGIN_LABELS,
+  normalizedAdjustedStepCount,
   summarizeScenarioTrust,
   type DetectedEndpointLike,
   type ScenarioStepLike,
@@ -25,6 +26,8 @@ export type StudioScenarioPreviewProps = {
   groundingRejectedCount?: number | undefined;
   /** Structured rejected routes from backend grounding (method/path/service labels), when available. */
   groundingRejectedRoutes?: string[] | undefined;
+  /** Backend grounding-adjusted steps (route corrected to a verified endpoint); hidden when absent/0. */
+  groundingAdjustedCount?: number | undefined;
 };
 
 const METHOD_CLASS: Record<string, string> = {
@@ -104,11 +107,13 @@ export function StudioScenarioPreview({
   bodyPreviewByStep = {},
   groundingRejectedCount = 0,
   groundingRejectedRoutes = [],
+  groundingAdjustedCount = 0,
 }: StudioScenarioPreviewProps) {
   const { t } = useLocale();
   if (steps.length === 0) return null;
   const summary = summarizeScenarioTrust(steps, detectedEndpoints);
   const rejected = Math.max(0, Math.trunc(groundingRejectedCount));
+  const adjusted = normalizedAdjustedStepCount(groundingAdjustedCount, steps.length);
 
   return (
     <section
@@ -175,6 +180,21 @@ export function StudioScenarioPreview({
               </ul>
             )}
           </div>
+        </div>
+      )}
+
+      {adjusted && (
+        <div
+          role="status"
+          data-testid="studio-grounding-adjusted-notice"
+          className="rounded-md border border-border bg-muted/40 p-2.5 text-xs text-muted-foreground"
+        >
+          <p>
+            {t(
+              adjusted.adjusted + " of " + adjusted.total + " preview step(s) had their route adjusted to a verified repository endpoint during grounding (service, path prefix, or method corrected); the rest were kept as generated. Review the adjusted paths before running.",
+              adjusted.adjusted + "/" + adjusted.total + " bước xem trước đã được chỉnh route về endpoint đã khớp repo khi đối chiếu; các bước còn lại giữ nguyên như sinh ra. Hãy kiểm tra lại các đường dẫn đã chỉnh trước khi chạy.",
+            )}
+          </p>
         </div>
       )}
 

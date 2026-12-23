@@ -27,21 +27,24 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Optional real-repository benchmark. Run with:
- *   -Dmavis.audit.repos=C:/repoA,C:/repoB
+ * Optional real-repository benchmark. Run with either:
+ *   -Dmavis.audit.javaRepo=C:/repoA                      (single Spring repo; parallel to csharpRepo/nestRepo below)
+ *   -Dmavis.audit.repos=C:/repoA;C:/repoB                (one or more Spring repos, ';'- or ','-separated)
  * Ground truth for Java Spring repos is produced independently with the JavaParser AST (SpringHttpMappings),
- * then compared with the regex endpoint scanner. CI skips this when the system property is absent.
+ * then compared with the regex endpoint scanner. CI skips this when both system properties are absent.
  */
 class RealRepositoryScannerBenchmarkTest {
 
     @Test
     void comparesRegexScannerAgainstAstGroundTruthOnRealRepositories() throws Exception {
         String raw = System.getProperty("mavis.audit.repos", "");
-        Assumptions.assumeTrue(!raw.isBlank(), "Set -Dmavis.audit.repos to run the real-repository benchmark");
+        String single = System.getProperty("mavis.audit.javaRepo", "");
+        if (!single.isBlank()) raw = raw.isBlank() ? single : single + ";" + raw;
+        Assumptions.assumeTrue(!raw.isBlank(), "Set -Dmavis.audit.javaRepo or -Dmavis.audit.repos to run the Java Spring real-repository benchmark");
         StaticJavaParser.getParserConfiguration().setLanguageLevel(ParserConfiguration.LanguageLevel.JAVA_17);
         StringBuilder report = new StringBuilder("\nREAL-REPOSITORY-SCANNER-BENCHMARK\n");
         int totalTp = 0, totalFp = 0, totalTruth = 0, totalFound = 0;
-        for (String repoPath : raw.split(";")) {
+        for (String repoPath : raw.split("[;,]")) {
             Path repo = Paths.get(repoPath.trim());
             if (!Files.isDirectory(repo)) continue;
             Set<String> truth = astGroundTruth(repo);

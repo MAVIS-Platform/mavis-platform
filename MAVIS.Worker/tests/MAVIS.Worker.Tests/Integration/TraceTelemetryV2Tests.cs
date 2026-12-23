@@ -1233,6 +1233,10 @@ public sealed class TraceTelemetryV2Tests
             Assert.True(action.MetricsAfter["cpuQuotaVerified"]!.GetValue<bool>());
             var warnings = action.MetricsAfter["observationWarnings"]!.AsArray();
             Assert.Contains(warnings, w => w!.GetValue<string>() == "WORKLOAD_OBSERVATION_SCENARIO_CONTAINER_FAILED");
+            // LIVE-08: auxiliary probe failure is a warning, not an execution/verification failure.
+            Assert.Equal("VERIFIED", action.VerificationStatus);
+            Assert.Equal("VERIFIED", action.MetricsAfter["verificationStatus"]!.GetValue<string>());
+            Assert.Contains("WORKLOAD_OBSERVATION_SCENARIO_CONTAINER_FAILED", action.Warnings!);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
@@ -1273,6 +1277,11 @@ public sealed class TraceTelemetryV2Tests
             var action = Assert.Single(session.ObservedInfrastructureActions);
             Assert.False(action.Confirmed);
             Assert.Equal("RESTORED", action.MetricsAfter["rollbackStatus"]!.GetValue<string>());
+            Assert.True(action.MetricsAfter["rollbackEnvVerified"]!.GetValue<bool>());
+            Assert.Equal(v1, action.MetricsAfter["preChangeImage"]!.GetValue<string>());
+            Assert.Equal(1, action.MetricsAfter["preChangeReplicas"]!.GetValue<int>());
+            Assert.Equal(100, action.MetricsAfter["preChangeCpuPercent"]!.GetValue<int>());
+            Assert.Equal("NOT_VERIFIED", action.VerificationStatus);
             var overrideText = await File.ReadAllTextAsync(Path.Combine(dir, "action-override.json"));
             Assert.DoesNotContain("FEATURE_FAST_CHECKOUT", overrideText);
         }
@@ -1351,6 +1360,153 @@ public sealed class TraceTelemetryV2Tests
             var overrideText = await File.ReadAllTextAsync(Path.Combine(dir, "action-override.json"));
             Assert.DoesNotContain(v2, overrideText);
             Assert.True(docker.Calls.Count(c => c.Contains("up")) >= 2);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task T12_PauseResumeExactContainerSetIsConfirmed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-t12-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project,
+                InfrastructureActions: [new("PAUSE", "orders"), new("RESUME", "orders")]);
+            var docker = new PauseSubsetDocker();
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, dir);
+
+            var results = await session.ExecuteInfrastructureActionsAsync(CancellationToken.None);
+
+            Assert.Equal(2, results.Count);
+            Assert.All(results, r => Assert.True(r.Confirmed));
+            Assert.All(results, r => Assert.Equal("VERIFIED", r.VerificationStatus));
+            Assert.All(results, r => Assert.Empty(r.Warnings!));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task T12_PauseSubsetIsNotConfirmed()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-t12-subset-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("PAUSE", "orders")]);
+            var docker = new PauseSubsetDocker { PauseDropsOneReplica = true };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, dir);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var observed = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(observed.Confirmed);
+            Assert.Equal("NOT_VERIFIED", observed.VerificationStatus);
+            Assert.Equal(2, observed.MetricsAfter["pausedReplicas"]!.GetValue<int>());
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task T13_SetEnvRecreateFailureRollsBackAndRecordsExecutionFailure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-t13-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var v1 = "orders@sha256:" + digest;
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest,
+                AllowedEnvKeys: new Dictionary<string, IReadOnlyList<string>> { ["orders"] = ["FEATURE_FAST_CHECKOUT"] });
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: {v1}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project,
+                InfrastructureActions: [new("SET_ENV", "orders", EnvKey: "FEATURE_FAST_CHECKOUT", EnvValue: "true")]);
+            var docker = new FaultActionMockDocker { FailUpCalls = 1 };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, dir);
+            typeof(DockerComposeSession).GetField("_originalPinnedImages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, new Dictionary<string, string> { ["orders"] = v1 });
+            typeof(DockerComposeSession).GetField("_readinessTimeoutSeconds", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, 1);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var action = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(action.Confirmed);
+            Assert.Equal("EXECUTION_FAILED", action.VerificationStatus);
+            Assert.Contains("RECREATE_FAILED", action.Warnings!);
+            Assert.Equal("RESTORED", action.MetricsAfter["rollbackStatus"]!.GetValue<string>());
+            Assert.True(action.MetricsAfter["rollbackEnvVerified"]!.GetValue<bool>());
+            Assert.Equal(v1, action.MetricsAfter["preChangeImage"]!.GetValue<string>());
+            Assert.Equal(2, docker.UpCalls);
+            var overrideText = await File.ReadAllTextAsync(Path.Combine(dir, "action-override.json"));
+            Assert.DoesNotContain("FEATURE_FAST_CHECKOUT", overrideText);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task T20_CancelDuringSetEnvRecreateSkipsRollbackRecreate()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-t20-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var v1 = "orders@sha256:" + digest;
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest,
+                AllowedEnvKeys: new Dictionary<string, IReadOnlyList<string>> { ["orders"] = ["FEATURE_FAST_CHECKOUT"] });
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: {v1}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project,
+                InfrastructureActions: [new("SET_ENV", "orders", EnvKey: "FEATURE_FAST_CHECKOUT", EnvValue: "true")]);
+            using var cts = new CancellationTokenSource();
+            var docker = new FaultActionMockDocker { CancelOnFirstUp = cts };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, dir);
+            typeof(DockerComposeSession).GetField("_originalPinnedImages", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(session, new Dictionary<string, string> { ["orders"] = v1 });
+
+            await Assert.ThrowsAsync<OperationCanceledException>(() => session.ExecuteInfrastructureActionsAsync(cts.Token));
+
+            Assert.Equal(1, docker.UpCalls);
+            Assert.Empty(session.ObservedInfrastructureActions);
+            var overrideText = await File.ReadAllTextAsync(Path.Combine(dir, "action-override.json"));
+            Assert.DoesNotContain("FEATURE_FAST_CHECKOUT", overrideText);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
@@ -1467,6 +1623,10 @@ public sealed class TraceTelemetryV2Tests
             Assert.False(observed.MetricsAfter["envVerified"]!.GetValue<bool>());
             Assert.Equal("ENV_MISMATCH", observed.MetricsAfter["envError"]!.GetValue<string>());
             Assert.False(observed.MetricsAfter.ContainsKey("envObserved"));
+            // LIVE-06: a digest/env verification failure also rolls back to the pre-change config.
+            Assert.Equal("RESTORED", observed.MetricsAfter["rollbackStatus"]!.GetValue<string>());
+            Assert.True(observed.MetricsAfter["rollbackEnvVerified"]!.GetValue<bool>());
+            Assert.Equal("NOT_VERIFIED", observed.VerificationStatus);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
@@ -1506,6 +1666,10 @@ public sealed class TraceTelemetryV2Tests
             Assert.False(observed.MetricsAfter["imageVerified"]!.GetValue<bool>());
             Assert.Equal(v1, observed.MetricsAfter["imageObserved"]!.GetValue<string>());
             Assert.Equal("IMAGE_MISMATCH", observed.MetricsAfter["imageError"]!.GetValue<string>());
+            Assert.Equal("RESTORED", observed.MetricsAfter["rollbackStatus"]!.GetValue<string>());
+            Assert.True(observed.MetricsAfter["rollbackImageVerified"]!.GetValue<bool>());
+            Assert.Equal(v1, observed.MetricsAfter["preChangeImage"]!.GetValue<string>());
+            Assert.Equal("NOT_VERIFIED", observed.VerificationStatus);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
@@ -1575,7 +1739,11 @@ public sealed class TraceTelemetryV2Tests
         public int? FailWorkloadAfterCalls { get; set; }
         private int _workloadCalls;
         public int FailReadinessCalls { get; set; }
+        public int FailUpCalls { get; set; }
+        public CancellationTokenSource? CancelOnFirstUp { get; set; }
+        public int UpCalls { get; private set; }
         private int _readinessFailures;
+        private static readonly string DefaultImage = "orders@sha256:" + new string('a', 64);
         public List<IReadOnlyList<string>> Calls { get; } = [];
 
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
@@ -1611,6 +1779,13 @@ public sealed class TraceTelemetryV2Tests
             {
                 if (args.Contains("up"))
                 {
+                    UpCalls++;
+                    if (CancelOnFirstUp is not null && UpCalls == 1)
+                    {
+                        CancelOnFirstUp.Cancel();
+                        throw new OperationCanceledException(ct);
+                    }
+                    if (UpCalls <= FailUpCalls) return Task.FromResult(new DockerCommandResult(1, "", "simulated up failure"));
                     _state = "running";
                     var overridePath = Path.Combine(workingDirectory, "action-override.json");
                     if (File.Exists(overridePath))
@@ -1621,16 +1796,29 @@ public sealed class TraceTelemetryV2Tests
                             if (overrideDoc.RootElement.TryGetProperty("services", out var services)
                                 && services.TryGetProperty("orders", out var orders))
                             {
-                                if (orders.TryGetProperty("image", out var imageNode)) _image = imageNode.GetString() ?? _image;
+                                // Faithful Compose merge: no image/environment in the action override
+                                // means the base pinned image / no action env applies (rollback state).
+                                _image = orders.TryGetProperty("image", out var imageNode) && imageNode.ValueKind == JsonValueKind.String
+                                    ? imageNode.GetString() ?? DefaultImage : DefaultImage;
+                                _environment.Clear();
                                 if (orders.TryGetProperty("environment", out var envNode) && envNode.ValueKind == JsonValueKind.Object)
                                 {
-                                    _environment.Clear();
                                     foreach (var pair in envNode.EnumerateObject())
                                         _environment[pair.Name] = (pair.Value.GetString() ?? "").Replace("$$", "$", StringComparison.Ordinal);
                                 }
                             }
+                            else
+                            {
+                                _image = DefaultImage;
+                                _environment.Clear();
+                            }
                         }
                         catch (JsonException) { }
+                    }
+                    else
+                    {
+                        _image = DefaultImage;
+                        _environment.Clear();
                     }
                     return Task.FromResult(new DockerCommandResult(0, ""));
                 }
@@ -1656,6 +1844,39 @@ public sealed class TraceTelemetryV2Tests
             }
             var outcome = new HttpScenarioOutcome("s1", "Passed",
                 [new HttpStepOutcome("req", "Passed", 200, new string('1', 32), new string('2', 16), 4)]);
+            var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
+            return Task.FromResult(new DockerCommandResult(0, json));
+        }
+    }
+
+    private sealed class PauseSubsetDocker : IDockerCommands
+    {
+        private readonly string[] _ids = ["orders-1", "orders-2", "orders-3"];
+        private readonly Dictionary<string, string> _states = new(StringComparer.Ordinal)
+        { ["orders-1"] = "running", ["orders-2"] = "running", ["orders-3"] = "running" };
+        public bool PauseDropsOneReplica { get; set; }
+
+        public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
+        {
+            if (args[0] == "compose" && args.Contains("ps"))
+                return Task.FromResult(new DockerCommandResult(0, string.Join("\n", _ids.Select(id => $"{id}|{_states[id]}|healthy")) + "\n"));
+            if (args[0] == "compose" && args.Contains("pause"))
+            {
+                foreach (var id in _ids.Take(PauseDropsOneReplica ? 2 : _ids.Length)) _states[id] = "paused";
+                return Task.FromResult(new DockerCommandResult(0, ""));
+            }
+            if (args[0] == "compose" && args.Contains("unpause"))
+            {
+                foreach (var id in _ids) _states[id] = "running";
+                return Task.FromResult(new DockerCommandResult(0, ""));
+            }
+            return Task.FromResult(new DockerCommandResult(0, ""));
+        }
+
+        public Task<DockerCommandResult> RunWithInputAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, string input, CancellationToken ct)
+        {
+            var outcome = new HttpScenarioOutcome("s1", "Passed",
+                [new HttpStepOutcome("ready", "Passed", 200, new string('1', 32), new string('2', 16), 4)]);
             var json = System.Text.Json.JsonSerializer.Serialize(outcome, new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase });
             return Task.FromResult(new DockerCommandResult(0, json));
         }

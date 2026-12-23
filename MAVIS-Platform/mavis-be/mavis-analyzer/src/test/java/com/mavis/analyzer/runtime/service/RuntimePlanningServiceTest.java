@@ -2074,6 +2074,93 @@ class RuntimePlanningServiceTest {
     }
 
     @Test
+    @DisplayName("capacity: max=1 with one active session rejects second start and details carry the UI capacity snapshot (active/max/available/atCapacity=CAPPED)")
+    void startReturnsGlobalCapacitySnapshotWhenMaxActiveIsOneAndSlotTaken() {
+        when(projects.findLockedById(projectId)).thenReturn(Optional.of(project));
+
+        ObjectNode profile = json.createObjectNode();
+        ObjectNode apps = profile.putObject("applications");
+        apps.putObject("orders-api").put("runtime", "java").put("containerPort", 8080);
+
+        RuntimeConfiguration cfg = new RuntimeConfiguration();
+        cfg.setProjectId(projectId);
+        cfg.setSourceSnapshotId(snapshotId);
+        cfg.setModelVersionId(modelId);
+        cfg.setProfileId("SPRING_BOOT_DOTNET_COMPOSE_V1");
+        cfg.setProfile(profile);
+        cfg.setRevision(1);
+        when(configurations.findById(projectId)).thenReturn(Optional.of(cfg));
+
+        UUID scenarioId = UUID.randomUUID();
+        RuntimeScenario scenario = new RuntimeScenario();
+        scenario.setId(scenarioId);
+        scenario.setProjectId(projectId);
+        scenario.setName("Confirmed Scenario");
+        scenario.setRevision(1);
+        var stepsArr = json.createArrayNode();
+        stepsArr.addObject().put("id", "step-1").put("service", "orders-api").put("method", "GET").put("path", "/health").put("expectedStatus", 200);
+        scenario.setSteps(stepsArr);
+        when(scenarios.findById(scenarioId)).thenReturn(Optional.of(scenario));
+
+        var sessionsMock = mock(com.mavis.common.repository.RuntimeSessionRepository.class);
+        ReflectionTestUtils.setField(planningService, "runtimeSessions", sessionsMock);
+        com.mavis.common.entity.User actor = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .email("student@mavis.edu.vn")
+                .build();
+        when(policy.requireCurrentActiveUser()).thenReturn(actor);
+        when(sessionsMock.countActiveNonSimulatedByUser(eq(actor.getId()), any())).thenReturn(1L);
+        String otherSessionId = UUID.randomUUID().toString();
+        when(sessionsMock.findLatestActiveNonSimulatedSessionIdByUser(eq(actor.getId()), any()))
+                .thenReturn(otherSessionId);
+
+        // Real coordinator at the safe forced-live setting: global maxActive=1, one active session, empty queue.
+        // Its capacityDetails() is the exact map merged into the rejection (below) and mirrored by
+        // RuntimeStudioService into studioState.capacity for the frontend capacity panel/indicator.
+        var coordinatorRepo = mock(com.mavis.common.repository.RuntimeSessionRepository.class);
+        when(coordinatorRepo.countActiveNonSimulated(any())).thenReturn(1L);
+        when(coordinatorRepo.countByExecutionStatusIn(List.of("QUEUED"))).thenReturn(0L);
+        var coordinator = new com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator(
+                coordinatorRepo,
+                mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class),
+                json);
+        ReflectionTestUtils.setField(coordinator, "maxActiveStudioSessions", 1);
+        ReflectionTestUtils.setField(coordinator, "maxQueuedStudioSessions", 5);
+        ReflectionTestUtils.setField(planningService, "runtimeQueueCoordinator", coordinator);
+
+        var snapshot = coordinator.capacitySnapshot();
+        assertThat(snapshot.activeSessions()).isEqualTo(1L);
+        assertThat(snapshot.maxActiveSessions()).isEqualTo(1);
+        assertThat(snapshot.availableSlots()).isZero();
+        assertThat(snapshot.atCapacity()).isTrue();
+        assertThat(snapshot.allocationMode()).isEqualTo("CAPPED");
+
+        assertThatThrownBy(() -> planningService.start(
+                projectId,
+                new StartRequest(snapshotId, scenarioId, 1, 1, true, Map.of(), List.of(), true, null)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(err -> {
+                    BusinessException be = (BusinessException) err;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);
+                    assertThat(be.getStableCode()).isEqualTo("USER_ACTIVE_SESSION_LIMIT");
+                    // Fields consumed by frontend classifyStudioCapacityError/readStudioCapacitySnapshot:
+                    // activeSessions+maxActiveSessions -> slots 1/1, availableSlots=0, atCapacity -> warn tone.
+                    assertThat(be.getDetails())
+                            .containsEntry("activeSessionId", otherSessionId)
+                            .containsEntry("activeUserSessions", 1L)
+                            .containsEntry("maxActiveUserSessions", 1)
+                            .containsEntry("activeSessions", 1L)
+                            .containsEntry("maxActiveSessions", 1)
+                            .containsEntry("availableSlots", 0L)
+                            .containsEntry("queuedSessions", 0L)
+                            .containsEntry("maxQueuedSessions", 5)
+                            .containsEntry("allocationMode", "CAPPED")
+                            .containsEntry("atCapacity", true)
+                            .containsEntry("queueFull", false);
+                });
+    }
+
+    @Test
     @DisplayName("start() interactive Studio re-attach uses scalar candidates without loading full RuntimeSession history")
     void startInteractiveStudioReattachUsesLightweightCandidates() {
         when(projects.findLockedById(projectId)).thenReturn(Optional.of(project));

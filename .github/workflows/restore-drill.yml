@@ -1,0 +1,73 @@
+name: Weekly production restore drill
+
+# Runs deploy/restore-drill.sh on the production host over SSH. The script
+# itself guarantees safety: it starts a throwaway PostgreSQL container,
+# mounts the newest daily dump read-only, restores into the disposable
+# container database only, smoke-checks table counts, then tears the
+# container down. Production containers and the production database are
+# never contacted, and no backup file is modified or deleted.
+# This workflow never passes --keep and never passes an explicit dump path.
+
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-restore-drill
+  cancel-in-progress: false
+
+jobs:
+  restore-drill:
+    name: Run restore drill on production host
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run restore drill (fail closed without deploy secrets)
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${DEPLOY_HOST:-}" ] || [ -z "${DEPLOY_USER:-}" ] || [ -z "${DEPLOY_SSH_KEY:-}" ] || [ -z "${DEPLOY_KNOWN_HOSTS:-}" ]; then
+            echo "::error::DEPLOY_HOST/DEPLOY_USER/DEPLOY_SSH_KEY/DEPLOY_KNOWN_HOSTS secrets are required for the restore drill; refusing to run (fail closed)."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/mavis_restore_drill
+          chmod 600 ~/.ssh/mavis_restore_drill
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          trap 'rm -f ~/.ssh/mavis_restore_drill' EXIT
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          ssh_opts=(-i ~/.ssh/mavis_restore_drill -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=20 -o ConnectionAttempts=1 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+          retry_ssh() {
+            local attempt status
+            for attempt in 1 2 3; do
+              if ssh "${ssh_opts[@]}" "$target" "$1"; then
+                return 0
+              else
+                status=$?
+              fi
+              if [ "$status" -ne 255 ]; then
+                echo "Remote restore-drill command failed (exit $status): $2" >&2
+                return "$status"
+              fi
+              [ "$attempt" -lt 3 ] && sleep 10
+            done
+            echo "SSH transport failed after 3 attempts: $2" >&2
+            return 255
+          }
+          retry_ssh "mkdir -p /opt/mavis/deploy" "prepare remote deploy directory"
+          for attempt in 1 2 3; do
+            if scp "${ssh_opts[@]}" deploy/restore-drill.sh "$target:/opt/mavis/deploy/restore-drill.sh"; then break; fi
+            [ "$attempt" -lt 3 ] && sleep 10
+            [ "$attempt" -eq 3 ] && { echo "SCP of restore-drill.sh failed after 3 attempts" >&2; exit 1; }
+          done
+          retry_ssh "bash /opt/mavis/deploy/restore-drill.sh" "run restore drill"

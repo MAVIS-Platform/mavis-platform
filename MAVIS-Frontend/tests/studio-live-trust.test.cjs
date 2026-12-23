@@ -44,6 +44,7 @@ const {
   studioEvidenceProvenanceCaveat,
   studioProvenanceCaveat,
 } = require("../src/features/runtime/studio-live-status.ts");
+const { publicErrorCode } = require("../src/lib/errors/api-error.ts");
 
 function circuitData(overrides = {}) {
   return {
@@ -238,6 +239,23 @@ test("Capacity classifier recognizes real Studio limit codes and optional metada
   assert.match(activeEn.title, /already have an active Studio Live session/);
   assert.match(activeEn.stopOldLabel || "", /Stop old session/);
 
+  // Backend-shaped payload: RuntimeQueueCoordinator.capacityDetails() merged into the 409
+  // (maxActive=1, one active session) must surface as slots 1/1 in the panel copy.
+  const backendShaped = classifyStudioCapacityError({
+    status: 409, code: "USER_ACTIVE_SESSION_LIMIT",
+    details: {
+      activeSessionId: "11111111-2222-3333-4444-555555555555", activeUserSessions: 1, maxActiveUserSessions: 1,
+      activeSessions: 1, maxActiveSessions: 1, availableSlots: 0, queuedSessions: 0, maxQueuedSessions: 5,
+      oldestWaitSeconds: 0, allocationMode: "CAPPED", atCapacity: true, queueFull: false,
+    },
+  });
+  assert.equal(backendShaped && backendShaped.kind, "USER_ACTIVE");
+  assert.equal(backendShaped && backendShaped.activeSlots, 1);
+  assert.equal(backendShaped && backendShaped.maxSlots, 1);
+  assert.equal(backendShaped && backendShaped.atCapacity, true);
+  const backendCopy = getStudioCapacityCopy(backendShaped, "en");
+  assert.ok(backendCopy.metrics.some((m) => m.value === "1/1"), "USER_ACTIVE panel shows global slots 1/1 from backend details");
+
   const cooldown = classifyStudioCapacityError({ status: 409, code: "RUN_COOLDOWN_ACTIVE", retryAfter: 12, details: { retryAfterSeconds: 12 } });
   assert.equal(cooldown && cooldown.kind, "COOLDOWN");
   assert.equal(cooldown.retryAfterSeconds, 12);
@@ -407,6 +425,12 @@ test("Studio Live UI surfaces capacity and trace trust states and evidence cards
   assert.ok(contracts.includes("mappingStatus: z.string().nullish(),"));
   assert.ok(contracts.includes("allocationMode: z.string().nullable().optional(),"));
   assert.ok(contracts.includes("oldestWaitSeconds: z.number().int().nonnegative().nullable().optional(),"));
+});
+
+test("Capacity backend codes are recognized as public error codes (incl. forward-compatible STUDIO_CAPACITY_FULL)", () => {
+  assert.equal(publicErrorCode("USER_ACTIVE_SESSION_LIMIT"), "USER_ACTIVE_SESSION_LIMIT");
+  assert.equal(publicErrorCode("STUDIO_QUEUE_FULL"), "STUDIO_QUEUE_FULL");
+  assert.equal(publicErrorCode("STUDIO_CAPACITY_FULL"), "STUDIO_CAPACITY_FULL");
 });
 
 test("Studio capacity snapshot exposes active/max/queue/wait data before errors and merges defensively", () => {

@@ -31,3 +31,21 @@ jobs:
           done
           echo "::error::Production health probe failed: backend unreachable or 5xx (database/DNS outage suspected)"
           exit 1
+
+  alert:
+    name: Notify on health probe failure
+    needs: probe
+    if: failure() && needs.probe.result == 'failure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: POST failure notification to MAVIS_ALERT_WEBHOOK_URL (skip with warning if unset)
+        env:
+          MAVIS_ALERT_WEBHOOK_URL: ${{ secrets.MAVIS_ALERT_WEBHOOK_URL }}
+        run: |
+          if [ -z "${MAVIS_ALERT_WEBHOOK_URL:-}" ]; then
+            echo "::warning::MAVIS_ALERT_WEBHOOK_URL secret is not set; skipping failure webhook. See docs/ops/BACKUP_AND_ALERTING.md."
+            exit 0
+          fi
+          payload=$(printf '{"text":"MAVIS production health check FAILED (https://maviss.site/api/backend/auth/me unreachable or 5xx). Run: %s/%s/actions/runs/%s"}' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          curl -fsS --max-time 15 -X POST -H 'Content-Type: application/json' -d "$payload" "$MAVIS_ALERT_WEBHOOK_URL"

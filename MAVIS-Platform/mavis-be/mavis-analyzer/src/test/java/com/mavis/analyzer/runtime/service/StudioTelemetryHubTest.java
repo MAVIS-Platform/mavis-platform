@@ -88,6 +88,35 @@ class StudioTelemetryHubTest {
     }
 
     @Test
+    void latestTelemetryCarriesIssuedFrameIdSequenceAndActionRevision() {
+        UUID id = UUID.randomUUID();
+        var f = frame("2026-12-20T12:00:00Z", "log");
+        f.put("actionRevision", 7);
+        hub.publish(id, f, "r0", false, 1_000L);
+        var latest = hub.latest(id).orElseThrow().latestTelemetry();
+        assertEquals(id + "-1", latest.path("frameId").asText());
+        assertEquals(1L, latest.path("sequence").asLong());
+        assertEquals(7, latest.path("actionRevision").asInt());
+    }
+
+    @Test
+    void pinnedFramesExpireBySizeAndTtl() {
+        UUID id = UUID.randomUUID();
+        long t0 = 1_000_000L;
+        hub.publish(id, frame("2026-12-20T12:00:00Z", "a"), "r0", false, t0);
+        // Within TTL the exact frame resolves; past TTL it is expired even if still in the size window.
+        assertTrue(hub.pinnedFrame(id, id + "-1", t0 + StudioTelemetryHub.PINNED_FRAME_TTL_MS - 1).isPresent());
+        assertTrue(hub.pinnedFrame(id, id + "-1", t0 + StudioTelemetryHub.PINNED_FRAME_TTL_MS + 1).isEmpty());
+        assertTrue(hub.pinnedFrameByObservedAt(id, "2026-12-20T12:00:00Z", t0 + StudioTelemetryHub.PINNED_FRAME_TTL_MS + 1).isEmpty());
+        // Size bound: publishing more than the full-frame window evicts the oldest pinned frames.
+        for (int i = 1; i <= StudioTelemetryHub.MAX_FULL_FRAME_HISTORY + 2; i++) {
+            hub.publish(id, frame(String.format("2026-12-20T12:01:%02dZ", i), "x"), "r" + i, false, t0 + i * 1_000L);
+        }
+        assertTrue(hub.pinnedFrame(id, id + "-1", t0 + 20_000L).isEmpty());
+        assertTrue(hub.pinnedFrame(id, id + "-" + (StudioTelemetryHub.MAX_FULL_FRAME_HISTORY + 3), t0 + 20_000L).isPresent());
+    }
+
+    @Test
     void delayedOrDuplicateFramesCannotReplaceTheLatestObservedState() {
         UUID id = UUID.randomUUID();
         var first = frame("2026-11-28T05:00:02Z", "new state");

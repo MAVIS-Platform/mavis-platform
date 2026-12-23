@@ -250,7 +250,7 @@ public static class StudioActionRecovery
         };
         if (current.Paused > 0) metricsAfter["pausedReplicas"] = current.Paused;
         var result = new RuntimeInfrastructureActionResult(action, entry.Service, before.Running, current.Running,
-            metricsBefore, metricsAfter, DateTimeOffset.UtcNow, true);
+            metricsBefore, metricsAfter, DateTimeOffset.UtcNow, true, "VERIFIED", []);
         return new(true, "POSTCONDITION_AND_EVIDENCE_VERIFIED", result, current);
     }
 

@@ -501,6 +501,10 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Hàng đợi Studio đang đầy. Vui lòng thử lại sau ít phút.",
     en: publicErrors.STUDIO_QUEUE_FULL,
   },
+  STUDIO_CAPACITY_FULL: {
+    vi: "Studio đang đầy slot thực hành. Vui lòng thử lại sau ít phút.",
+    en: publicErrors.STUDIO_CAPACITY_FULL,
+  },
   LAB_PUBLISH_CONTENT_REQUIRED: {
     vi: "Hãy thêm mô tả, bài lý thuyết hoặc mã nguồn mẫu trước khi đưa bài vào lớp.",
     en: publicErrors.LAB_PUBLISH_CONTENT_REQUIRED,

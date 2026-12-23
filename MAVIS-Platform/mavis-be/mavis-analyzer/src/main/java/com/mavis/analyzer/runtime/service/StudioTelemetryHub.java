@@ -42,6 +42,8 @@ public class StudioTelemetryHub {
 
     static final int MAX_HISTORY_FRAMES = 300;
     static final int MAX_FULL_FRAME_HISTORY = 12;
+    /** LIVE-05: a pinned full frame stays resolvable for at most this long (in addition to the size bound). */
+    static final long PINNED_FRAME_TTL_MS = 120_000L;
     static final int MAX_RECENT_OBSERVED_AT = 12;
     static final int MAX_SUBSCRIBERS_PER_SESSION = 8;
     static final int MAX_GLOBAL_SUBSCRIBERS = 200;
@@ -113,10 +115,13 @@ public class StudioTelemetryHub {
         volatile long lastTouchedAtMs = System.currentTimeMillis();
         final Deque<String> recentObservedAt = new ArrayDeque<>();
         final Deque<JsonNode> history = new ArrayDeque<>();
-        final Deque<JsonNode> fullHistory = new ArrayDeque<>();
+        final Deque<PinnedFrame> fullHistory = new ArrayDeque<>();
         long nextFrameSeq;
         final CopyOnWriteArrayList<Subscriber> subscribers = new CopyOnWriteArrayList<>();
     }
+
+    /** A full (uncompacted) telemetry frame retained for exact-frame capture pinning, with its receipt time for TTL expiry. */
+    record PinnedFrame(JsonNode frame, long receivedAtMs) {}
 
     @PreDestroy
     public void shutdown() {
@@ -153,6 +158,7 @@ public class StudioTelemetryHub {
         boolean shouldPersist;
         long frameSequence;
         String frameId;
+        JsonNode storedTelemetry;
         synchronized (stream) {
             String prevObserved = stream.latestTelemetry != null
                     ? stream.latestTelemetry.path("observedAt").asText("")
@@ -169,19 +175,26 @@ public class StudioTelemetryHub {
                     stream.recentObservedAt.removeFirst();
                 }
             }
-            stream.latestTelemetry = redactedTelemetry;
             frameSequence = ++stream.nextFrameSeq;
             frameId = sessionId + "-" + frameSequence;
             compactFrame.put("frameId", frameId);
             compactFrame.put("sequence", frameSequence);
-            JsonNode pinnedFrame = redactedTelemetry.deepCopy();
-            if (pinnedFrame instanceof ObjectNode pinnedObject)
+            // Store a copy carrying the issued frameId/sequence so state views, SSE telemetry and
+            // capture fallbacks expose the same additive identifiers as the compact history frame.
+            // actionRevision was put on the redacted frame by the caller before publish (LIVE-05).
+            storedTelemetry = redactedTelemetry.deepCopy();
+            if (storedTelemetry instanceof ObjectNode storedObject)
             {
-                pinnedObject.put("frameId", frameId);
-                pinnedObject.put("sequence", frameSequence);
+                storedObject.put("frameId", frameId);
+                storedObject.put("sequence", frameSequence);
             }
-            stream.fullHistory.addLast(pinnedFrame);
+            stream.latestTelemetry = storedTelemetry;
+            stream.fullHistory.addLast(new PinnedFrame(storedTelemetry, nowMs));
             while (stream.fullHistory.size() > MAX_FULL_FRAME_HISTORY) stream.fullHistory.removeFirst();
+            while (!stream.fullHistory.isEmpty()
+                    && nowMs - stream.fullHistory.peekFirst().receivedAtMs() > PINNED_FRAME_TTL_MS) {
+                stream.fullHistory.removeFirst();
+            }
             stream.receivedAt = receivedAt;
             stream.lastTouchedAtMs = nowMs;
             stream.history.addLast(compactFrame);
@@ -196,7 +209,7 @@ public class StudioTelemetryHub {
             }
         }
         if (!stream.subscribers.isEmpty()) {
-            ObjectNode fullPayload = buildTelemetryEventPayload(redactedTelemetry, compactFrame, receivedAt, executionStatus);
+            ObjectNode fullPayload = buildTelemetryEventPayload(storedTelemetry, compactFrame, receivedAt, executionStatus);
             JsonNode effectiveStudentTelemetry = studentTelemetry != null ? studentTelemetry : redactedTelemetry;
             ObjectNode studentCompact = effectiveStudentTelemetry == redactedTelemetry
                     ? compactFrame
@@ -205,6 +218,9 @@ public class StudioTelemetryHub {
             {
                 studentCompact.put("frameId", frameId);
                 studentCompact.put("sequence", frameSequence);
+                if (compactFrame.hasNonNull("actionRevision")) {
+                    studentCompact.put("actionRevision", compactFrame.path("actionRevision").asInt());
+                }
             }
             ObjectNode studentPayload = effectiveStudentTelemetry == redactedTelemetry
                     ? fullPayload
@@ -286,12 +302,18 @@ public class StudioTelemetryHub {
 
     /** Returns a bounded full telemetry frame by frameId for capture pinning (empty when expired/unknown). */
     public Optional<JsonNode> pinnedFrame(UUID sessionId, String frameId) {
+        return pinnedFrame(sessionId, frameId, System.currentTimeMillis());
+    }
+
+    public Optional<JsonNode> pinnedFrame(UUID sessionId, String frameId, long nowMs) {
         if (sessionId == null || frameId == null || frameId.isBlank()) return Optional.empty();
         SessionStream stream = streams.get(sessionId);
         if (stream == null) return Optional.empty();
         synchronized (stream) {
-            for (JsonNode frame : stream.fullHistory)
-                if (frameId.equals(frame.path("frameId").asText())) return Optional.of(frame.deepCopy());
+            for (PinnedFrame pinned : stream.fullHistory)
+                if (nowMs - pinned.receivedAtMs() <= PINNED_FRAME_TTL_MS
+                        && frameId.equals(pinned.frame().path("frameId").asText()))
+                    return Optional.of(pinned.frame().deepCopy());
         }
         return Optional.empty();
     }
@@ -301,12 +323,18 @@ public class StudioTelemetryHub {
      * Resolve that exact frame from the bounded history; callers must never accept a newer frame in its place.
      */
     public Optional<JsonNode> pinnedFrameByObservedAt(UUID sessionId, String observedAt) {
+        return pinnedFrameByObservedAt(sessionId, observedAt, System.currentTimeMillis());
+    }
+
+    public Optional<JsonNode> pinnedFrameByObservedAt(UUID sessionId, String observedAt, long nowMs) {
         if (sessionId == null || observedAt == null || observedAt.isBlank()) return Optional.empty();
         SessionStream stream = streams.get(sessionId);
         if (stream == null) return Optional.empty();
         synchronized (stream) {
-            for (JsonNode frame : stream.fullHistory)
-                if (observedAt.equals(frame.path("observedAt").asText())) return Optional.of(frame.deepCopy());
+            for (PinnedFrame pinned : stream.fullHistory)
+                if (nowMs - pinned.receivedAtMs() <= PINNED_FRAME_TTL_MS
+                        && observedAt.equals(pinned.frame().path("observedAt").asText()))
+                    return Optional.of(pinned.frame().deepCopy());
         }
         return Optional.empty();
     }

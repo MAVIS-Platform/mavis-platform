@@ -17,7 +17,8 @@ public sealed record RuntimeRunDefinition(string SessionId, string ModelVersionI
 
 public sealed record RuntimeInfrastructureActionDefinition(string Action, string Service, int? Replicas = null, int? CpuPercent = null, int? TargetRps = null, string? EnvKey = null, string? EnvValue = null, string? TargetImage = null);
 public sealed record RuntimeInfrastructureActionResult(string Action, string Service, int ReplicasBefore, int ReplicasAfter,
-    JsonObject MetricsBefore, JsonObject MetricsAfter, DateTimeOffset PerformedAt, bool Confirmed);
+    JsonObject MetricsBefore, JsonObject MetricsAfter, DateTimeOffset PerformedAt, bool Confirmed,
+    string? VerificationStatus = null, IReadOnlyList<string>? Warnings = null);
 public sealed record StudioAckFailureContext(string ActionId, string ExecutionStatus, int Attempts, long ElapsedMs, int? LastHttpStatus);
 
 /// <summary>Operator-invoked local PoC adapter. Not an internet-facing arbitrary repository execution service.</summary>
@@ -1265,6 +1266,17 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             bool imageHadPrevious = false;
             string? imagePrevious = null;
             string? rollbackStatus = null;
+            // 2B LIVE-06: snapshot the pre-change state rollback must restore and re-verify:
+            // effective image digest, replica count and active CPU quota for this service.
+            var preChangeImage = action is "SET_ENV" or "SWAP_VERSION"
+                ? (_actionImageOverrides.GetValueOrDefault(service) ?? _originalPinnedImages.GetValueOrDefault(service) ?? "")
+                : "";
+            var preChangeReplicas = before.running;
+            var preChangeCpuPercent = _activeCpuLimits.GetValueOrDefault(service, 100);
+            var recreateFailed = false;
+            bool? rollbackImageVerified = null;
+            bool? rollbackEnvVerified = null;
+            CpuQuotaObservation? rollbackCpuObservation = null;
             if (action == "STOP") await Require(["stop", "--timeout", "5", service], ct);
             else if (action == "START") await Require(["start", service], ct);
             else if (action == "PAUSE") await Require(["pause", service], ct);
@@ -1299,6 +1311,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             }
             else if (action == "SET_ENV")
             {
+                imageBefore = preChangeImage;
                 appliedEnvKey = item.EnvKey!.Trim();
                 appliedEnvVal = item.EnvValue!;
                 if (!_actionEnvOverrides.TryGetValue(service, out var envMap))
@@ -1312,12 +1325,20 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     await Require(["up", "--detach", "--no-deps", "--force-recreate", "--no-build", "--pull", "never",
                         "--wait", "--wait-timeout", actionWaitTimeout, "--scale", $"{service}={Math.Max(1, before.running)}", service], ct);
                 }
-                catch
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
+                    // 2B LIVE-06/T20: cancellation wins; restore the override file only and let
+                    // session lifecycle cleanup own the containers (no rollback recreate).
                     if (envHadPrevious) envMap[appliedEnvKey] = envPrevious!;
                     else envMap.Remove(appliedEnvKey);
                     await WriteActionOverrideAsync(CancellationToken.None);
                     throw;
+                }
+                catch (Exception)
+                {
+                    // 2B LIVE-06/08: record the recreate as an execution failure and fall through
+                    // to the verified-rollback path below instead of escaping without a result.
+                    recreateFailed = true;
                 }
             }
             else if (action == "SWAP_VERSION")
@@ -1333,12 +1354,16 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     await Require(["up", "--detach", "--no-deps", "--force-recreate", "--no-build", "--pull", "never",
                         "--wait", "--wait-timeout", actionWaitTimeout, "--scale", $"{service}={Math.Max(1, before.running)}", service], ct);
                 }
-                catch
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     if (imageHadPrevious) _actionImageOverrides[service] = imagePrevious!;
                     else _actionImageOverrides.Remove(service);
                     await WriteActionOverrideAsync(CancellationToken.None);
                     throw;
+                }
+                catch (Exception)
+                {
+                    recreateFailed = true;
                 }
             }
             else await Require(["up", "--detach", "--no-deps", "--no-recreate", "--no-build", "--pull", "never",
@@ -1364,8 +1389,9 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             {
                 "STOP" => before.running > 0 && after.running == 0,
                 "START" => before.running == 0 && after.running >= 1,
-                "PAUSE" => before.running > 0 && after.running == 0 && after.paused > 0,
-                "RESUME" => before.paused > 0 && after.running >= 1 && after.paused == 0,
+                // 2B LIVE-07/T12: PAUSE/RESUME must transition exactly the pre-action container set.
+                "PAUSE" => before.running > 0 && after.running == 0 && after.paused > 0 && SameContainerIdSet(after.pausedIds, before.runningIds),
+                "RESUME" => before.paused > 0 && after.running >= 1 && after.paused == 0 && SameContainerIdSet(after.runningIds, before.pausedIds),
                 "THROTTLE_CPU" => before.running > 0 && after.running == before.running && (cpuObservation?.Verified ?? true),
                 "SET_LOAD" => after.running == before.running && rpsAfter is >= 1 and <= 50,
                 "SET_ENV" => after.running >= 1 && !string.IsNullOrEmpty(appliedEnvKey),
@@ -1374,49 +1400,24 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             };
             // 2B LIVE-07: a RUNNING replica reported unhealthy by its Docker healthcheck must block confirmation.
             if (expected && after.unhealthy > 0) expected = false;
+            if (recreateFailed) expected = false;
             var skipReadinessForScaleDown = action == "SCALE" && item.Replicas < before.running;
-            var readinessChecked = false;
             if (expected && !skipReadinessForScaleDown && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
             {
-                readinessChecked = true;
                 expected = await WaitForServiceReadyAsync(service, ct);
                 if (expected && action == "SCALE")
                 {
                     // Re-read state after readiness so a newly scaled replica that crashed mid-boot never confirms.
                     after = await ReadServiceState(service, ct);
-                    expected = after.running == item.Replicas && before.running != after.running;
+                    expected = after.running == item.Replicas && before.running != after.running && after.unhealthy == 0;
                 }
                 else if (expected && action == "START")
                 {
                     after = await ReadServiceState(service, ct);
-                    expected = after.running >= 1;
+                    expected = after.running >= 1 && after.unhealthy == 0;
                 }
             }
-            // 2B LIVE-06: if the new SET_ENV/SWAP_VERSION config failed readiness, restore the previous
-            // override and recreate the previous version; never leave the service on the failed config.
-            if (readinessChecked && !expected && action is "SET_ENV" or "SWAP_VERSION")
-            {
-                try
-                {
-                    if (action == "SET_ENV" && appliedEnvKey is not null && _actionEnvOverrides.TryGetValue(service, out var restoreEnv))
-                    {
-                        if (envHadPrevious) restoreEnv[appliedEnvKey] = envPrevious!;
-                        else restoreEnv.Remove(appliedEnvKey);
-                    }
-                    else if (action == "SWAP_VERSION")
-                    {
-                        if (imageHadPrevious) _actionImageOverrides[service] = imagePrevious!;
-                        else _actionImageOverrides.Remove(service);
-                    }
-                    await WriteActionOverrideAsync(CancellationToken.None);
-                    await Require(["up", "--detach", "--no-deps", "--force-recreate", "--no-build", "--pull", "never",
-                        "--wait", "--wait-timeout", actionWaitTimeout, "--scale", $"{service}={Math.Max(1, before.running)}", service], CancellationToken.None);
-                    rollbackStatus = await WaitForServiceReadyAsync(service, ct) ? "RESTORED" : "RESTORE_NOT_READY";
-                    after = await ReadServiceState(service, ct);
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-                catch (Exception) { rollbackStatus = "ROLLBACK_FAILED"; }
-            }
+            // 2B LIVE-06 rollback runs after the CPU/digest/env verification below.
             // 2A: SCALE adds containers (and SET_ENV/SWAP_VERSION recreate them) without the previous
             // CPU quota; re-apply it and verify every running replica. A failed verification must not
             // be reported as a confirmed action.
@@ -1439,6 +1440,63 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             {
                 envObservation = await VerifyRunningEnvAsync(after.runningIds, appliedEnvKey, appliedEnvVal, ct);
                 if (!envObservation.Verified) expected = false;
+            }
+            // 2B LIVE-06: any failed postcondition of SET_ENV/SWAP_VERSION (recreate throw, readiness,
+            // digest/env/CPU verification above) rolls back to the recorded pre-change state. The
+            // override file is always restored; the old service is recreated only when not cancelled,
+            // then readiness + digest/env + CPU quota are re-verified before claiming RESTORED.
+            if (!expected && action is "SET_ENV" or "SWAP_VERSION")
+            {
+                try
+                {
+                    if (action == "SET_ENV" && appliedEnvKey is not null && _actionEnvOverrides.TryGetValue(service, out var restoreEnv))
+                    {
+                        if (envHadPrevious) restoreEnv[appliedEnvKey] = envPrevious!;
+                        else restoreEnv.Remove(appliedEnvKey);
+                    }
+                    else if (action == "SWAP_VERSION")
+                    {
+                        if (imageHadPrevious) _actionImageOverrides[service] = imagePrevious!;
+                        else _actionImageOverrides.Remove(service);
+                    }
+                    await WriteActionOverrideAsync(CancellationToken.None);
+                    if (ct.IsCancellationRequested)
+                    {
+                        rollbackStatus = "ROLLBACK_SKIPPED_CANCELLED";
+                    }
+                    else
+                    {
+                        await Require(["up", "--detach", "--no-deps", "--force-recreate", "--no-build", "--pull", "never",
+                            "--wait", "--wait-timeout", actionWaitTimeout, "--scale", $"{service}={Math.Max(1, preChangeReplicas)}", service], CancellationToken.None);
+                        var restoredReady = await WaitForServiceReadyAsync(service, ct);
+                        after = await ReadServiceState(service, ct);
+                        var rollbackVerified = restoredReady
+                            && after.running == Math.Max(1, preChangeReplicas) && after.unhealthy == 0;
+                        if (rollbackVerified && action == "SWAP_VERSION" && !string.IsNullOrEmpty(preChangeImage) && after.runningIds.Length > 0)
+                        {
+                            var rollbackImage = await VerifyRunningImageAsync(after.runningIds, preChangeImage, ct);
+                            rollbackImageVerified = rollbackImage.Verified;
+                            if (!rollbackImage.Verified) rollbackVerified = false;
+                        }
+                        if (rollbackVerified && action == "SET_ENV" && appliedEnvKey is not null && after.runningIds.Length > 0)
+                        {
+                            var rollbackEnv = envHadPrevious
+                                ? await VerifyRunningEnvAsync(after.runningIds, appliedEnvKey, envPrevious!, ct)
+                                : await VerifyRunningEnvAbsentAsync(after.runningIds, appliedEnvKey, ct);
+                            rollbackEnvVerified = rollbackEnv.Verified;
+                            if (!rollbackEnv.Verified) rollbackVerified = false;
+                        }
+                        if (rollbackVerified && preChangeCpuPercent is >= 10 and < 100 && after.runningIds.Length > 0)
+                        {
+                            rollbackCpuObservation = await ApplyAndVerifyCpuQuotaAsync(service, preChangeCpuPercent, after.runningIds, ct);
+                            if (rollbackCpuObservation.Verified) _cpuQuotaObservations[service] = rollbackCpuObservation;
+                            else rollbackVerified = false;
+                        }
+                        rollbackStatus = rollbackVerified ? "RESTORED" : restoredReady ? "RESTORE_UNVERIFIED" : "RESTORE_NOT_READY";
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { rollbackStatus = "ROLLBACK_FAILED"; }
             }
             var performedAt = DateTimeOffset.UtcNow;
             results.Add(new(action, service, before.running, after.running,
@@ -1485,12 +1543,45 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (imageObservation is not null) AnnotateImage(results[^1].MetricsAfter, imageObservation);
             if (envObservation is not null) AnnotateEnv(results[^1].MetricsAfter, envObservation);
             if (rollbackStatus is not null) results[^1].MetricsAfter["rollbackStatus"] = rollbackStatus;
+            if (action is "SET_ENV" or "SWAP_VERSION")
+            {
+                // 2B LIVE-06: expose the recorded pre-change snapshot (digest/replicas/CPU quota).
+                results[^1].MetricsBefore["preChangeReplicas"] = preChangeReplicas;
+                results[^1].MetricsBefore["preChangeCpuPercent"] = preChangeCpuPercent;
+                results[^1].MetricsAfter["preChangeReplicas"] = preChangeReplicas;
+                results[^1].MetricsAfter["preChangeCpuPercent"] = preChangeCpuPercent;
+                if (!string.IsNullOrEmpty(preChangeImage))
+                {
+                    results[^1].MetricsBefore["preChangeImage"] = preChangeImage;
+                    results[^1].MetricsAfter["preChangeImage"] = preChangeImage;
+                }
+            }
+            if (rollbackImageVerified is bool rollbackImageOk) results[^1].MetricsAfter["rollbackImageVerified"] = rollbackImageOk;
+            if (rollbackEnvVerified is bool rollbackEnvOk) results[^1].MetricsAfter["rollbackEnvVerified"] = rollbackEnvOk;
+            if (rollbackCpuObservation is not null)
+            {
+                results[^1].MetricsAfter["rollbackCpuVerified"] = rollbackCpuObservation.Verified;
+                if (rollbackCpuObservation.Error is not null) results[^1].MetricsAfter["rollbackCpuError"] = rollbackCpuObservation.Error;
+            }
             if (observationWarnings.Count > 0)
             {
                 var warningArray = new JsonArray();
                 foreach (var warning in observationWarnings) warningArray.Add(warning);
                 results[^1].MetricsAfter["observationWarnings"] = warningArray;
             }
+            // 2B LIVE-08: separate execution, verification and auxiliary observation. A failed
+            // auxiliary probe after a verified postcondition stays a warning (Confirmed remains
+            // true); a missing mandatory postcondition/probe is NOT_VERIFIED, never VERIFIED.
+            var verificationStatus = expected ? "VERIFIED" : recreateFailed ? "EXECUTION_FAILED" : "NOT_VERIFIED";
+            var resultWarnings = new List<string>(observationWarnings);
+            if (recreateFailed) resultWarnings.Add("RECREATE_FAILED");
+            if (rollbackStatus is "RESTORE_NOT_READY" or "RESTORE_UNVERIFIED" or "ROLLBACK_FAILED" or "ROLLBACK_SKIPPED_CANCELLED")
+                resultWarnings.Add("ROLLBACK_" + rollbackStatus);
+            results[^1] = results[^1] with { Confirmed = expected, VerificationStatus = verificationStatus, Warnings = resultWarnings };
+            results[^1].MetricsAfter["verificationStatus"] = verificationStatus;
+            var allWarnings = new JsonArray();
+            foreach (var warning in resultWarnings) allWarnings.Add(warning);
+            results[^1].MetricsAfter["warnings"] = allWarnings;
             if (journalEntry is not null && journalActionId is not null)
             {
                 // No heartbeat may race the ACK_PENDING commit: stop and await the heartbeat task first.
@@ -1742,6 +1833,31 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         metrics["envVerified"] = observation.Verified;
         if (observation.Error is not null) metrics["envError"] = observation.Error;
     }
+
+    /// <summary>2B LIVE-06: rollback check that a removed SET_ENV key is absent from every replica (value never returned).</summary>
+    private async Task<EnvObservation> VerifyRunningEnvAbsentAsync(string[] ids, string envKey, CancellationToken ct)
+    {
+        var inspected = await docker.RunAsync(new[] { "inspect", "--format", "{{json .Config.Env}}" }.Concat(ids).ToArray(), _directory!, 15, ct);
+        if (inspected.ExitCode != 0) return new(false, "ENV_INSPECT_FAILED");
+        var lines = inspected.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length != ids.Length) return new(false, "ENV_INSPECT_INCOMPLETE");
+        foreach (var line in lines)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(line);
+                if (doc.RootElement.ValueKind != JsonValueKind.Array) return new(false, "ENV_INSPECT_UNREADABLE");
+                var present = doc.RootElement.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String && item.GetString()?.StartsWith(envKey + "=", StringComparison.Ordinal) == true);
+                if (present) return new(false, "ENV_STILL_PRESENT");
+            }
+            catch (JsonException) { return new(false, "ENV_INSPECT_UNREADABLE"); }
+        }
+        return new(true, null);
+    }
+
+    /// <summary>2B LIVE-07/T12: exact container-id set equality for PAUSE/RESUME postconditions.</summary>
+    private static bool SameContainerIdSet(string[] left, string[] right) =>
+        left.Length == right.Length && left.ToHashSet(StringComparer.Ordinal).SetEquals(right);
      private async Task<List<(string Service, int Total, int Running, string[] Ids)>> ReadAllServiceStatesAsync(CancellationToken ct)
     {
         var ps = await Command(["ps", "--all", "--format", "{{.Service}}|{{.ID}}|{{.State}}"], ct);

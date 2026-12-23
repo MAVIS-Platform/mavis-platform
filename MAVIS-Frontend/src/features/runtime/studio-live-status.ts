@@ -367,7 +367,7 @@ export function getStudioCapacityCopy(
       value: s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`,
     });
   }
-  if (isQueueOrCapacity && notice.activeSlots !== null && notice.maxSlots !== null && notice.maxSlots > 0) {
+  if (notice.activeSlots !== null && notice.maxSlots !== null && notice.maxSlots > 0) {
     metrics.push({
       label: vi ? "Slot thực hành đang dùng" : "Studio slots in use",
       value: `${notice.activeSlots}/${notice.maxSlots}`,

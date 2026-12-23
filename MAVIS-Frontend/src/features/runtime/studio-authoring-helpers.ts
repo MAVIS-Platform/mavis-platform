@@ -590,9 +590,22 @@ export function parseScenarioGroundingSummary(rawSummary: string | null | undefi
 
 export type ScenarioGroundingResolution = ScenarioGroundingSummary & {
   rejectedRoutes: string[];
+  /** Backend-adjusted steps (route corrected to a verified endpoint during grounding); 0 when absent/invalid. */
+  adjustedStepCount: number;
   /** True when counts/routes came from structured backend fields rather than summary parsing. */
   structured: boolean;
 };
+
+/** Normalize a backend adjusted-step count against the retained preview step total; null = show nothing. */
+export function normalizedAdjustedStepCount(
+  adjustedStepCount: unknown,
+  totalSteps: unknown,
+): { adjusted: number; total: number } | null {
+  const adjustedRaw = typeof adjustedStepCount === "number" && Number.isFinite(adjustedStepCount) ? Math.trunc(adjustedStepCount) : 0;
+  const totalRaw = typeof totalSteps === "number" && Number.isFinite(totalSteps) ? Math.trunc(totalSteps) : 0;
+  if (adjustedRaw <= 0 || totalRaw <= 0) return null;
+  return { adjusted: Math.min(adjustedRaw, totalRaw), total: totalRaw };
+}
 
 /** Normalize structured rejected steps (strings or {method,path,service} objects) into display labels. */
 export function normalizeRejectedStepRoutes(raw: unknown): string[] {
@@ -628,9 +641,14 @@ export function normalizeRejectedStepRoutes(raw: unknown): string[] {
 export function resolveScenarioGroundingRejection(input: {
   rejectedStepCount?: unknown;
   rejectedSteps?: unknown;
+  adjustedStepCount?: unknown;
   summary?: string | null;
 }): ScenarioGroundingResolution {
   const parsed = parseScenarioGroundingSummary(input?.summary);
+  const adjustedStepCount =
+    typeof input?.adjustedStepCount === "number" && Number.isFinite(input.adjustedStepCount) && input.adjustedStepCount >= 0
+      ? Math.trunc(input.adjustedStepCount)
+      : 0;
   const routes = normalizeRejectedStepRoutes(input?.rejectedSteps);
   const rawCount = input?.rejectedStepCount;
   const structuredCount =
@@ -642,10 +660,11 @@ export function resolveScenarioGroundingRejection(input: {
       summary: parsed.summary,
       hadGroundingNotice: rejectedStepCount > 0,
       rejectedRoutes: routes,
+      adjustedStepCount,
       structured: true,
     };
   }
-  return { ...parsed, rejectedRoutes: [], structured: false };
+  return { ...parsed, rejectedRoutes: [], adjustedStepCount, structured: false };
 }
 
 function scenarioStepSourceOrigin(source: string | null | undefined): EndpointOrigin {

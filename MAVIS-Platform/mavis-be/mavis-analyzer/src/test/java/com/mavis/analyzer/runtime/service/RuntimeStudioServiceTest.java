@@ -526,6 +526,47 @@ class RuntimeStudioServiceTest {
         assertTrue(stale.getMessage().contains("STUDIO_FRAME_EXPIRED"));
     }
 
+    @Test void capturePinnedFrameIgnoresLaterPendingActionAndExpiredFrameStoresNothing() {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+        var frame1 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:01Z").put("marker", "first");
+        var frame2 = mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:02Z").put("marker", "second");
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame1));
+        // Action submitted AFTER frame-1 and left PENDING: it post-dates the pinned frame.
+        service.submit(id, new RuntimeStudioService.ActionRequest(UUID.randomUUID(), "STOP", "orders", null));
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(), frame2));
+
+        var pinned = service.capture(id, new RuntimeStudioService.CaptureRequest("Pinned before pending action", null,
+                "2026-12-20T10:00:01Z", null, id + "-1"));
+        assertEquals("first", pinned.path("telemetry").path("marker").asText());
+        assertEquals(0, pinned.path("actions").size());
+        assertEquals(1, session.getStudioControl().path("snapshots").size());
+
+        var stale = assertThrows(BusinessException.class, () -> service.capture(id,
+                new RuntimeStudioService.CaptureRequest("Expired frame", null, null, null, id + "-999")));
+        assertTrue(stale.getMessage().contains("STUDIO_FRAME_EXPIRED"));
+        assertEquals(1, session.getStudioControl().path("snapshots").size());
+    }
+
+    @Test void videoCaptureStoresStartAndEndFrameMarkers() {
+        var hub = new StudioTelemetryHub(mapper);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "telemetryHub", hub);
+        session.setSourceSnapshot(SourceSnapshot.builder().id(UUID.randomUUID()).build());
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(),
+                mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:01Z")));
+        service.telemetry(id, new RuntimeStudioService.TelemetryRequest(id, session.getResourceProject(),
+                mapper.createObjectNode().put("observedAt", "2026-12-20T10:00:05Z")));
+        var captured = service.capture(id, new RuntimeStudioService.CaptureRequest("Recorded clip", null,
+                "2026-12-20T10:00:05Z", null, id + "-2",
+                "2026-12-20T10:00:01Z", "2026-12-20T10:00:05Z", id + "-1", id + "-2"));
+        assertEquals(id + "-2", captured.path("frameId").asText());
+        assertEquals(id + "-1", captured.path("videoFirstFrameId").asText());
+        assertEquals(id + "-2", captured.path("videoLastFrameId").asText());
+        assertEquals("2026-12-20T10:00:01Z", captured.path("videoFirstObservedAt").asText());
+        assertEquals("2026-12-20T10:00:05Z", captured.path("videoLastObservedAt").asText());
+    }
+
     @Test void pauseResumeAndThrottleCpuValidateParametersAndAcknowledgeCleanly() {
         // THROTTLE_CPU requires cpuPercent; PAUSE forbids cpuPercent
         assertThrows(BusinessException.class, () -> service.submit(id,

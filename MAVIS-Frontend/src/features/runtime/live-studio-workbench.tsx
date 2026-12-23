@@ -1333,6 +1333,7 @@ export function LiveStudioWorkbench({
     lastActionCount: number;
     lastObservedAt: string;
     firstObservedAt: string;
+    firstFrameId: string;
   } | null>(null);
   const videoRecorderRef = useRef<ReturnType<typeof startStudioRecording> | null>(null);
   const recordingSessionRef = useRef<string | null>(null);
@@ -1880,6 +1881,7 @@ export function LiveStudioWorkbench({
       lastActionCount: confirmedActions.length,
       lastObservedAt: data.telemetry?.observedAt ?? "",
       firstObservedAt: data.telemetry?.observedAt ?? "",
+      firstFrameId: data.telemetry?.frameId ?? "",
     };
     recordingSessionRef.current = activeSessionId;
     setRecordingSteps(1);
@@ -1982,12 +1984,15 @@ export function LiveStudioWorkbench({
         if (videoData && videoData.length <= 4_900_000) {
           const svg = graphRef.current?.querySelector<SVGSVGElement>("svg[data-studio-graph]") ?? null;
           const videoLastObservedAt = data.telemetry?.observedAt ?? rec.lastObservedAt;
+          const videoLastFrameId = data.telemetry?.frameId ?? "";
           attachedToSession = await captureSnapshot(svg, {
             explanationOverride: videoNote,
             videoData,
             ...(video.posterImageData ? { posterImageData: video.posterImageData } : {}),
             ...(rec.firstObservedAt ? { videoFirstObservedAt: rec.firstObservedAt } : {}),
             ...(videoLastObservedAt ? { videoLastObservedAt } : {}),
+            ...(rec.firstFrameId ? { videoFirstFrameId: rec.firstFrameId } : {}),
+            ...(videoLastFrameId ? { videoLastFrameId } : {}),
             smartOverlay: activeSmartOverlayRef.current,
           });
           if (!attachedToSession) fallbackReason = "REPLAY_UPLOAD_LOCAL_ONLY";

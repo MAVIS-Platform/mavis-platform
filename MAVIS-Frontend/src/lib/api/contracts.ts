@@ -791,6 +791,10 @@ export const contracts = {
       telemetry: z
         .object({
           observedAt: z.string(),
+          // LIVE-05 additive frame identity issued by the backend (sequence + actionRevision).
+          frameId: z.string().optional(),
+          sequence: z.number().optional(),
+          actionRevision: z.number().optional(),
           services: z.array(
             z.object({
               service: z.string(),
@@ -913,6 +917,9 @@ export const contracts = {
         .array(
           z.object({
             observedAt: z.string(),
+            frameId: z.string().optional(),
+            sequence: z.number().optional(),
+            actionRevision: z.number().optional(),
             services: z
               .array(
                 z.object({
@@ -1238,6 +1245,8 @@ export const contracts = {
       frameId: z.string().max(128).optional(),
       videoFirstObservedAt: z.string().max(100).optional(),
       videoLastObservedAt: z.string().max(100).optional(),
+      videoFirstFrameId: z.string().max(128).optional(),
+      videoLastFrameId: z.string().max(128).optional(),
     }),
     z.record(z.string(), z.unknown()),
     true,

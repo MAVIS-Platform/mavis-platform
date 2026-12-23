@@ -34,7 +34,10 @@ reclaim_host_disk() {
   find /opt/mavis -maxdepth 1 -type d -name 'incoming-*' ! -name "incoming-$tag" -mmin +60 -exec rm -rf {} + 2>/dev/null || true
   ls -1dt /opt/mavis/releases/* 2>/dev/null | tail -n +6 | xargs -r rm -rf 2>/dev/null || true
   find /opt/mavis/db-backups -maxdepth 1 -type f -name 'daily-*.dump' -mtime +7 -delete 2>/dev/null || true
+  ls -1t /opt/mavis/db-backups/daily-*.dump 2>/dev/null | tail -n +8 | xargs -r rm -f 2>/dev/null || true
   find /opt/mavis/db-backups -maxdepth 1 -type f -name 'pre-deploy-*.dump' -mtime +7 -delete 2>/dev/null || true
+  ls -1t /opt/mavis/db-backups/pre-deploy-*.dump 2>/dev/null | tail -n +6 | xargs -r rm -f 2>/dev/null || true
+  find /opt/mavis/db-backups -maxdepth 1 -type f -name '*-before-v*.dump' -mtime +30 -delete 2>/dev/null || true
   find /tmp/mavis-runner-state -maxdepth 1 -type d -name 'mavisrun-*' -mmin +360 -exec rm -rf {} + 2>/dev/null || true
   local disk_target="/" free_mib=""
   if [ -d /var/lib/docker ] && [ -r /var/lib/docker ]; then

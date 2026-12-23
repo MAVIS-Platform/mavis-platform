@@ -6,6 +6,12 @@ import { useApi, useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { contracts, type Response as ApiResponse } from "@/lib/api/contracts";
 import { ApiError, normalizeError } from "@/lib/errors/api-error";
 import { captureStudioImage } from "./studio-observability";
+import {
+  frameIdForObservedAt,
+  rememberFrameId,
+  rememberStateFrameIds,
+  resolvePinnedFrameId,
+} from "./studio-frame-pin";
 import type { SmartSnapshotOverlay } from "./studio-smart-snapshot";
 
 type StudioAction =
@@ -169,16 +175,22 @@ export function useStudioSession(sessionId: string) {
     frameIdsByObservedAtRef.current.clear();
     captureFreezeRef.current = false;
     frozenTelemetryRef.current = [];
+    frozenStateRef.current = null;
   }, [sessionId, resetAction, resetPrediction, resetFinish, resetCancel, resetCapture]);
 
   const data = state.data;
   const latestObservedAtRef = useRef<string | undefined>(undefined);
   latestObservedAtRef.current = data?.telemetry?.observedAt;
   const frameIdsByObservedAtRef = useRef<Map<string, string>>(new Map());
+  // Seed observedAt -> frameId from every rendered state so the pinned frame is resolvable even
+  // when its frameId arrived via the state payload/history rather than an SSE telemetry event.
+  rememberStateFrameIds(frameIdsByObservedAtRef.current, data);
   const captureFreezeRef = useRef(false);
   // Bounded buffer of raw SSE telemetry frames received while a snapshot capture is freezing the UI.
   // They are replayed right after the freeze ends so the newest state is shown without a gap.
   const frozenTelemetryRef = useRef<string[]>([]);
+  // Latest full state event received while frozen; applied on drain instead of mutating the frozen image.
+  const frozenStateRef = useRef<StudioState | null>(null);
   const drainFrozenTelemetryRef = useRef<(() => void) | null>(null);
   const executionStatus = data?.executionStatus?.toUpperCase() ?? "";
   // The SSE effect below is intentionally not re-created on every status change; read the latest
@@ -436,6 +448,14 @@ export function useStudioSession(sessionId: string) {
           payload.telemetry,
         );
         if (!parsedTelemetry.success || !parsedTelemetry.data) return;
+        const nextTelemetry = parsedTelemetry.data;
+        // Remember observedAt -> frameId even while frozen so the pinned/video markers stay
+        // resolvable and the replayed frames keep their exact identity after the freeze ends.
+        rememberFrameId(
+          frameIdsByObservedAtRef.current,
+          nextTelemetry.observedAt,
+          payload.frameId ?? nextTelemetry.frameId,
+        );
         if (captureFreezeRef.current) {
           // Capture is freezing the rendered frame; keep the newest raw frames (bounded) and replay them
           // when the freeze is released instead of dropping live telemetry for the whole capture.
@@ -443,12 +463,6 @@ export function useStudioSession(sessionId: string) {
           if (buffered.length >= 12) buffered.shift();
           buffered.push(event.data);
           return;
-        }
-        const nextTelemetry = parsedTelemetry.data;
-        if (typeof payload.frameId === "string" && nextTelemetry.observedAt) {
-          const frameIds = frameIdsByObservedAtRef.current;
-          frameIds.set(nextTelemetry.observedAt, payload.frameId);
-          while (frameIds.size > 20) frameIds.delete(frameIds.keys().next().value as string);
         }
         const parsedFrame = payload.frame
           ? contracts.studioState.output.shape.telemetryHistory.unwrap().element.safeParse(payload.frame)
@@ -491,13 +505,11 @@ export function useStudioSession(sessionId: string) {
         // Ignore malformed frame; fallback polling keeps state consistent.
       }
     };
-    const onState = (event: MessageEvent<string>) => {
-      try {
-        const parsed = contracts.studioState.output.safeParse(JSON.parse(event.data));
-        if (!parsed.success) return;
-        queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], (prev) => {
+    const applyStateData = (stateData: StudioState) => {
+      rememberStateFrameIds(frameIdsByObservedAtRef.current, stateData);
+      queryClient.setQueryData<StudioState>(["api", "studioState", { sessionId }], (prev) => {
           const prevAt = prev?.telemetry?.observedAt;
-          const nextAt = parsed.data.telemetry?.observedAt;
+          const nextAt = stateData.telemetry?.observedAt;
           // A persisted state snapshot can lag behind the live SSE telemetry frame.
           // Never let an older frame roll the RED stats backwards; keep the newer telemetry
           // (and its history) while still applying every other field from the state event.
@@ -506,13 +518,13 @@ export function useStudioSession(sessionId: string) {
             !nextAt ||
             shouldAcceptTelemetryFrame(prevAt, nextAt)
           ) {
-            return parsed.data;
+            return stateData;
           }
           const prevHistory = prev?.telemetryHistory ?? [];
-          const nextHistory = parsed.data.telemetryHistory ?? [];
+          const nextHistory = stateData.telemetryHistory ?? [];
           const history = prevHistory.length >= nextHistory.length ? prevHistory : nextHistory;
           return {
-            ...parsed.data,
+            ...stateData,
             telemetry: prev!.telemetry,
             ...(prev?.telemetryReceivedAt
               ? { telemetryReceivedAt: prev.telemetryReceivedAt }
@@ -520,6 +532,19 @@ export function useStudioSession(sessionId: string) {
             ...(history.length > 0 ? { telemetryHistory: history } : {}),
           };
         });
+    };
+    const onState = (event: MessageEvent<string>) => {
+      try {
+        const parsed = contracts.studioState.output.safeParse(JSON.parse(event.data));
+        if (!parsed.success) return;
+        rememberStateFrameIds(frameIdsByObservedAtRef.current, parsed.data);
+        // While a capture is frozen, never mutate the rendered frame: keep only the newest
+        // state event and apply it when the freeze drains (see drainFrozenTelemetry).
+        if (captureFreezeRef.current) {
+          frozenStateRef.current = parsed.data;
+          return;
+        }
+        applyStateData(parsed.data);
       } catch {
         // Ignore malformed state event.
       }
@@ -529,6 +554,9 @@ export function useStudioSession(sessionId: string) {
       for (const raw of buffered) {
         onTelemetry({ data: raw } as MessageEvent<string>);
       }
+      const frozenState = frozenStateRef.current;
+      frozenStateRef.current = null;
+      if (frozenState) applyStateData(frozenState);
       if (pendingTelemetryPayload && telemetryFlushTimer === null) {
         telemetryFlushTimer = window.setTimeout(flushPendingTelemetry, 0);
       }
@@ -787,6 +815,8 @@ export function useStudioSession(sessionId: string) {
       posterImageData?: string;
       videoFirstObservedAt?: string;
       videoLastObservedAt?: string;
+      videoFirstFrameId?: string;
+      videoLastFrameId?: string;
     },
   ): Promise<boolean> {
     const finalExplanation = (options?.explanationOverride ?? explanation).trim();
@@ -798,15 +828,17 @@ export function useStudioSession(sessionId: string) {
     setDownloadError(null);
     // Snapshot these before yielding so the image, Smart HUD and pinned frame all come from one render.
     const pinnedObservedAt = latestObservedAtRef.current ?? data.telemetry?.observedAt;
-    const pinnedFrameId = pinnedObservedAt
-      ? frameIdsByObservedAtRef.current.get(pinnedObservedAt)
-      : undefined;
-    await new Promise<void>((resolve) => {
-      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
-      else resolve();
-    });
+    const pinnedFrameId =
+      resolvePinnedFrameId(frameIdsByObservedAtRef.current, data) ??
+      frameIdForObservedAt(frameIdsByObservedAtRef.current, pinnedObservedAt);
     let succeeded = false;
     const task = (async () => {
+      // Wait for the pinned frame to be the rendered one before encoding the image. Kept inside
+      // the task so a render failure still lands in the outer finally that always unfreezes.
+      await new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+        else resolve();
+      });
       try {
         const sessionUser = queryClient.getQueryData<ApiResponse<"session">>([
           "api",
@@ -832,6 +864,15 @@ export function useStudioSession(sessionId: string) {
         if (!imageData && !options?.videoData) {
           throw new ApiError("validation", 422, "STUDIO_SNAPSHOT_CAPTURE_FAILED");
         }
+        const videoFirstFrameId =
+          options?.videoFirstFrameId ??
+          frameIdForObservedAt(frameIdsByObservedAtRef.current, options?.videoFirstObservedAt);
+        const videoLastFrameId =
+          options?.videoLastFrameId ??
+          frameIdForObservedAt(
+            frameIdsByObservedAtRef.current,
+            options?.videoLastObservedAt ?? pinnedObservedAt,
+          );
         const created = await capture.mutateAsync({
           sessionId,
           explanation: finalExplanation,
@@ -839,6 +880,8 @@ export function useStudioSession(sessionId: string) {
           ...(options?.videoData ? { videoData: options.videoData } : {}),
           ...(options?.videoFirstObservedAt ? { videoFirstObservedAt: options.videoFirstObservedAt } : {}),
           ...(options?.videoLastObservedAt ? { videoLastObservedAt: options.videoLastObservedAt } : {}),
+          ...(videoFirstFrameId ? { videoFirstFrameId } : {}),
+          ...(videoLastFrameId ? { videoLastFrameId } : {}),
           ...(pinnedFrameId ? { frameId: pinnedFrameId } : {}),
           observedAt: pinnedObservedAt,
         });
@@ -859,15 +902,21 @@ export function useStudioSession(sessionId: string) {
         await state.refetch();
       } catch (error) {
         setDownloadError(normalizeError(error));
-      } finally {
-        capturePromiseRef.current = null;
-        captureFreezeRef.current = false;
-        drainFrozenTelemetryRef.current?.();
-        setCapturing(false);
       }
     })();
     capturePromiseRef.current = task;
-    await task;
+    try {
+      await task;
+    } catch (error) {
+      // Render/pin failures before the inner try must surface and still release the freeze.
+      setDownloadError(normalizeError(error));
+    } finally {
+      // Always unfreeze on success AND error so live SSE frames are never stuck behind a dead capture.
+      capturePromiseRef.current = null;
+      captureFreezeRef.current = false;
+      drainFrozenTelemetryRef.current?.();
+      setCapturing(false);
+    }
     return succeeded;
   }
 

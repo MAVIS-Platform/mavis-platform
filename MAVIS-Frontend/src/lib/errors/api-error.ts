@@ -131,6 +131,7 @@ export const publicErrors = {
   RUNTIME_EXECUTION_FAILED: "Runtime session failed to execute. Check session logs or start a new session.",
   SANDBOX_IMAGE_MISSING: "Required container images are missing. Ask your lecturer to sync Studio setup.",
   STUDIO_QUEUE_FULL: "Studio queue is full. Please try again shortly.",
+  STUDIO_CAPACITY_FULL: "Studio capacity is full. Please try again shortly.",
   LAB_PUBLISH_CONTENT_REQUIRED:
     "Add a description, theory lesson, or reference source before adding to class.",
   WORKSPACE_CODE_EXISTS: "A class with this code already exists. Choose another code.",
