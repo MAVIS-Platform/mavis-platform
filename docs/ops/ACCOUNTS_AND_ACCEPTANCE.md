@@ -4,6 +4,7 @@ Cập nhật 2026-12-23. Tài liệu này **không** chứa mật khẩu. Không
 
 ## 1. Lecturer test login 401
 
+- Cập nhật 2026-12-23: seed lecturer `gv.java@mavis.edu.vn` (migration V43) login production **thành công (200)** và dùng được cho E2E (xem STUDIO_E2E_STATUS.md). Account 401 là tài khoản test cloud cũ của workspace acceptance, không phải seed này.
 - Triệu chứng đã ghi nhận: tài khoản lecturer test cũ login 401 trên DB production hiện tại (không còn hoặc khác mật khẩu); acceptance vừa rồi dùng Admin thay thế.
 - Account seed chuẩn của hệ thống là migration V43 (3 role LECTURER/STUDENT/SYSTEM_ADMIN, idempotent). Nếu lecturer test bị thiếu, khôi phục bằng đúng cơ chế seed/reset của V43 (hash mật khẩu mới sinh tại chỗ, không commit), thay vì INSERT tay tùy tiện.
 - Sau khi khôi phục: login đúng vai trò LECTURER, kiểm tra `/auth/me`, rồi mới nghiệm thu các luồng cần đúng vai trò (kể cả auto-cover bên dưới).
