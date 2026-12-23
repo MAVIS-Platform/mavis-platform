@@ -48,8 +48,18 @@ Cả hai đã chạy lại local và PASS. Nguyên nhân lệch: hook course ch�
 Chưa chạy — sẽ tranh chấp tài nguyên với người dùng thật trên VPS 3.8GB. Chỉ chạy trên staging/môi trường cô lập, theo quy trình trong T_MATRIX.
 
 ### 8. Hạ tầng phụ trợ
-- Secret tùy chọn `MAVIS_ALERT_WEBHOOK_URL` chưa đặt — health workflow bỏ qua webhook kèm warning; muốn cảnh báo độc lập GitHub cần đặt secret hoặc uptime bên ngoài (xem BACKUP_AND_ALERTING.md).
-- Worker local vẫn vướng SDK pin 10.0.403 (máy dev có 10.0.204); `dotnet test` trong sandbox không spawn được testhost — bằng chứng chính thức từ CI (verify job + BM04).
+- Secret tùy chọn `MAVIS_ALERT_WEBHOOK_URL` chưa đặt — health workflow bỏ qua webhook kèm warning nhưng vẫn mở/cập nhật GitHub issue khi fail; muốn cảnh báo độc lập hoàn toàn với GitHub cần đặt secret hoặc uptime bên ngoài (xem BACKUP_AND_ALERTING.md).
+- Worker local: SDK pin đã nới xuống 10.0.204 (`latestFeature`) nên máy dev có 10.0.204 build trực tiếp được; `dotnet test` trong sandbox vẫn không spawn được testhost — bằng chứng chính thức từ CI (verify job + BM04).
+
+## Đợt xử lý tồn đọng 2026-12-24
+
+- **Admin đặt lại mật khẩu**: đã có operation `setAccountPassword` (PATCH `/admin/users/{id}/password`, chỉ SYSTEM_ADMIN, policy mật khẩu như đăng ký tối thiểu 6 ký tự, có audit log không chứa mật khẩu) kèm test backend 20/20. Dùng để khôi phục mật khẩu cho QA lecturer/student cũ sau deploy; mật khẩu mới chỉ lưu ở kênh vận hành.
+- **Xóa lab playground**: nguyên nhân chặn là `labOrder != null` bị dùng làm tín hiệu đã publish. Đã sửa: chỉ chặn khi lab nằm trong Lab List hoặc trong course outline đã publish, hoặc đã có submission; lab draft đã freeze topology nhưng chưa publish/không submission xóa được. Test `AssignmentServiceImplTest` 20/20.
+- **Queue-full ở mức API**: `StudioQueueFullApiIntegrationTest` (MockMvc + coordinator thật 1/1) nằm trong danh sách verify của deploy workflow.
+- **Concurrency smoke**: `ConcurrencySmoke_TwoManagedSessionsRunConcurrentlyOnSameDockerHostBothComplete` chạy 2 session đồng thời trên cùng Docker host ở CI (BM04), có assert không còn container/network sót.
+- **Flake khởi động session**: diagnostic thật là `DOCKER_UP_CONTAINER_EXITED` + `CONTAINER_EXITED_SANDBOX_KAFKA_CODE_99` (sandbox broker thoát lúc `up --wait`). Runner retry đúng một lần duy nhất với lỗi này (nằm trong `DockerComposeSession`, có diagnostic `DOCKER_UP_RETRY_AFTER_CONTAINER_EXIT`) kèm unit test mock; script `studio-live-e2e-visual.cjs` cũng tự hủy + tạo lại session một lần nếu FAILED lúc khởi động.
+- **SDK pin Worker**: `global.json` đổi 10.0.403 → 10.0.204 (vẫn `latestFeature`) để máy dev có 10.0.204 build trực tiếp được; CI cài đúng bản pin.
+- **Health alert**: ngoài webhook tùy chọn, health workflow còn tự mở/cập nhật một GitHub issue `Production health check failed` khi probe fail để không bị trôi giữa tab Actions. Secret `MAVIS_ALERT_WEBHOOK_URL` vẫn là kênh ngoài GitHub chính, cần người vận hành đặt URL thật.
 
 ## Kết luận ngắn
 

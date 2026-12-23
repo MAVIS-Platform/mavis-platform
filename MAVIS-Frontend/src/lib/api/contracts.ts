@@ -1519,6 +1519,11 @@ export const contracts = {
     d.accountSchema,
     true,
   ),
+  setAccountPassword: contract(
+    z.object({ accountId: id, password: z.string().min(6).max(100) }),
+    d.accountSchema,
+    true,
+  ),
   forceStopRuntimeSession: contract(
     z.object({ sessionId: id }),
     z.record(z.string(), z.unknown()),

@@ -189,6 +189,43 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         return AdminUserResponseDTO.fromEntity(user);
     }
 
+    // Same password policy as registration (RegisterRequest): 6-100 chars.
+    private static final int PASSWORD_MIN_LENGTH = 6;
+    private static final int PASSWORD_MAX_LENGTH = 100;
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AdminUserResponseDTO setUserPassword(UUID userId, String newPassword) {
+        accessPolicyService.requireSystemAdmin();
+        User actor = accessPolicyService.requireCurrentActiveUser();
+        log.info("Admin set user password actorId={}, targetUserId={}", actor != null ? actor.getId() : null, userId);
+
+        if (newPassword == null || newPassword.isBlank()
+                || newPassword.length() < PASSWORD_MIN_LENGTH || newPassword.length() > PASSWORD_MAX_LENGTH) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "ADMIN_INVALID_PASSWORD",
+                    "Mật khẩu phải từ 6 đến 100 ký tự")
+                    .withFieldErrors(Map.of("password", "Password must be between 6 and 100 characters"));
+        }
+
+        User user = userRepository.findById(userId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "ADMIN_USER_NOT_FOUND",
+                        "Không tìm thấy người dùng với ID: " + userId));
+
+        PasswordEncoder encoder = passwordEncoder != null ? passwordEncoder : new BCryptPasswordEncoder();
+        user.setPasswordHash(encoder.encode(newPassword));
+        user = userRepository.save(user);
+
+        // Ghi AuditLog theo BR-65; never include the password (raw or hashed) in details.
+        auditLogService.recordAuditLog(
+                "ADMIN_SET_USER_PASSWORD",
+                "USER",
+                userId,
+                Map.of("email", user.getEmail() != null ? user.getEmail() : "UNKNOWN")
+        );
+
+        return AdminUserResponseDTO.fromEntity(user);
+    }
+
     @Override
     @Transactional(readOnly = true)
     public AdminDashboardStatsDTO getDashboardStats() {

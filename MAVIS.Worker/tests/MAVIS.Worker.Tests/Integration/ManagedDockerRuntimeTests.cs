@@ -326,6 +326,76 @@ public sealed class ManagedDockerRuntimeTests
         await AssertNoDockerLeftoversAsync(project, profile.GetProperty("instrumentationVolume").GetString()!, poc);
     }
 
+    // Concurrency smoke: two managed sessions launched at the same time on the same Docker
+    // host (distinct session/project/root, shared external instrumentation volume) must both
+    // complete with a confirmed SCALE, and neither may leave containers/networks/volumes
+    // behind. Overlap is proven, not assumed: the shared FakeJava event sequence must show
+    // both RUNNING lifecycle acks before either session's receipt ingest, so the runs were
+    // genuinely in flight together rather than accidentally sequential. Each session keeps
+    // its own state root (receipts/events/docker log) so the only shared resource under
+    // test is the Docker host itself. Generous 10-minute ceiling: a single session already
+    // allows 300s, and two cold compose stacks on one host start slower than one.
+    [ManagedDockerFact]
+    public async Task ConcurrencySmoke_TwoManagedSessionsRunConcurrentlyOnSameDockerHostBothComplete()
+    {
+        var poc = Environment.GetEnvironmentVariable("MAVIS_MANAGED_DOCKER_TEST_ROOT")!;
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(poc, "artifacts", "manifest.json")));
+        var profile = manifest.RootElement;
+        var baseRoot = Path.Combine(poc, "artifacts", "managed-concurrency-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(baseRoot);
+        var sequence = new System.Collections.Concurrent.ConcurrentQueue<string>();
+
+        async Task<(RuntimeSessionOutcome Outcome, string Project, string Root, List<string> Events)> RunOneAsync(string label)
+        {
+            var session = "managed-concurrency-" + label + "-" + Guid.NewGuid().ToString("N");
+            var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+            var root = Path.Combine(baseRoot, label);
+            Directory.CreateDirectory(root);
+            var definition = ManagedOrdersPaymentDefinition(profile, session, project,
+                [new("SCALE", "orders", 2)]);
+            var events = new List<string>();
+            var handler = new FakeJava(definition, root, false, events, stage => sequence.Enqueue(label + ":" + stage));
+            using var java = new JavaRuntimeClient(new Uri("http://127.0.0.1:8080"), "fixture-managed-key", handler);
+            var outcome = await new ManagedRuntimeAdapter(java, new RecordedDocker(root))
+                .RunAsync(session, Path.Combine(poc, "collector.yaml"), root);
+            return (outcome, project, root, events);
+        }
+
+        // Both local functions start before either is awaited, so the sessions overlap.
+        var runA = RunOneAsync("a");
+        var runB = RunOneAsync("b");
+        var results = await Task.WhenAll(runA, runB).WaitAsync(TimeSpan.FromMinutes(10));
+
+        var order = sequence.ToArray();
+        var runningA = Array.IndexOf(order, "a:RUNNING");
+        var runningB = Array.IndexOf(order, "b:RUNNING");
+        Assert.True(runningA >= 0 && runningB >= 0, "Both sessions must reach RUNNING: " + string.Join(",", order));
+        foreach (var receipt in new[] { "a:RECEIPT", "b:RECEIPT" })
+        {
+            var receiptAt = Array.IndexOf(order, receipt);
+            Assert.True(receiptAt > runningA && receiptAt > runningB,
+                receipt + " must land only after both sessions were RUNNING (no real overlap): " + string.Join(",", order));
+        }
+
+        foreach (var (outcome, project, root, events) in results)
+        {
+            Assert.Equal("Completed", outcome.ExecutionStatus);
+            Assert.Equal("Confirmed", outcome.CleanupStatus);
+            Assert.Equal("Passed", outcome.ScenarioStatus);
+            Assert.Equal("Available", outcome.EvidenceStatus);
+            var action = Assert.Single(outcome.InfrastructureActions!);
+            Assert.Equal("SCALE", action.Action);
+            Assert.Equal(1, action.ReplicasBefore);
+            Assert.Equal(2, action.ReplicasAfter);
+            Assert.True(action.Confirmed);
+            Assert.Equal(new[] { "ALLOCATED", "RUNNING" }, events);
+            Assert.True(File.Exists(Path.Combine(root, "receipts", project + ".json")));
+            Assert.True(File.Exists(Path.Combine(root, "receipts", project + ".ack.json")));
+            Assert.False(Directory.Exists(Path.Combine(root, project)));
+            await AssertNoDockerLeftoversAsync(project, profile.GetProperty("instrumentationVolume").GetString()!, poc);
+        }
+    }
+
     private static RuntimeRunDefinition ManagedOrdersPaymentDefinition(
         JsonElement profile, string session, string project,
         IReadOnlyList<RuntimeInfrastructureActionDefinition> actions,
@@ -415,7 +485,7 @@ public sealed class ManagedDockerRuntimeTests
         }
     }
 
-    private sealed class FakeJava(RuntimeRunDefinition definition, string root, bool cancel, List<string> events) : HttpMessageHandler
+    private sealed class FakeJava(RuntimeRunDefinition definition, string root, bool cancel, List<string> events, Action<string>? onEvent = null) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -431,6 +501,7 @@ public sealed class ManagedDockerRuntimeTests
                 {
                     var stage = doc.RootElement.GetProperty("stage").GetString()!;
                     events.Add(stage);
+                    onEvent?.Invoke(stage);
                     Assert.True(File.Exists(Path.Combine(root, "events", definition.ResourceProject + "-" + stage.ToLowerInvariant() + ".json")));
                     if (cancel && stage == "RUNNING")
                         File.WriteAllText(Path.Combine(root, definition.ResourceProject!, "cancel.request"), "cancel");
@@ -439,6 +510,7 @@ public sealed class ManagedDockerRuntimeTests
                 else
                 {
                     Assert.Equal("ingest-receipt-ack", action);
+                    onEvent?.Invoke("RECEIPT");
                     Assert.True(File.Exists(Path.Combine(root, "receipts", definition.ResourceProject + ".json")));
                     result = new { definition.SessionId, definition.ResourceProject, receiptDigest = ReceiptCanonicalJson.Digest(body), persistenceStatus = "COMMITTED" };
                 }

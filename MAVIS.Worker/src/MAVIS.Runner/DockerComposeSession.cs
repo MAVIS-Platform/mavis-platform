@@ -183,8 +183,22 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         var cancelWatcher = WatchRemoteCancelDuringStartupAsync(startupCts, cancelWatcherStop.Token);
         try
         {
-            await Require(["up", "--detach", "--wait", "--wait-timeout",
-                Math.Clamp(definition.Profile.TimeoutSeconds, 1, 300).ToString(System.Globalization.CultureInfo.InvariantCulture)], startupCts.Token);
+            try
+            {
+                await Require(["up", "--detach", "--wait", "--wait-timeout",
+                    Math.Clamp(definition.Profile.TimeoutSeconds, 1, 300).ToString(System.Globalization.CultureInfo.InvariantCulture)], startupCts.Token);
+            }
+            catch (RuntimeStageException ex) when (ex.Code == "DOCKER_UP_CONTAINER_EXITED" && !ct.IsCancellationRequested && !startupCts.Token.IsCancellationRequested)
+            {
+                // Transient startup exits (e.g. a sandbox broker exiting during first-boot init while a previous
+                // session is still tearing down on a small host) often succeed on a second converge: `up` is
+                // idempotent and recreates/restarts exited containers. Retry exactly once; persistent exits
+                // still fail with the same diagnostics as before.
+                RecordDiagnostic("DOCKER_UP_RETRY_AFTER_CONTAINER_EXIT");
+                await Task.Delay(5000, startupCts.Token);
+                await Require(["up", "--detach", "--wait", "--wait-timeout",
+                    Math.Clamp(definition.Profile.TimeoutSeconds, 1, 300).ToString(System.Globalization.CultureInfo.InvariantCulture)], startupCts.Token);
+            }
         }
         catch (Exception error) when (error is RuntimeStageException or OperationCanceledException)
         {

@@ -956,6 +956,12 @@ export async function executeJava(
           ],
         }),
       );
+    case "setAccountPassword":
+      return account(
+        await patch(`admin/users/${id(input, "accountId")}/password`, {
+          password: input["password"],
+        }),
+      );
     case "integrations":
       return get("admin/integrations");
     case "profiles":

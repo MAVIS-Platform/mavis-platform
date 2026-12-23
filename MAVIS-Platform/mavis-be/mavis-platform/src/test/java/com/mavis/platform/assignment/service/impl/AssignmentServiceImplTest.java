@@ -11,6 +11,9 @@ import com.mavis.common.repository.AssignmentRepository;
 import com.mavis.common.repository.SubmissionSnapshotRepository;
 import com.mavis.common.repository.UserRepository;
 import com.mavis.common.repository.WorkspaceMemberRepository;
+import com.mavis.common.repository.CourseDefinitionRepository;
+import com.mavis.common.repository.CourseLabListEntryRepository;
+import com.mavis.common.repository.CourseVersionRepository;
 import com.mavis.common.repository.WorkspaceRepository;
 import com.mavis.platform.assignment.dto.AssignmentCreateRequest;
 import com.mavis.platform.assignment.dto.AssignmentResponseDTO;
@@ -92,6 +95,12 @@ class AssignmentServiceImplTest {
 
     @Mock private com.mavis.common.repository.ModelVersionRepository modelVersionRepository;
     @Mock private com.mavis.common.repository.SourceSnapshotRepository sourceSnapshotRepository;
+
+    @Mock private CourseLabListEntryRepository courseLabListEntryRepository;
+
+    @Mock private CourseDefinitionRepository courseDefinitionRepository;
+
+    @Mock private CourseVersionRepository courseVersionRepository;
 
     @Spy
     private ObjectMapper objectMapper = new ObjectMapper();
@@ -334,6 +343,116 @@ class AssignmentServiceImplTest {
         assertThatThrownBy(() -> assignmentService.deleteAssignment(aId))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("Không thể xóa đề bài tập đã có sinh viên nộp bài")
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "ASSIGNMENT_HAS_SUBMISSIONS".equals(((BusinessException) ex).getStableCode()));
+
+        verify(assignmentRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Draft playground Lab (labOrder 99, frozen topology, no submissions/list/outline) is deletable")
+    void shouldDeleteFrozenPlaygroundLabWithNoSubmissions() throws Exception {
+        UUID aId = UUID.randomUUID();
+        Assignment a = Assignment.builder()
+                .id(aId)
+                .workspace(workspace)
+                .createdBy(currentUser)
+                .title("Playground")
+                .labOrder(99)
+                .studioTopologySnapshot(objectMapper.readTree("{\"blocks\":[]}"))
+                .studioExerciseSnapshot(objectMapper.readTree("{\"instructions\":\"playtest\"}"))
+                .build();
+
+        when(assignmentRepository.findLockedById(aId)).thenReturn(Optional.of(a));
+        when(courseLabListEntryRepository.findByWorkspaceIdAndAssignmentId(workspaceId, aId))
+                .thenReturn(Optional.empty());
+        when(courseDefinitionRepository.findByWorkspaceId(workspaceId)).thenReturn(Optional.empty());
+        when(submissionSnapshotRepository.existsByAssignmentId(aId)).thenReturn(false);
+
+        assignmentService.deleteAssignment(aId);
+
+        verify(assignmentRepository).delete(a);
+    }
+
+    @Test
+    @DisplayName("Published Lab in the Lab List stays protected even without submissions")
+    void shouldProtectLabInLabList() {
+        UUID aId = UUID.randomUUID();
+        Assignment a = Assignment.builder()
+                .id(aId)
+                .workspace(workspace)
+                .createdBy(currentUser)
+                .title("Published")
+                .labOrder(1)
+                .build();
+
+        when(assignmentRepository.findLockedById(aId)).thenReturn(Optional.of(a));
+        when(courseLabListEntryRepository.findByWorkspaceIdAndAssignmentId(workspaceId, aId))
+                .thenReturn(Optional.of(com.mavis.common.entity.CourseLabListEntry.builder()
+                        .workspace(workspace).assignment(a).position(1).build()));
+
+        assertThatThrownBy(() -> assignmentService.deleteAssignment(aId))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "ASSIGNMENT_PUBLISHED_PROTECTED".equals(((BusinessException) ex).getStableCode()));
+
+        verify(assignmentRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Lab referenced by the published course outline stays protected")
+    void shouldProtectLabInPublishedCourseOutline() throws Exception {
+        UUID aId = UUID.randomUUID();
+        Assignment a = Assignment.builder()
+                .id(aId)
+                .workspace(workspace)
+                .createdBy(currentUser)
+                .title("Published outline lab")
+                .labOrder(1)
+                .build();
+        var course = com.mavis.common.entity.CourseDefinition.builder()
+                .id(UUID.randomUUID()).workspace(workspace).publishedVersion(1).build();
+        var snapshot = objectMapper.readTree(
+                "{\"modules\":[{\"items\":[{\"type\":\"LAB\",\"assignmentId\":\"" + aId + "\"}]}]}");
+        var version = com.mavis.common.entity.CourseVersion.builder()
+                .course(course).version(1).snapshot(snapshot).build();
+
+        when(assignmentRepository.findLockedById(aId)).thenReturn(Optional.of(a));
+        when(courseLabListEntryRepository.findByWorkspaceIdAndAssignmentId(workspaceId, aId))
+                .thenReturn(Optional.empty());
+        when(courseDefinitionRepository.findByWorkspaceId(workspaceId)).thenReturn(Optional.of(course));
+        when(courseVersionRepository.findByCourseIdAndVersion(course.getId(), 1))
+                .thenReturn(Optional.of(version));
+
+        assertThatThrownBy(() -> assignmentService.deleteAssignment(aId))
+                .isInstanceOf(BusinessException.class)
+                .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
+                        && "ASSIGNMENT_PUBLISHED_PROTECTED".equals(((BusinessException) ex).getStableCode()));
+
+        verify(assignmentRepository, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("Frozen playground Lab with submissions stays protected by ASSIGNMENT_HAS_SUBMISSIONS")
+    void shouldBlockFrozenPlaygroundLabWhenSubmissionsExist() throws Exception {
+        UUID aId = UUID.randomUUID();
+        Assignment a = Assignment.builder()
+                .id(aId)
+                .workspace(workspace)
+                .createdBy(currentUser)
+                .title("Playground with submissions")
+                .labOrder(99)
+                .studioTopologySnapshot(objectMapper.readTree("{\"blocks\":[]}"))
+                .build();
+
+        when(assignmentRepository.findLockedById(aId)).thenReturn(Optional.of(a));
+        when(courseLabListEntryRepository.findByWorkspaceIdAndAssignmentId(workspaceId, aId))
+                .thenReturn(Optional.empty());
+        when(courseDefinitionRepository.findByWorkspaceId(workspaceId)).thenReturn(Optional.empty());
+        when(submissionSnapshotRepository.existsByAssignmentId(aId)).thenReturn(true);
+
+        assertThatThrownBy(() -> assignmentService.deleteAssignment(aId))
+                .isInstanceOf(BusinessException.class)
                 .matches(ex -> ((BusinessException) ex).getErrorCode() == ErrorCode.CONFLICT
                         && "ASSIGNMENT_HAS_SUBMISSIONS".equals(((BusinessException) ex).getStableCode()));
 

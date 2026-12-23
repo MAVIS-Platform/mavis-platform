@@ -302,6 +302,8 @@ public sealed class RuntimeLifecycleTests
     {
         public bool MissingLocalImage { get; init; }
         public bool CancelUp { get; init; }
+        public bool FailFirstUpOnly { get; init; }
+        private int _upAttempts;
         public Action? BeforeUpCancellation { get; init; }
         public string UpStdErr { get; init; } = "container mavisrun-sandbox-postgres-1 exited (1)";
         public string PsTable { get; init; } = "sandbox-postgres|exited||1\norder-service|created||0\n";
@@ -327,7 +329,12 @@ public sealed class RuntimeLifecycleTests
                     ? new DockerCommandResult(1, "", "No such image")
                     : new DockerCommandResult(0, args[^1]));
             if (args.Contains("up") && CancelUp) { BeforeUpCancellation?.Invoke(); return HangUntilCancelled(ct); }
-            if (args.Contains("up")) return Task.FromResult(new DockerCommandResult(1, "", UpStdErr));
+            if (args.Contains("up"))
+            {
+                if (FailFirstUpOnly && Interlocked.Increment(ref _upAttempts) > 1)
+                    return Task.FromResult(new DockerCommandResult(0, ""));
+                return Task.FromResult(new DockerCommandResult(1, "", UpStdErr));
+            }
             if (args.Contains("ps") && args.Contains("--format")) return Task.FromResult(new DockerCommandResult(0, PsTable));
             if (args.Contains("logs")) return Task.FromResult(CrashLogsOnStderr
                 ? new DockerCommandResult(0, "", CrashLogs) : new DockerCommandResult(0, CrashLogs));
@@ -444,6 +451,31 @@ public sealed class RuntimeLifecycleTests
             Assert.Contains("LOCAL_IMAGE_MISSING_ORDER_SERVICE", result.Diagnostics);
             Assert.DoesNotContain(docker.Commands, c => c.Contains("up"));
             Assert.Equal("Confirmed", result.CleanupStatus);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task ComposeUpRetriesOnceAfterContainerExitedBeforeFailingStartup()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-up-retry-" + Guid.NewGuid().ToString("N"));
+        var digest = new string('b', 64);
+        var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+            new Dictionary<string, RuntimeServiceProfile> { ["order-service"] = new("java", 8080) },
+            ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+        var definition = new RuntimeRunDefinition("s", "m", "snapshot", "profile",
+            $"services:\n  order-service:\n    image: sha256:{digest}\n  sandbox-postgres:\n    image: postgres@sha256:{digest}",
+            profile, new("s", [new("health", "order-service", "GET", "/health", 200)]),
+            new Dictionary<string, string>(), "config", "scenario", InteractiveStudio: true);
+        // First `up` fails with a container-exited stderr (transient), the retry `up` succeeds;
+        var docker = new CrashInspectDocker { FailFirstUpOnly = true };
+        try
+        {
+            var result = await RuntimeSessionLifecycle.RunAsync(
+                new DockerComposeSession(definition, root, "receivers: {}", docker), 30);
+            Assert.Equal(2, docker.Commands.Count(command => command.Contains("up")));
+            Assert.Contains("DOCKER_UP_RETRY_AFTER_CONTAINER_EXIT", result.Diagnostics);
+            Assert.DoesNotContain("DOCKER_UP_CONTAINER_EXITED", result.Diagnostics);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }

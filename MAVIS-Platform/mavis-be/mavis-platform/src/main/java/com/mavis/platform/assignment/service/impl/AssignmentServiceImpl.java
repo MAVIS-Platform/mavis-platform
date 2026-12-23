@@ -12,6 +12,9 @@ import com.mavis.common.repository.AssignmentRepository;
 import com.mavis.common.repository.SubmissionSnapshotRepository;
 import com.mavis.common.repository.UserRepository;
 import com.mavis.common.repository.WorkspaceMemberRepository;
+import com.mavis.common.repository.CourseDefinitionRepository;
+import com.mavis.common.repository.CourseLabListEntryRepository;
+import com.mavis.common.repository.CourseVersionRepository;
 import com.mavis.common.repository.WorkspaceRepository;
 import com.mavis.common.security.CourseLabPolicy;
 import com.mavis.common.utils.SecurityUtils;
@@ -45,6 +48,9 @@ public class AssignmentServiceImpl implements AssignmentService {
     private final com.mavis.common.repository.SourceSnapshotRepository sourceSnapshotRepository;
     private final ObjectMapper objectMapper;
     private final com.mavis.common.security.AccessPolicyService accessPolicyService;
+    private final CourseLabListEntryRepository courseLabListEntryRepository;
+    private final CourseDefinitionRepository courseDefinitionRepository;
+    private final CourseVersionRepository courseVersionRepository;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -245,7 +251,13 @@ public class AssignmentServiceImpl implements AssignmentService {
             throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
         }
 
-        if (assignment.getLabOrder() != null) {
+        // labOrder alone is not a published signal: it can be set directly on
+        // create/update (e.g. a parked playground Lab at order 99 that was only
+        // auto-configured/frozen for Studio authoring). A Lab is protected only
+        // when it is part of the lecturer's Lab List / published course outline,
+        // or already has student submissions. Frozen topology or a configured
+        // Studio exercise by themselves do not block deletion.
+        if (isInLabList(assignment) || isInPublishedCourseOutline(assignment)) {
             throw new BusinessException(ErrorCode.CONFLICT, "ASSIGNMENT_PUBLISHED_PROTECTED",
                     "Published Labs are part of the course roadmap");
         }
@@ -256,6 +268,59 @@ public class AssignmentServiceImpl implements AssignmentService {
 
         assignmentRepository.delete(assignment);
         log.info("Deleted assignment {} from workspace {}", assignmentId, assignment.getWorkspace().getId());
+    }
+
+    private boolean isInLabList(Assignment assignment) {
+        if (courseLabListEntryRepository == null || assignment.getId() == null
+                || assignment.getWorkspace() == null || assignment.getWorkspace().getId() == null) {
+            return false;
+        }
+        var entry = courseLabListEntryRepository.findByWorkspaceIdAndAssignmentId(
+                assignment.getWorkspace().getId(), assignment.getId());
+        return entry != null && entry.isPresent();
+    }
+
+    private boolean isInPublishedCourseOutline(Assignment assignment) {
+        if (courseDefinitionRepository == null || courseVersionRepository == null
+                || assignment.getId() == null || assignment.getWorkspace() == null
+                || assignment.getWorkspace().getId() == null) {
+            return false;
+        }
+        var course = courseDefinitionRepository
+                .findByWorkspaceId(assignment.getWorkspace().getId()).orElse(null);
+        if (course == null || course.getPublishedVersion() < 1) {
+            return false;
+        }
+        var version = courseVersionRepository
+                .findByCourseIdAndVersion(course.getId(), course.getPublishedVersion()).orElse(null);
+        return version != null && containsAssignmentReference(version.getSnapshot(), assignment.getId());
+    }
+
+    private static boolean containsAssignmentReference(JsonNode node, UUID assignmentId) {
+        if (node == null || node.isNull()) {
+            return false;
+        }
+        if (node.isObject()) {
+            var assignmentRef = node.get("assignmentId");
+            if (assignmentRef != null && assignmentRef.isTextual()
+                    && assignmentId.toString().equals(assignmentRef.asText())) {
+                return true;
+            }
+            for (JsonNode child : node) {
+                if (containsAssignmentReference(child, assignmentId)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (node.isArray()) {
+            for (JsonNode child : node) {
+                if (containsAssignmentReference(child, assignmentId)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override

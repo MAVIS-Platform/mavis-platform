@@ -293,4 +293,76 @@ class AdminPortalServiceImplTest {
 
         verify(userRepository, never()).save(any());
     }
+
+    @Test
+    @DisplayName("Admin đặt mật khẩu mới: hash kiểm chứng được bằng PasswordEncoder, giữ nguyên trạng thái, ghi AuditLog không chứa mật khẩu")
+    void setUserPassword_Success() {
+        var encoder = new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
+        String oldPassword = "OldPass123";
+        String newPassword = "NewPass123456";
+        user.setPasswordHash(encoder.encode(oldPassword));
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminUserResponseDTO result = adminPortalService.setUserPassword(userId, newPassword);
+
+        assertThat(result).isNotNull();
+        assertThat(result.getId()).isEqualTo(userId);
+        assertThat(result.getEmail()).isEqualTo("student@mavis.edu.vn");
+        assertThat(result.getStatus()).isEqualTo("ACTIVE");
+        assertThat(user.getPasswordHash()).isNotEqualTo(newPassword);
+        assertThat(encoder.matches(newPassword, user.getPasswordHash())).isTrue();
+        assertThat(encoder.matches(oldPassword, user.getPasswordHash())).isFalse();
+
+        var detailsCaptor = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(auditLogService).recordAuditLog(eq("ADMIN_SET_USER_PASSWORD"), eq("USER"), eq(userId), detailsCaptor.capture());
+        assertThat(detailsCaptor.getValue().values()).doesNotContain(newPassword, user.getPasswordHash());
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    @DisplayName("Đặt mật khẩu bị từ chối khi không phải SYSTEM_ADMIN")
+    void setUserPassword_NonAdminRejected() {
+        doThrow(new BusinessException(com.mavis.common.exception.ErrorCode.FORBIDDEN, "SYSTEM_ADMIN_REQUIRED", "Yêu cầu quyền SYSTEM_ADMIN"))
+                .when(accessPolicyService).requireSystemAdmin();
+
+        assertThatThrownBy(() -> adminPortalService.setUserPassword(userId, "NewPass123456"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getErrorCode())
+                        .isEqualTo(com.mavis.common.exception.ErrorCode.FORBIDDEN));
+
+        verify(userRepository, never()).findById(any());
+        verify(userRepository, never()).save(any());
+        verify(auditLogService, never()).recordAuditLog(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Đặt mật khẩu cho người dùng không tồn tại trả NOT_FOUND")
+    void setUserPassword_UnknownUser404() {
+        when(userRepository.findById(userId)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> adminPortalService.setUserPassword(userId, "NewPass123456"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStableCode()).isEqualTo("ADMIN_USER_NOT_FOUND"));
+
+        verify(userRepository, never()).save(any());
+        verify(auditLogService, never()).recordAuditLog(any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("Đặt mật khẩu yếu theo chính sách đăng ký (6-100 ký tự) trả BAD_REQUEST")
+    void setUserPassword_WeakPassword400() {
+        assertThatThrownBy(() -> adminPortalService.setUserPassword(userId, "12345"))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(ex -> assertThat(((BusinessException) ex).getStableCode()).isEqualTo("ADMIN_INVALID_PASSWORD"));
+        assertThatThrownBy(() -> adminPortalService.setUserPassword(userId, "   "))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> adminPortalService.setUserPassword(userId, null))
+                .isInstanceOf(BusinessException.class);
+        assertThatThrownBy(() -> adminPortalService.setUserPassword(userId, "x".repeat(101)))
+                .isInstanceOf(BusinessException.class);
+
+        verify(userRepository, never()).save(any());
+        verify(auditLogService, never()).recordAuditLog(any(), any(), any(), any());
+    }
 }

@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: production-health
@@ -49,3 +50,16 @@ jobs:
           fi
           payload=$(printf '{"text":"MAVIS production health check FAILED (https://maviss.site/api/backend/auth/me unreachable or 5xx). Run: %s/%s/actions/runs/%s"}' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
           curl -fsS --max-time 15 -X POST -H 'Content-Type: application/json' -d "$payload" "$MAVIS_ALERT_WEBHOOK_URL"
+      - name: Open or update a GitHub issue so the failure stays visible without watching Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Production health check failed"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh label create production-alert --color B60205 --description "Automated production alerts" >/dev/null 2>&1 || true
+          num=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty' 2>/dev/null || true)
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body "Health probe failed again: $run_url"
+          else
+            gh issue create --title "$title" --label production-alert --body "Automated health probe failed (backend unreachable or 5xx). Latest run: $run_url"
+          fi

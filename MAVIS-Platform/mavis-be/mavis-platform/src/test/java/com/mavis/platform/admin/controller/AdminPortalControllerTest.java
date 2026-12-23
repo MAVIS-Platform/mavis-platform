@@ -143,4 +143,29 @@ class AdminPortalControllerTest {
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data[0].action").value("CHANGE_USER_STATUS"));
     }
+
+    @Test
+    @DisplayName("PATCH /api/v1/admin/users/{userId}/password: Đặt lại mật khẩu, response không chứa password/hash")
+    void testSetUserPassword() throws Exception {
+        UUID userId = UUID.randomUUID();
+        UserPasswordUpdateRequest req = UserPasswordUpdateRequest.builder()
+                .password("NewPass123456")
+                .build();
+        AdminUserResponseDTO res = AdminUserResponseDTO.builder()
+                .id(userId)
+                .email("student@mavis.edu.vn")
+                .roleCode("STUDENT")
+                .status("ACTIVE")
+                .build();
+        when(adminPortalService.setUserPassword(eq(userId), eq("NewPass123456"))).thenReturn(res);
+
+        mockMvc.perform(patch("/api/v1/admin/users/{userId}/password", userId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(req)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.code").value(200))
+                .andExpect(jsonPath("$.data.id").value(userId.toString()))
+                .andExpect(jsonPath("$.data.password").doesNotExist())
+                .andExpect(jsonPath("$.data.passwordHash").doesNotExist());
+    }
 }

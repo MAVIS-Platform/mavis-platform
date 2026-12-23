@@ -51,9 +51,19 @@ public class AdminPortalController {
             description = "Phân quyền người dùng và tự động ghi AuditLog theo BR-65")
     public ApiResponse<AdminUserResponseDTO> changeUserRole(
             @PathVariable UUID userId,
-            @Valid @RequestBody UserRoleUpdateRequest request) {
+                @Valid @RequestBody UserRoleUpdateRequest request) {
         AdminUserResponseDTO updated = adminPortalService.changeUserRole(userId, request.getNewRoleCode());
         return ApiResponse.success("Cập nhật vai trò người dùng thành công", updated);
+    }
+
+    @PatchMapping("/users/{userId}/password")
+    @Operation(summary = "Đặt lại mật khẩu người dùng (SYSTEM_ADMIN)",
+            description = "Admin đặt mật khẩu mới cho người dùng theo cùng chính sách với đăng ký (6-100 ký tự) và tự động ghi AuditLog theo BR-65")
+    public ApiResponse<AdminUserResponseDTO> setUserPassword(
+            @PathVariable UUID userId,
+            @Valid @RequestBody UserPasswordUpdateRequest request) {
+        AdminUserResponseDTO updated = adminPortalService.setUserPassword(userId, request.getPassword());
+        return ApiResponse.success("Đặt lại mật khẩu người dùng thành công", updated);
     }
 
     @GetMapping("/dashboard-stats")

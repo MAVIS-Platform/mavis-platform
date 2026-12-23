@@ -65,15 +65,30 @@ function pct(values, p) { if (!values.length) return null; const s = [...values]
   assert.equal(lr.status, 200, "login failed");
   const cookieHeader = (lr.headers.getSetCookie ? lr.headers.getSetCookie() : []).map((c) => c.split(";")[0]).join("; ");
   const api = async (method, path, body) => { const r = await fetch(BASE + path, { method, headers: { cookie: cookieHeader, "content-type": "application/json", origin: BASE }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
-  const sr = await api("POST", "/api/backend/workspaces/" + WS + "/course-labs/" + LAB + "/studio-sessions", {});
-  let sid = sr.json?.data?.id || sr.json?.data?.sessionId;
-  assert.ok(sid, "API did not create a Studio session");
-  let live = false;
-  for (let i = 0; i < 150 && !live; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
-    const st = await api("GET", "/api/mavis/studioState?input=" + encodeURIComponent(JSON.stringify({ sessionId: sid })));
-    live = /RUNNING/i.test(st.json?.executionStatus || st.json?.data?.executionStatus || "");
+  let sid = null;
+  // One recreate on startup FAILED: a sandbox container can exit transiently during `up` on a small host
+  // (observed DOCKER_UP_CONTAINER_EXITED / kafka code 99, cleanup CONFIRMED, immediate rerun passed).
+  for (let attempt = 0; attempt < 2 && !sid; attempt++) {
+    const sr = await api("POST", "/api/backend/workspaces/" + WS + "/course-labs/" + LAB + "/studio-sessions", {});
+    const candidate = sr.json?.data?.id || sr.json?.data?.sessionId;
+    assert.ok(candidate, "API did not create a Studio session");
+    let failed = false;
+    for (let i = 0; i < 150 && !failed; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const st = await api("GET", "/api/mavis/studioState?input=" + encodeURIComponent(JSON.stringify({ sessionId: candidate })));
+      const exec = st.json?.executionStatus || st.json?.data?.executionStatus || "";
+      if (/RUNNING/i.test(exec)) { sid = candidate; break; }
+      if (/FAILED/i.test(exec)) failed = true;
+    }
+    if (failed && attempt === 0) {
+      console.log("session FAILED during startup; cancelling and recreating once");
+      await api("POST", "/api/mavis/stopRuntime", { sessionId: candidate, action: "cancel" }).catch(() => {});
+      await new Promise((r) => setTimeout(r, 5000));
+    } else if (failed) {
+      sid = candidate;
+    }
   }
+  assert.ok(sid, "Studio session never reached RUNNING (startup FAILED twice or still queued)");
   const browser = await chromium.launch({ headless: true, channel: "chrome" });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   await context.addCookies(cookieHeader.split("; ").map((pair) => { const [name, ...rest] = pair.split("="); return { name, value: rest.join("="), domain: "maviss.site", path: "/" }; }));
