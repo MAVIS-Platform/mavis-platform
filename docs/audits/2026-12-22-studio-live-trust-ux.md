@@ -75,14 +75,19 @@ Scope: Mavis Studio only (authoring, Live graph, Smart Snapshot/evidence, capaci
 - Backend focused Maven: `RuntimeQueueCoordinatorTest, RunnerReceiptIngestServiceImplTest, RuntimeStudioServiceTest, RuntimePlanningServiceTest, RuntimeSessionServiceImplTest, CourseLabStudentServiceTest`: **226 tests, 0 failures**, BUILD SUCCESS (209 analyzer + 17 bootstrap).
 - New tests wired into `package.json` `npm test`; browser fixture wired to `npm run test:studio-provenance`.
 
-## 6. Production deployment status (blocked by external database DNS)
+## 6. Production deployment and acceptance (2026-12-23)
 
-- Release `87619919` was pushed to `main`; CI `verify` (6m5s), `runtime-docker / studio` (8m48s) and all four image builds passed.
-- The production deploy job failed twice at pre-replacement course schema backup because Aiven PostgreSQL hostnames no longer resolve:
-  - current VPS host `pg-mavis79-trietleminh3939.j.aivencloud.com` → NXDOMAIN (Google DNS, Cloudflare DNS, VPS and container);
-  - alternate backup host `pg-3979-trietleminh7979-se181979.c.aivencloud.com` → NXDOMAIN.
-- Production therefore remains on `dddad3ee`; containers stay Docker-healthy but the backend returns 500 with `UnknownHostException: pg-mavis79-trietleminh3939.j.aivencloud.com` because the database endpoint is gone. Production Studio acceptance (live session, Smart Snapshot, trace/capacity badge verification, golden screenshot refresh) cannot run until Aiven PostgreSQL is restored or `/opt/mavis/.env.production` receives a reachable `MAVIS_DB_URL`.
-- Once DB access is restored: rerun `gh run rerun 51108745878 --failed`, verify `/opt/mavis/.release.env`, then run the prepared production acceptance script (AI draft grounding rejection + student Live session + screenshots) and refresh the Studio visual baseline.
+- The Aiven PostgreSQL outage that blocked the first deploy was resolved by provisioning a new Aiven service; the VPS `.env.production` now points at the new host and the backend restarted healthy.
+- Release `2d8fa72b` deployed to production via workflow `51296309910`: **success** (verify 5m49s, runtime-docker/studio 8m4s, all images, deploy 2m49s). `/opt/mavis/.release.env` = `2d8fa72b4725e827e3f7fa8771c7b0cfab5cb64c`; frontend/backend/worker healthy.
+- Real production acceptance (student test account, HyperMesh Studio Live exercise `b8f82421`):
+  - Lab quiz completed via API (2/2 correct, `runtimeUnlocked=true`) after the restored DB had lost the earlier pass.
+  - AI scenario generation (`deepseek-flash`, AI_ASSISTED): grounding rejected **1** hallucinated step (`GET /api/v1/definitely-not-a-real-route` absent from draft); occasional `SYSTEM_STATIC` fallback drafts contain no hallucinated route either.
+  - Live session `b4f63e64-d11f-48a9-a765-3b1478cc6347` reached RUNNING (10 services); provenance legend rendered in production UI (2D: 18 static edges, focused evidence tooltip explains unverified edges; 3D: legend visible, raycast hover works in fixture test).
+  - Real actions CONFIRMED: START payment-service (0->1), SCALE order-service (->2, ×2 pods), live flow 0% err.
+  - Smart Snapshot captured via UI (`a57eb392`); session finished **COMPLETED**, cleanup CONFIRMED, receipt present, final `traceStatus=COMPLETE`, `evidenceStatus=AVAILABLE`, `capturedSpanCount=20110`.
+  - Trace coverage banner shows receipt status plus real telemetry counts (spans/observed pairs/services with spans) and never presents AI/config/unverified links as proof.
+  - Capacity snapshot from `studioState.capacity` verified live (active/max/available/queue); the friendly capacity panel triggers on limit errors by classifier/unit tests (a live limit error was not forced during acceptance; the running session was reused instead).
+- Golden baseline `tests/visual-baselines/studio-live/baseline-3d.png` refreshed with `node tests/studio-live-e2e-visual.cjs --update` (new legend in 3D); immediate re-run PASS with 0.857% mismatch (within tolerance) plus weak-client benchmark PASS.
 
 ## Remaining boundaries / follow-ups
 
