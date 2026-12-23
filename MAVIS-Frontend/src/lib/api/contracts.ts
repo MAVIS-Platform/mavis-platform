@@ -719,6 +719,20 @@ export const contracts = {
       sampleInputs: z.record(z.string(), z.string()).nullable().optional(),
       inheritedEnvKeys: z.array(z.string()).nullable().optional(),
       runnableServices: z.array(z.string()).nullable().optional(),
+      rejectedStepCount: z.number().int().nonnegative().optional(),
+      rejectedSteps: z
+        .array(
+          z.union([
+            z.string(),
+            z.object({
+              method: z.string().optional(),
+              path: z.string().optional(),
+              service: z.string().optional(),
+            }),
+          ]),
+        )
+        .optional(),
+      adjustedStepCount: z.number().int().nonnegative().optional(),
     }),
     true,
   ),

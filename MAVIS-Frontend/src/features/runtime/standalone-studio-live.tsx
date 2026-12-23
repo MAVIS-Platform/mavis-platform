@@ -2630,7 +2630,7 @@ function StandaloneStudioContent() {
               >
                 <Activity className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden lg:inline">{traceCoverageCopy.shortLabel}</span>
-                <span className="lg:hidden">{traceCoverage.status}</span>
+                <span className="lg:hidden">{traceCoverage.telemetryDerived ? traceCoverageCopy.shortLabel : traceCoverage.status}</span>
               </summary>
               <div
                 role="status"
@@ -3170,7 +3170,7 @@ function StandaloneStudioContent() {
           )
         ) : (
           <>
-          {showTraceCoverage && traceCoverage.status !== "COMPLETE" && traceCoverage.status !== "UNKNOWN" && (
+          {showTraceCoverage && (traceCoverage.telemetryDerived || (traceCoverage.status !== "COMPLETE" && traceCoverage.status !== "UNKNOWN")) && (
             <div
               role="status"
               data-testid="studio-trace-coverage-banner"

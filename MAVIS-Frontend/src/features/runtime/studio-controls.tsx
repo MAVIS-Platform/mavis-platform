@@ -375,6 +375,7 @@ export function StudioControls({ sessionId }: { sessionId: string }) {
                   actionLabel: plan.actionLabel,
                   imageStats: plan.imageStats,
                   autoCheckSummary: plan.autoCheckSummary,
+                  provenanceCaveat: plan.provenanceCaveat,
                   autoFocus: true,
                   includeStats: true,
                 },

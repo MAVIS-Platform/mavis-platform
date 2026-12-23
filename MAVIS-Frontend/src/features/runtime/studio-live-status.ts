@@ -498,6 +498,8 @@ export type StudioTraceCoverage = {
   observedPairCount: number | null;
   servicesWithSpansCount: number | null;
   totalServiceCount: number | null;
+  /** True when receipt status is NONE/UNKNOWN/UNAVAILABLE/absent but live telemetry already shows spans/calls. Receipt COMPLETE/PARTIAL always wins. */
+  telemetryDerived: boolean;
   warnings: string[];
 };
 
@@ -567,6 +569,14 @@ export function describeStudioTraceCoverage(source: unknown): StudioTraceCoverag
     .map((item) => asNonEmptyString(item))
     .filter((item): item is string => Boolean(item));
 
+  const hasTelemetryEvidence =
+    rawSpans.length > 0 || rawInteractions.length > 0 || rawServiceGraph.length > 0;
+  const receiptWins = normalized === "COMPLETE" || normalized === "PARTIAL";
+  const telemetryDerived =
+    !receiptWins &&
+    hasTelemetryEvidence &&
+    (normalized === null || normalized === "NONE" || normalized === "UNAVAILABLE");
+
   return {
     status,
     rawStatus: rawStatusText,
@@ -577,6 +587,7 @@ export function describeStudioTraceCoverage(source: unknown): StudioTraceCoverag
     observedPairCount: pairs.size > 0 ? pairs.size : rawInteractions.length > 0 || rawServiceGraph.length > 0 ? 0 : null,
     servicesWithSpansCount: rawSpans.length > 0 ? spanServices.size : null,
     totalServiceCount,
+    telemetryDerived,
     warnings,
   };
 }
@@ -620,7 +631,12 @@ export function getStudioTraceCoverageCopy(
   const countsText = traceCountsText(coverage, vi);
   let explanation: string;
   let tone: StudioTraceCoverageCopy["tone"];
-  if (coverage.status === "COMPLETE") {
+  if (coverage.telemetryDerived) {
+    tone = "warn";
+    explanation = vi
+      ? "Receipt của Runner chưa báo cáo traceStatus cuối cùng, nhưng telemetry trực tiếp đã cho thấy span/cuộc gọi được quan sát trong phiên này. Các cặp xuất hiện trong telemetry này là đã quan sát; cặp chưa xuất hiện không có bằng chứng, và liên kết AI/cấu hình/chưa xác minh không phải bằng chứng."
+      : "The Runner receipt has not reported a final trace status yet, but live telemetry already shows observed spans/calls in this session. Pairs appearing in this telemetry are observed; pairs that have not appeared have no proof, and AI/config/unverified links are not proof.";
+  } else if (coverage.status === "COMPLETE") {
     tone = "good";
     explanation = vi
       ? "Runner báo độ phủ trace COMPLETE trong phạm vi phiên đã ghi. Chỉ các cặp thực sự xuất hiện trong trace mới là quan hệ đã được chứng minh; cạnh tĩnh, cấu hình hoặc AI suy luận không tự động là bằng chứng."
@@ -648,8 +664,20 @@ export function getStudioTraceCoverageCopy(
   }
   const token = coverage.status;
   return {
-    label: vi ? `Độ phủ trace: ${token}` : `Trace coverage: ${token}`,
-    shortLabel: vi ? `Trace ${token}` : `Trace ${token}`,
+    label: coverage.telemetryDerived
+      ? vi
+        ? "Độ phủ trace: ĐANG QUAN SÁT TRỰC TIẾP (telemetry)"
+        : "Trace coverage: LIVE-OBSERVED (telemetry)"
+      : vi
+        ? `Độ phủ trace: ${token}`
+        : `Trace coverage: ${token}`,
+    shortLabel: coverage.telemetryDerived
+      ? vi
+        ? "Trace đang quan sát"
+        : "Trace live-observed"
+      : vi
+        ? `Trace ${token}`
+        : `Trace ${token}`,
     explanation,
     countsText,
     tone,

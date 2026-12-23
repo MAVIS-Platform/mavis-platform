@@ -49,7 +49,9 @@ const {
   getBaselineFailureGuidance,
   isVerifiedStaticStudioEdge,
   mergeStaticStudioEdgeProvenance,
+  normalizeRejectedStepRoutes,
   parseScenarioGroundingSummary,
+  resolveScenarioGroundingRejection,
   partitionStaticStudioEdges,
   resolveModelServiceEdges,
   smartPickBaselineEndpoint,
@@ -343,6 +345,47 @@ test("Grounding summary parser extracts only backend's factual rejected count", 
   assert.equal(parseScenarioGroundingSummary(null).rejectedStepCount, 0);
 });
 
+test("Structured grounding fields win over summary parsing; fallback stays factual", () => {
+  assert.deepEqual(
+    normalizeRejectedStepRoutes([
+      { method: "get", path: "/api/v1/ghost", service: "order-service" },
+      "/api/v1/phantom",
+      { method: "GET", path: "/api/v1/ghost", service: "order-service" },
+      { nope: true },
+      "",
+    ]),
+    ["GET /api/v1/ghost [order-service]", "/api/v1/phantom"],
+  );
+  const structured = resolveScenarioGroundingRejection({
+    rejectedStepCount: 2,
+    rejectedSteps: [
+      { method: "GET", path: "/api/v1/ghost", service: "order-service" },
+      { method: "POST", path: "/api/v1/phantom" },
+    ],
+    summary: "Flow. [Grounding check rejected 9 unverified AI step(s) with routes not found in repository endpoints.]",
+  });
+  assert.equal(structured.structured, true);
+  assert.equal(structured.rejectedStepCount, 2, "structured count wins over summary suffix");
+  assert.equal(structured.summary, "Flow.", "summary suffix still cleaned");
+  assert.deepEqual(structured.rejectedRoutes, ["GET /api/v1/ghost [order-service]", "POST /api/v1/phantom"]);
+
+  const countOnly = resolveScenarioGroundingRejection({ rejectedStepCount: 3, summary: "Flow." });
+  assert.equal(countOnly.structured, true);
+  assert.equal(countOnly.rejectedStepCount, 3);
+  assert.deepEqual(countOnly.rejectedRoutes, []);
+
+  const fallback = resolveScenarioGroundingRejection({
+    summary: "Flow. [Grounding check rejected 1 unverified AI step(s) with routes not found in repository endpoints.]",
+  });
+  assert.equal(fallback.structured, false);
+  assert.equal(fallback.rejectedStepCount, 1);
+  assert.deepEqual(fallback.rejectedRoutes, []);
+
+  const empty = resolveScenarioGroundingRejection({ rejectedStepCount: 0, rejectedSteps: [], summary: "All steps grounded." });
+  assert.equal(empty.structured, true);
+  assert.equal(empty.rejectedStepCount, 0);
+});
+
 test("Baseline failure guidance separates unverified route 404/405/501 from service/infrastructure errors", () => {
   const unverifiedOptions = [
     { path: "/api/ghost", label: "GET /api/ghost", verified: false, origin: "manual" },
@@ -454,7 +497,10 @@ test("Studio UI exposes visible origin badges, verified-only note, preview/groun
   assert.ok(workbench.includes("Some selected probe paths are not repo-confirmed"));
   assert.ok(workbench.includes("Một số API kiểm thử chưa được xác nhận từ repo"));
 
-  assert.ok(screens.includes("parseScenarioGroundingSummary(res.summary)"));
+  assert.ok(screens.includes("resolveScenarioGroundingRejection("));
+  assert.ok(screens.includes("rejectedStepCount?: unknown; rejectedSteps?: unknown"), "screens consumes structured grounding fields defensively");
+  assert.ok(screens.includes("setGroundingRejectedRoutes(grounding.rejectedRoutes)"));
+  assert.ok(screens.includes("groundingRejectedRoutes={groundingRejectedRoutes}"));
   assert.ok(screens.includes("setGroundingRejectedCount(grounding.rejectedStepCount)"));
   assert.ok(screens.includes("<StudioScenarioPreview"));
   assert.ok(screens.includes("groundingRejectedCount={groundingRejectedCount}"));
@@ -472,6 +518,8 @@ test("Studio UI exposes visible origin badges, verified-only note, preview/groun
   assert.ok(preview.includes("<ScenarioStepTrustBadge trust={trust} />"));
   assert.ok(preview.includes("HTTP 404/405/501"));
   assert.ok(preview.includes("Repository grounding rejected"));
+  assert.ok(preview.includes('data-testid="studio-grounding-rejected-routes"'));
+  assert.ok(preview.includes("groundingRejectedRoutes"));
   assert.ok(preview.includes("Đã khớp repo"));
   assert.ok(!preview.includes("JSON.stringify(steps"), "preview must be human-readable, not raw scenario JSON");
 });

@@ -588,6 +588,66 @@ export function parseScenarioGroundingSummary(rawSummary: string | null | undefi
   };
 }
 
+export type ScenarioGroundingResolution = ScenarioGroundingSummary & {
+  rejectedRoutes: string[];
+  /** True when counts/routes came from structured backend fields rather than summary parsing. */
+  structured: boolean;
+};
+
+/** Normalize structured rejected steps (strings or {method,path,service} objects) into display labels. */
+export function normalizeRejectedStepRoutes(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    let label = "";
+    if (typeof item === "string") {
+      label = item.trim();
+    } else if (item && typeof item === "object") {
+      const rec = item as Record<string, unknown>;
+      const method = typeof rec["method"] === "string" ? rec["method"].trim().toUpperCase() : "";
+      const path = typeof rec["path"] === "string" ? rec["path"].trim() : "";
+      const service = typeof rec["service"] === "string" ? rec["service"].trim() : "";
+      label = [method, path].filter(Boolean).join(" ");
+      if (label && service) label += " [" + service + "]";
+      if (!label) label = path || service;
+    }
+    if (label && !seen.has(label)) {
+      seen.add(label);
+      out.push(label);
+      if (out.length >= 50) break;
+    }
+  }
+  return out;
+}
+
+/**
+ * Prefer structured backend grounding fields (rejectedStepCount/rejectedSteps) when present;
+ * otherwise fall back to parsing the summary suffix. Never invents counts.
+ */
+export function resolveScenarioGroundingRejection(input: {
+  rejectedStepCount?: unknown;
+  rejectedSteps?: unknown;
+  summary?: string | null;
+}): ScenarioGroundingResolution {
+  const parsed = parseScenarioGroundingSummary(input?.summary);
+  const routes = normalizeRejectedStepRoutes(input?.rejectedSteps);
+  const rawCount = input?.rejectedStepCount;
+  const structuredCount =
+    typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount >= 0 ? Math.trunc(rawCount) : null;
+  if (structuredCount !== null || routes.length > 0) {
+    const rejectedStepCount = structuredCount ?? routes.length;
+    return {
+      rejectedStepCount,
+      summary: parsed.summary,
+      hadGroundingNotice: rejectedStepCount > 0,
+      rejectedRoutes: routes,
+      structured: true,
+    };
+  }
+  return { ...parsed, rejectedRoutes: [], structured: false };
+}
+
 function scenarioStepSourceOrigin(source: string | null | undefined): EndpointOrigin {
   const lower = String(source ?? "").toLowerCase();
   if (/(?:user|manual|custom|saved scenario|user defined|user edited)/.test(lower)) return "manual";

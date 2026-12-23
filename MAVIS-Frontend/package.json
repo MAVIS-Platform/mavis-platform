@@ -23,7 +23,10 @@
   "overrides": {
     "rolldown": "1.2.1",
     "postcss": "^8.5.33",
-    "minimatch": "^11.0.8"
+    "minimatch": "^11.0.10",
+    "cross-spawn": "^7.1.1",
+    "dompurify": "^3.5.0",
+    "es-toolkit": "^1.53.1"
   },
   "dependencies": {
     "@dnd-kit/core": "^6.3.1",

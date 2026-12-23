@@ -23,6 +23,8 @@ export type StudioScenarioPreviewProps = {
   bodyPreviewByStep?: Readonly<Record<number, string>> | null | undefined;
   /** Count parsed from backend summary evidence (0 when backend reported no rejects). */
   groundingRejectedCount?: number | undefined;
+  /** Structured rejected routes from backend grounding (method/path/service labels), when available. */
+  groundingRejectedRoutes?: string[] | undefined;
 };
 
 const METHOD_CLASS: Record<string, string> = {
@@ -101,6 +103,7 @@ export function StudioScenarioPreview({
   environment = {},
   bodyPreviewByStep = {},
   groundingRejectedCount = 0,
+  groundingRejectedRoutes = [],
 }: StudioScenarioPreviewProps) {
   const { t } = useLocale();
   if (steps.length === 0) return null;
@@ -159,6 +162,18 @@ export function StudioScenarioPreview({
                 "Các đường dẫn đó không khớp endpoint nào được quét từ repo và đã bị loại trước phần xem trước này. Hãy kiểm tra các bước còn lại trước khi chạy.",
               )}
             </p>
+            {groundingRejectedRoutes.length > 0 && (
+              <ul
+                data-testid="studio-grounding-rejected-routes"
+                className="list-disc space-y-0.5 pl-4 font-mono text-[11px]"
+              >
+                {groundingRejectedRoutes.map((route, idx) => (
+                  <li key={route + "-" + idx} className="break-all">
+                    {route}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </div>
       )}

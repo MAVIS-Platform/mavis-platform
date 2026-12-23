@@ -127,7 +127,7 @@ import {
   type RuntimeDraftStep,
   type RuntimeInput,
 } from "./scenario-suggestions";
-import { classifyScenarioStepTrust, parseScenarioGroundingSummary } from "./studio-authoring-helpers";
+import { classifyScenarioStepTrust, resolveScenarioGroundingRejection } from "./studio-authoring-helpers";
 import { ScenarioStepTrustBadge, StudioScenarioPreview } from "./studio-scenario-preview";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
@@ -1880,6 +1880,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
   const [aiGoal, setAiGoal] = useState("");
   const [aiSummary, setAiSummary] = useState("");
   const [groundingRejectedCount, setGroundingRejectedCount] = useState(0);
+  const [groundingRejectedRoutes, setGroundingRejectedRoutes] = useState<string[]>([]);
   const [generatorMode, setGeneratorMode] = useState<
     "AI_ASSISTED" | "SYSTEM_STATIC" | "LOCAL_STATIC"
   >("LOCAL_STATIC");
@@ -2198,7 +2199,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
 
   const triggerSystemAiGeneration = (explicitGoal?: string, repairSessionId?: string) => {
     if (!snapshotId) return;
-    setGroundingRejectedCount(0);
+    setGroundingRejectedCount(0); setGroundingRejectedRoutes([]);
     generateAiDraft.mutate(
       {
         projectId,
@@ -2211,9 +2212,12 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
         onSuccess: (res) => {
           setGeneratorMode(res.generatorMode);
           setAiModelName(res.aiModelName ?? "");
-          const grounding = parseScenarioGroundingSummary(res.summary);
+          const grounding = resolveScenarioGroundingRejection(
+            res as unknown as { rejectedStepCount?: unknown; rejectedSteps?: unknown; summary?: string | null },
+          );
           setAiSummary(grounding.summary);
           setGroundingRejectedCount(grounding.rejectedStepCount);
+          setGroundingRejectedRoutes(grounding.rejectedRoutes);
           if (res.runnableServices?.length) {
             setGeneratedRunnableServices(res.runnableServices);
           }
@@ -2641,7 +2645,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
     if (parsedSteps.length > 0) {
       setSelectedScenarioId(savedItem.id);
       setScenarioName(savedItem.name);
-      setGroundingRejectedCount(0);
+      setGroundingRejectedCount(0); setGroundingRejectedRoutes([]);
       setSteps(parsedSteps);
       if (Object.keys(newEnv).length > 0) {
         setEnvironment((prev) => ({ ...newEnv, ...prev }));
@@ -3417,6 +3421,7 @@ function RuntimeScenariosView({ projectId }: { projectId: string }) {
               environment={environment}
               bodyPreviewByStep={scenarioBodyPreviews}
               groundingRejectedCount={groundingRejectedCount}
+              groundingRejectedRoutes={groundingRejectedRoutes}
             />
           )}
 

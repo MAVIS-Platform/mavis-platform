@@ -40,7 +40,7 @@ export type SmartSnapshotPlan = {
 export type SmartSnapshotOverlay = Pick<
   SmartSnapshotPlan,
   "badge" | "accentColor" | "focusSummary" | "focusServices" | "stats" | "autoCheckSummary"
-  | "actionLabel" | "imageStats"
+  | "actionLabel" | "imageStats" | "provenanceCaveat"
 > & {
   autoFocus?: boolean;
   includeStats?: boolean;

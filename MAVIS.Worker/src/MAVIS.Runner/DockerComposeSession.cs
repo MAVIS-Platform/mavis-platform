@@ -564,7 +564,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                                 await ExecuteActionsAsync([itemDef], ct, item.ActionId, item.RequestedAt, DateTimeOffset.UtcNow);
                                 var executed = _observedActions.Last();
                                 outcome = new(executed.Confirmed ? "CONFIRMED" : "FAILED", executed,
-                                    executed.Confirmed ? null : "DOCKER_UPDATE_FAILED",
+                                    executed.Confirmed ? null : CpuQuotaErrorCode(executed) ?? "DOCKER_UPDATE_FAILED",
                                     executed.Confirmed ? null : "Studio infrastructure action completed without confirmation.");
                             }
                             catch (RuntimeStageException ex) when (!ct.IsCancellationRequested)
@@ -677,6 +677,17 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         if (studio is null) return new JavaRuntimeClient.StudioAckResult(true, false, null, null);
         return await studio.TryAcknowledgeStudioActionAsync(definition.SessionId, ResourceProject, actionId, status, result,
             errorCode, errorMessage, ct);
+    }
+
+    private static string? CpuQuotaErrorCode(RuntimeInfrastructureActionResult result)
+    {
+        try
+        {
+            return result.MetricsAfter.TryGetPropertyValue("cpuQuotaError", out var errorNode)
+                ? errorNode?.GetValue<string>()
+                : null;
+        }
+        catch (Exception) { return null; }
     }
 
     private async Task<JavaRuntimeClient.StudioAckResult?> AcknowledgeWithinBudgetAsync(
@@ -1250,16 +1261,19 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             {
                 if (before.runningIds.Length == 0) throw new RuntimeStageException("INFRASTRUCTURE_ACTION_UNCONFIRMED");
                 cpuObservation = await ApplyAndVerifyCpuQuotaAsync(service, item.CpuPercent!.Value, before.runningIds, ct);
-                if (!cpuObservation.Verified)
-                    throw new RuntimeStageException(cpuObservation.Error == "DOCKER_UPDATE_FAILED"
-                        ? "DOCKER_UPDATE_FAILED" : "CPU_QUOTA_NOT_VERIFIED");
-                appliedCpus = cpuObservation.ExpectedCpus;
-                if (item.CpuPercent.Value < 100) {
-                    _activeCpuLimits[service] = item.CpuPercent.Value;
-                    _cpuQuotaObservations[service] = cpuObservation;
-                } else {
-                    _activeCpuLimits.TryRemove(service, out _);
-                    _cpuQuotaObservations.TryRemove(service, out _);
+                // 2A: an unverified throttle is a partial failure, not a pre-result fatal throw.
+                // Fall through so the FAILED result (cpuQuotaError annotation + real replica
+                // counts) is recorded and journaled ACK_PENDING before it is ACKed as FAILED.
+                if (cpuObservation.Verified)
+                {
+                    appliedCpus = cpuObservation.ExpectedCpus;
+                    if (item.CpuPercent.Value < 100) {
+                        _activeCpuLimits[service] = item.CpuPercent.Value;
+                        _cpuQuotaObservations[service] = cpuObservation;
+                    } else {
+                        _activeCpuLimits.TryRemove(service, out _);
+                        _cpuQuotaObservations.TryRemove(service, out _);
+                    }
                 }
             }
             else if (action == "SET_LOAD")
@@ -1340,7 +1354,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 "START" => before.running == 0 && after.running >= 1,
                 "PAUSE" => before.running > 0 && after.running == 0 && after.paused > 0,
                 "RESUME" => before.paused > 0 && after.running >= 1 && after.paused == 0,
-                "THROTTLE_CPU" => before.running > 0 && after.running == before.running,
+                "THROTTLE_CPU" => before.running > 0 && after.running == before.running && (cpuObservation?.Verified ?? true),
                 "SET_LOAD" => after.running == before.running && rpsAfter is >= 1 and <= 50,
                 "SET_ENV" => after.running >= 1 && !string.IsNullOrEmpty(appliedEnvKey),
                 "SWAP_VERSION" => after.running >= 1 && !string.IsNullOrEmpty(imageAfter),
@@ -1797,14 +1811,26 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     ? Math.Max(0.05, Math.Round(clampedBase * pct / 100.0, 2))
                     : clampedBase;
                 var cpuArg = effectiveCpu.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
-                await docker.RunAsync(new[] { "update", "--cpus", cpuArg, "--cpu-shares", sharesArg }.Concat(ids).ToArray(), _directory, 10, ct);
+                var updated = await docker.RunAsync(new[] { "update", "--cpus", cpuArg, "--cpu-shares", sharesArg }.Concat(ids).ToArray(), _directory, 10, ct);
+                if (updated.ExitCode != 0)
+                {
+                    // 2A: never swallow a failed quota update. Keep an unverified observation so
+                    // telemetry cannot keep reporting the previous base as verified.
+                    var desiredPct = _activeCpuLimits.TryGetValue(service, out var activePct) && activePct is >= 10 and < 100 ? activePct : 100;
+                    _cpuQuotaObservations[service] = new(desiredPct, effectiveCpu, null, null, false, "DOCKER_UPDATE_FAILED");
+                    RecordDiagnostic(DiagnosticCode("CPU_REBALANCE_UPDATE_FAILED", service));
+                }
+                else
+                {
+                    // The base changed successfully; any earlier observation was computed against it.
+                    _cpuQuotaObservations.TryRemove(service, out _);
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch { /* Best-effort elastic rebalance; never disrupt an active student session or teardown. */ }
         finally
         {
-            _cpuQuotaObservations.Clear();
             _rebalanceGate.Release();
         }
     }

@@ -369,9 +369,95 @@ public sealed class TraceTelemetryV2Tests
 
             var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
 
-            Assert.Equal("CPU_QUOTA_NOT_VERIFIED", error.Code);
-            Assert.Empty(session.ObservedInfrastructureActions);
+            // 2A: a mismatch is a recorded partial failure, not a pre-result fatal throw.
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var observed = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(observed.Confirmed);
+            Assert.Equal(1, observed.ReplicasBefore);
+            Assert.Equal(1, observed.ReplicasAfter);
+            Assert.Equal(25, observed.MetricsAfter["cpuQuotaDesiredPercent"]!.GetValue<int>());
+            Assert.Equal(50.0, observed.MetricsAfter["cpuQuotaObservedPercent"]!.GetValue<double>());
+            Assert.False(observed.MetricsAfter["cpuQuotaVerified"]!.GetValue<bool>());
+            Assert.Equal("CPU_QUOTA_MISMATCH", observed.MetricsAfter["cpuQuotaError"]!.GetValue<string>());
             Assert.Contains(docker.Calls, c => c[0] == "inspect");
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task CpuQuotaUpdateFailureAfterThrottleRecordsPartialFailureResult()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-cpu-update-fail-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                Cpus: 1.0, ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project, InfrastructureActions: [new("THROTTLE_CPU", "orders", CpuPercent: 25)]);
+            var docker = new FaultActionMockDocker { FailUpdates = true };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            typeof(DockerComposeSession).GetField("_directory", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                .SetValue(session, dir);
+
+            var error = await Assert.ThrowsAsync<RuntimeStageException>(() => session.ExecuteInfrastructureActionsAsync(CancellationToken.None));
+
+            Assert.Equal("INFRASTRUCTURE_ACTION_UNCONFIRMED", error.Code);
+            var observed = Assert.Single(session.ObservedInfrastructureActions);
+            Assert.False(observed.Confirmed);
+            Assert.Equal(25, observed.MetricsAfter["cpuQuotaDesiredPercent"]!.GetValue<int>());
+            Assert.False(observed.MetricsAfter["cpuQuotaVerified"]!.GetValue<bool>());
+            Assert.Equal("DOCKER_UPDATE_FAILED", observed.MetricsAfter["cpuQuotaError"]!.GetValue<string>());
+            Assert.False(observed.MetricsAfter.TryGetPropertyValue("cpuQuotaObservedPercent", out _));
+            Assert.Contains(docker.Calls, c => c[0] == "update" && c.Contains("--cpus") && c.Contains("0.25"));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task RebalanceCpuUpdateFailureRecordsUnverifiedObservation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-cpu-rebalance-" + Guid.NewGuid().ToString("N"));
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var dir = Path.Combine(root, project);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var digest = new string('a', 64);
+            var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("java", 8080) },
+                Cpus: 1.0, ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+            var definition = new RuntimeRunDefinition("s1", "m1", "snap1", "prof1",
+                $"services:\n  orders:\n    image: orders@sha256:{digest}\n",
+                profile, new("s1", [new("req", "orders", "GET", "/orders", 200)]),
+                new Dictionary<string, string> { ["orders"] = "id-1" },
+                "cfg", "scn", project);
+            var docker = new FaultActionMockDocker { FailUpdates = true };
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker);
+            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            typeof(DockerComposeSession).GetField("_directory", flags)!.SetValue(session, dir);
+            typeof(DockerComposeSession).GetField("_composeServices", flags)!.SetValue(session, new[] { "orders" });
+            typeof(DockerComposeSession).GetField("<SandboxEnforcementConfirmed>k__BackingField", flags)!.SetValue(session, true);
+
+            await session.RebalanceCpuAsync(2.0, 512, CancellationToken.None);
+
+            var observations = typeof(DockerComposeSession).GetField("_cpuQuotaObservations", flags)!.GetValue(session)!;
+            var observation = observations.GetType().GetProperty("Item")!.GetValue(observations, new object[] { "orders" })!;
+            Assert.False((bool)observation.GetType().GetProperty("Verified")!.GetValue(observation)!);
+            Assert.Equal("DOCKER_UPDATE_FAILED", observation.GetType().GetProperty("Error")!.GetValue(observation));
+            Assert.Equal(100, observation.GetType().GetProperty("DesiredPercent")!.GetValue(observation));
+            Assert.Equal(2.0, observation.GetType().GetProperty("ExpectedCpus")!.GetValue(observation));
+
+            docker.FailUpdates = false;
+            await session.RebalanceCpuAsync(2.0, 512, CancellationToken.None);
+            Assert.False(observations.GetType().GetMethod("ContainsKey")!.Invoke(observations, new object[] { "orders" }) is true);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }

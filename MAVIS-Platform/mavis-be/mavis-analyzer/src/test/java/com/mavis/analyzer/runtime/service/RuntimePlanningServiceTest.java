@@ -177,6 +177,9 @@ class RuntimePlanningServiceTest {
         assertThat(staticDraft.steps().get(0).path()).isEqualTo("/api/orders/{{V0}}");
         assertThat(staticDraft.sampleInputs()).containsKeys("ORDERS_API_ORDERID", "ORDERS_API_BODY_2");
         assertThat(staticDraft.inheritedEnvKeys()).contains("DB_PASSWORD", "SPRING_PROFILES_ACTIVE");
+        assertThat(staticDraft.rejectedStepCount()).isZero();
+        assertThat(staticDraft.rejectedSteps()).isEmpty();
+        assertThat(staticDraft.adjustedStepCount()).isZero();
 
         // 2. Nhánh AI_ASSISTED (có API Key + Mock Gemini Server trả về cả bước hợp lệ và bước ảo giác)
         HttpServer mockGemini = HttpServer.create(new InetSocketAddress(0), 0);
@@ -214,6 +217,12 @@ class RuntimePlanningServiceTest {
             assertThat(aiDraft.steps().get(0).expectedStatus()).isEqualTo(201);
             assertThat(aiDraft.sampleInputs().get("ORDERS_API_BODY_1")).contains("sku-99");
             assertThat(aiDraft.summary()).contains("Grounding check rejected 1 unverified AI step");
+            assertThat(aiDraft.rejectedStepCount()).isEqualTo(1);
+            assertThat(aiDraft.rejectedSteps()).hasSize(1);
+            assertThat(aiDraft.rejectedSteps().get(0).method()).isEqualTo("GET");
+            assertThat(aiDraft.rejectedSteps().get(0).path()).isEqualTo("/api/orders/checkout/extra/hallucinated");
+            assertThat(aiDraft.rejectedSteps().get(0).service()).isEqualTo("orders-api");
+            assertThat(aiDraft.steps()).extracting(RuntimePlanningService.GeneratedStepDraft::path).doesNotContain("/api/orders/checkout/extra/hallucinated");
         } finally {
             mockGemini.stop(0);
         }

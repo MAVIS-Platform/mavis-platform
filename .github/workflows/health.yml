@@ -1,0 +1,33 @@
+name: Production health check
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-health
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe production backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe https://maviss.site backend (expect 200 or 401, never 5xx/DNS failure)
+        run: |
+          set -u
+          for attempt in 1 2 3; do
+            code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 "https://maviss.site/api/backend/auth/me" || echo "000")
+            echo "attempt $attempt -> HTTP $code"
+            case "$code" in
+              200|401) echo "Production backend reachable (HTTP $code)."; exit 0 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Production health probe failed: backend unreachable or 5xx (database/DNS outage suspected)"
+          exit 1

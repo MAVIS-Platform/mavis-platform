@@ -4901,10 +4901,12 @@ export function computeSnapshotSafeZone(
   hasHud: boolean,
   includeStats: boolean,
   hasWatermark: boolean,
+  hasCaveat = false,
 ): {
   topBarH: number;
   statsRowH: number;
   hudTotalH: number;
+  caveatRowH: number;
   watermarkH: number;
   safeTop: number;
   safeBottom: number;
@@ -4914,7 +4916,8 @@ export function computeSnapshotSafeZone(
   const topBarH = hasHud ? Math.max(36, Math.min(46, Math.round(height * 0.048))) : 0;
   const statsRowH =
     hasHud && includeStats ? Math.max(40, Math.min(50, Math.round(height * 0.054))) : 0;
-  const hudTotalH = hasHud ? topBarH + (includeStats ? statsRowH + 10 : 4) : 0;
+  const caveatRowH = hasHud && hasCaveat ? 18 : 0;
+  const hudTotalH = (hasHud ? topBarH + (includeStats ? statsRowH + 10 : 4) : 0) + caveatRowH;
   const watermarkH = hasWatermark ? Math.max(28, Math.min(44, Math.round(height * 0.046))) : 0;
   const safeTop = hudTotalH + Math.max(26, Math.round(height * 0.03));
   const safeBottom = height - watermarkH - Math.max(18, Math.round(height * 0.02));
@@ -4924,6 +4927,7 @@ export function computeSnapshotSafeZone(
     topBarH,
     statsRowH,
     hudTotalH,
+    caveatRowH,
     watermarkH,
     safeTop,
     safeBottom,
@@ -4941,12 +4945,13 @@ function stampSmartSnapshotHud(
   if (!overlay) return;
   const includeStats = overlay.includeStats !== false && overlay.stats.length > 0;
   const padX = Math.max(12, Math.round(width * 0.014));
-  const { topBarH, statsRowH, hudTotalH: totalH } = computeSnapshotSafeZone(
+  const { topBarH, statsRowH, hudTotalH: totalH, caveatRowH } = computeSnapshotSafeZone(
     width,
     height,
     true,
     includeStats,
     false,
+    Boolean(overlay.provenanceCaveat?.trim()),
   );
 
   ctx.save();
@@ -5051,6 +5056,15 @@ function stampSmartSnapshotHud(
               : "#f8fafc";
       ctx.fillText(fitCanvasText(ctx, stat.value, cardW - 18), cx + 9, cardY + cardH - 5);
     });
+  }
+
+  // Provenance caveat footer inside the HUD backdrop; the safe zone already reserves this row.
+  if (caveatRowH > 0 && overlay.provenanceCaveat?.trim()) {
+    ctx.font = "600 9.5px ui-sans-serif, system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = "#cbd5e1";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(fitCanvasText(ctx, overlay.provenanceCaveat.trim(), width - padX * 2), padX, totalH - caveatRowH / 2);
   }
   ctx.restore();
 }
@@ -5177,7 +5191,7 @@ export async function captureStudioImage(
       smartOverlay && smartOverlay.includeStats !== false && smartOverlay.stats.length > 0,
     );
     const hasWatermark = Boolean(watermark);
-    const captureSafeZone = computeSnapshotSafeZone(1600, 960, hasHud, hasHudStats, hasWatermark);
+    const captureSafeZone = computeSnapshotSafeZone(1600, 960, hasHud, hasHudStats, hasWatermark, Boolean(smartOverlay?.provenanceCaveat?.trim()));
     const renderResult = typedCanvas.__mavisRenderNow?.(focusServices, {
       maxAspect: 1.85,
       captureWidth: 1600,
@@ -5230,6 +5244,7 @@ export async function captureStudioImage(
         hasHud,
         hasHudStats,
         hasWatermark,
+        Boolean(smartOverlay?.provenanceCaveat?.trim()),
       );
       typedCanvas.__mavisDrawLabels2D?.(firstCtx, outCanvas.width, outCanvas.height, {
         scale: Math.max(0.85, outCanvas.width / 1280),

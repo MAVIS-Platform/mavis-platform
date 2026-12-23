@@ -94,3 +94,33 @@ Scope: Mavis Studio only (authoring, Live graph, Smart Snapshot/evidence, capaci
 - Production acceptance for this round requires valid test-account sign-in and an active Studio session; existing local Claude test-account memory had lecturer login rejected on production, while admin/student still authenticated. Production acceptance must be done with an authorized valid lecturer/student session (never bypass or create production users outside approval).
 - Backend scenario generation still has no structured rejected-step payload; parser tied to summary wording.
 - Multipart/binary upload routes remain outside Studio JSON scenarios by design.
+
+## 7. Plan 1–5 follow-up (2026-12-23)
+
+### 7.1 Full lecturer→student→grading loop on the restored database
+- Lecturer (admin test account; local lecturer test login remains invalid) playtest session `7375a9eb`: START payment-service + SCALE order-service CONFIRMED, API capture, finish COMPLETED with receipt.
+- Freeze topology (HTTP 200) and Publish (HTTP 200) succeeded for HyperMesh lab `b8f82421`.
+- Student completed the lab quiz via API (2/2, `runtimeUnlocked=true`), ran a fresh Live session `018f5da5`: START + SCALE CONFIRMED, UI Smart Snapshot captured, finish COMPLETED/cleanup CONFIRMED, `traceStatus=COMPLETE`.
+- Student submitted (`67720dcb`, PENDING); grading required per-snapshot grades for the frozen rows (`THEORY_THEORY`, `STUDIO_<snapshotId>`) — with those, `gradeSubmission` returned GRADED, score **95**, `labOutcome=PASSED`.
+- Capacity note: a second start by the same student while RUNNING returned HTTP 200 (global capacity allows 2 concurrent; the per-user limit lives on the planning path). Capacity snapshot fields were verified live; the friendly capacity panel is covered by classifier/unit tests rather than a forced live limit error.
+
+### 7.2 Structured grounding rejection
+- `GeneratedScenarioDraftView` now returns `rejectedStepCount`, `rejectedSteps[{method,path,service}]`, `adjustedStepCount` (old constructor delegates 0/[]/0; summary suffix preserved). Frontend contract adds the same optional fields; scenario UI prefers structured data and falls back to summary parsing.
+
+### 7.3 Trace/HUD UX leftovers
+- Trace coverage derives a telemetry-observed state when receipt `traceStatus` is NONE/absent but spans/interactions exist (receipt COMPLETE/PARTIAL always wins; percentages are never invented).
+- Smart Snapshot HUD now rasterizes the provenance caveat as a fitted footer line when present.
+
+### 7.4 Studio Live hardening (ops packages 1A/1B/2A)
+- Audit found ACK pinning, durable action journal (EXECUTING→ACK_PENDING→ACKED with fingerprint + conflict rejection), and CPU quota verify largely already implemented at `7106a543`.
+- Remaining gaps fixed: THROTTLE_CPU verify failure now records a FAILED result with quota annotations instead of throwing before journaling; `RebalanceCpuAsync` checks `docker update` exit codes and records unverified observations on failure; ACK error codes use the real quota error.
+- Worker tests: `TraceTelemetryV2Tests` 35/35; studio-filtered suite 108 pass / 3 skipped (true-Docker tests). Java focused suite 154 pass. Local Worker build needs SDK 10.0.403 pin workaround; CI is authoritative.
+
+### 7.5 CI, health, Dependabot, restore drill
+- New `nightly.yml`: pinned NorthwindTraders + nestjs-realworld scanner benchmarks and the Studio provenance browser fixture. New `health.yml`: production probe every 30 minutes (200/401 healthy; 5xx/DNS/timeout fails).
+- Dependabot: all 8 open alerts addressed — npm overrides (minimatch, cross-spawn, dompurify, es-toolkit; `npm audit` = 0) and YamlDotNet 16.3.0 → 18.1.2 (Runner + Worker.Tests build clean in a temp SDK-pinned copy).
+- `deploy/restore-drill.sh` executed for real against `daily-20261221T201501Z.dump`: TOC 424 entries, restore exit 0, 54 public tables (~1.46M rows; users=96, workspaces=219, assignments=399, runtime_sessions=657). VPS backups were read-only during the drill.
+
+### 7.6 Verification (integration in worktree)
+- Frontend `npm test`: **769/769 pass**; `npm run typecheck`: pass; `npm run test:studio-provenance`: PASS.
+- Backend focused Maven (`RuntimePlanningServiceTest, RuntimeStudioServiceTest, RuntimeSessionServiceImplTest`): **154 pass**, BUILD SUCCESS.

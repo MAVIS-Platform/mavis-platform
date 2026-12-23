@@ -103,8 +103,9 @@ public class RuntimePlanningService {
   public GeneratedStepDraft(String id,String service,String method,String path,int expectedStatus,String rationale,String source,Map<String,String> environmentVariables,List<Map<String,String>> envHeaders,String bodyReference,Boolean allowClientError){this(id,service,method,path,expectedStatus,rationale,source,environmentVariables,envHeaders,bodyReference,allowClientError,null,null,null);}
   public GeneratedStepDraft(String id,String service,String method,String path,int expectedStatus,String rationale,String source,Map<String,String> environmentVariables,List<Map<String,String>> envHeaders,String bodyReference){this(id,service,method,path,expectedStatus,rationale,source,environmentVariables,envHeaders,bodyReference,Boolean.TRUE,null,null,null);}
  }
- public record GeneratedScenarioDraftView(UUID projectId,UUID snapshotId,UUID modelId,String suggestedName,String generatorMode,String aiModelName,String summary,List<GeneratedStepDraft> steps,Map<String,String> sampleInputs,List<String> inheritedEnvKeys,List<String> runnableServices){
-  public GeneratedScenarioDraftView(UUID projectId,UUID snapshotId,UUID modelId,String suggestedName,String generatorMode,String aiModelName,String summary,List<GeneratedStepDraft> steps,Map<String,String> sampleInputs,List<String> inheritedEnvKeys){this(projectId,snapshotId,modelId,suggestedName,generatorMode,aiModelName,summary,steps,sampleInputs,inheritedEnvKeys,List.of());}
+ public record RejectedStepDraft(String method,String path,String service){}
+ public record GeneratedScenarioDraftView(UUID projectId,UUID snapshotId,UUID modelId,String suggestedName,String generatorMode,String aiModelName,String summary,List<GeneratedStepDraft> steps,Map<String,String> sampleInputs,List<String> inheritedEnvKeys,List<String> runnableServices,int rejectedStepCount,List<RejectedStepDraft> rejectedSteps,int adjustedStepCount){
+  public GeneratedScenarioDraftView(UUID projectId,UUID snapshotId,UUID modelId,String suggestedName,String generatorMode,String aiModelName,String summary,List<GeneratedStepDraft> steps,Map<String,String> sampleInputs,List<String> inheritedEnvKeys){this(projectId,snapshotId,modelId,suggestedName,generatorMode,aiModelName,summary,steps,sampleInputs,inheritedEnvKeys,List.of(),0,List.of(),0);}
  }
  public record BuildImagesRequest(UUID snapshotId,List<String> services){}
  public record BuildImagesView(UUID projectId,UUID snapshotId,Map<String,String> builtImages,List<String> errors){}
@@ -734,7 +735,10 @@ public class RuntimePlanningService {
     staticSteps,
     sampleInputs,
     new ArrayList<>(inheritedKeys),
-    runnableList
+    runnableList,
+    0,
+    List.of(),
+    0
   );
  }
 
@@ -1021,6 +1025,8 @@ public class RuntimePlanningService {
    endpointLookup.putIfAbsent(canonicalRouteKey(ep.getService(),ep.getMethod(),ep.getPath()),ep);
   }
   int ungroundedRejected=0;
+  List<RejectedStepDraft> rejectedStepsList=new ArrayList<>();
+  int adjustedSteps=0;
 
   int aiStepCap=Math.min(24,Math.max(12,(int)(allowedServices.stream().filter(s->!isDiscoveryRegistryService(s)).count()*3)));
   StringBuilder prompt=new StringBuilder();
@@ -1290,8 +1296,10 @@ public class RuntimePlanningService {
    if(!Set.of("GET","POST","PUT","PATCH","DELETE").contains(verb))continue;
    if(!rawPath.startsWith("/")||rawPath.startsWith("//")||rawPath.contains("\\")||rawPath.contains("\n")||rawPath.contains("\r"))continue;
    if(status<100||status>599)status=200;
+   boolean stepAdjusted=false;
    if(primaryGateway!=null&&!primaryGateway.equals(svc)&&matchCandidateEndpoint(primaryGateway,verb,rawPath,endpointLookup,groundingPool)!=null){
     svc=primaryGateway;
+    stepAdjusted=true;
    }
 
    DetectedEndpointDTO matchedEp=matchCandidateEndpoint(svc,verb,rawPath,endpointLookup,groundingPool);
@@ -1301,6 +1309,7 @@ public class RuntimePlanningService {
     if(dedupedMatch!=null){
      rawPath=dedupedPath;
      matchedEp=dedupedMatch;
+     stepAdjusted=true;
     }
    }
    if(matchedEp==null&&Set.of("POST","PUT","PATCH").contains(verb)){
@@ -1311,6 +1320,7 @@ public class RuntimePlanningService {
        &&!cand.getPath().substring(cleanPrefix.length()+1).contains("/")){
       rawPath=cand.getPath();
       matchedEp=cand;
+      stepAdjusted=true;
       break;
      }
     }
@@ -1324,11 +1334,13 @@ public class RuntimePlanningService {
      matchedEp=getCand;
      status=getCand.getExpectedStatus()!=null?getCand.getExpectedStatus():200;
      snappedWriteToGet=true;
+     stepAdjusted=true;
     }
    }
 
    if(matchedEp==null){
     ungroundedRejected++;
+    rejectedStepsList.add(new RejectedStepDraft(verb,SecretRedactor.redactString(rawPath),svc));
     continue;
    }
 
@@ -1536,6 +1548,7 @@ public class RuntimePlanningService {
    }
 
    String rationale=SecretRedactor.redactString(item.path("rationale").asText("Verify API workflow proposed by AI + Static Analysis."));
+   if(stepAdjusted)adjustedSteps++;
    validSteps.add(new GeneratedStepDraft(
      "step-"+idx,
      svc,
@@ -1570,7 +1583,10 @@ public class RuntimePlanningService {
     validSteps,
     sampleInputs,
     inheritedKeys,
-    runnableList
+    runnableList,
+    rejectedStepsList.size(),
+    List.copyOf(rejectedStepsList),
+    adjustedSteps
   );
  }
 

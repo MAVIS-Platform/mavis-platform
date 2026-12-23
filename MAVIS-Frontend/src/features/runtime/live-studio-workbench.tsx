@@ -1724,6 +1724,7 @@ export function LiveStudioWorkbench({
       actionLabel: smartSnapshotPlan.actionLabel,
       imageStats: smartSnapshotPlan.imageStats,
       autoCheckSummary: smartSnapshotPlan.autoCheckSummary,
+      provenanceCaveat: smartSnapshotPlan.provenanceCaveat,
       autoFocus: smartAutoFocus,
       includeStats: smartIncludeStats,
     }),

@@ -1,0 +1,77 @@
+name: Nightly benchmarks and Studio visual
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  real-repo-benchmarks:
+    name: Real C# and NestJS scanner benchmarks
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NORTHWIND_COMMIT: 647fafc87c4c34bcb9fc67a08db422a3018a0cab
+      NEST_COMMIT: c1c2cc4e448b279ff083272df1ac50d20c3304fa
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Fetch pinned NorthwindTraders (ASP.NET Core)
+        run: |
+          git clone --no-checkout --depth 1 https://github.com/jasontaylordev/NorthwindTraders.git /tmp/northwind
+          git -C /tmp/northwind fetch --depth 1 origin "$NORTHWIND_COMMIT"
+          git -C /tmp/northwind checkout --detach "$NORTHWIND_COMMIT"
+          test "$(git -C /tmp/northwind rev-parse HEAD)" = "$NORTHWIND_COMMIT"
+      - name: Fetch pinned nestjs-realworld
+        run: |
+          git clone --no-checkout --depth 1 https://github.com/lujakob/nestjs-realworld-example-app.git /tmp/nestreal
+          git -C /tmp/nestreal fetch --depth 1 origin "$NEST_COMMIT"
+          git -C /tmp/nestreal checkout --detach "$NEST_COMMIT"
+          test "$(git -C /tmp/nestreal rev-parse HEAD)" = "$NEST_COMMIT"
+      - name: Run scanner fixture and real C#/Nest benchmarks
+        working-directory: MAVIS-Platform/mavis-be
+        run: |
+          bash mvnw -B -ntp -pl mavis-analyzer -am \
+            '-Dtest=StaticEndpointScannerAuditBenchmarkTest,RealRepositoryScannerBenchmarkTest' \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            '-Dmavis.audit.csharpRepo=/tmp/northwind' \
+            '-Dmavis.audit.nestRepo=/tmp/nestreal' test
+
+  studio-provenance-visual:
+    name: Studio provenance browser fixture (2D/3D EN/VI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: MAVIS-Frontend
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: MAVIS-Frontend/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Ensure Google Chrome is available for the fixture browser
+        run: |
+          if command -v google-chrome-stable >/dev/null 2>&1 || command -v google-chrome >/dev/null 2>&1; then
+            google-chrome --version || google-chrome-stable --version
+          else
+            npx playwright install --with-deps chrome
+          fi
+      - name: Run Studio provenance browser fixture
+        env:
+          MAVIS_TEST_BROWSER_CHANNEL: chrome
+        run: npm run test:studio-provenance

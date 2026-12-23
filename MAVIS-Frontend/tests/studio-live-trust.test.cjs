@@ -282,6 +282,7 @@ test("Trace coverage distinguishes NONE/UNAVAILABLE/PARTIAL/COMPLETE and never i
     },
   });
   assert.equal(partial.status, "PARTIAL");
+  assert.equal(partial.telemetryDerived, false, "receipt PARTIAL always wins over telemetry derivation");
   assert.equal(partial.capturedSpanCount, 17);
   assert.equal(partial.telemetrySpanCount, 3);
   assert.equal(partial.observedPairCount, 2);
@@ -301,6 +302,7 @@ test("Trace coverage distinguishes NONE/UNAVAILABLE/PARTIAL/COMPLETE and never i
 
   const complete = describeStudioTraceCoverage({ traceStatus: "COMPLETE", capturedSpanCount: 5, services: ["a", "b"] });
   assert.equal(complete.status, "COMPLETE");
+  assert.equal(complete.telemetryDerived, false, "receipt COMPLETE always wins over telemetry derivation");
   const completeCopy = getStudioTraceCoverageCopy(complete, "en");
   assert.match(completeCopy.label, /COMPLETE/);
   assert.match(completeCopy.explanation, /Only pairs actually observed in the trace are proven/);
@@ -308,6 +310,7 @@ test("Trace coverage distinguishes NONE/UNAVAILABLE/PARTIAL/COMPLETE and never i
 
   const none = describeStudioTraceCoverage({ traceStatus: "NONE", services: ["a"], telemetry: { spans: [], interactions: [], serviceGraph: [] } });
   assert.equal(none.status, "NONE");
+  assert.equal(none.telemetryDerived, false, "NONE with no telemetry stays plain NONE");
   assert.match(getStudioTraceCoverageCopy(none, "vi").explanation, /Chưa có quan hệ runtime nào được chứng minh/);
 
   const unavailable = describeStudioTraceCoverage({ traceStatus: "UNAVAILABLE", evidenceStatus: "UNAVAILABLE" });
@@ -319,11 +322,40 @@ test("Trace coverage distinguishes NONE/UNAVAILABLE/PARTIAL/COMPLETE and never i
 
   const unknown = describeStudioTraceCoverage({ services: ["a", "b"], telemetry: { spans: [{ runtimeService: "a" }], interactions: [], serviceGraph: [] } });
   assert.equal(unknown.status, "UNKNOWN", "missing traceStatus must not be guessed as PARTIAL/COMPLETE");
+  assert.equal(unknown.telemetryDerived, true, "live telemetry spans derive a live-observed display state");
+  assert.equal(unknown.rawStatus, null);
   const unknownCopy = getStudioTraceCoverageCopy(unknown, "en");
-  assert.match(unknownCopy.label, /UNKNOWN/);
-  assert.match(unknownCopy.explanation, /has not reported traceStatus/);
+  assert.match(unknownCopy.label, /LIVE-OBSERVED \(telemetry\)/);
+  assert.equal(unknownCopy.shortLabel, "Trace live-observed");
+  assert.match(unknownCopy.explanation, /live telemetry already shows observed spans\/calls/);
   assert.match(unknownCopy.countsText || "", /1 captured span/);
   assert.doesNotMatch(unknownCopy.explanation, /100%|0%/);
+  assert.match(getStudioTraceCoverageCopy(unknown, "vi").label, /ĐANG QUAN SÁT TRỰC TIẾP/);
+
+  const noneWithTelemetry = describeStudioTraceCoverage({
+    traceStatus: "NONE",
+    services: ["api-gateway", "order-service"],
+    telemetry: {
+      spans: [{ runtimeService: "api-gateway" }, { runtimeService: "order-service" }],
+      interactions: [{ fromService: "api-gateway", toService: "order-service" }],
+      serviceGraph: [],
+    },
+  });
+  assert.equal(noneWithTelemetry.status, "NONE", "raw receipt token preserved");
+  assert.equal(noneWithTelemetry.rawStatus, "NONE", "popover keeps receipt rawStatus");
+  assert.equal(noneWithTelemetry.telemetryDerived, true, "NONE receipt + live telemetry shows live-observed instead of plain NONE");
+  const liveCopy = getStudioTraceCoverageCopy(noneWithTelemetry, "en");
+  assert.match(liveCopy.label, /LIVE-OBSERVED/);
+  assert.match(liveCopy.explanation, /not reported a final trace status yet/);
+  assert.match(liveCopy.countsText || "", /2 captured spans/);
+  assert.equal(liveCopy.tone, "warn");
+  assert.doesNotMatch(liveCopy.explanation, /%/, "telemetry derivation never invents a coverage percentage");
+
+  const interactionsOnly = describeStudioTraceCoverage({
+    services: ["a", "b"],
+    telemetry: { spans: [], interactions: [{ fromService: "a", toService: "b" }], serviceGraph: [] },
+  });
+  assert.equal(interactionsOnly.telemetryDerived, true, "interactions without spans still derive live-observed");
 });
 
 test("Studio Live UI surfaces capacity and trace trust states and evidence cards carry caveats", () => {
@@ -334,6 +366,8 @@ test("Studio Live UI surfaces capacity and trace trust states and evidence cards
   assert.ok(standalone.includes("data-capacity-kind={capacityNotice.kind}"));
   assert.ok(standalone.includes("onClick={retryStudioStart}"));
   assert.ok(standalone.includes("stopOldStudioSession"));
+  assert.ok(standalone.includes("handleStartStudioError"), "start errors route through the capacity handler");
+  assert.ok(standalone.includes("stopOldStudioSession(conflictTargetSessionId)"));
   assert.ok(standalone.includes("studio-capacity-indicator"));
   assert.ok(standalone.includes("studio-capacity-popover"));
   assert.ok(standalone.includes("readStudioCapacitySnapshot(studioStateQuery.data)"));
@@ -423,4 +457,18 @@ test("Studio capacity snapshot exposes active/max/queue/wait data before errors 
   );
   assert.ok(merged.metrics.some((m) => m.value === "1/1"));
   assert.ok(merged.metrics.some((m) => m.value === "2/5"));
+});
+
+test("Smart Snapshot HUD carries the provenance caveat footer", () => {
+  const smart = fs.readFileSync(path.join(root, "src/features/runtime/studio-smart-snapshot.ts"), "utf8");
+  assert.ok(smart.includes('| "provenanceCaveat"'), "overlay Pick carries provenanceCaveat");
+  const workbench = fs.readFileSync(path.join(root, "src/features/runtime/live-studio-workbench.tsx"), "utf8");
+  assert.ok(workbench.includes("provenanceCaveat: smartSnapshotPlan.provenanceCaveat"));
+  const controls = fs.readFileSync(path.join(root, "src/features/runtime/studio-controls.tsx"), "utf8");
+  assert.ok(controls.includes("provenanceCaveat: plan.provenanceCaveat"));
+  const obs = fs.readFileSync(path.join(root, "src/features/runtime/studio-observability.tsx"), "utf8");
+  assert.ok(obs.includes("caveatRowH"), "safe zone reserves a caveat row");
+  assert.ok(obs.includes("Provenance caveat footer"), "HUD stamps the caveat footer line");
+  assert.ok(obs.includes("Boolean(overlay.provenanceCaveat?.trim())"), "HUD enables the caveat row only when a caveat exists");
+  assert.ok(obs.includes("fitCanvasText(ctx, overlay.provenanceCaveat.trim()"), "caveat text is fitted to the HUD width");
 });
