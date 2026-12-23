@@ -2060,9 +2060,12 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             ct.ThrowIfCancellationRequested();
             lock (_probeLock)
             {
-                if (_latestProbeObservedAt >= performedAt && _latestProbeNode is JsonObject obj && obj["requests"]?.GetValue<int>() is > 0)
+                // Tolerate integral-or-floating JSON numbers: GetValue<int>() throws on a
+                // double-typed node (e.g. requests: 10.0 from some probe emitters), which
+                // previously escaped as PROBE_OBSERVATION_FAILED and dropped LIVE_PROBE metrics.
+                if (_latestProbeObservedAt >= performedAt && _latestProbeNode is JsonObject obj && TryGetProbeInt(obj["requests"], out var reqCount) && reqCount > 0)
                 {
-                    var rpsMatch = expectedTargetRps is null || obj["targetRps"]?.GetValue<int>() == expectedTargetRps.Value;
+                    var rpsMatch = expectedTargetRps is null || (TryGetProbeInt(obj["targetRps"], out var seenRps) && seenRps == expectedTargetRps.Value);
                     if (rpsMatch)
                     {
                         fallback = obj.DeepClone();
@@ -2073,6 +2076,16 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             await Task.Delay(250, ct);
         }
         return fallback;
+    }
+
+    private static bool TryGetProbeInt(JsonNode? node, out int value)
+    {
+        value = 0;
+        if (node is not JsonValue jv) return false;
+        if (jv.TryGetValue<int>(out var i)) { value = i; return true; }
+        if (jv.TryGetValue<long>(out var l) && l is >= int.MinValue and <= int.MaxValue) { value = (int)l; return true; }
+        if (jv.TryGetValue<double>(out var d) && double.IsFinite(d)) { value = (int)Math.Round(d); return true; }
+        return false;
     }
 
     // Immediate baseline frame for the LIVE transition. Skipping the slow docker stats/logs/trace sweeps keeps the
