@@ -20,4 +20,9 @@ public class RuntimeInfrastructureActionDTO {
     private JsonNode metricsAfter;
     private String performedAt;
     private Boolean confirmed;
+    // 2B LIVE-08: runner receipt now carries verification outcome + auxiliary-probe warnings.
+    // These MUST stay in the DTO: receipt HMAC/digest is computed over the DTO tree on the
+    // backend but over the raw receipt on the runner, so dropping fields breaks the signature.
+    private String verificationStatus;
+    private java.util.List<String> warnings;
 }
