@@ -1382,7 +1382,14 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             }
             else await Require(["up", "--detach", "--no-deps", "--no-recreate", "--no-build", "--pull", "never",
                 "--wait", "--wait-timeout", actionWaitTimeout, "--scale", service + "=" + item.Replicas, service], ct);
-            var after = await ReadServiceState(service, ct);
+            // Post-side-effect verification must never lose the action result: a transient docker/daemon
+            // error while reading state or probing readiness degrades to NOT_VERIFIED (below) instead of
+            // escaping before results.Add and leaving InfrastructureActions empty.
+            var after = before;
+            var postVerifyFailed = false;
+            try
+            {
+            after = await ReadServiceState(service, ct);
             if (action == "RESUME" && (after.paused > 0 || after.running == 0))
             {
                 for (var settle = 0; settle < 4 && (after.paused > 0 || after.running == 0); settle++)
@@ -1399,6 +1406,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     after = await ReadServiceState(service, ct);
                 }
             }
+            }
+            catch (Exception) when (!ct.IsCancellationRequested) { postVerifyFailed = true; }
             var expected = action switch
             {
                 "STOP" => before.running > 0 && after.running == 0,
@@ -1416,8 +1425,10 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             if (expected && after.unhealthy > 0) expected = false;
             if (recreateFailed) expected = false;
             var skipReadinessForScaleDown = action == "SCALE" && item.Replicas < before.running;
-            if (expected && !skipReadinessForScaleDown && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
+            if (expected && !postVerifyFailed && !skipReadinessForScaleDown && action is "START" or "SCALE" or "RESUME" or "SET_ENV" or "SWAP_VERSION")
             {
+              try
+              {
                 expected = await WaitForServiceReadyAsync(service, ct);
                 if (expected && action == "SCALE")
                 {
@@ -1430,6 +1441,8 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     after = await ReadServiceState(service, ct);
                     expected = after.running >= 1 && after.unhealthy == 0;
                 }
+              }
+              catch (Exception) when (!ct.IsCancellationRequested) { postVerifyFailed = true; expected = false; }
             }
             // 2B LIVE-06 rollback runs after the CPU/digest/env verification below.
             // 2A: SCALE adds containers (and SET_ENV/SWAP_VERSION recreate them) without the previous
@@ -1586,9 +1599,11 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             // 2B LIVE-08: separate execution, verification and auxiliary observation. A failed
             // auxiliary probe after a verified postcondition stays a warning (Confirmed remains
             // true); a missing mandatory postcondition/probe is NOT_VERIFIED, never VERIFIED.
+            if (postVerifyFailed) expected = false;
             var verificationStatus = expected ? "VERIFIED" : recreateFailed ? "EXECUTION_FAILED" : "NOT_VERIFIED";
             var resultWarnings = new List<string>(observationWarnings);
             if (recreateFailed) resultWarnings.Add("RECREATE_FAILED");
+            if (postVerifyFailed) resultWarnings.Add("POSTACTION_VERIFY_FAILED");
             if (rollbackStatus is "RESTORE_NOT_READY" or "RESTORE_UNVERIFIED" or "ROLLBACK_FAILED" or "ROLLBACK_SKIPPED_CANCELLED")
                 resultWarnings.Add("ROLLBACK_" + rollbackStatus);
             results[^1] = results[^1] with { Confirmed = expected, VerificationStatus = verificationStatus, Warnings = resultWarnings };
