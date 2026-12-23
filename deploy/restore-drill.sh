@@ -35,7 +35,11 @@ PG_IMAGE="${MAVIS_DRILL_PG_IMAGE:-postgres:17-alpine}"
 CONTAINER="mavis-restore-drill-$$"
 DB_USER="drill"
 DB_NAME="mavis_drill"
-DUMP_IN_CONTAINER="/backup/drill.dump"
+# The dump directory is mounted READ-ONLY at /backup, so read the dump in
+# place by basename. Do NOT docker-cp into /backup: cp writes into the
+# container filesystem at that path and fails on the read-only mount
+# ("mounted volume is marked read-only" / tar closed-pipe error).
+DUMP_IN_CONTAINER="/backup/$(basename "$DUMP_PATH")"
 
 cleanup() {
   if [ "$KEEP" -ne 1 ]; then
@@ -54,8 +58,6 @@ docker run -d --name "$CONTAINER" \
   -e POSTGRES_DB="$DB_NAME" \
   -v "$(dirname "$DUMP_PATH"):/backup:ro" \
   "$PG_IMAGE" >/dev/null
-
-docker cp "$DUMP_PATH" "$CONTAINER:$DUMP_IN_CONTAINER"
 
 echo "Waiting for PostgreSQL readiness..."
 for _ in $(seq 1 60); do
