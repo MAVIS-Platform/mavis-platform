@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { useState, type CSSProperties } from "react";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
@@ -207,6 +207,7 @@ export type StudioEdgeEvidenceTooltipProps = {
   testId?: string | undefined;
   className?: string | undefined;
   style?: CSSProperties | undefined;
+  onClose?: (() => void) | undefined;
 };
 
 /**
@@ -219,6 +220,7 @@ export function StudioEdgeEvidenceTooltip({
   testId = "studio-edge-tooltip",
   className = "",
   style,
+  onClose,
 }: StudioEdgeEvidenceTooltipProps) {
   const accent = provenanceColor(evidence.kind, isLight);
   const subtle = isLight ? "text-slate-600" : "text-slate-300";
@@ -233,8 +235,18 @@ export function StudioEdgeEvidenceTooltip({
       data-provenance-kind={evidence.kind}
       role="tooltip"
       style={style}
-      className={`pointer-events-none z-40 w-[292px] max-w-[calc(100%-24px)] rounded-lg border px-3 py-2 text-left backdrop-blur-md ${surface} ${className}`}
+      className={`pointer-events-none relative z-40 w-[292px] max-w-[calc(100%-24px)] rounded-lg border px-3 py-2 text-left backdrop-blur-md ${surface} ${className}`}
     >
+      {onClose && (
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={(event) => { event.stopPropagation(); onClose(); }}
+          className="pointer-events-auto absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded text-current opacity-60 transition-opacity hover:opacity-100"
+        >
+          <X size={12} aria-hidden="true" />
+        </button>
+      )}
       <div className="flex items-start gap-2">
         <span
           aria-hidden="true"

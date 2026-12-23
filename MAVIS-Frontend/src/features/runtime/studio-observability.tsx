@@ -1251,6 +1251,15 @@ export const StudioObservability = memo(function StudioObservability({
     [],
   );
   const [view, setView] = useState<"2D" | "3D">(defaultView);
+  // A click can leave an edge focused after pointer capture (pan/drag), suppressing pointerleave;
+  // never let the tooltip outlive Escape, a view switch, or interaction with the canvas itself.
+  useEffect(() => {
+    if (!edgeTooltip) return;
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") hideEdgeTooltip(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [edgeTooltip, hideEdgeTooltip]);
+  useEffect(() => { hideEdgeTooltip(); }, [view, hideEdgeTooltip]);
   const [layoutMode, setLayoutMode] = useState<LayoutMode>("LAYERED");
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [zoom, setZoom] = useState(1);
@@ -2981,6 +2990,9 @@ export const StudioObservability = memo(function StudioObservability({
       {/* Interactive 2D/3D Studio Canvas (Real Three.js WebGL 3D when view === "3D" + crisp 2D SVG) */}
       <div
         ref={canvasWrapRef}
+        onPointerDownCapture={() => hideEdgeTooltip()}
+        onPointerLeave={() => hideEdgeTooltip()}
+        onWheel={() => hideEdgeTooltip()}
         className={
           canvasOnly
             ? "relative flex min-h-0 flex-1 overflow-hidden"
@@ -4438,6 +4450,7 @@ export const StudioObservability = memo(function StudioObservability({
             <StudioEdgeEvidenceTooltip
               evidence={edgeTooltip.evidence}
               isLight={isLight}
+              onClose={() => hideEdgeTooltip()}
               style={{ position: "absolute", left: clamped.left, top: clamped.top }}
             />
           );
