@@ -209,14 +209,198 @@ public sealed class ManagedDockerRuntimeTests
         // Keep redacted receipts/events as local evidence; never delete leftover Docker state after a failing assertion.
     }
 
+    // T14: SWAP_VERSION to a bad image must not confirm; the verified rollback must restore the
+    // previous pinned digest and readiness. The "bad" target is the fixture runner image
+    // (manifest images.runner, digest-pinned and present locally): its ENTRYPOINT is
+    // `dotnet MAVIS.Runner.dll` with no mode argument, so a recreated orders container exits
+    // immediately (RunnerProgram.Main usage path, exit 2) and never serves /health.
+    // The payment image is deliberately NOT used here: it serves /health on 8080 too, so
+    // swapping orders->payment would legitimately become ready and CONFIRM, proving nothing
+    // about rollback. AlternateImages allowlists the runner digest for orders (the swap
+    // preflight requires a pinned, allowlisted target), so the failure is a real
+    // recreate/readiness failure against Docker, not a SWAP_IMAGE_INVALID rejection.
+    // Watch in CI: if `compose up --wait` waits out its timeout on the exited container
+    // instead of failing fast, this test runs longer but must still end RESTORED within
+    // the 300s session deadline; a TimedOut outcome here means switch the bad target to
+    // the collector image (same harness, readiness-only failure, fixed 60s probe).
+    [ManagedDockerFact]
+    public async Task T14_SwapVersionToCrashingImageRollsBackAndRestoresPreviousDigestAndReadiness()
+    {
+        var poc = Environment.GetEnvironmentVariable("MAVIS_MANAGED_DOCKER_TEST_ROOT")!;
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(poc, "artifacts", "manifest.json")));
+        var profile = manifest.RootElement;
+        var images = profile.GetProperty("images");
+        var ordersImage = images.GetProperty("orders").GetString()!;
+        var crashingImage = images.GetProperty("runner").GetString()!;
+        var session = "managed-t14-" + Guid.NewGuid().ToString("N");
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var root = Path.Combine(poc, "artifacts", "managed-t14-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var definition = ManagedOrdersPaymentDefinition(profile, session, project,
+            [new("SWAP_VERSION", "orders", TargetImage: crashingImage)],
+            alternateImages: new Dictionary<string, string> { ["orders"] = crashingImage });
+        var events = new List<string>();
+        var handler = new FakeJava(definition, root, false, events);
+        var docker = new RecordedDocker(root);
+        using var java = new JavaRuntimeClient(new Uri("http://127.0.0.1:8080"), "fixture-managed-key", handler);
+        var outcome = await new ManagedRuntimeAdapter(java, docker).RunAsync(session, Path.Combine(poc, "collector.yaml"), root);
+        // The baseline scenario passed before the action, so Failed here is the unconfirmed
+        // postcondition (INFRASTRUCTURE_ACTION_UNCONFIRMED), not a startup failure.
+        Assert.Equal("Passed", outcome.ScenarioStatus);
+        Assert.Equal("Failed", outcome.ExecutionStatus);
+        Assert.Equal("Confirmed", outcome.CleanupStatus);
+        var action = Assert.Single(outcome.InfrastructureActions!);
+        Assert.Equal("SWAP_VERSION", action.Action);
+        Assert.Equal("orders", action.Service);
+        Assert.False(action.Confirmed);
+        Assert.Contains(action.VerificationStatus!, new[] { "EXECUTION_FAILED", "NOT_VERIFIED" });
+        Assert.Equal("RESTORED", action.MetricsAfter["rollbackStatus"]!.GetValue<string>());
+        Assert.True(action.MetricsAfter["rollbackImageVerified"]!.GetValue<bool>());
+        Assert.Equal(ordersImage, action.MetricsAfter["preChangeImage"]!.GetValue<string>());
+        // The attempted target is recorded in metrics for diagnosis; it must not remain
+        // in the action override once rollback has restored the previous image.
+        Assert.Equal(crashingImage, action.MetricsAfter["image"]!.GetValue<string>());
+        Assert.Equal(1, action.ReplicasAfter);
+        Assert.Contains(docker.ActionOverrideSnapshots, snapshot => snapshot.Contains(crashingImage, StringComparison.Ordinal));
+        Assert.DoesNotContain(crashingImage, docker.ActionOverrideSnapshots.Last(snapshot => snapshot.Contains("services", StringComparison.Ordinal)));
+        Assert.False(Directory.Exists(Path.Combine(root, project)));
+        await AssertNoDockerLeftoversAsync(project, profile.GetProperty("instrumentationVolume").GetString()!, poc);
+    }
+
+    // T20: cancelling while the SET_ENV force-recreate (`up --force-recreate --wait`) is in
+    // flight must terminate the session as Cancelled, restore the action override file, and
+    // leave no Docker resources behind. No action result is recorded for a cancelled
+    // recreate: DockerComposeSession restores the override with CancellationToken.None and
+    // rethrows before a result is added, so InfrastructureActions stays empty. Cancellation
+    // is synchronized to the recreate command itself, not a fixed delay from session start:
+    // RecordedDocker.OnCommandStarted fires when the session dispatches the recreate, then
+    // writes the same cancel.request marker the managed adapter watches (200ms poll). A real
+    // container stop/create/start takes well over that window, so the cancel lands inside
+    // DockerCommands' process wait, which kills the compose process tree. The docker-commands
+    // log assertion below proves the cancel hit the recreate dispatch (TaskCanceledException
+    // on the --force-recreate line) rather than some later readiness probe; if bm04 ever
+    // shows the override-restore assertion failing instead, the recreate finished first and
+    // the 150ms grace here should be lowered, not the assertions weakened.
+    [ManagedDockerFact]
+    public async Task T20_CancelDuringForceRecreateRestoresOverrideAndLeavesNoDockerResources()
+    {
+        var poc = Environment.GetEnvironmentVariable("MAVIS_MANAGED_DOCKER_TEST_ROOT")!;
+        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(poc, "artifacts", "manifest.json")));
+        var profile = manifest.RootElement;
+        var session = "managed-t20-" + Guid.NewGuid().ToString("N");
+        var project = "mavisrun-" + Guid.NewGuid().ToString("N");
+        var root = Path.Combine(poc, "artifacts", "managed-t20-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var definition = ManagedOrdersPaymentDefinition(profile, session, project,
+            [new("SET_ENV", "orders", EnvKey: "FEATURE_FAST_CHECKOUT", EnvValue: "true")],
+            allowedEnvKeys: new Dictionary<string, IReadOnlyList<string>> { ["orders"] = ["FEATURE_FAST_CHECKOUT"] });
+        var events = new List<string>();
+        var handler = new FakeJava(definition, root, false, events);
+        var docker = new RecordedDocker(root);
+        var cancelPath = Path.Combine(root, project, "cancel.request");
+        var cancelSignalled = 0;
+        docker.OnCommandStarted = args =>
+        {
+            if (args.Contains("--force-recreate") && args.Contains("--wait") &&
+                Interlocked.Exchange(ref cancelSignalled, 1) == 0)
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(150, CancellationToken.None);
+                    try { File.WriteAllText(cancelPath, "cancel"); } catch (Exception) { /* session state may already be gone */ }
+                });
+            }
+        };
+        using var java = new JavaRuntimeClient(new Uri("http://127.0.0.1:8080"), "fixture-managed-key", handler);
+        var outcome = await new ManagedRuntimeAdapter(java, docker).RunAsync(session, Path.Combine(poc, "collector.yaml"), root);
+        Assert.Equal("Cancelled", outcome.ExecutionStatus);
+        Assert.Equal("Confirmed", outcome.CleanupStatus);
+        Assert.Empty(outcome.InfrastructureActions!);
+        var logLines = (await File.ReadAllTextAsync(Path.Combine(root, "docker-commands.log")))
+            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains(logLines, line => line.Contains("--force-recreate", StringComparison.Ordinal) &&
+            line.Contains("Canceled", StringComparison.Ordinal));
+        Assert.Contains(docker.ActionOverrideSnapshots, snapshot => snapshot.Contains("FEATURE_FAST_CHECKOUT", StringComparison.Ordinal));
+        Assert.DoesNotContain("FEATURE_FAST_CHECKOUT", docker.ActionOverrideSnapshots.Last(snapshot => snapshot.Contains("services", StringComparison.Ordinal)));
+        Assert.False(Directory.Exists(Path.Combine(root, project)));
+        await AssertNoDockerLeftoversAsync(project, profile.GetProperty("instrumentationVolume").GetString()!, poc);
+    }
+
+    private static RuntimeRunDefinition ManagedOrdersPaymentDefinition(
+        JsonElement profile, string session, string project,
+        IReadOnlyList<RuntimeInfrastructureActionDefinition> actions,
+        IReadOnlyDictionary<string, string>? alternateImages = null,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? allowedEnvKeys = null)
+    {
+        var images = profile.GetProperty("images");
+        return new RuntimeRunDefinition(session, "poc-model", "poc-source", "poc-profile",
+            $"services:\n  orders:\n    image: {images.GetProperty("orders").GetString()}\n    environment:\n      PAYMENT_URL: http://payment:8080\n  payment:\n    image: {images.GetProperty("payment").GetString()}\n",
+            new(profile.GetProperty("collectorImage").GetString()!, profile.GetProperty("instrumentationVolume").GetString()!,
+                new Dictionary<string, RuntimeServiceProfile> { ["orders"] = new("dotnet8-linux-x64-glibc", 8080), ["payment"] = new("java", 8080) },
+                MemoryMiB: 512, TimeoutSeconds: 300, ApprovedForLocalPoc: true, ScenarioRunnerImage: images.GetProperty("runner").GetString(),
+                AllowedEnvKeys: allowedEnvKeys, AlternateImages: alternateImages),
+            new(session, [new("request", "orders", "GET", "/orders", 200)]),
+            new Dictionary<string, string> { ["orders"] = "550e8400-e29b-41d4-a716-446655440001", ["payment"] = "550e8400-e29b-41d4-a716-446655440002" }, "poc-config", "poc-scenario", project,
+            InfrastructureActions: actions);
+    }
+
+    // Independent post-session check, beyond backend CleanupStatus: no container, network or
+    // project-labelled volume may remain for this generated project, while the shared external
+    // instrumentation volume (external:true in the generated override, so `down --volumes`
+    // must not remove it) is preserved for later sessions.
+    private static async Task AssertNoDockerLeftoversAsync(string project, string instrumentationVolume, string workDirectory)
+    {
+        var docker = new DockerCommands();
+        foreach (var args in new[]
+        {
+            new[] { "ps", "-aq", "--filter", "label=com.docker.compose.project=" + project },
+            new[] { "network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project },
+            new[] { "volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project }
+        })
+        {
+            var result = await docker.RunAsync(args, workDirectory, 15, CancellationToken.None);
+            Assert.True(result.ExitCode == 0 && string.IsNullOrWhiteSpace(result.StandardOutput),
+                $"Leftover Docker resources for {project}: exit={result.ExitCode} stdout={result.StandardOutput} stderr={result.StandardError}");
+        }
+        var volume = await docker.RunAsync(new[] { "volume", "inspect", "--format", "{{.Name}}", instrumentationVolume }, workDirectory, 15, CancellationToken.None);
+        Assert.True(volume.ExitCode == 0 && volume.StandardOutput.Trim() == instrumentationVolume,
+            $"Shared instrumentation volume {instrumentationVolume} was not preserved.");
+    }
+
     // Keep command timing, never stdin/headers, so an opt-in infrastructure failure is diagnosable.
     private sealed class RecordedDocker(string root) : IDockerCommands
     {
         private readonly DockerCommands docker = new();
+        private readonly object snapshotGate = new();
+        // Content of action-override.json observed at each Docker dispatch. The session deletes
+        // its project directory during cleanup, so post-run assertions about the override file
+        // (issued vs restored) have to use these in-flight snapshots.
+        public List<string> ActionOverrideSnapshots {get;}=[ ];
+        public Action<IReadOnlyList<string>>? OnCommandStarted {get;set;}
         public Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string directory, int timeout, CancellationToken ct)
-            => Record(args, () => docker.RunAsync(args, directory, timeout, ct));
+        {
+            Observe(args, directory);
+            return Record(args, () => docker.RunAsync(args, directory, timeout, ct));
+        }
         public Task<DockerCommandResult> RunWithInputAsync(IReadOnlyList<string> args, string directory, int timeout, string input, CancellationToken ct)
-            => Record(args, () => docker.RunWithInputAsync(args, directory, timeout, input, ct));
+        {
+            Observe(args, directory);
+            return Record(args, () => docker.RunWithInputAsync(args, directory, timeout, input, ct));
+        }
+        private void Observe(IReadOnlyList<string> args, string directory)
+        {
+            try { OnCommandStarted?.Invoke(args); } catch (Exception) { /* test synchronisation must never break Docker dispatch */ }
+            try
+            {
+                var path = Path.Combine(directory, "action-override.json");
+                if (File.Exists(path))
+                {
+                    var text = File.ReadAllText(path);
+                    lock (snapshotGate) ActionOverrideSnapshots.Add(text);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* override is being rewritten */ }
+        }
         public Task<IAsyncDisposable?> StartLineStreamAsync(IReadOnlyList<string> args, string directory, string? input, Action<string> onLine, CancellationToken ct)
             => docker.StartLineStreamAsync(args, directory, input, onLine, ct);
         public Task<ILineStreamHandle?> StartInteractiveLineStreamAsync(IReadOnlyList<string> args, string directory, string initialLine, Action<string> onLine, CancellationToken ct)

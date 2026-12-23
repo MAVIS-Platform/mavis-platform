@@ -2161,6 +2161,139 @@ class RuntimePlanningServiceTest {
     }
 
     @Test
+    @DisplayName("capacity: real coordinator maxActive=1/maxQueued=1 filled RUNNING+QUEUED rejects third start() with STUDIO_QUEUE_FULL (409, CAPPED details)")
+    void startReturnsStudioQueueFullWhenRealCoordinatorActiveAndQueueAreFilled() {
+        when(projects.findLockedById(projectId)).thenReturn(Optional.of(project));
+
+        ObjectNode profile = json.createObjectNode();
+        ObjectNode apps = profile.putObject("applications");
+        apps.putObject("orders-api").put("runtime", "java").put("containerPort", 8080);
+
+        RuntimeConfiguration cfg = new RuntimeConfiguration();
+        cfg.setProjectId(projectId);
+        cfg.setSourceSnapshotId(snapshotId);
+        cfg.setModelVersionId(modelId);
+        cfg.setProfileId("SPRING_BOOT_DOTNET_COMPOSE_V1");
+        cfg.setProfile(profile);
+        cfg.setRevision(1);
+        when(configurations.findById(projectId)).thenReturn(Optional.of(cfg));
+
+        UUID scenarioId = UUID.randomUUID();
+        RuntimeScenario scenario = new RuntimeScenario();
+        scenario.setId(scenarioId);
+        scenario.setProjectId(projectId);
+        scenario.setName("Confirmed Scenario");
+        scenario.setRevision(1);
+        var stepsArr = json.createArrayNode();
+        stepsArr.addObject().put("id", "step-1").put("service", "orders-api").put("method", "GET").put("path", "/health").put("expectedStatus", 200);
+        scenario.setSteps(stepsArr);
+        when(scenarios.findById(scenarioId)).thenReturn(Optional.of(scenario));
+
+        // Stateful fake repository: counts are DERIVED from sessions actually saved, never stubbed constants.
+        // Same repository instance backs both planningService.start() and the real coordinator, so the
+        // fill below is exactly what the production count queries (countActiveNonSimulated / countByExecutionStatusIn) see.
+        java.util.List<com.mavis.common.entity.RuntimeSession> store = new java.util.ArrayList<>();
+        java.util.function.Predicate<com.mavis.common.entity.RuntimeSession> notSimulated = s ->
+                s.getStudioControl() == null || !s.getStudioControl().path("simulatedSandbox").asBoolean(false);
+        var sessionsFake = mock(com.mavis.common.repository.RuntimeSessionRepository.class);
+        lenient().when(sessionsFake.save(any())).thenAnswer(inv -> {
+            com.mavis.common.entity.RuntimeSession s = inv.getArgument(0);
+            if (store.stream().noneMatch(x -> x.getId().equals(s.getId()))) store.add(s);
+            return s;
+        });
+        lenient().when(sessionsFake.countByExecutionStatusIn(any())).thenAnswer(inv -> {
+            java.util.Collection<String> statuses = inv.getArgument(0);
+            return store.stream().filter(s -> statuses.contains(s.getExecutionStatus())).count();
+        });
+        lenient().when(sessionsFake.countActiveNonSimulated(any())).thenAnswer(inv -> {
+            java.util.Collection<String> statuses = inv.getArgument(0);
+            return store.stream().filter(s -> statuses.contains(s.getExecutionStatus()) && notSimulated.test(s)).count();
+        });
+        lenient().when(sessionsFake.countActiveNonSimulatedByUser(any(), any())).thenAnswer(inv -> {
+            UUID userId = inv.getArgument(0);
+            java.util.Collection<String> statuses = inv.getArgument(1);
+            return store.stream()
+                    .filter(s -> statuses.contains(s.getExecutionStatus()) && notSimulated.test(s))
+                    .filter(s -> s.getTriggeredBy() != null && userId.equals(s.getTriggeredBy().getId()))
+                    .count();
+        });
+        lenient().when(sessionsFake.findReattachCandidatesByProject(any())).thenReturn(List.of());
+        lenient().when(sessionsFake.findByExecutionStatusAndCancelRequestedAtIsNullOrderByCreatedAtAsc(any())).thenAnswer(inv -> {
+            String status = inv.getArgument(0);
+            return store.stream()
+                    .filter(s -> status.equals(s.getExecutionStatus()) && s.getCancelRequestedAt() == null)
+                    .sorted(Comparator.comparing(com.mavis.common.entity.RuntimeSession::getCreatedAt,
+                            Comparator.nullsLast(Comparator.naturalOrder())))
+                    .toList();
+        });
+
+        // Fill through the same persistence mechanism start() relies on: one RUNNING (active slot) + one QUEUED (queue slot), owned by other users.
+        var activeOwner = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).email("active@mavis.edu.vn").build();
+        var queuedOwner = com.mavis.common.entity.User.builder().id(UUID.randomUUID()).email("queued@mavis.edu.vn").build();
+        var activeSession = com.mavis.common.entity.RuntimeSession.builder()
+                .id(UUID.randomUUID()).project(project).triggeredBy(activeOwner).executionStatus("RUNNING").build();
+        activeSession.setCreatedAt(java.time.OffsetDateTime.now().minusSeconds(300));
+        var queuedSession = com.mavis.common.entity.RuntimeSession.builder()
+                .id(UUID.randomUUID()).project(project).triggeredBy(queuedOwner).executionStatus("QUEUED").build();
+        queuedSession.setCreatedAt(java.time.OffsetDateTime.now().minusSeconds(120));
+        sessionsFake.save(activeSession);
+        sessionsFake.save(queuedSession);
+        assertThat(store).hasSize(2);
+
+        // Real coordinator at the tightest cap: maxActive=1 already taken, maxQueued=1 already taken.
+        var coordinator = new com.mavis.analyzer.runtime.service.impl.RuntimeQueueCoordinator(
+                sessionsFake,
+                mock(com.mavis.analyzer.runtime.service.impl.RuntimeRunnerDispatcher.class),
+                json);
+        ReflectionTestUtils.setField(coordinator, "maxActiveStudioSessions", 1);
+        ReflectionTestUtils.setField(coordinator, "maxQueuedStudioSessions", 1);
+        ReflectionTestUtils.setField(planningService, "runtimeSessions", sessionsFake);
+        ReflectionTestUtils.setField(planningService, "runtimeQueueCoordinator", coordinator);
+        ReflectionTestUtils.setField(planningService, "maxQueuedStudioSessions", 1);
+
+        var snapshot = coordinator.capacitySnapshot();
+        assertThat(snapshot.activeSessions()).isEqualTo(1L);
+        assertThat(snapshot.maxActiveSessions()).isEqualTo(1);
+        assertThat(snapshot.availableSlots()).isZero();
+        assertThat(snapshot.queuedSessions()).isEqualTo(1L);
+        assertThat(snapshot.maxQueuedSessions()).isEqualTo(1);
+        assertThat(snapshot.atCapacity()).isTrue();
+        assertThat(snapshot.queueFull()).isTrue();
+        assertThat(snapshot.allocationMode()).isEqualTo("CAPPED");
+
+        // Third user (no own active session, so USER_ACTIVE_SESSION_LIMIT cannot mask the queue gate) hits the same start() path.
+        com.mavis.common.entity.User actor = com.mavis.common.entity.User.builder()
+                .id(UUID.randomUUID())
+                .email("third@mavis.edu.vn")
+                .build();
+        when(policy.requireCurrentActiveUser()).thenReturn(actor);
+
+        assertThatThrownBy(() -> planningService.start(
+                projectId,
+                new StartRequest(snapshotId, scenarioId, 1, 1, true, Map.of(), List.of(), true, null)))
+                .isInstanceOf(BusinessException.class)
+                .satisfies(err -> {
+                    BusinessException be = (BusinessException) err;
+                    assertThat(be.getErrorCode()).isEqualTo(ErrorCode.CONFLICT);
+                    assertThat(be.getErrorCode().getCode()).isEqualTo(409);
+                    assertThat(be.getStableCode()).isEqualTo("STUDIO_QUEUE_FULL");
+                    assertThat(be.getDetails())
+                            .containsEntry("activeSessions", 1L)
+                            .containsEntry("maxActiveSessions", 1)
+                            .containsEntry("availableSlots", 0L)
+                            .containsEntry("queuedSessions", 1L)
+                            .containsEntry("maxQueuedSessions", 1)
+                            .containsEntry("allocationMode", "CAPPED")
+                            .containsEntry("atCapacity", true)
+                            .containsEntry("queueFull", true);
+                    assertThat(((Number) be.getDetails().get("oldestWaitSeconds")).longValue())
+                            .isGreaterThanOrEqualTo(119L);
+                });
+        // Rejection happens before any new session is persisted.
+        assertThat(store).hasSize(2);
+    }
+
+    @Test
     @DisplayName("start() interactive Studio re-attach uses scalar candidates without loading full RuntimeSession history")
     void startInteractiveStudioReattachUsesLightweightCandidates() {
         when(projects.findLockedById(projectId)).thenReturn(Optional.of(project));

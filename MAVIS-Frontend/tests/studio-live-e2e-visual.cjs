@@ -7,7 +7,10 @@ const zlib = require("node:zlib");
 const assert = require("node:assert/strict");
 const root = path.resolve(__dirname, "..");
 const out = process.env.MAVIS_VISUAL_OUT || path.join(root, ".artifacts", "studio-visual-regression");
-const golden = path.join(__dirname, "visual-baselines", "studio-live", "baseline-3d.png");
+// Golden is lab-specific (topology/mission differ per Lab); select with MAVIS_VISUAL_GOLDEN (relative to this tests dir or absolute). Default: HyperMesh baseline.
+const golden = process.env.MAVIS_VISUAL_GOLDEN
+  ? (path.isAbsolute(process.env.MAVIS_VISUAL_GOLDEN) ? process.env.MAVIS_VISUAL_GOLDEN : path.join(__dirname, process.env.MAVIS_VISUAL_GOLDEN))
+  : path.join(__dirname, "visual-baselines", "studio-live", "baseline-3d.png");
 fs.mkdirSync(out, { recursive: true });
 const url = process.env.MAVIS_STUDIO_URL;
 const email = process.env.MAVIS_E2E_EMAIL;

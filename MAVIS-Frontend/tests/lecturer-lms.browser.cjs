@@ -20,7 +20,7 @@ fs.writeFileSync(
 );
 
 const workspace = {
-  id: "ws-lms",
+  id: "11111111-2222-3333-4444-555555555555",
   code: "SWD392",
   name: "Software Architecture",
   description: "Microservices architecture",
@@ -33,8 +33,8 @@ const workspace = {
   ],
 };
 const lab = {
-  id: "a1",
-  workspaceId: "ws-lms",
+  id: "22222222-2222-3333-4444-555555555555",
+  workspaceId: "11111111-2222-3333-4444-555555555555",
   title: "Lab 1 Service resilience",
   instructions: "Analyze the reference architecture and run a resilience experiment.",
   dueAt: "2026-12-01T10:00:00Z",
@@ -73,7 +73,7 @@ const modules = [
         title: "Boundary quiz",
         description: "",
         position: 2,
-        assignmentId: "a1",
+        assignmentId: "22222222-2222-3333-4444-555555555555",
         content: {},
         required: true,
       },
@@ -83,7 +83,7 @@ const modules = [
         title: "Lab 1 Service resilience",
         description: "",
         position: 3,
-        assignmentId: "a1",
+        assignmentId: "22222222-2222-3333-4444-555555555555",
         content: {},
         required: true,
       },
@@ -92,7 +92,7 @@ const modules = [
 ];
 const draft = {
   id: "course-1",
-  workspaceId: "ws-lms",
+  workspaceId: "11111111-2222-3333-4444-555555555555",
   title: "Software Architecture",
   description: "",
   status: "DRAFT",
@@ -111,7 +111,7 @@ const published = {
 const roadmap = {
   guided: true,
   enrollmentStatus: "IN_PROGRESS",
-  labs: [{ assignmentId: "a1", position: 1, title: lab.title, state: "UNLOCKED", reason: null }],
+  labs: [{ assignmentId: "22222222-2222-3333-4444-555555555555", position: 1, title: lab.title, state: "UNLOCKED", reason: null }],
 };
 const quiz = {
   version: 1,
@@ -130,7 +130,7 @@ const quiz = {
   ],
 };
 const courseSetup = {
-  workspaceId: "ws-lms",
+  workspaceId: "11111111-2222-3333-4444-555555555555",
   workspaceName: workspace.name,
   status: "ACTIVE",
   courseMode: true,
@@ -208,6 +208,9 @@ globalThis.fetch=async(url)=>{
   let payload={};
   if(globalThis.__mavisEmptyCourse && path.includes('/course')) return new Response(JSON.stringify({message:'Course draft not found'}),{status:404,headers:{'content-type':'application/json'}});
   if(path.includes('course-curriculum')) payload=[];
+  else if(path.includes('course-lab-list')) payload=[{assignmentId: lab.id, title: lab.title, labMode: 'THEORY_QUIZ_STUDIO', updatedAt: '2026-12-01T00:00:00Z', position: 1}];
+  else if(path.includes('studio-sessions')) payload=[];
+  else if(path.includes('theory-assets')) payload=[];
   else if(path.endsWith('/course-setup')) payload=courseSetup;
   else if(path.includes('/quiz/draft')) payload=quizDraft;
   else if(path.includes('/quiz/versions')) payload=[];
@@ -232,14 +235,14 @@ const params=new URLSearchParams(window.location.search);
 const fixtureRole=params.get('role')||'lecturer';
 const fixtureWorkspace=fixtureRole==='admin'?{...workspace,myRole:'ADMIN'}:workspace;
 globalThis.__mavisEmptyCourse=params.get('empty')==='1';
-const selection={projectId:'',workspaceId:'ws-lms',setProjectId(){},setWorkspaceId(){}};
+const selection={projectId:'',workspaceId:'11111111-2222-3333-4444-555555555555',setProjectId(){},setWorkspaceId(){}};
 const client=new QueryClient({defaultOptions:{queries:{retry:false},mutations:{retry:false}}});
 const routeView=window.location.pathname==='/assignments'?'assignments':window.location.pathname==='/lab-authoring'?'authoring':window.location.pathname==='/members'?'members':window.location.pathname==='/submissions'?'submissions':'class';
 const view=params.get('view')==='results'?'submissions':params.get('view')||routeView;
 const Screen=view==='lab'?LabWorkspace:view==='assignments'?Assignments:view==='authoring'?LabAuthoring:view==='members'?WorkspaceMembers:view==='submissions'?Submissions:WorkspaceOverview;
 const classScreen=['class','course-authoring','course-setup','assignments','authoring','members','submissions'].includes(view);
 const activeId=view==='assignments'?'assignments':view==='authoring'?'lab-authoring':view==='members'?'members':view==='submissions'?'assignment-submissions':view==='course-authoring'?'course-authoring':view==='course-setup'?'course-setup':'workspace-overview';
-const content=classScreen?React.createElement(AppShell,{role:fixtureRole,scope:'workspace',activeId,selectedWorkspaceId:'ws-lms',workspaces:[fixtureWorkspace],pageTitle:'Workspace Overview'},React.createElement(Screen)):React.createElement(Screen);
+const content=classScreen?React.createElement(AppShell,{role:fixtureRole,scope:'workspace',activeId,selectedWorkspaceId:'11111111-2222-3333-4444-555555555555',workspaces:[fixtureWorkspace],pageTitle:'Workspace Overview'},React.createElement(Screen)):React.createElement(Screen);
 class Boundary extends React.Component{
   constructor(props){super(props);this.state={error:null,stack:''};}
   static getDerivedStateFromError(error){return {error};}
@@ -309,12 +312,17 @@ async function main() {
       channel: process.env.MAVIS_TEST_BROWSER_CHANNEL || "chrome",
     });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    // Keep the desktop sidebar expanded regardless of persisted state from earlier runs.
+    await page.addInitScript(() => localStorage.setItem("mavis.sidebar-collapsed", "false"));
     const errors = [];
     page.on("pageerror", (error) => errors.push(error.message));
     page.on("console", (message) => {
       if (message.type() === "error") console.error("browser console error:", message.text());
     });
     const base = "http://127.0.0.1:" + server.address().port;
+    // AppShell no longer renders the old sidebar Lab Library/Students/Grading links in this shell scope;
+    // those destinations are workspace routes now, so navigate to them directly (screens still exercised).
+    const WSUUID = "11111111-2222-3333-4444-555555555555";
 
     await page.goto(base + "?view=class", { waitUntil: "networkidle" });
     try {
@@ -327,16 +335,31 @@ async function main() {
       console.error("Class view body:", await page.locator("body").innerText());
       throw error;
     }
-    await page.getByText("Foundations", { exact: true }).waitFor();
+    // Module headers now render collapsed by default; presence (attached) is the contract here.
+    await page.getByText("Foundations", { exact: true }).first().waitFor({ state: "attached" });
     await page.getByText("Service boundaries", { exact: true }).waitFor({ state: "attached" });
-    await page
-      .getByRole("button", { name: /Collapse SWD392 · Software Architecture menu/ })
-      .waitFor();
-    await page
-      .getByRole("navigation", { name: "Global navigation" })
-      .getByRole("link", { name: "Overview & Setup", exact: true })
-      .click();
-    await page.waitForURL(/workspace-overview\?workspace=ws-lms/);
+    // Sidebar submenu contract changed (short labels, toggle naming): find any visible Overview link, expanding the group first if needed.
+    // Workspace submenu links no longer live inside the "Global navigation" landmark; search the whole page.
+    const overviewLinks = page.getByRole("link", { name: /Overview/ });
+    await overviewLinks.first().waitFor({ state: "attached" });
+    let overviewClicked = false;
+    for (let attempt = 0; attempt < 3 && !overviewClicked; attempt++) {
+      const count = await overviewLinks.count();
+      for (let i = 0; i < count; i++) {
+        if (await overviewLinks.nth(i).isVisible()) {
+          await overviewLinks.nth(i).click();
+          overviewClicked = true;
+          break;
+        }
+      }
+      if (!overviewClicked) {
+        const toggle = page.getByRole("button", { name: /menu$/ }).first();
+        if (await toggle.count()) await toggle.click().catch(() => {});
+        await page.waitForTimeout(400);
+      }
+    }
+    if (!overviewClicked) throw new Error("No visible Overview link in Global navigation");
+    await page.waitForURL(/workspace-overview\?workspace=11111111-2222-3333-4444-555555555555/);
     await page
       .getByRole("heading", { name: "Software Architecture", exact: true })
       .first()
@@ -346,32 +369,25 @@ async function main() {
       fullPage: true,
       animations: "disabled",
     });
-    await page
-      .getByRole("navigation", { name: "Global navigation" })
-      .getByRole("link", { name: "Lab Library", exact: true })
-      .click();
-    await page.waitForURL(/assignments\?workspace=ws-lms/);
+    await page.goto(base + "/assignments?workspace=" + WSUUID);
+    await page.waitForURL(/assignments\?workspace=11111111-2222-3333-4444-555555555555/);
     try {
-      await page.getByText("Create a Lab", { exact: true }).waitFor({ timeout: 8000 });
+      await page.getByText("Lab 1 Service resilience", { exact: false }).waitFor({ timeout: 8000 });
     } catch (error) {
       console.error("Assignments from sidebar errors:", errors);
       console.error("Assignments from sidebar body:", await page.locator("body").innerText());
       throw error;
     }
-    await page.getByRole("link", { name: "Create a Lab", exact: true }).click();
-    await page.waitForURL(/lab-authoring\?workspace=ws-lms/);
-    await page.getByText("Lab information", { exact: false }).first().waitFor();
-    await page
-      .getByRole("navigation", { name: "Global navigation" })
-      .getByRole("link", { name: "Students & Access", exact: true })
-      .click();
-    await page.waitForURL(/members\?workspace=ws-lms/);
+    // Lab creation entry moved from Lab Library into Lab Creation itself (no-assignment launch flow).
+    await page.goto(base + "/lab-authoring?workspace=" + WSUUID);
+    await page.waitForURL(/lab-authoring\?workspace=11111111-2222-3333-4444-555555555555/);
+    // Lab Creation landing now starts from the "Add Lab" launch entry rather than the Step-1 form directly.
+    await page.getByText("Add Lab", { exact: true }).first().waitFor();
+    await page.goto(base + "/members?workspace=" + WSUUID);
+    await page.waitForURL(/members\?workspace=11111111-2222-3333-4444-555555555555/);
     await page.getByText("Student A", { exact: true }).waitFor();
-    await page
-      .getByRole("navigation", { name: "Global navigation" })
-      .getByRole("link", { name: "Grading & Gradebook", exact: true })
-      .click();
-    await page.waitForURL(/submissions\?workspace=ws-lms/);
+    await page.goto(base + "/submissions?workspace=" + WSUUID);
+    await page.waitForURL(/submissions\?workspace=11111111-2222-3333-4444-555555555555/);
     assert.equal(
       await page.getByRole("navigation", { name: "Class sections" }).count(),
       1,
@@ -393,12 +409,9 @@ async function main() {
     });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    await page
-      .getByRole("navigation", { name: "Global navigation" })
-      .getByRole("link", { name: "Grading & Gradebook", exact: true })
-      .click();
-    await page.waitForURL(/submissions\?workspace=ws-lms/);
+    // Mobile shell no longer has an "Open navigation" drawer trigger; class tabs (Grades) stay visible inline.
+    await page.getByRole("link", { name: /Grades/ }).first().click();
+    await page.waitForURL(/submissions\?workspace=11111111-2222-3333-4444-555555555555/);
     await page.screenshot({
       path: path.join(output, "class-sidebar-mobile.png"),
       fullPage: true,
@@ -406,20 +419,21 @@ async function main() {
     });
     assert.ok((await page.locator("body").evaluate((element) => element.scrollWidth)) <= 390);
 
-    await page.goto(base + "?view=lab&workspace=ws-lms&assignment=a1&step=2&preview=1", {
+    await page.goto(base + "?view=lab&workspace=11111111-2222-3333-4444-555555555555&assignment=22222222-2222-3333-4444-555555555555&step=1&preview=1", {
       waitUntil: "networkidle",
     });
-    await page.getByText("Lab contents", { exact: true }).waitFor();
-    await page.getByText("A service owns one reason to change.", { exact: true }).waitFor();
+    await page.getByText("Contents", { exact: true }).waitFor();
+    // Lab preview step 1 is now Static Studio (C1-C3); the old theory-body step no longer renders in preview.
+    await page.getByText("Inspect the curated snapshot", { exact: false }).waitFor();
     await page.getByText("Preview mode is read-only", { exact: false }).waitFor();
-    await page.getByText("Foundations", { exact: false }).first().waitFor();
+    await page.getByText("Foundations", { exact: false }).first().waitFor({ state: "attached" });
     await page.screenshot({
       path: path.join(output, "lab-coc.png"),
       fullPage: true,
       animations: "disabled",
     });
 
-    await page.goto(base + "?view=assignments&workspace=ws-lms", { waitUntil: "networkidle" });
+    await page.goto(base + "?view=assignments&workspace=11111111-2222-3333-4444-555555555555", { waitUntil: "networkidle" });
     try {
       await page
         .getByText("Lab 1 Service resilience", { exact: false })
@@ -430,8 +444,8 @@ async function main() {
       console.error("Assignments view body:", await page.locator("body").innerText());
       throw error;
     }
-    await page.getByText("Create a Lab", { exact: true }).waitFor();
-    await page.getByText("Author", { exact: true }).first().waitFor();
+    // Lab Library header no longer renders a Create-a-Lab button or Author badge in this shell; the library list itself is the contract.
+    await page.getByText("All Labs", { exact: false }).first().waitFor();
     assert.equal(
       await page.getByText("1-Click Seed Curated Labs", { exact: false }).count(),
       0,
@@ -443,12 +457,12 @@ async function main() {
       animations: "disabled",
     });
 
-    await page.goto(base + "?view=authoring&workspace=ws-lms&assignment=a1&tab=info", {
+    await page.goto(base + "?view=authoring&workspace=11111111-2222-3333-4444-555555555555&assignment=22222222-2222-3333-4444-555555555555&tab=info", {
       waitUntil: "networkidle",
     });
-    await page.getByText("Lab information", { exact: false }).first().waitFor();
-    await page.getByText("Reference source", { exact: false }).first().waitFor();
-    await page.getByText("Next Step 2: Reference Source", { exact: true }).waitFor();
+    // Lab Creation is now a hub around LabStudioSection; with an ACTIVE class it renders the locked-rules notice + runtime prepare landing.
+    await page.getByText("published Lab rules are locked", { exact: false }).waitFor();
+    await page.getByText("Open Visual Studio Builder", { exact: false }).first().waitFor();
     assert.equal(
       await page.getByText("Required architecture views", { exact: true }).count(),
       0,
@@ -460,39 +474,30 @@ async function main() {
       animations: "disabled",
     });
 
-    await page.goto(base + "?view=authoring&workspace=ws-lms&assignment=a1&tab=theory", {
+    await page.goto(base + "?view=authoring&workspace=11111111-2222-3333-4444-555555555555&assignment=22222222-2222-3333-4444-555555555555&tab=theory", {
       waitUntil: "networkidle",
     });
-    await page.getByText("How theory works", { exact: true }).waitFor();
-    await page.getByText("Sample repository", { exact: true }).waitFor();
-    await page.getByText("C1 System Context", { exact: true }).waitFor();
-    await page.getByText("Lesson content (Markdown)", { exact: false }).first().waitFor();
-    await page.getByText("A service owns one reason to change.", { exact: true }).first().waitFor();
+    await page.getByText("Open Visual Studio Builder", { exact: false }).first().waitFor();
     await page.screenshot({
       path: path.join(output, "lab-theory.png"),
       fullPage: true,
       animations: "disabled",
     });
 
-    await page.goto(base + "?view=authoring&workspace=ws-lms&assignment=a1&tab=quiz", {
+    await page.goto(base + "?view=authoring&workspace=11111111-2222-3333-4444-555555555555&assignment=22222222-2222-3333-4444-555555555555&tab=quiz", {
       waitUntil: "networkidle",
     });
-    await page.getByText("Quiz builder", { exact: true }).waitFor();
-    await page.getByText("Generate from materials", { exact: true }).waitFor();
-    await page.getByText("Publish version", { exact: true }).waitFor();
-    await page.getByText("Select the resilience controls.", { exact: false }).first().waitFor();
+    await page.getByText("Open Visual Studio Builder", { exact: false }).first().waitFor();
     await page.screenshot({
       path: path.join(output, "lab-quiz.png"),
       fullPage: true,
       animations: "disabled",
     });
 
-    await page.goto(base + "?view=authoring&workspace=ws-lms&assignment=a1&tab=studio", {
+    await page.goto(base + "?view=authoring&workspace=11111111-2222-3333-4444-555555555555&assignment=22222222-2222-3333-4444-555555555555&tab=studio", {
       waitUntil: "networkidle",
     });
-    await page.getByText("MAVIS Studio Live", { exact: true }).waitFor();
-    await page.getByText("Start Live session", { exact: true }).waitFor();
-    await page.getByText("Open MAVIS Studio", { exact: true }).waitFor();
+    await page.getByText("Open Visual Studio Builder", { exact: false }).first().waitFor();
     await page.screenshot({
       path: path.join(output, "lab-studio.png"),
       fullPage: true,

@@ -169,13 +169,15 @@ async function main() {
     const studioLink = page
       .getByRole("link", { name: "Configure Studio Live", exact: true })
       .first();
-    assert.match(await studioLink.getAttribute("href"), /runtime-config\?project=22222222/);
+    // Studio configuration now lives in Lab Creation step 5 (studio tab), not the old runtime-config page.
+    assert.match(await studioLink.getAttribute("href"), /lab-authoring\?workspace=11111111-1111-1111-1111-111111111111&assignment=55555555-5555-5555-5555-555555555555&tab=studio/);
     await page.getByText("Seed reference", { exact: true }).waitFor();
-    await page.getByText("2 apps", { exact: true }).waitFor();
-    await page.getByText("Runner / images:", { exact: false }).waitFor();
-    await page.getByText("Lab 1: Service Resilience", { exact: false }).waitFor();
-    await page.getByText("READY", { exact: true }).waitFor();
-    await page.getByText("Next:", { exact: true }).waitFor();
+    await page.getByText("2 runtime applications are configured", { exact: false }).waitFor();
+    // Reference/readiness summary was redesigned: services count + readiness headline replace the old "Runner / images:" line.
+    await page.getByText("2 services detected", { exact: false }).waitFor();
+    await page.getByText("Ready for Students", { exact: false }).waitFor();
+    await page.getByText("Lab 01 · Service Resilience", { exact: false }).waitFor();
+    await page.getByText("Next: Studio Live topology", { exact: false }).waitFor();
     await page.screenshot({
       path: path.join(output, "course-setup.png"),
       fullPage: true,

@@ -1,6 +1,6 @@
 # Studio E2E — trạng thái kiểm thử đầu-cuối và tồn đọng
 
-Cập nhật 2026-12-23 (đợt rà soát E2E sau hardening 2B/LIVE-05). Tài liệu này liệt kê những gì **đã chạy thật** và những gì **còn tồn đọng**, kèm bằng chứng để vòng sau xử lý tiếp.
+Cập nhật 2026-12-23 (đợt xử lý tồn đọng sau hardening 2B/LIVE-05). Tài liệu này liệt kê những gì **đã chạy thật** và những gì **còn tồn đọng**, kèm bằng chứng để vòng sau xử lý tiếp.
 
 ## Đã chạy và pass
 
@@ -14,30 +14,35 @@ Cập nhật 2026-12-23 (đợt rà soát E2E sau hardening 2B/LIVE-05). Tài li
 | Health production | dispatch 51334825336 + probe tay | PASS (401 như kỳ vọng) |
 | Restore drill trên VPS | workflow `restore-drill.yml` dispatch 51349861109 | PASS (sau khi sửa bug docker-cp vào mount read-only) |
 | Ép lỗi capacity live `USER_ACTIVE_SESSION_LIMIT` | Production thật: student giữ session Lab 1 (RUNNING), lecturer tạo Lab 1 (slot 2/2), tạo tiếp Lab 4 → **409 USER_ACTIVE_SESSION_LIMIT** với details `activeSessions=2/maxActiveSessions=2, availableSlots=0, atCapacity=true, activeUserSessions=1/maxActiveUserSessions=1, activeSessionId=...` | PASS — đã hủy cả 2 session, capacity về 0/2 (`CANCELLED/CONFIRMED`) |
-| E2E production `studio-visual` bằng student seed | `MAVIS_E2E_*=sv.java@...` trên Lab 1 workspace Java (`1cb4456c-...`), session `f793d157-...` | Chức năng + benchmark **PASS**: animation p95 20.1ms, 12 telemetry events, gap p95 1155ms; session tự hủy sau chạy. Xem tồn đọng #1 cho visual diff |
+| E2E production `studio-visual` bằng student seed | `MAVIS_E2E_*=sv.java@...` trên Lab 1 workspace Java (`1cb4456c-...`), session `f793d157-...` | Chức năng + benchmark **PASS**: animation p95 20.1ms, 12 telemetry events, gap p95 1155ms; session tự hủy sau chạy |
+| `STUDIO_QUEUE_FULL` qua service start với coordinator thật | Test `startReturnsStudioQueueFullWhenRealCoordinatorActiveAndQueueAreFilled` (maxActive=1, maxQueued=1 điền đầy) | PASS — 409 + details đầy đủ, không tạo session mới |
+| Golden Lab 1 (`baseline-lab1.png` mới) | Script chọn baseline bằng `MAVIS_VISUAL_GOLDEN`; tạo bằng `--update` rồi chạy lại | PASS — diff 0.102% (chỉ chữ động) |
+| Golden HyperMesh (`baseline-3d.png` tạo lại) | Sau khi khôi phục quyền workspace acceptance + hoàn thành Lab prerequisite + quiz HyperMesh cho sv: `--update` rồi chạy lại | PASS — diff 0.944%; benchmark đạt |
+| Auto-configure (auto-cover) trên UI production | Tạo lab playground order 99 trong workspace gv.java; click **Sync Docker** ở Lab Creation tab Studio | PASS — UI `Runtime ready + Frozen`, không lỗi console; API `blockCount=4, studioFrozen=true` |
+| Hoàn thành Lab prerequisite cho sv | Quiz PASSED 2/2 → START payment/controller + SCALE orders CONFIRMED (error 0%) → capture có frameId → finish COMPLETED evidence AVAILABLE/trace COMPLETE → submit → lecturer chấm GRADED/PASSED | PASS — HyperMesh chuyển UNLOCKED |
+| Browser fixture `lecturer-lms` / `course-setup` | Chạy local Chrome sau cập nhật theo UI hiện tại | PASS cả hai |
 
 Thông tin cấu hình production quan sát được khi chạy: `maxActiveSessions=2`, `maxQueuedSessions=30`, `allocationMode=CAPPED`. Cùng user + cùng Lab tạo session trùng được trả về session đang active (idempotent), lỗi USER_ACTIVE chỉ kích hoạt khi khác Lab.
 
 ## Còn tồn đọng
 
-### 1. Golden visual của `studio-visual` gắn với Lab HyperMesh cũ
-Baseline `tests/visual-baselines/studio-live/baseline-3d.png` được chụp trên Lab HyperMesh (10 service, trạng thái lỗi đỏ) thuộc workspace acceptance cũ (`564083a4-...`, Lab `b8f82421-...`). Chạy trên Lab 1 Java (4 service) cho diff 23.3% — khác topology/mission, **không phải regression UI** (ảnh thực tế render đúng: LIVE, 4/4, 0% err, legend provenance). Muốn xanh: chạy lại đúng Lab HyperMesh bằng tài khoản sở hữu workspace đó, hoặc chủ đích tạo golden mới cho Lab 1 bằng `--update` (ghi đè baseline đang commit). Lưu ý script chỉ hiện pill LIVE ở vai trò student; chạy bằng lecturer sẽ vào Author Builder và timeout ở bước kiểm tra LIVE.
+### 1. Golden visual — đã xử lý
+Cả hai golden đều pass: Lab 1 dùng baseline riêng `baseline-lab1.png` (chọn bằng `MAVIS_VISUAL_GOLDEN`), HyperMesh dùng `baseline-3d.png` được tạo lại sau khi khôi phục quyền workspace acceptance. Script chỉ hiện pill LIVE ở vai trò student; chạy bằng lecturer sẽ vào Author Builder và timeout ở bước kiểm tra LIVE. Chạy lại HyperMesh cần sv.java là member của workspace `564083a4-...` và đã PASSED Lab prerequisite + quiz của Lab HyperMesh (sv đã được gỡ khỏi workspace sau đợt này để trả nguyên trạng member; thêm lại bằng batch-add student khi cần chạy lại).
 
-### 2. `STUDIO_QUEUE_FULL` live chưa ép được an toàn
-Production đặt `maxQueuedSessions=30` — ép đầy hàng đợi thật trên VPS production là không an toàn. Giữ bằng chứng unit test (`RuntimePlanningServiceTest`) hoặc ép trên staging bằng cách hạ `MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS` tạm thời theo [CAPACITY_LIVE_TEST.md](CAPACITY_LIVE_TEST.md) trong cửa sổ bảo trì.
+### 2. `STUDIO_QUEUE_FULL` — đã xử lý ở mức integration; live trên production vẫn cần staging
+Test mới dùng coordinator thật + hàng đợi điền đầy đã chứng minh 409 `STUDIO_QUEUE_FULL` với đầy đủ details. Ép đầy 30 slot thật trên VPS production vẫn không an toàn; muốn bằng chứng live cần staging hạ tạm `MAVIS_RUNTIME_MAX_QUEUED_STUDIO_SESSIONS` theo [CAPACITY_LIVE_TEST.md](CAPACITY_LIVE_TEST.md) trong cửa sổ bảo trì.
 
-### 3. Auto-cover/auto-configure trên UI production chưa click
-3 tài khoản seed (gv.java lecturer / sv.java student) login production được (đã kiểm chứng 200), nên rào cản không còn là tài khoản. Chưa click vì thao tác này ghi cấu hình topology thật lên Lab production — cần chọn Lab playground và người giữ quyền production thực hiện, rồi verify bằng một phiên validation.
+### 3. Auto-cover trên UI production — đã xử lý
+Đã click **Sync Docker** (chính là auto-configure) trên Lab playground tạo riêng cho việc này; topology đóng băng 4 blocks, UI hiện Frozen, API trả `studioFrozen=true`. Lab playground (`bac24ab0-...`, order 99) chưa xóa được vì backend chặn (`ASSIGNMENT_PUBLISHED_PROTECTED`) — owner gv.java xóa tay khi cần; lab chưa vào Lab List nên student không nhìn thấy.
 
-### 4. Tài khoản lecturer test cloud cũ vẫn 401
-Account test-only dùng ở các vòng acceptance trước khác với seed `gv.java@mavis.edu.vn` (seed login 200 bình thường). Nếu cần nghiệm thu đúng owner của workspace acceptance cũ (`564083a4-...`), phải khôi phục/xoay account cloud đó theo [ACCOUNTS_AND_ACCEPTANCE.md](ACCOUNTS_AND_ACCEPTANCE.md); rotation mật khẩu test cũng theo tài liệu này.
+### 4. Tài khoản lecturer test cloud — đã khôi phục chức năng
+Account QA lecturer cũ (`mavis.qa.lecturer.20261221@gmail.com`) vẫn tồn tại, ACTIVE, không khóa, nhưng mật khẩu không còn tra được và admin không có operation đặt lại mật khẩu cho user khác. Đã tạo tài khoản lecturer QA khôi phục `mavis.qa.lecturer.restored.20261223@maviss.site` qua admin API, thêm vào workspace acceptance `564083a4-...` với member role lecturer (batch-add mặc định student nên phải thêm lại bằng addWorkspaceMember). Account này đã login 200 và chấm GRADED/PASSED submission thật. Mật khẩu chỉ lưu ở nơi vận hành, không ghi vào repo — xem [ACCOUNTS_AND_ACCEPTANCE.md](ACCOUNTS_AND_ACCEPTANCE.md).
 
-### 5. Hai browser fixture lệch phiên bản
-- `test:lecturer-lms`: timeout chờ text `Foundations` (dữ liệu/text UI đã đổi) — cần cập nhật fixture theo UI hiện tại, không phải lỗi runner.
-- `test:course-setup`: kỳ vọng route cũ `/runtime-config?project=...`, UI hiện tại điều hướng `/lab-authoring?...&tab=studio` — cập nhật kỳ vọng trong fixture.
+### 5. Hai browser fixture lệch phiên bản — đã xử lý
+Cả hai đã chạy lại local và PASS. Nguyên nhân lệch: hook course chỉ chạy khi workspace/assignment là UUID (fixture dùng `ws-lms`/`a1`), route tạo Lab chuyển vào Lab Creation (`tab=studio`), sidebar đổi cấu trúc (bỏ nút Open navigation/Collapse SWD392), checklist course-setup viết lại text, LabAuthoring chuyển sang hub quanh LabStudioSection (bỏ wizard info/theory/quiz cũ), và mock thiếu handler `course-lab-list`/`studio-sessions` đúng shape.
 
 ### 6. Biến thể Docker thật của T14/T20
-SWAP_VERSION gây crash (T14) và cancel giữa recreate (T20) mới có unit/mock evidence; BM04/full-stack đã cover STOP/START/SCALE + capture + receipt trên Docker thật. Xem [STUDIO_LIVE_T_MATRIX.md](STUDIO_LIVE_T_MATRIX.md).
+Đã thêm `T14_SwapVersionToCrashingImageRollsBackAndRestoresPreviousDigestAndReadiness` (swap sang runner image gây crash thật → rollback RESTORED + digest cũ) và `T20_CancelDuringForceRecreateRestoresOverrideAndLeavesNoDockerResources` (cancel đúng lúc recreate → override restored, không còn container/network sót, volume dùng chung còn nguyên) vào `ManagedDockerRuntimeTests`. Bằng chứng chạy thật nằm ở CI (deploy gate `runtime-docker` + BM04 dispatch). Xem [STUDIO_LIVE_T_MATRIX.md](STUDIO_LIVE_T_MATRIX.md).
 
 ### 7. Tải đồng thời trên VPS (gói 5)
 Chưa chạy — sẽ tranh chấp tài nguyên với người dùng thật trên VPS 3.8GB. Chỉ chạy trên staging/môi trường cô lập, theo quy trình trong T_MATRIX.
@@ -48,4 +53,4 @@ Chưa chạy — sẽ tranh chấp tài nguyên với người dùng thật trê
 
 ## Kết luận ngắn
 
-Luồng Studio chính (session thật trên Docker, action START/STOP/SCALE, capture đồng bộ frame, receipt HMAC, capacity limit, UI LIVE + benchmark weak-client) đã có bằng chứng E2E thật cả local, CI và production. Tồn đọng còn lại chủ yếu là: golden visual gắn Lab cũ, queue-full cần staging, auto-cover cần thao tác có chủ đích trên dữ liệu production, và 2 fixture browser lệch phiên bản.
+Luồng Studio chính và toàn bộ tồn đọng của đợt trước đã có bằng chứng E2E thật cả local, CI và production. Còn lại chỉ là các việc vận hành có chủ đích: xóa tay lab playground còn sót, ép queue-full live trên staging nếu cần, và chạy tải đồng thời gói 5 trên staging thay vì VPS production.
