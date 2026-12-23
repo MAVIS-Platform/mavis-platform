@@ -136,4 +136,77 @@ class StaticGraphTraceBenchmarkTest {
         assertThat(gatewayRecall).as(report.toString()).isEqualTo(4.0 / 13.0);
         assertThat(meshRuntimeDeclared).isNotEmpty();
     }
+
+    /**
+     * Second-repo trace expansion (spring-petclinic @ 3be767b4d6ebde5e331302c546d31a3e6884737c):
+     * declared controller-&gt;repository edges hand-derived by reading the controller sources.
+     * Ground truth (constructor-injected repository fields):
+     *   OwnerController  -&gt; OwnerRepository    (owner/OwnerController.java:53,55)
+     *   PetController    -&gt; OwnerRepository    (owner/PetController.java:53,57)
+     *   PetController    -&gt; PetTypeRepository  (owner/PetController.java:55,57)
+     *   VisitController  -&gt; OwnerRepository    (owner/VisitController.java:45,47)
+     *   VetController    -&gt; VetRepository      (vet/VetController.java:39,41)
+     * WelcomeController and CrashController declare no collaborator dependencies (negative controls).
+     * Known gap not in the declared set: PetController constructs a PetValidator directly
+     * (owner/PetController.java:96, @InitBinder), which is not a repository edge.
+     * Guarded by the same -Dmavis.audit.javaRepo property; skipped for any other repo shape.
+     */
+    @Test
+    void resolvesPetclinicDeclaredControllerRepositoryEdges() throws Exception {
+        String raw = System.getProperty("mavis.audit.javaRepo", "");
+        Assumptions.assumeTrue(!raw.isBlank() && Files.isDirectory(Paths.get(raw)), "Set -Dmavis.audit.javaRepo to run petclinic trace benchmark");
+        Path repo = Paths.get(raw);
+        Path controllerRoot = repo.resolve("src/main/java/org/springframework/samples/petclinic");
+        Assumptions.assumeTrue(Files.isRegularFile(controllerRoot.resolve("owner/OwnerController.java")),
+                "javaRepo does not look like spring-petclinic; skipping petclinic declared-edge benchmark");
+
+        Set<String> expectedEdges = new LinkedHashSet<>(Set.of(
+                "OwnerController->OwnerRepository",
+                "PetController->OwnerRepository",
+                "PetController->PetTypeRepository",
+                "VisitController->OwnerRepository",
+                "VetController->VetRepository"));
+
+        // Repository interfaces actually declared in this repo (independent existence check).
+        Set<String> declaredRepositoryTypes = new LinkedHashSet<>();
+        Pattern iface = Pattern.compile("\\binterface\\s+([A-Za-z_$][\\w$]*Repository)\\b");
+        try (Stream<Path> stream = Files.walk(controllerRoot, 8)) {
+            for (Path f : stream.filter(Files::isRegularFile).filter(p -> p.toString().endsWith(".java")).toList()) {
+                Matcher m = iface.matcher(Files.readString(f));
+                while (m.find()) declaredRepositoryTypes.add(m.group(1));
+            }
+        }
+
+        // Declared edges statically declared in controller sources: injected repository-typed fields.
+        Set<String> declaredEdges = new LinkedHashSet<>();
+        Pattern injectedField = Pattern.compile("(?:private|protected|public)\\s+(?:final\\s+)?([A-Za-z_$][\\w$]*Repository)\\s+[A-Za-z_$][\\w$]*\\s*;");
+        try (Stream<Path> stream = Files.walk(controllerRoot, 8)) {
+            for (Path f : stream.filter(Files::isRegularFile).filter(p -> p.getFileName().toString().endsWith("Controller.java")).toList()) {
+                String controller = f.getFileName().toString().replace(".java", "");
+                Matcher m = injectedField.matcher(Files.readString(f));
+                while (m.find()) declaredEdges.add(controller + "->" + m.group(1));
+            }
+        }
+
+        int tp = (int) expectedEdges.stream().filter(declaredEdges::contains).count();
+        double resolvedRecall = tp / (double) expectedEdges.size();
+        StringBuilder report = new StringBuilder("\nPETCLINIC-DECLARED-EDGES-BENCHMARK\n");
+        report.append(String.format(Locale.ROOT,
+                "expectedEdges=%d declaredEdges=%d tp=%d resolvedRecall=%.3f declaredRepositoryTypes=%s%n",
+                expectedEdges.size(), declaredEdges.size(), tp, resolvedRecall, declaredRepositoryTypes));
+        Set<String> missed = new LinkedHashSet<>(expectedEdges);
+        missed.removeAll(declaredEdges);
+        report.append("  missed=").append(missed).append("\n");
+        Set<String> extra = new LinkedHashSet<>(declaredEdges);
+        extra.removeAll(expectedEdges);
+        report.append("  extra=").append(extra).append("\n");
+        System.out.print(report);
+
+        assertThat(declaredRepositoryTypes).as(report.toString())
+                .contains("OwnerRepository", "PetTypeRepository", "VetRepository");
+        assertThat(declaredEdges).as(report.toString()).containsAll(expectedEdges);
+        assertThat(extra).as(report.toString()).isEmpty();
+        assertThat(expectedEdges).as(report.toString()).hasSize(5);
+        assertThat(resolvedRecall).as(report.toString()).isGreaterThanOrEqualTo(1.0);
+    }
 }

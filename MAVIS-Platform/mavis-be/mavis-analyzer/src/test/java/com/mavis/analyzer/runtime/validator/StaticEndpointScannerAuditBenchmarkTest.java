@@ -181,6 +181,35 @@ class StaticEndpointScannerAuditBenchmarkTest {
                 .doesNotContain("get /checkout/dynamic");
     }
 
+    // Single-module repo with sources at the repository root (src/main/java/...) and no preset
+    // services: Dockerfile discovery synthesizes a root "default-service" from pom.xml+src/, and an
+    // unrelated nested Dockerfile (tooling dir) makes the pool size > 1. Root-level controller files
+    // match no service-name segment and must still be attributed to the root service, not dropped.
+    @Test
+    void scansRootLevelSingleModuleControllersWithoutPresetServices(@TempDir Path root) throws Exception {
+        write(root, "pom.xml", "<project></project>\n");
+        write(root, "tooling/Dockerfile", "FROM scratch\n");
+        write(root, "src/main/java/shop/RootController.java", """
+                package shop;
+                import org.springframework.stereotype.Controller;
+                import org.springframework.web.bind.annotation.GetMapping;
+                import org.springframework.web.bind.annotation.RequestMapping;
+                @Controller
+                @RequestMapping("/owners/{ownerId}")
+                class RootController {
+                    @GetMapping("/pets/new") public String create() { return "ok"; }
+                    @GetMapping public String home() { return "ok"; }
+                }
+                """);
+        PreflightCheckResponseDTO dto = PreflightCheckResponseDTO.builder().build();
+        new ComposePreflightValidator().inspectSnapshotSource(root, dto);
+        Set<String> found = new LinkedHashSet<>();
+        for (DetectedEndpointDTO ep : dto.getDetectedEndpoints()) {
+            found.add((ep.getMethod() + " " + ep.getPath()).toLowerCase(Locale.ROOT));
+        }
+        assertThat(found).contains("get /owners/{ownerid}/pets/new", "get /owners/{ownerid}");
+    }
+
     private static void write(Path root, String relative, String content) throws Exception {
         Path file = root.resolve(relative);
         Files.createDirectories(file.getParent());

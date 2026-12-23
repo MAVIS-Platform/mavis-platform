@@ -26,6 +26,8 @@ jobs:
       # were run locally against this pin and passed (see docs/ops/BACKUP_AND_ALERTING.md).
       HYPERMESH_REPO_URL: ${{ vars.HYPERMESH_BENCHMARK_REPO_URL || 'https://github.com/MAVIS-Platform/mavis-hypermesh-enterprise.git' }}
       HYPERMESH_COMMIT: ${{ vars.HYPERMESH_BENCHMARK_COMMIT || '45b2a79e52239cbc5d0466116d7143b6eb840430' }}
+      # Pinned spring-petclinic (single-module Spring MVC): root-level sources must attribute to the synthesized root service.
+      PETCLINIC_COMMIT: 3be767b4d6ebde5e331302c546d31a3e6884737c
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-java@v5
@@ -51,6 +53,12 @@ jobs:
           git -C /tmp/hypermesh fetch --depth 1 origin "$HYPERMESH_COMMIT"
           git -C /tmp/hypermesh checkout --detach "$HYPERMESH_COMMIT"
           test "$(git -C /tmp/hypermesh rev-parse HEAD)" = "$HYPERMESH_COMMIT"
+      - name: Fetch pinned spring-petclinic (single-module Spring MVC)
+        run: |
+          git clone --no-checkout --depth 1 https://github.com/spring-projects/spring-petclinic.git /tmp/petclinic
+          git -C /tmp/petclinic fetch --depth 1 origin "$PETCLINIC_COMMIT"
+          git -C /tmp/petclinic checkout --detach "$PETCLINIC_COMMIT"
+          test "$(git -C /tmp/petclinic rev-parse HEAD)" = "$PETCLINIC_COMMIT"
       - name: Run scanner fixture and real C#/Nest benchmarks
         working-directory: MAVIS-Platform/mavis-be
         run: |
@@ -67,6 +75,13 @@ jobs:
             -Dsurefire.failIfNoSpecifiedTests=false \
             '-Dmavis.audit.repos=/tmp/hypermesh' \
             '-Dmavis.audit.hypermeshRepo=/tmp/hypermesh' test
+      - name: Run pinned single-module Java Spring scanner and controller-repository trace benchmarks (petclinic)
+        working-directory: MAVIS-Platform/mavis-be
+        run: |
+          bash mvnw -B -ntp -pl mavis-analyzer -am \
+            '-Dtest=RealRepositoryScannerBenchmarkTest#comparesRegexScannerAgainstAstGroundTruthOnRealRepositories,StaticGraphTraceBenchmarkTest' \
+            -Dsurefire.failIfNoSpecifiedTests=false \
+            '-Dmavis.audit.javaRepo=/tmp/petclinic' test
 
   studio-provenance-visual:
     name: Studio provenance browser fixture (2D/3D EN/VI)

@@ -4319,6 +4319,11 @@ public class ComposePreflightValidator {
             }
         }
         if (matchPool != null && !matchPool.isEmpty()) {
+            // Root-level sources (e.g. src/main/java at the repository root) match no service-name
+            // segment; they belong to the synthesized root service when one was discovered.
+            for (String svc : matchPool) {
+                if (svc != null && "default-service".equalsIgnoreCase(svc)) return svc;
+            }
             return matchPool.size() == 1 ? matchPool.get(0) : null;
         }
         if (parts.length > 0 && GITHUB_ZIP_ROOT_PATTERN.matcher(parts[0]).matches()) {

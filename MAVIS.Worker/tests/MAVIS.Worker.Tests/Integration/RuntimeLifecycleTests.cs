@@ -529,6 +529,30 @@ public sealed class RuntimeLifecycleTests
     }
 
     [Fact]
+    public void OverrideBuilderLetsInfraServicesWriteAndRestartOnFailure()
+    {
+        var digest = new string('d', 64);
+        var preflight = ComposePreflight.Check($"services:\n  api:\n    image: app@sha256:{digest}\n  sandbox-kafka:\n    image: kafka@sha256:{digest}\n");
+        var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+            new Dictionary<string, RuntimeServiceProfile> { ["api"] = new("java", 8080) }, ApprovedForLocalPoc: true);
+
+        using var doc = JsonDocument.Parse(ComposeOverrideBuilder.Build(preflight, profile, Path.GetFullPath("collector.yaml")));
+        var services = doc.RootElement.GetProperty("services");
+        var api = services.GetProperty("api");
+        Assert.True(api.GetProperty("read_only").GetBoolean());
+        Assert.Equal("no", api.GetProperty("restart").GetString());
+        var kafka = services.GetProperty("sandbox-kafka");
+        Assert.False(kafka.GetProperty("read_only").GetBoolean());
+        Assert.Equal("on-failure:3", kafka.GetProperty("restart").GetString());
+        var caps = kafka.GetProperty("cap_add").EnumerateArray().Select(c => c.GetString()).ToArray();
+        Assert.Contains("SETUID", caps);
+        Assert.Contains("SETGID", caps);
+        Assert.Contains("CHOWN", caps);
+        Assert.DoesNotContain("cap_add", api.ToString());
+        Assert.True(services.GetProperty("mavis-collector").GetProperty("read_only").GetBoolean());
+    }
+
+    [Fact]
     public async Task ExplicitRunscFailsWithOciRuntimeUnavailableWhenDaemonLacksGvisor()
     {
         var root = Path.Combine(Path.GetTempPath(), "mavis-gvisor-missing-" + Guid.NewGuid().ToString("N"));

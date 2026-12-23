@@ -135,6 +135,22 @@ public static class ComposeOverrideBuilder
                 foreach (var pair in protectedEnvironment) environment[pair.Key]=pair.Value;
                 config["environment"] = environment;
             }
+            if (!profile.Applications.ContainsKey(service))
+            {
+                // Infrastructure services (backend-generated sandbox-* and lecturer-declared db/broker/cache)
+                // must write their data/config dirs and typically declare no volumes: a read-only rootfs makes
+                // them exit during first boot under runc (e.g. kafka-native: "/opt/kafka/config/ file not writable",
+                // surfaced on the VPS as DOCKER_UP_CONTAINER_EXITED). They already ran with a writable ephemeral
+                // layer under gVisor; make that explicit and uniform, and let Docker restart them on transient
+                // first-boot exits instead of failing the whole session startup.
+                config["read_only"] = false;
+                config["restart"] = "on-failure:3";
+                // Entrypoints of postgres/redis-family images step down from root via setpriv/gosu and chown
+                // their data dirs during init; cap_drop=ALL without these makes them exit immediately under
+                // runc ("failed switching to 'postgres': operation not permitted"). They only worked before
+                // because gVisor tolerated the user switch. Infra containers stay capped/pids/mem limited.
+                config["cap_add"] = new[] { "SETUID", "SETGID", "CHOWN", "FOWNER", "DAC_OVERRIDE" };
+            }
             services[service] = config;
         }
         if (profile.Applications.Keys.Any(k => !preflight.Services.Contains(k, StringComparer.Ordinal))) throw new ArgumentException("Application mapping is not present in Compose.");
