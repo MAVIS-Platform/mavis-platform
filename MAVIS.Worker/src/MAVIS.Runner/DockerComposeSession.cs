@@ -853,27 +853,39 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
         var delayTask = Task.Delay(wait, waitCts.Token);
         if (studio is not null)
         {
-            var probeTask = studio.TryGetStudioCancelStatusAsync(definition.SessionId, ResourceProject, waitCts.Token);
-            try
+            // Probe repeatedly during long retry windows: a single probe at window start can miss a
+            // remote cancel that lands mid-window, and the delivery loop would then fail on timeout
+            // instead of honoring the cancel. Slices stay short so cancel is observed promptly.
+            while (!waitCts.IsCancellationRequested)
             {
-                var status = await WaitWithBudgetAsync(probeTask, waitCts.Token);
-                if (status is { CancelRequested: true })
+                var probeSlice = TimeSpan.FromMilliseconds(100);
+                using var sliceCts = CancellationTokenSource.CreateLinkedTokenSource(waitCts.Token);
+                sliceCts.CancelAfter(probeSlice);
+                var probeTask = studio.TryGetStudioCancelStatusAsync(definition.SessionId, ResourceProject, sliceCts.Token);
+                try
                 {
-                    waitCts.Cancel();
-                    try { await delayTask; } catch (OperationCanceledException) { }
-                    return true;
+                    var status = await WaitWithBudgetAsync(probeTask, sliceCts.Token);
+                    if (status is { CancelRequested: true })
+                    {
+                        waitCts.Cancel();
+                        try { await delayTask; } catch (OperationCanceledException) { }
+                        return true;
+                    }
                 }
+                catch (RunnerOwnershipLostException) { MarkOwnershipLost(); throw; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { }
+                if (waitCts.IsCancellationRequested) break;
+                try { await Task.Delay(probeSlice, waitCts.Token); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (OperationCanceledException) { break; }
             }
-            catch (RunnerOwnershipLostException) { MarkOwnershipLost(); throw; }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception) { }
         }
         try { await delayTask; }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (OperationCanceledException) { }
         return false;
     }
-
     private async Task WatchStudioCancelDuringAttemptAsync(CancellationTokenSource attemptCts,
         TaskCompletionSource<bool> remoteSignal, CancellationToken monitorCt)
     {
