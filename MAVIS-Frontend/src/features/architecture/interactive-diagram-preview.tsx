@@ -23,7 +23,6 @@ import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
 import { ArchitecturePresentationWithLecturerOverrides } from "./architecture-presentation";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
-import { ScenarioCanvasEditor } from "./scenario-canvas-editor";
 
 type PreviewView = "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH";
 
@@ -58,6 +57,9 @@ export function InteractiveDiagramPreview({
   const [searchOpen, setSearchOpen] = useState(false);
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
   const [scenarioEditing, setScenarioEditing] = useState(false);
+  const [scenarioSaveState, setScenarioSaveState] = useState<
+    "idle" | "saving" | "saved" | "error"
+  >("idle");
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -257,12 +259,11 @@ export function InteractiveDiagramPreview({
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2 sm:px-4">
-            {!scenarioEditing ? (
-              <div
-                className="flex shrink-0 rounded-lg border bg-muted/40 p-0.5"
-                role="tablist"
-                aria-label={t("Diagram views", "Các góc nhìn sơ đồ")}
-              >
+            <div
+              className="flex shrink-0 rounded-lg border bg-muted/40 p-0.5"
+              role="tablist"
+              aria-label={t("Diagram views", "Các góc nhìn sơ đồ")}
+            >
                 {(
                   [
                     ["CONTEXT", "Context (C1)", PanelsTopLeft],
@@ -283,14 +284,8 @@ export function InteractiveDiagramPreview({
                     {t(label, label)}
                   </button>
                 ))}
-              </div>
-            ) : (
-              <span className="text-sm font-semibold text-primary">
-                {t("Edit Scenario", "Chỉnh kịch bản")}
-              </span>
-            )}
-            {!scenarioEditing ? (
-              <div className="relative min-w-[220px] flex-1">
+            </div>
+            <div className="relative min-w-[220px] flex-1">
                 <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
                 <input
                   className="h-8 w-full rounded-md border bg-background pl-8 pr-3 text-sm"
@@ -354,22 +349,31 @@ export function InteractiveDiagramPreview({
                     ) : null}
                   </div>
                 ) : null}
-              </div>
-            ) : (
-              <div className="flex-1" />
-            )}
-            <div className="flex shrink-0 items-center gap-1.5">
-              {!scenarioEditing ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  className="bg-primary"
-                  onClick={() => setScenarioEditing(true)}
-                >
-                  <Pencil className="mr-1.5 size-3.5" />
-                  {t("Edit scenario", "Chỉnh kịch bản")}
-                </Button>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {scenarioEditing ? (
+                <span className="text-xs text-muted-foreground" role="status">
+                  {scenarioSaveState === "saving"
+                    ? t("Saving…", "Đang lưu…")
+                    : scenarioSaveState === "error"
+                      ? t("Save failed", "Lưu thất bại")
+                      : t("Teaching draft", "Bản nháp giảng dạy")}
+                </span>
               ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant={scenarioEditing ? "secondary" : "default"}
+                onClick={() => {
+                  setScenarioEditing((current) => !current);
+                  setScenarioSaveState("idle");
+                }}
+              >
+                <Pencil className="mr-1.5 size-3.5" />
+                {scenarioEditing
+                  ? t("Done editing", "Hoàn tất chỉnh sửa")
+                  : t("Edit canvas", "Chỉnh sửa canvas")}
+              </Button>
             </div>
           </div>
           <div
@@ -385,25 +389,18 @@ export function InteractiveDiagramPreview({
               <ErrorState error={model.error} onRetry={() => void model.refetch()} />
             ) : null}
             {model.data && selectedVersion ? (
-              scenarioEditing ? (
-                <ScenarioCanvasEditor
-                  model={model.data}
-                  initialView={view}
-                  onCancel={() => setScenarioEditing(false)}
-                  onSaved={() => setScenarioEditing(false)}
-                />
-              ) : (
-                <ArchitecturePresentationWithLecturerOverrides
-                  model={model.data}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  systemName={selectedProject ? repositoryName(selectedProject) : undefined}
-                  mode={view === "GRAPH" ? "graph" : "diagram"}
-                  guidedStatic
-                  controlledKind={view === "GRAPH" ? undefined : view}
-                  hideKindSelector
-                />
-              )
+              <ArchitecturePresentationWithLecturerOverrides
+                model={model.data}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                systemName={selectedProject ? repositoryName(selectedProject) : undefined}
+                mode={view === "GRAPH" ? "graph" : "diagram"}
+                guidedStatic
+                controlledKind={view === "GRAPH" ? undefined : view}
+                hideKindSelector
+                scenarioEditing={scenarioEditing}
+                onScenarioSaveState={setScenarioSaveState}
+              />
             ) : null}
           </div>
         </>

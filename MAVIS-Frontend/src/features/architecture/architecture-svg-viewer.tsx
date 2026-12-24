@@ -855,6 +855,8 @@ export function ArchitectureSvgViewer({
   scenarioEditing = false,
   onScenarioConnectionCreate,
   scenarioRelationships = [],
+  scenarioLayout = {},
+  onScenarioNodeMove,
   focusFilter,
   impactHighlight,
 }: {
@@ -866,6 +868,8 @@ export function ArchitectureSvgViewer({
   scenarioEditing?: boolean;
   onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
   scenarioRelationships?: ReadonlyArray<ScenarioSvgRelationship>;
+  scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
+  onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
   focusFilter?: DiagramFocusFilter | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
 }) {
@@ -903,6 +907,16 @@ export function ArchitectureSvgViewer({
     current: { x: number; y: number };
   } | null>(null);
   const [scenarioHoverId, setScenarioHoverId] = useState<string | null>(null);
+  const [scenarioNodeDrag, setScenarioNodeDrag] = useState<{
+    id: string;
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+  const [draftLayout, setDraftLayout] = useState<Record<string, { x: number; y: number }>>(
+    () => ({ ...scenarioLayout }),
+  );
+  useEffect(() => setDraftLayout({ ...scenarioLayout }), [scenarioLayout]);
   const [isDark, setIsDark] = useState(() =>
     typeof document !== "undefined" && document.documentElement.classList.contains("dark"),
   );
@@ -1034,6 +1048,34 @@ export function ArchitectureSvgViewer({
         (node) => node.id === id || node.mavisId === id || node.canonicalId === id || node.underlyingIds?.includes(id),
       ),
     [parsed],
+  );
+  const effectivePosition = useCallback(
+    (node: ParsedSvgNode) =>
+      draftLayout[node.id] ??
+      draftLayout[node.mavisId ?? ""] ??
+      draftLayout[node.canonicalId ?? ""] ??
+      { x: node.x, y: node.y },
+    [draftLayout],
+  );
+  const adjustedEdgePoints = useCallback(
+    (edge: ParsedSvgEdge) => {
+      const points = resolveEdgePoints(edge, parsed?.resolvedById ?? new Map());
+      if (!parsed) return points;
+      const source = parsed.resolvedById.get(edge.source);
+      const target = parsed.resolvedById.get(edge.target);
+      if (!source || !target || points.length === 0) return points;
+      const sourcePos = effectivePosition(source);
+      const targetPos = effectivePosition(target);
+      const sourceDelta = { x: sourcePos.x - source.x, y: sourcePos.y - source.y };
+      const targetDelta = { x: targetPos.x - target.x, y: targetPos.y - target.y };
+      return points.map((point, index) => {
+        if (index === 0) return { x: point.x + sourceDelta.x, y: point.y + sourceDelta.y };
+        if (index === points.length - 1)
+          return { x: point.x + targetDelta.x, y: point.y + targetDelta.y };
+        return point;
+      });
+    },
+    [effectivePosition, parsed],
   );
 
   if (!parsed) {
@@ -1168,15 +1210,34 @@ export function ArchitectureSvgViewer({
           role="img"
           aria-label="Architecture diagram SVG preview"
           data-no-translate="true"
-          onPointerMove={(event) => {
+        onPointerMove={(event) => {
+            if (scenarioNodeDrag) {
+              event.stopPropagation();
+              const point = svgPointFromClient(event.clientX, event.clientY);
+              setDraftLayout((current) => ({
+                ...current,
+                [scenarioNodeDrag.id]: {
+                  x: point.x - scenarioNodeDrag.offsetX,
+                  y: point.y - scenarioNodeDrag.offsetY,
+                },
+              }));
+              return;
+            }
             if (!scenarioDrag) return;
             event.stopPropagation();
             setScenarioDrag((current) =>
               current ? { ...current, current: svgPointFromClient(event.clientX, event.clientY) } : null,
             );
           }}
-          onPointerUp={(event) => {
-            if (!scenarioDrag) return;
+        onPointerUp={(event) => {
+          if (scenarioNodeDrag) {
+            event.stopPropagation();
+            const position = draftLayout[scenarioNodeDrag.id];
+            if (position) onScenarioNodeMove?.(scenarioNodeDrag.id, position);
+            setScenarioNodeDrag(null);
+            return;
+          }
+          if (!scenarioDrag) return;
             event.stopPropagation();
             setScenarioDrag(null);
           }}
@@ -1271,7 +1332,7 @@ export function ArchitectureSvgViewer({
 
             {/* Layer 2: Edges using exact ELK port anchors */}
             {parsed.edges.map((edge) => {
-              const allPts = resolveEdgePoints(edge, parsed.resolvedById);
+              const allPts = adjustedEdgePoints(edge);
               const pathD = buildRoundedPolylinePath(allPts, 6);
               const selectTarget = edge.canonicalId || edge.mavisId;
               const isSelected = Boolean(
@@ -1372,10 +1433,12 @@ export function ArchitectureSvgViewer({
               const source = resolveScenarioNode(relationship.from);
               const target = resolveScenarioNode(relationship.to);
               if (!source || !target) return null;
-              const x1 = source.x + source.width / 2;
-              const y1 = source.y + source.height / 2;
-              const x2 = target.x + target.width / 2;
-              const y2 = target.y + target.height / 2;
+              const sourcePos = effectivePosition(source);
+              const targetPos = effectivePosition(target);
+              const x1 = sourcePos.x + source.width / 2;
+              const y1 = sourcePos.y + source.height / 2;
+              const x2 = targetPos.x + target.width / 2;
+              const y2 = targetPos.y + target.height / 2;
               const selected = selectedId === relationship.id;
               return (
                 <g
@@ -1515,7 +1578,7 @@ export function ArchitectureSvgViewer({
                     key={node.id}
                     data-svg-node={selectTarget || node.id}
                     opacity={nodeOpacity}
-                    transform={`translate(${node.x}, ${node.y})`}
+                    transform={`translate(${effectivePosition(node).x}, ${effectivePosition(node).y})`}
                     filter={impactTier === "target" ? `url(#${impactGlowId})` : `url(#${shadowId})`}
                     onClick={
                       onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
@@ -1528,6 +1591,19 @@ export function ArchitectureSvgViewer({
                           }
                         : undefined
                     }
+                    onPointerDown={(event) => {
+                      if (!scenarioEditing || event.button !== 0 || !selectTarget) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      const point = svgPointFromClient(event.clientX, event.clientY);
+                      const position = effectivePosition(node);
+                      setScenarioNodeDrag({
+                        id: selectTarget,
+                        pointerId: event.pointerId,
+                        offsetX: point.x - position.x,
+                        offsetY: point.y - position.y,
+                      });
+                    }}
                     onPointerEnter={() => {
                       if (scenarioEditing && selectTarget) setScenarioHoverId(selectTarget);
                     }}

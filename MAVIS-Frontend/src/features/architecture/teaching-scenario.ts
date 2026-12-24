@@ -17,12 +17,13 @@ export type TeachingScenario = {
   version: 1;
   title: string;
   relationships: TeachingScenarioRelationship[];
+  layout: Record<string, { x: number; y: number }>;
 };
 
 export const TEACHING_SCENARIO_VIEW = "teaching-scenario";
 
 export function emptyTeachingScenario(): TeachingScenario {
-  return { version: 1, title: "Teaching scenario", relationships: [] };
+  return { version: 1, title: "Teaching scenario", relationships: [], layout: {} };
 }
 
 export function parseTeachingScenario(xml: string | null | undefined): TeachingScenario {
@@ -52,6 +53,18 @@ export function parseTeachingScenario(xml: string | null | undefined): TeachingS
           ),
         )
         .sort((a, b) => a.order - b.order),
+      layout:
+        parsed.layout && typeof parsed.layout === "object"
+          ? Object.fromEntries(
+              Object.entries(parsed.layout).filter(
+                ([, point]) =>
+                  point &&
+                  typeof point === "object" &&
+                  Number.isFinite((point as { x?: unknown }).x) &&
+                  Number.isFinite((point as { y?: unknown }).y),
+              ),
+            ) as Record<string, { x: number; y: number }>
+          : {},
     };
   } catch {
     return emptyTeachingScenario();

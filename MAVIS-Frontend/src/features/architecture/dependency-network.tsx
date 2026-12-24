@@ -62,7 +62,9 @@ export function DependencyNetwork({
   lensFocusNodeIds,
   lensFocusEdgeIds,
   scenarioMode = false,
+  scenarioLayout,
   onScenarioConnectionCreate,
+  onScenarioNodeMove,
 }: {
   connections?: NetworkConnection[];
   selectedConnectionKey?: string | null;
@@ -90,7 +92,9 @@ export function DependencyNetwork({
   lensFocusEdgeIds?: ReadonlyArray<string> | undefined;
   /** Canvas used by Lecturer to author teaching-only relationship paths. */
   scenarioMode?: boolean;
+  scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
   onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
 }) {
   const fillHeightRef = useRef(fillHeight);
   fillHeightRef.current = fillHeight;
@@ -129,6 +133,8 @@ export function DependencyNetwork({
   const currentMode = useRef(mode);
   currentMode.current = mode;
   const cameraSnapshots = useRef(new Map<NetworkMode, NetworkSnapshot>());
+  const scenarioLayoutRef = useRef<Record<string, { x: number; y: number }>>({});
+  scenarioLayoutRef.current = scenarioLayout ?? {};
   const [fullscreen, setFullscreen] = useState(false);
   const [overlayFullscreen, setOverlayFullscreen] = useState(false);
   const isFullscreenView = fullscreen || overlayFullscreen;
@@ -182,6 +188,7 @@ export function DependencyNetwork({
     onClearConnection,
     selectedConnectionKey,
     onScenarioConnectionCreate,
+    onScenarioNodeMove,
   });
   selection.current = {
     selectedId,
@@ -190,6 +197,7 @@ export function DependencyNetwork({
     onClearConnection,
     selectedConnectionKey,
     onScenarioConnectionCreate,
+    onScenarioNodeMove,
   };
   const rightDrag = useRef<{
     id: number;
@@ -279,6 +287,7 @@ export function DependencyNetwork({
           ? {
               ...element,
               position:
+                scenarioLayoutRef.current[String(element.data["sourceId"] ?? "")] ??
                 saved?.positions.get(element.data["id"] ?? "") ??
                 positions.get(element.data["sourceId"])!,
             }
@@ -287,7 +296,7 @@ export function DependencyNetwork({
       minZoom: 0.05,
       maxZoom: 5,
       userZoomingEnabled: false,
-      autoungrabify: scenarioMode,
+      autoungrabify: false,
       selectionType: "single",
       autounselectify: true,
       boxSelectionEnabled: false,
@@ -353,6 +362,22 @@ export function DependencyNetwork({
             "target-arrow-color": "#10b981",
             "target-arrow-shape": "triangle",
             "arrow-scale": 1.1,
+          },
+        },
+        {
+          selector: "edge.teaching-relationship",
+          style: {
+            width: 2.5,
+            opacity: 1,
+            "line-color": "#16a34a",
+            "target-arrow-color": "#16a34a",
+            "target-arrow-shape": "triangle",
+            "line-style": "dashed",
+            label: "data(shortLabel)",
+            color: "#15803d",
+            "text-background-color": "#ffffff",
+            "text-background-opacity": 0.92,
+            "text-background-padding": "2px",
           },
         },
         { selector: ".muted", style: { opacity: 0.15 } },
@@ -438,6 +463,14 @@ export function DependencyNetwork({
       if (!scenarioMode || event.target !== cy) return;
       scenarioSourceId = null;
       cy.nodes().removeClass("scenario-source");
+    });
+    cy.on("free", "node", (event) => {
+      if (!scenarioMode) return;
+      const node = event.target;
+      selection.current.onScenarioNodeMove?.(String(node.data("sourceId")), {
+        x: node.position("x"),
+        y: node.position("y"),
+      });
     });
     cy.on("tap", "node, edge", (event) => {
       const target = event.target;

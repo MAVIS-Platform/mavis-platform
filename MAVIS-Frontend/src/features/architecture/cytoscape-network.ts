@@ -192,13 +192,18 @@ export function networkElements(
       : model.edges
           .filter((edge) => nodes.has(edge.from) && nodes.has(edge.to))
           .map((edge) => {
+            const isTeaching = edge.protocol === "TEACHING_SCENARIO";
             const hasRuntime =
               edge.originLayer === "RUNTIME" ||
               edge.originLayer === "STATIC_AND_RUNTIME" ||
               edge.protocol.includes("RUNTIME");
             return {
               group: "edges" as const,
-              classes: hasRuntime ? "runtime-verified directed-static" : "directed-static",
+              classes: isTeaching
+                ? "teaching-relationship directed-static"
+                : hasRuntime
+                  ? "runtime-verified directed-static"
+                  : "directed-static",
               data: {
                 id: `edge:${edge.id}`,
                 sourceId: edge.id,
@@ -206,9 +211,15 @@ export function networkElements(
                 target: `node:${edge.to}`,
                 label: edge.protocol,
                 shortLabel: shortProtocolLabel(edge.protocol, edge, nodes),
-                color: hasRuntime ? "#10b981" : networkColor(nodes.get(edge.from)?.elementType),
+                color: isTeaching
+                  ? "#16a34a"
+                  : hasRuntime
+                    ? "#10b981"
+                    : networkColor(nodes.get(edge.from)?.elementType),
                 exploreColor: hasRuntime ? "#10b981" : appearance.get(edge.from)!.color,
-                lineStyle: edge.uncertain
+                lineStyle: isTeaching
+                  ? "dashed"
+                  : edge.uncertain
                   ? "dotted"
                   : edge.protocol === "DECLARED_COMPOSE" || edge.originLayer === "DEPLOYMENT"
                     ? "dashed"

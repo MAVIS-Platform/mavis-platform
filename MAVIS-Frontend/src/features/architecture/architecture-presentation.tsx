@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Trash2 } from "lucide-react";
 import type { ArchitecturalModel } from "@/types/domain";
 import { DependencyNetwork } from "./dependency-network";
 import { ArchitectureDiagrams } from "./architecture-diagrams";
@@ -25,10 +26,12 @@ import {
 } from "./lecturer-architecture-overrides";
 import {
   parseTeachingScenario,
+  serializeTeachingScenario,
   TEACHING_SCENARIO_VIEW,
   withTeachingScenario,
 } from "./teaching-scenario";
 import { useApiQuery } from "@/hooks/use-api";
+import { useApi } from "@/hooks/use-api";
 
 export type ArchitecturePresentationProps = {
   projectId?: string;
@@ -45,6 +48,13 @@ export type ArchitecturePresentationProps = {
   hideKindSelector?: boolean | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
   lecturerOverrides?: LecturerArchitectureOverrides | undefined;
+  scenarioEditing?: boolean | undefined;
+  onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
+  scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
+  onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
+  onScenarioRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
+  onScenarioRelationshipDelete?: ((id: string) => void) | undefined;
+  onScenarioSaveState?: ((state: "idle" | "saving" | "saved" | "error") => void) | undefined;
 };
 
 const DEFAULT_GUIDED_HIDDEN_CATEGORIES: GraphCategory[] = [
@@ -69,6 +79,13 @@ export function ArchitecturePresentation({
   hideKindSelector = false,
   impactHighlight,
   lecturerOverrides = emptyLecturerArchitectureOverrides(),
+  scenarioEditing = false,
+  onScenarioConnectionCreate,
+  scenarioLayout,
+  onScenarioNodeMove,
+  onScenarioRelationshipLabelChange,
+  onScenarioRelationshipDelete,
+  onScenarioSaveState,
 }: ArchitecturePresentationProps) {
   const displayModel = useMemo(
     () => applyLecturerArchitectureOverrides(model, lecturerOverrides),
@@ -143,6 +160,10 @@ export function ArchitecturePresentation({
   }, [model.id, mode, expanded, origin]);
 
   const activeRelationshipId = drilledSourceEdgeId ?? selectedId;
+  const selectedTeachingRelationship =
+    scenarioEditing && selectedId?.startsWith("teaching:")
+      ? displayModel.edges.find((edge) => edge.id === selectedId)
+      : undefined;
 
   const handleSelect = (id: string | null) => {
     setHighlight(null);
@@ -294,6 +315,10 @@ export function ArchitecturePresentation({
               }}
               projection={baseProjection}
               hiddenCategories={hiddenCategories}
+              scenarioMode={scenarioEditing}
+              scenarioLayout={scenarioLayout}
+              onScenarioConnectionCreate={onScenarioConnectionCreate}
+              onScenarioNodeMove={onScenarioNodeMove}
               onHiddenCategoriesChange={(hidden) => {
                 setTypeFilter({ modelId: model.id, hidden });
                 setHighlight(null);
@@ -314,6 +339,10 @@ export function ArchitecturePresentation({
               hideKindSelector={hideKindSelector}
               impactHighlight={impactHighlight}
               onSelect={handleSelect}
+              scenarioEditing={scenarioEditing}
+              onScenarioConnectionCreate={onScenarioConnectionCreate}
+              scenarioLayout={scenarioLayout}
+              onScenarioNodeMove={onScenarioNodeMove}
               onSelectSequence={(id, seqCtx) => {
                 setHighlight(null);
                 setDrilledSourceEdgeId(null);
@@ -328,7 +357,45 @@ export function ArchitecturePresentation({
           onClose={closeInspector}
           label={connection && !selectedId ? "Connection details" : "Architecture Inspector · 3E"}
         >
-          {connection && !selectedId && (
+          {selectedTeachingRelationship && (
+            <aside className="space-y-3 rounded-xl border bg-card p-3">
+              <div>
+                <p className="text-sm font-semibold">Teaching relationship</p>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {displayModel.elements.find((element) => element.id === selectedTeachingRelationship.from)?.name ?? selectedTeachingRelationship.from}
+                  {" → "}
+                  {displayModel.elements.find((element) => element.id === selectedTeachingRelationship.to)?.name ?? selectedTeachingRelationship.to}
+                </p>
+              </div>
+              <label className="block space-y-1.5 text-sm font-medium">
+                <span>Relationship label</span>
+                <input
+                  className="h-9 w-full rounded-md border bg-background px-2.5 text-sm"
+                  value={String(selectedTeachingRelationship.properties?.["label"] ?? "")}
+                  onChange={(event) =>
+                    onScenarioRelationshipLabelChange?.(
+                      selectedTeachingRelationship.id.replace(/^teaching:/, ""),
+                      event.target.value,
+                    )
+                  }
+                />
+              </label>
+              <button
+                type="button"
+                className="inline-flex items-center text-xs font-medium text-destructive hover:underline"
+                onClick={() => {
+                  onScenarioRelationshipDelete?.(
+                    selectedTeachingRelationship.id.replace(/^teaching:/, ""),
+                  );
+                  onSelect(null);
+                }}
+              >
+                <Trash2 className="mr-1 size-3.5" />
+                Delete teaching relationship
+              </button>
+            </aside>
+          )}
+          {!selectedTeachingRelationship && connection && !selectedId && (
             <ConnectionDetailsPanel
               key={connection.key}
               docked={dockOpen}
@@ -346,7 +413,7 @@ export function ArchitecturePresentation({
               }}
             />
           )}
-          {selectedId && (
+          {!selectedTeachingRelationship && selectedId && (
             <SelectionThreeE
               docked={dockOpen}
               projectId={displayModel.projectId}
@@ -394,6 +461,7 @@ export function ArchitecturePresentation({
 export function ArchitecturePresentationWithLecturerOverrides(
   props: Omit<ArchitecturePresentationProps, "lecturerOverrides">,
 ) {
+  const api = useApi();
   const saved = useApiQuery("architectureDocument", {
     modelId: props.model.id,
     viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
@@ -402,19 +470,105 @@ export function ArchitecturePresentationWithLecturerOverrides(
     modelId: props.model.id,
     viewId: TEACHING_SCENARIO_VIEW,
   });
+  const [scenario, setScenario] = useState(() => parseTeachingScenario(undefined));
+  const [scenarioDirty, setScenarioDirty] = useState(false);
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const savingRef = useRef(false);
+  const onScenarioSaveState = props.onScenarioSaveState;
   const lecturerOverrides = useMemo(
     () => parseLecturerArchitectureOverrides(saved.data?.xml),
     [saved.data?.xml],
   );
   const scenarioModel = useMemo(
-    () => withTeachingScenario(props.model, parseTeachingScenario(savedScenario.data?.xml)),
-    [props.model, savedScenario.data?.xml],
+    () => withTeachingScenario(props.model, scenario),
+    [props.model, scenario],
   );
+  useEffect(() => {
+    if (!savedScenario.data || scenarioDirty) return;
+    setScenario(parseTeachingScenario(savedScenario.data.xml));
+  }, [savedScenario.data, scenarioDirty]);
+  const persistScenario = useCallback(async () => {
+    if (!savedScenario.data || savingRef.current || !scenarioDirty) return;
+    savingRef.current = true;
+    onScenarioSaveState?.("saving");
+    try {
+      await api.execute("saveArchitectureDocument", {
+        modelId: props.model.id,
+        viewId: TEACHING_SCENARIO_VIEW,
+        expectedRevision: savedScenario.data.revision,
+        xml: serializeTeachingScenario(scenario),
+      });
+      setScenarioDirty(false);
+      onScenarioSaveState?.("saved");
+      void savedScenario.refetch();
+    } catch {
+      onScenarioSaveState?.("error");
+    } finally {
+      savingRef.current = false;
+    }
+  }, [api, onScenarioSaveState, props.model.id, savedScenario, scenario, scenarioDirty]);
+  const addScenarioRelationship = useCallback(
+    (from: string, to: string) => {
+      if (from === to || scenario.relationships.some((item) => item.from === from && item.to === to)) return;
+      setScenario((current) => ({
+        ...current,
+        relationships: [
+          ...current.relationships,
+          {
+            id: crypto.randomUUID(),
+            from,
+            to,
+            label: "Teaching relationship",
+            order: current.relationships.length + 1,
+          },
+        ],
+      }));
+      setScenarioDirty(true);
+    },
+    [scenario.relationships],
+  );
+  useEffect(() => {
+    if (!scenarioDirty) return;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => void persistScenario(), 850);
+    return () => {
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    };
+  }, [persistScenario, scenarioDirty]);
   return (
     <ArchitecturePresentation
       {...props}
       model={scenarioModel}
       lecturerOverrides={lecturerOverrides}
+      scenarioEditing={props.scenarioEditing}
+      onScenarioConnectionCreate={addScenarioRelationship}
+      scenarioLayout={scenario.layout}
+      onScenarioNodeMove={(nodeId, position) => {
+        setScenario((current) => ({
+          ...current,
+          layout: { ...current.layout, [nodeId]: position },
+        }));
+        setScenarioDirty(true);
+      }}
+      onScenarioRelationshipLabelChange={(id, label) => {
+        setScenario((current) => ({
+          ...current,
+          relationships: current.relationships.map((relationship) =>
+            relationship.id === id ? { ...relationship, label } : relationship,
+          ),
+        }));
+        setScenarioDirty(true);
+      }}
+      onScenarioRelationshipDelete={(id) => {
+        setScenario((current) => ({
+          ...current,
+          relationships: current.relationships
+            .filter((relationship) => relationship.id !== id)
+            .map((relationship, index) => ({ ...relationship, order: index + 1 })),
+        }));
+        setScenarioDirty(true);
+      }}
+      onScenarioSaveState={onScenarioSaveState}
     />
   );
 }

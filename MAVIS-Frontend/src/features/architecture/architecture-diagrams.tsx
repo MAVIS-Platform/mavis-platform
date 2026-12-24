@@ -83,6 +83,8 @@ export function ArchitectureDiagrams({
   impactHighlight,
   scenarioEditing = false,
   onScenarioConnectionCreate,
+  scenarioLayout,
+  onScenarioNodeMove,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -100,6 +102,8 @@ export function ArchitectureDiagrams({
   impactHighlight?: ImpactHighlight | null | undefined;
   scenarioEditing?: boolean;
   onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
+  scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
+  onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
 }) {
   const { locale, t } = useLocale();
   const searchParams = useSearchParams();
@@ -565,6 +569,8 @@ export function ArchitectureDiagrams({
               onSelect={resolveCanvasSelect}
               scenarioEditing={scenarioEditing}
               onScenarioConnectionCreate={onScenarioConnectionCreate}
+              scenarioLayout={scenarioLayout}
+              onScenarioNodeMove={onScenarioNodeMove}
               scenarioRelationships={scenarioRelationships}
               onDoubleClickNode={
                 kind === "CONTAINER"
