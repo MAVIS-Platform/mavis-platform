@@ -306,8 +306,13 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 var memory = service == "mavis-collector" ? Math.Clamp(definition.Profile.CollectorMemoryMiB, 64, 512) : definition.Profile.MemoryMiB;
                 var cpus = service == "mavis-collector" ? Math.Clamp(double.IsFinite(definition.Profile.CollectorCpus) ? definition.Profile.CollectorCpus : 1.0, 0.1, 2.0) : definition.Profile.Cpus;
                 var pids = service == "mavis-collector" ? 64 : 256;
+                // Infrastructure services (!Applications) explicitly receive read_only=false in ComposeOverrideBuilder
+                // so postgres/redis/kafka-native can initialize their data/config dirs under runc; application services
+                // and mavis-collector remain read-only under runc.
+                var isInfraService = service != "mavis-collector" && !definition.Profile.Applications.ContainsKey(service);
                 var workloadUsesKernelSandbox = service != "mavis-collector" && ComposeOverrideBuilder.IsKernelSandboxedRuntime(IsolationRuntime);
-                var expectReadonlyRootfs = service == "mavis-collector" || !(workloadUsesKernelSandbox && writableRootfsUnderKernelSandbox);
+                var expectReadonlyRootfs = service == "mavis-collector"
+                    || (!isInfraService && !(workloadUsesKernelSandbox && writableRootfsUnderKernelSandbox));
                 if (settings.GetProperty("Privileged").GetBoolean() ||
                     (expectReadonlyRootfs && !settings.GetProperty("ReadonlyRootfs").GetBoolean()) ||
                     (workloadUsesKernelSandbox && (!settings.TryGetProperty("Runtime", out var actualRuntime) ||

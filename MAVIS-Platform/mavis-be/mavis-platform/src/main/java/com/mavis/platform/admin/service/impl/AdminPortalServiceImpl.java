@@ -50,6 +50,9 @@ public class AdminPortalServiceImpl implements AdminPortalService {
     @Autowired(required = false)
     private AssignmentRepository assignmentRepository;
 
+    @Autowired(required = false)
+    private com.mavis.platform.security.jwt.RefreshSessionService refreshSessionService;
+
     private static final Set<String> ALLOWED_STATUSES = Set.of("ACTIVE", "LOCKED", "PENDING_VERIFICATION");
 
     @Override
@@ -214,6 +217,10 @@ public class AdminPortalServiceImpl implements AdminPortalService {
         PasswordEncoder encoder = passwordEncoder != null ? passwordEncoder : new BCryptPasswordEncoder();
         user.setPasswordHash(encoder.encode(newPassword));
         user = userRepository.save(user);
+
+        if (refreshSessionService != null) {
+            refreshSessionService.revokeAllForUser(userId);
+        }
 
         // Ghi AuditLog theo BR-65; never include the password (raw or hashed) in details.
         auditLogService.recordAuditLog(

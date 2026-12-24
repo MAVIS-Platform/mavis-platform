@@ -283,6 +283,7 @@ export const publicErrors = {
   ADMIN_SELF_DEMOTE_FORBIDDEN: "You cannot remove admin permissions from your own account.",
   ADMIN_INVALID_ROLE: "Invalid role. Choose Student, Lecturer, or System Admin.",
   ADMIN_INVALID_STATUS: "Invalid status. Choose Active, Locked, or Pending Verification.",
+  ADMIN_INVALID_PASSWORD: "Password must be between 6 and 100 characters.",
   ADMIN_USER_NOT_FOUND: "This user account could not be found. Refresh the list.",
   RUNTIME_PROFILE_NOT_FOUND: "This execution profile could not be found. Refresh and retry.",
   RUNTIME_PROFILE_BOUNDS_INVALID: "Limits must stay within Memory 64–2048 MiB, CPU 0.01–4 cores, Timeout 1–300s.",

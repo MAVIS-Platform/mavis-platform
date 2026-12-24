@@ -553,6 +553,56 @@ public sealed class RuntimeLifecycleTests
     }
 
     [Fact]
+    public async Task RuncAllowsWritableRootfsForInfraServicesDuringSessionVerification()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-runc-infra-ok-" + Guid.NewGuid().ToString("N"));
+        var digest = new string('d', 64);
+        var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+            new Dictionary<string, RuntimeServiceProfile> { ["api"] = new("passthrough", 8080) },
+            ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+        var definition = new RuntimeRunDefinition("s", "m", "snapshot", "profile",
+            $"services:\n  api:\n    image: sha256:{digest}\n  sandbox-kafka:\n    image: sha256:{digest}", profile,
+            new("s", [new("health", "api", "GET", "/health", 200)]),
+            new Dictionary<string, string>(), "config", "scenario");
+        var docker = new RuntimesMockDocker("{\"runc\":{\"path\":\"runc\"}}", hostConfigRuntime: "runc",
+            imageId: "sha256:" + digest, includeInfraKafka: true);
+        try
+        {
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker, ociRuntime: "runc");
+            var result = await RuntimeSessionLifecycle.RunAsync(session, 30);
+            Assert.True(session.SandboxEnforcementConfirmed);
+            Assert.DoesNotContain("SANDBOX_ENFORCEMENT_UNCONFIRMED", result.Diagnostics);
+            Assert.Equal("Confirmed", result.CleanupStatus);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
+    public async Task RuncStillRejectsWritableRootfsForAppServices()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "mavis-runc-app-ro-" + Guid.NewGuid().ToString("N"));
+        var digest = new string('d', 64);
+        var profile = new RunnerExecutionProfile("collector@sha256:" + digest, "mavis-agents-v1",
+            new Dictionary<string, RuntimeServiceProfile> { ["api"] = new("passthrough", 8080) },
+            ApprovedForLocalPoc: true, ScenarioRunnerImage: "sha256:" + digest);
+        var definition = new RuntimeRunDefinition("s", "m", "snapshot", "profile",
+            $"services:\n  api:\n    image: sha256:{digest}", profile,
+            new("s", [new("health", "api", "GET", "/health", 200)]),
+            new Dictionary<string, string>(), "config", "scenario");
+        var docker = new RuntimesMockDocker("{\"runc\":{\"path\":\"runc\"}}", hostConfigRuntime: "runc",
+            imageId: "sha256:" + digest, forceWritableApp: true);
+        try
+        {
+            var session = new DockerComposeSession(definition, root, "receivers: {}", docker, ociRuntime: "runc");
+            var result = await RuntimeSessionLifecycle.RunAsync(session, 30);
+            Assert.Equal("Failed", result.ExecutionStatus);
+            Assert.Contains("SANDBOX_ENFORCEMENT_UNCONFIRMED", result.Diagnostics);
+            Assert.Equal("Confirmed", result.CleanupStatus);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public async Task ExplicitRunscFailsWithOciRuntimeUnavailableWhenDaemonLacksGvisor()
     {
         var root = Path.Combine(Path.GetTempPath(), "mavis-gvisor-missing-" + Guid.NewGuid().ToString("N"));
@@ -719,10 +769,11 @@ public sealed class RuntimeLifecycleTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, recursive: true); }
     }
 
-    private sealed class RuntimesMockDocker(string runtimesJson, string hostConfigRuntime, string? imageId = null, bool blockComposeUpUntilCancelled = false) : IDockerCommands
+    private sealed class RuntimesMockDocker(string runtimesJson, string hostConfigRuntime, string? imageId = null, bool blockComposeUpUntilCancelled = false, bool includeInfraKafka = false, bool forceWritableApp = false) : IDockerCommands
     {
         private readonly string _appId = new('1', 64);
         private readonly string _collectorId = new('2', 64);
+        private readonly string _kafkaId = new('3', 64);
         private readonly string _image = imageId ?? "sha256:" + new string('f', 64);
         public async Task<DockerCommandResult> RunAsync(IReadOnlyList<string> args, string workingDirectory, int timeoutSeconds, CancellationToken ct)
         {
@@ -735,12 +786,21 @@ public sealed class RuntimeLifecycleTests
                 return new DockerCommandResult(0, "", "");
             }
             if (args[0] == "compose" && args.Contains("ps") && args.Contains("--quiet"))
-                return new DockerCommandResult(0, (args.Contains("mavis-collector") ? _collectorId : _appId) + "\n", "");
+            {
+                var qid = args.Contains("mavis-collector") ? _collectorId : args.Contains("sandbox-kafka") ? _kafkaId : _appId;
+                return new DockerCommandResult(0, qid + "\n", "");
+            }
             if (args[0] == "compose" && args.Contains("ps") && args.Contains("--format"))
             {
                 if (args.Contains("{{.Service}}|{{.ID}}"))
-                    return new DockerCommandResult(0, $"api|{_appId}\nmavis-collector|{_collectorId}\n", "");
-                return new DockerCommandResult(0, $"api|{_appId}|running\n", "");
+                    return new DockerCommandResult(0,
+                        includeInfraKafka
+                            ? $"api|{_appId}\nsandbox-kafka|{_kafkaId}\nmavis-collector|{_collectorId}\n"
+                            : $"api|{_appId}\nmavis-collector|{_collectorId}\n", "");
+                return new DockerCommandResult(0,
+                    includeInfraKafka
+                        ? $"api|{_appId}|running\nsandbox-kafka|{_kafkaId}|running\n"
+                        : $"api|{_appId}|running\n", "");
             }
             if (args[0] == "compose" && args.Contains("down")) return new DockerCommandResult(0, "", "");
             if (args[0] == "inspect" && args.Contains("{{.Id}}|{{.Image}}|{{json .HostConfig}}"))
@@ -748,10 +808,14 @@ public sealed class RuntimeLifecycleTests
                 var lines = args.Skip(3).Select(id =>
                 {
                     var isCollector = id == _collectorId;
+                    var isKafka = includeInfraKafka && id == _kafkaId;
                     var mem = 256 * 1024L * 1024L;
                     var pids = isCollector ? 64 : 256;
-                    var ro = !isCollector && hostConfigRuntime == "runsc" ? "false" : "true";
-                    return $"{id}|{_image}|{{\"Privileged\":false,\"ReadonlyRootfs\":{ro},\"Runtime\":\"{hostConfigRuntime}\",\"Memory\":{mem},\"NanoCpus\":1000000000,\"PidsLimit\":{pids},\"CapDrop\":[\"ALL\"],\"SecurityOpt\":[\"no-new-privileges:true\"]}}";
+                    var ro = isKafka || (forceWritableApp && !isCollector)
+                        ? "false"
+                        : (!isCollector && hostConfigRuntime == "runsc" ? "false" : "true");
+                    var capAdd = isKafka ? ",\"CapAdd\":[\"SETUID\",\"SETGID\",\"CHOWN\",\"FOWNER\",\"DAC_OVERRIDE\"]" : "";
+                    return $"{id}|{_image}|{{\"Privileged\":false,\"ReadonlyRootfs\":{ro},\"Runtime\":\"{hostConfigRuntime}\",\"Memory\":{mem},\"NanoCpus\":1000000000,\"PidsLimit\":{pids},\"CapDrop\":[\"ALL\"]{capAdd},\"SecurityOpt\":[\"no-new-privileges:true\"]}}";
                 });
                 return new DockerCommandResult(0, string.Join("\n", lines) + "\n", "");
             }
@@ -759,11 +823,15 @@ public sealed class RuntimeLifecycleTests
             if (args[0] == "inspect" && args.Contains("{{json .HostConfig}}"))
             {
                 var isCollector = args.Contains(_collectorId);
+                var isKafka = includeInfraKafka && args.Contains(_kafkaId);
                 var mem = 256 * 1024L * 1024L;
                 var pids = isCollector ? 64 : 256;
-                var ro = !isCollector && hostConfigRuntime == "runsc" ? "false" : "true";
+                var ro = isKafka || (forceWritableApp && !isCollector)
+                    ? "false"
+                    : (!isCollector && hostConfigRuntime == "runsc" ? "false" : "true");
+                var capAdd = isKafka ? ",\"CapAdd\":[\"SETUID\",\"SETGID\",\"CHOWN\",\"FOWNER\",\"DAC_OVERRIDE\"]" : "";
                 return new DockerCommandResult(0,
-                    $"{{\"Privileged\":false,\"ReadonlyRootfs\":{ro},\"Runtime\":\"{hostConfigRuntime}\",\"Memory\":{mem},\"NanoCpus\":1000000000,\"PidsLimit\":{pids},\"CapDrop\":[\"ALL\"],\"SecurityOpt\":[\"no-new-privileges:true\"]}}", "");
+                    $"{{\"Privileged\":false,\"ReadonlyRootfs\":{ro},\"Runtime\":\"{hostConfigRuntime}\",\"Memory\":{mem},\"NanoCpus\":1000000000,\"PidsLimit\":{pids},\"CapDrop\":[\"ALL\"]{capAdd},\"SecurityOpt\":[\"no-new-privileges:true\"]}}", "");
             }
             if (args[0] == "network" && args[1] == "inspect") return new DockerCommandResult(0, "true\n", "");
             return new DockerCommandResult(0, "", "");

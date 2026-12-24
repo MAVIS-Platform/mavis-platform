@@ -365,4 +365,17 @@ class AdminPortalServiceImplTest {
         verify(userRepository, never()).save(any());
         verify(auditLogService, never()).recordAuditLog(any(), any(), any(), any());
     }
+
+    @Test
+    @DisplayName("Đặt mật khẩu mới thu hồi toàn bộ phiên refresh đang hoạt động của người dùng")
+    void setUserPassword_RevokesExistingRefreshSessions() {
+        var refreshSessions = mock(com.mavis.platform.security.jwt.RefreshSessionService.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(adminPortalService, "refreshSessionService", refreshSessions);
+        when(userRepository.findById(userId)).thenReturn(Optional.of(user));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        adminPortalService.setUserPassword(userId, "NewPass123456");
+
+        verify(refreshSessions).revokeAllForUser(userId);
+    }
 }

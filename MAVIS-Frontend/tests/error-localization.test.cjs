@@ -427,3 +427,39 @@ test("C6.1 & C6.2: Admin index, oversight, reactive forms, no-traceId-on-4xx acr
     /useApiMutation\("publishReference",\s*\{\s*suppressToast:\s*true\s*\}\)/,
   );
 });
+
+test("Post-0d62eee5 regression guards: ADMIN_INVALID_PASSWORD, runnerMode formatting, and Studio VI/EN tooltip polish", () => {
+  const apiErrorSrc = fs.readFileSync(path.join(root, "src/lib/errors/api-error.ts"), "utf8");
+  const errorMessagesSrc = fs.readFileSync(path.join(root, "src/lib/errors/error-messages.ts"), "utf8");
+  assert.match(apiErrorSrc, /ADMIN_INVALID_PASSWORD:\s*"Password must be between 6 and 100 characters\."/);
+  assert.match(errorMessagesSrc, /ADMIN_INVALID_PASSWORD:\s*\{[\s\S]*vi:\s*"Mật khẩu phải từ 6 đến 100 ký tự\."/);
+  assert.doesNotMatch(errorMessagesSrc.slice(errorMessagesSrc.indexOf("ADMIN_INVALID_PASSWORD"), errorMessagesSrc.indexOf("ADMIN_USER_NOT_FOUND")), /req-/);
+
+  const opsSrc = fs.readFileSync(path.join(root, "src/features/administration/operations.tsx"), "utf8");
+  assert.match(opsSrc, /function formatRunnerModeLabel\(/);
+  assert.doesNotMatch(opsSrc, /\{rt\.runnerMode\}/);
+  assert.doesNotMatch(opsSrc, /\$\{rt\.runnerMode\}/);
+
+  const legendSrc = fs.readFileSync(path.join(root, "src/features/runtime/studio-provenance-legend.tsx"), "utf8");
+  assert.match(legendSrc, /closeLabel\?:\s*string/);
+  assert.match(legendSrc, /aria-label=\{closeLabel \?\? "Close"\}/);
+
+  const obsSrc = fs.readFileSync(path.join(root, "src/features/runtime/studio-observability.tsx"), "utf8");
+  assert.match(obsSrc, /closeLabel=\{t\("Close",\s*"Đóng"\)\}/);
+  assert.match(obsSrc, /\{t\("Tilt up",\s*"Nâng góc"\)\}/);
+  assert.match(obsSrc, /\{t\("Tilt down",\s*"Hạ góc"\)\}/);
+  assert.match(obsSrc, /\{t\("Rotate left",\s*"Xoay trái"\)\}/);
+  assert.match(obsSrc, /\{t\("Rotate right",\s*"Xoay phải"\)\}/);
+  assert.match(obsSrc, /\{t\("Isometric",\s*"Góc chuẩn"\)\}/);
+
+  const stageSrc = fs.readFileSync(path.join(root, "src/features/runtime/studio-three-stage.tsx"), "utf8");
+  assert.match(stageSrc, /onClose=\{clearEdgeHover\}/);
+  assert.match(stageSrc, /closeLabel=\{t\("Close",\s*"Đóng"\)\}/);
+  assert.match(stageSrc, /event\.key === "Escape"/);
+  assert.match(stageSrc, /onWheel=\{\(\) => clearEdgeHover\(\)\}/);
+
+  const standaloneSrc = fs.readFileSync(path.join(root, "src/features/runtime/standalone-studio-live.tsx"), "utf8");
+  assert.match(standaloneSrc, /t\("Full",\s*"Đầy"\)/);
+  assert.match(standaloneSrc, /t\("Slots",\s*"Slot"\)/);
+  assert.match(standaloneSrc, /t\(" · queue full",\s*" · hàng chờ đầy"\)/);
+});

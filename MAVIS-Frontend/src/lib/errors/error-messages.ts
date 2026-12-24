@@ -1069,6 +1069,10 @@ export const ERROR_CODE_MESSAGES: Record<PublicErrorCode, LocalizedErrorEntry> =
     vi: "Trạng thái không hợp lệ. Chọn Hoạt động, Bị khóa hoặc Chờ xác minh.",
     en: publicErrors.ADMIN_INVALID_STATUS,
   },
+  ADMIN_INVALID_PASSWORD: {
+    vi: "Mật khẩu phải từ 6 đến 100 ký tự.",
+    en: publicErrors.ADMIN_INVALID_PASSWORD,
+  },
   ADMIN_USER_NOT_FOUND: {
     vi: "Không tìm thấy tài khoản người dùng này. Tải lại danh sách.",
     en: publicErrors.ADMIN_USER_NOT_FOUND,

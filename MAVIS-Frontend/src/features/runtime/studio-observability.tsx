@@ -2821,14 +2821,14 @@ export const StudioObservability = memo(function StudioObservability({
                 variant="outline"
                 onClick={() => setCamera((value) => ({ ...value, yaw: value.yaw - 0.2 }))}
               >
-                {t("Rotate left")}
+                {t("Rotate left", "Xoay trái")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() => setCamera((value) => ({ ...value, yaw: value.yaw + 0.2 }))}
               >
-                {t("Rotate right")}
+                {t("Rotate right", "Xoay phải")}
               </Button>
               <Button
                 size="sm"
@@ -2837,7 +2837,7 @@ export const StudioObservability = memo(function StudioObservability({
                   setCamera((value) => ({ ...value, pitch: Math.min(PITCH_MAX, value.pitch + 0.14) }))
                 }
               >
-                {t("Tilt up")}
+                {t("Tilt up", "Nâng góc")}
               </Button>
               <Button
                 size="sm"
@@ -2846,14 +2846,14 @@ export const StudioObservability = memo(function StudioObservability({
                   setCamera((value) => ({ ...value, pitch: Math.max(PITCH_MIN, value.pitch - 0.14) }))
                 }
               >
-                {t("Tilt down")}
+                {t("Tilt down", "Hạ góc")}
               </Button>
               <Button
                 size="sm"
                 variant="outline"
                 onClick={() => setCamera(DEFAULT_3D_CAMERA)}
               >
-                {t("Isometric")}
+                {t("Isometric", "Góc chuẩn")}
               </Button>
               <Button
                 size="sm"
@@ -4451,6 +4451,7 @@ export const StudioObservability = memo(function StudioObservability({
               evidence={edgeTooltip.evidence}
               isLight={isLight}
               onClose={() => hideEdgeTooltip()}
+              closeLabel={t("Close", "Đóng")}
               style={{ position: "absolute", left: clamped.left, top: clamped.top }}
             />
           );

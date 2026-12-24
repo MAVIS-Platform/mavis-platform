@@ -208,6 +208,7 @@ export type StudioEdgeEvidenceTooltipProps = {
   className?: string | undefined;
   style?: CSSProperties | undefined;
   onClose?: (() => void) | undefined;
+  closeLabel?: string | undefined;
 };
 
 /**
@@ -221,6 +222,7 @@ export function StudioEdgeEvidenceTooltip({
   className = "",
   style,
   onClose,
+  closeLabel,
 }: StudioEdgeEvidenceTooltipProps) {
   const accent = provenanceColor(evidence.kind, isLight);
   const subtle = isLight ? "text-slate-600" : "text-slate-300";
@@ -240,7 +242,7 @@ export function StudioEdgeEvidenceTooltip({
       {onClose && (
         <button
           type="button"
-          aria-label="Close"
+          aria-label={closeLabel ?? "Close"}
           onClick={(event) => { event.stopPropagation(); onClose(); }}
           className="pointer-events-auto absolute right-1 top-1 inline-flex size-5 items-center justify-center rounded text-current opacity-60 transition-opacity hover:opacity-100"
         >

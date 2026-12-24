@@ -3033,6 +3033,17 @@ export const StudioThreeStage = memo(function StudioThreeStage({
   const hoveredServiceRef = useRef<string | null>(null);
   const [edgeHover, setEdgeHover] = useState<{ edgeId: string; x: number; y: number } | null>(null);
   const edgeHoverIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!edgeHover) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        edgeHoverIdRef.current = null;
+        setEdgeHover(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [edgeHover]);
   const lastSceneSigRef = useRef("");
   const labelsDirtyRef = useRef(true);
   const [isDragging, setIsDragging] = useState(false);
@@ -5107,6 +5118,7 @@ export const StudioThreeStage = memo(function StudioThreeStage({
       <div
         ref={containerRef}
         data-no-translate
+        onWheel={() => clearEdgeHover()}
         className={`absolute inset-0 z-10 overflow-hidden transition-opacity duration-200 ${
           engineReady ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
@@ -5344,6 +5356,8 @@ export const StudioThreeStage = memo(function StudioThreeStage({
           evidence={hoveredEdgeEvidence}
           isLight={!STUDIO_STYLES[styleId].isDark}
           testId="studio-3d-edge-tooltip"
+          onClose={clearEdgeHover}
+          closeLabel={t("Close", "Đóng")}
           style={{
             position: "absolute",
             left: edgeTooltipPosition.left,

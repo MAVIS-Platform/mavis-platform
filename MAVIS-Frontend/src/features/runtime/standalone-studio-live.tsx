@@ -2603,7 +2603,7 @@ function StandaloneStudioContent() {
                 <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden xl:inline">{capacitySnapshotCopy.label}</span>
                 <span className="xl:hidden">
-                  {liveCapacitySnapshot.queuePosition ? `#${liveCapacitySnapshot.queuePosition}` : liveCapacitySnapshot.atCapacity ? "Full" : liveCapacitySnapshot.queuedSessions ?? "Slots"}
+                  {liveCapacitySnapshot.queuePosition ? `#${liveCapacitySnapshot.queuePosition}` : liveCapacitySnapshot.atCapacity ? t("Full", "Đầy") : liveCapacitySnapshot.queuedSessions ?? t("Slots", "Slot")}
                 </span>
               </summary>
               <div
@@ -2616,7 +2616,7 @@ function StandaloneStudioContent() {
                 {liveCapacitySnapshot.allocationMode && (
                   <p className="font-mono text-[10px] text-muted-foreground">
                     {liveCapacitySnapshot.allocationMode}
-                    {liveCapacitySnapshot.queueFull ? " · queue full" : ""}
+                    {liveCapacitySnapshot.queueFull ? t(" · queue full", " · hàng chờ đầy") : ""}
                   </p>
                 )}
               </div>

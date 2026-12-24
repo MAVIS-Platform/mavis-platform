@@ -38,6 +38,18 @@ import {
 import { ErrorState, RequestState } from "@/components/shared/request-state";
 import { ConfirmDialog, Pagination } from "@/components/shared/forms";
 
+function formatRunnerModeLabel(
+  mode: string | null | undefined,
+  t: (enText: string, viText?: string) => string,
+): string {
+  const norm = (mode ?? "").trim().toUpperCase();
+  if (norm === "REMOTE_WORKER") return t("Remote Runner Worker", "Worker Runner từ xa");
+  if (norm === "LOCAL_DOCKER") return t("Local Docker", "Docker nội bộ");
+  if (norm === "SIMULATED") return t("Simulated", "Mô phỏng");
+  if (!norm) return t("Standard", "Tiêu chuẩn");
+  return norm.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (ch) => ch.toUpperCase());
+}
+
 export function AdminToolbar({
   children,
   fetching,
@@ -680,8 +692,8 @@ export function SystemHealth() {
                               ? `${(rt.perUserRamMiB / 1024).toFixed(1)} GB`
                               : `${rt.perUserRamMiB} MB`
                           }/${t("user", "người")}`
-                        : `${t("Elastic (Uncapped)", "Co giãn (Không giới hạn)")} · ${rt.runnerMode}`
-                      : `${t("Mode", "Chế độ")}: ${rt.runnerMode} · OCI: ${rt.effectiveOciRuntime}`
+                        : `${t("Elastic (Uncapped)", "Co giãn (Không giới hạn)")} · ${formatRunnerModeLabel(rt.runnerMode, t)}`
+                      : `${t("Mode", "Chế độ")}: ${formatRunnerModeLabel(rt.runnerMode, t)} · OCI: ${rt.effectiveOciRuntime}`
                   }
                 />
                 <SummaryCard
@@ -732,7 +744,7 @@ export function SystemHealth() {
               </div>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
                 <span>
-                  {t("Mode", "Chế độ")}: <strong className="text-foreground">{rt.runnerMode}</strong> ({rt.effectiveOciRuntime})
+                  {t("Mode", "Chế độ")}: <strong className="text-foreground">{formatRunnerModeLabel(rt.runnerMode, t)}</strong> ({rt.effectiveOciRuntime})
                 </span>
                 {typeof rt.workerNodeCount === "number" && (
                   <span>
