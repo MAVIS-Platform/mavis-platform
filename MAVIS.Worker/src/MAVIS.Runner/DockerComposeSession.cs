@@ -876,11 +876,12 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             // Probe repeatedly during long retry windows: a single probe at window start can miss a
             // remote cancel that lands mid-window, and the delivery loop would then fail on timeout
             // instead of honoring the cancel. Slices stay short so cancel is observed promptly.
+            var probeInterval = TimeSpan.FromMilliseconds(150);
+            var probeTimeout = TimeSpan.FromSeconds(2);
             while (!waitCts.IsCancellationRequested)
             {
-                var probeSlice = TimeSpan.FromMilliseconds(100);
                 using var sliceCts = CancellationTokenSource.CreateLinkedTokenSource(waitCts.Token);
-                sliceCts.CancelAfter(probeSlice);
+                sliceCts.CancelAfter(probeTimeout);
                 var probeTask = studio.TryGetStudioCancelStatusAsync(definition.SessionId, ResourceProject, sliceCts.Token);
                 try
                 {
@@ -896,7 +897,7 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception) { }
                 if (waitCts.IsCancellationRequested) break;
-                try { await Task.Delay(probeSlice, waitCts.Token); }
+                try { await Task.Delay(probeInterval, waitCts.Token); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException) { break; }
             }
