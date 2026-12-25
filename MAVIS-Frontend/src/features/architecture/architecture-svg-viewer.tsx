@@ -1005,6 +1005,21 @@ export function ArchitectureSvgViewer({
   }, [fitToView, isOverlayFullscreen]);
 
   useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => fitToView());
+    });
+    observer.observe(viewport);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
+  }, [fitToView]);
+
+  useEffect(() => {
     if (!isOverlayFullscreen || typeof window === "undefined") return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -1093,7 +1108,6 @@ export function ArchitectureSvgViewer({
   }
 
   const isFullscreen = isOverlayFullscreen;
-  const inlineHeight = Math.max(360, Math.min(640, Math.round(parsed.vbH + 56)));
   const edgeStrokeDefault = isDark ? "#7c8fa8" : "#475569";
   const edgeStrokeSelected = isDark ? "#38bdf8" : "#2563eb";
   const dotColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(100, 116, 139, 0.28)";
@@ -1105,30 +1119,9 @@ export function ArchitectureSvgViewer({
       className={
         isFullscreen
           ? "fixed inset-0 z-[120] flex h-screen w-screen flex-col overflow-hidden bg-background"
-          : "flex flex-col overflow-hidden bg-background"
+          : "flex h-full min-h-[360px] min-w-0 flex-col overflow-hidden bg-transparent"
       }
     >
-      {/* Compact Blueprint Header & Unified Circular Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-300/90 bg-white/95 px-4 py-2 text-xs dark:border-border/60 dark:bg-muted/15">
-        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-          {parsed.title && (
-            <span className="font-semibold text-slate-900 dark:text-foreground">{parsed.title}</span>
-          )}
-          {cleanScopeMeta && (
-            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium tabular-nums text-slate-600 dark:border-border/60 dark:bg-muted/60 dark:text-muted-foreground">
-              {cleanScopeMeta}
-            </span>
-          )}
-        </div>
-        <DiagramViewportToolbar
-          onZoomIn={() => zoomAtPoint(1.2)}
-          onZoomOut={() => zoomAtPoint(1 / 1.2)}
-          onFit={fitToView}
-          onToggleFullscreen={() => void toggleFullscreen()}
-          fullscreen={isFullscreen}
-        />
-      </div>
-
       {/* Drafting Canvas with Pan & Center/Cursor Zoom */}
       <div
         ref={viewportRef}
@@ -1187,14 +1180,26 @@ export function ArchitectureSvgViewer({
             event.stopPropagation();
           }
         }}
-        className={`relative w-full overflow-hidden ${isFullscreen ? "min-h-0 flex-1" : ""} ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
+        className={`relative min-h-[360px] w-full flex-1 overflow-hidden ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
         style={{
-          height: isFullscreen ? undefined : inlineHeight,
-          backgroundColor: isDark ? "#080d17" : "#e8eef5",
+          backgroundColor: isDark ? "#080d17" : "#FAFBFC",
           backgroundImage: `radial-gradient(${dotColor} 1px, transparent 1px)`,
           backgroundSize: "18px 18px",
         }}
       >
+        <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[min(70%,520px)] items-center gap-2 rounded-lg border border-border/70 bg-background/90 px-3 py-1.5 text-xs shadow-sm backdrop-blur">
+          {parsed.title && <span className="truncate font-semibold text-foreground">{parsed.title}</span>}
+          {cleanScopeMeta && <span className="shrink-0 text-muted-foreground">{cleanScopeMeta}</span>}
+        </div>
+        <div className="absolute right-3 top-3 z-10 rounded-xl border border-border/70 bg-background/90 p-1.5 shadow-sm backdrop-blur">
+          <DiagramViewportToolbar
+            onZoomIn={() => zoomAtPoint(1.2)}
+            onZoomOut={() => zoomAtPoint(1 / 1.2)}
+            onFit={fitToView}
+            onToggleFullscreen={() => void toggleFullscreen()}
+            fullscreen={isFullscreen}
+          />
+        </div>
         <svg
           width={parsed.vbW}
           height={parsed.vbH}
@@ -1375,7 +1380,9 @@ export function ArchitectureSvgViewer({
                   : 0.38
                 : isFocusedEdge
                   ? 1
-                  : 0.28;
+                  : effectiveFocusFilter?.active
+                    ? 0.28
+                    : 0.72;
               return (
                 <g
                   key={edge.id}
@@ -1565,7 +1572,9 @@ export function ArchitectureSvgViewer({
                     : 0.38
                   : isFocusedNode
                     ? 1
-                    : 0.28;
+                    : effectiveFocusFilter?.active
+                      ? 0.28
+                      : 1;
                 const showFocusHalo = Boolean(
                   !hasImpactHighlight && effectiveFocusFilter?.active && isFocusedNode && !isSelected,
                 );

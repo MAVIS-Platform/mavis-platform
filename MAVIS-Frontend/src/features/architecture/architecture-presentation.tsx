@@ -258,6 +258,8 @@ export function ArchitecturePresentation({
         className={
           dockOpen
             ? "relative flex min-w-0 flex-row gap-2"
+            : guidedStatic
+              ? "relative flex h-full min-h-0 min-w-0 flex-col"
             : selectedId || connection
               ? "grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(380px,440px)] 2xl:grid-cols-[minmax(0,1fr)_480px]"
               : "min-w-0"
@@ -267,6 +269,8 @@ export function ArchitecturePresentation({
           className={
             dockOpen
               ? `min-h-0 min-w-0 flex-1 ${mode === "diagram" ? "overflow-y-auto overscroll-contain" : "overflow-hidden"}`
+              : guidedStatic
+                ? "min-h-0 min-w-0 flex-1 overflow-hidden"
               : "min-w-0"
           }
         >
@@ -282,7 +286,8 @@ export function ArchitecturePresentation({
           {mode === "graph" ? (
             <DependencyNetwork
               key={displayModel.id}
-              fillHeight={dockOpen}
+              fillHeight={dockOpen || guidedStatic}
+              guidedStatic={guidedStatic}
               model={displayModel}
               selectedId={activeRelationshipId}
               onSelect={(id) => {

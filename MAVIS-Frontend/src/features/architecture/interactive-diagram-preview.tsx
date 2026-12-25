@@ -411,7 +411,7 @@ export function InteractiveDiagramPreview({
                 ))}
               </div>
             </div>
-            <div className="h-full min-h-0 overflow-auto pt-16" aria-label={t("Interactive diagram", "Sơ đồ tương tác")}>
+            <div className="h-full min-h-0 overflow-hidden pt-16" aria-label={t("Interactive diagram", "Sơ đồ tương tác")}>
               <ArchitecturePresentationWithLecturerOverrides
                 model={model.data}
                 selectedId={selectedId}

@@ -376,14 +376,14 @@ export function ArchitectureDiagrams({
   return (
     <section
       aria-label="Architecture diagrams"
-      className={guidedStatic ? "min-w-0" : "min-w-0 space-y-2.5"}
+      className={guidedStatic ? "flex h-full min-h-0 min-w-0 flex-col" : "min-w-0 space-y-2.5"}
     >
       {(!hideKindSelector || showServiceSelect || showServiceScopeSelect) && (
         <div
           data-tour="diagram-type-bar"
           className={
             guidedStatic
-              ? "flex flex-wrap items-end gap-3 border-b border-border/60 bg-muted/15 px-4 py-2.5"
+              ? "flex flex-wrap items-end gap-3 border-b border-border/60 bg-background/90 px-3 py-2 backdrop-blur"
               : "flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3"
           }
         >
@@ -399,36 +399,22 @@ export function ArchitectureDiagrams({
           )}
           {showServiceSelect &&
             (guidedStatic ? (
-              <div
-                className="flex flex-wrap items-center gap-1.5"
-                role="group"
-                aria-label={t("Service filter (C3 Component)", "Chọn Service để xem C3 Component")}
-              >
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={resolvedService === "ALL" ? "default" : "outline"}
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => updateService("ALL")}
-                >
-                  {t(`All Services (${containers.length})`, `Tổng quan (${containers.length} Services)`)}
-                </Button>
-                {containers.map((node) => {
-                  const active = resolvedService === node.id;
-                  return (
-                    <Button
-                      key={node.id}
-                      type="button"
-                      size="sm"
-                      variant={active ? "default" : "outline"}
-                      className="h-7 px-2.5 text-xs"
-                      onClick={() => updateService(node.id)}
-                    >
-                      {node.name}
-                      <span className="ml-1 text-[10px] opacity-75">({node.count})</span>
-                    </Button>
-                  );
-                })}
+              <div className="w-full max-w-sm">
+                <SelectField
+                  label={t("Scope", "Phạm vi")}
+                  value={resolvedService}
+                  onChange={updateService}
+                  options={[
+                    {
+                      value: "ALL",
+                      label: t(`All services (${containers.length})`, `Tất cả Service (${containers.length})`),
+                    },
+                    ...containers.map((node) => ({
+                      value: node.id,
+                      label: `${node.name} · ${node.count} ${t("components", "component")}`,
+                    })),
+                  ]}
+                />
               </div>
             ) : (
               <div className="w-full sm:w-80">
@@ -469,7 +455,7 @@ export function ArchitectureDiagrams({
           {selection.notice}
         </p>
       )}
-      <div data-tour="diagram-canvas">
+      <div data-tour="diagram-canvas" className={guidedStatic ? "min-h-0 min-w-0 flex-1" : undefined}>
       {kind === "SCENARIOS" || kind === "UML_SEQUENCE" ? (
         <ScenarioDiagram
           model={model}
