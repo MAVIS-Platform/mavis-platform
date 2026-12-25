@@ -944,6 +944,7 @@ function AddContentDialog({
         : draft.type === "QUIZ"
           ? "QUIZ"
           : "PRACTICE";
+  const isDiagram = contentKind === "DIAGRAM";
   const studioLabs = assignments.filter(
     (assignment) => assignment.requireRuntimeTrace || assignment.labMode === "THEORY_QUIZ_STUDIO",
   );
@@ -1026,19 +1027,25 @@ function AddContentDialog({
       onOpenChange={(next) => !saving && !createStudioLab.isPending && onOpenChange(next)}
     >
       <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden">
-        <DialogClose
-          aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
-          className="absolute top-4 right-6 z-20 inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
-        >
-          <X className="size-4" aria-hidden="true" />
-          <span>{t("Exit", "Thoát")}</span>
-        </DialogClose>
+        {!isDiagram ? (
+          <DialogClose
+            aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
+            className="absolute top-4 right-6 z-20 inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+          >
+            <X className="size-4" aria-hidden="true" />
+            <span>{t("Exit", "Thoát")}</span>
+          </DialogClose>
+        ) : null}
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
           <div
-            className={`min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 ${
+            className={`${
+              isDiagram
+                ? "flex min-h-0 min-w-0 flex-1 overflow-hidden"
+                : `min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 ${
               contentKind === "LESSON"
                 ? "flex flex-col overflow-hidden"
                 : "space-y-5 overflow-x-hidden overflow-y-auto"
+                }`
             }`}
           >
             {loading && (
@@ -1086,6 +1093,10 @@ function AddContentDialog({
               <InteractiveDiagramPreview
                 embedded
                 workspaceId={workspaceId}
+                onCancel={() => onOpenChange(false)}
+                submitDisabled={
+                  saving || loading || createStudioLab.isPending || !draftValid(draft)
+                }
                 onModelSelected={({ modelId, snapshotId, title }) =>
                   onChange({
                     referenceModelId: modelId,
@@ -1267,7 +1278,7 @@ function AddContentDialog({
             )}
           </div>
 
-          <DialogFooter className="border-t px-6 py-4">
+          {!isDiagram ? <DialogFooter className="border-t px-6 py-4">
             <Button
               type="button"
               variant="ghost"
@@ -1283,7 +1294,7 @@ function AddContentDialog({
                   : t("Adding…", "Đang thêm…")
                 : submitLabel}
             </Button>
-          </DialogFooter>
+          </DialogFooter> : null}
         </form>
       </DialogContent>
     </Dialog>
