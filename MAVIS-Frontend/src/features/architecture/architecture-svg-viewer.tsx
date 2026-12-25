@@ -1151,7 +1151,7 @@ export function ArchitectureSvgViewer({
       className={
         isFullscreen
           ? "fixed inset-0 z-[120] flex h-screen w-screen flex-col overflow-hidden bg-background"
-          : "flex h-full min-h-[360px] min-w-0 flex-col overflow-hidden bg-transparent"
+          : "relative flex h-full min-h-[360px] min-w-0 flex-col overflow-hidden bg-transparent"
       }
     >
       {/* Drafting Canvas with Pan & Center/Cursor Zoom */}

@@ -250,7 +250,7 @@ export function ArchitecturePresentation({
           closeInspector();
         }
       }}
-      className="space-y-2.5 [&:fullscreen]:m-0 [&:fullscreen]:overflow-y-auto [&:fullscreen]:bg-background [&:fullscreen]:p-4"
+      className={`${guidedStatic ? "flex h-full min-h-0 min-w-0 flex-col" : "space-y-2.5"} [&:fullscreen]:m-0 [&:fullscreen]:overflow-y-auto [&:fullscreen]:bg-background [&:fullscreen]:p-4`}
     >
       <div
         ref={workspace}
@@ -259,7 +259,7 @@ export function ArchitecturePresentation({
           dockOpen
             ? "relative flex min-w-0 flex-row gap-2"
             : guidedStatic
-              ? "relative flex h-full min-h-0 min-w-0 flex-col"
+              ? "relative flex min-h-0 min-w-0 flex-1 flex-col"
             : selectedId || connection
               ? "grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(380px,440px)] 2xl:grid-cols-[minmax(0,1fr)_480px]"
               : "min-w-0"
