@@ -2878,15 +2878,43 @@ function AutoDomTranslator({ locale }: { locale: Locale }) {
       });
     });
 
-    // Defer full-body DOM walk to the next frame so React paints t(...) updates immediately on locale toggle.
-    initRafId = requestAnimationFrame(() => {
-      initRafId = 0;
-      if (!document.body) return;
-      applyDomTranslation(document.body, locale);
-      if (locale === "vi") observer.observe(document.body, observation);
-    });
+    // Defer full-body DOM walk to the next frame (and after window load on initial hydration
+    // so we never mutate unhydrated SSR text nodes inside React <Suspense> boundaries, avoiding #418).
+    let loadFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    let started = false;
+    const scheduleInitialSweep = () => {
+      if (started) return;
+      started = true;
+      if (loadFallbackTimer !== null) {
+        clearTimeout(loadFallbackTimer);
+        loadFallbackTimer = null;
+      }
+      initRafId = requestAnimationFrame(() => {
+        initRafId = 0;
+        if (!document.body) return;
+        applyDomTranslation(document.body, locale);
+        if (locale === "vi") observer.observe(document.body, observation);
+      });
+    };
+
+    const waitingForLoad =
+      typeof window !== "undefined" &&
+      typeof window.addEventListener === "function" &&
+      typeof document.readyState === "string" &&
+      document.readyState !== "complete";
+
+    if (waitingForLoad) {
+      window.addEventListener("load", scheduleInitialSweep, { once: true });
+      loadFallbackTimer = setTimeout(scheduleInitialSweep, 1500);
+    } else {
+      scheduleInitialSweep();
+    }
 
     return () => {
+      if (waitingForLoad && typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+        window.removeEventListener("load", scheduleInitialSweep);
+      }
+      if (loadFallbackTimer !== null) clearTimeout(loadFallbackTimer);
       if (initRafId) cancelAnimationFrame(initRafId);
       if (rafId) cancelAnimationFrame(rafId);
       pending.clear();
