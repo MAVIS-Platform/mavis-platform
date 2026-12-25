@@ -11,6 +11,7 @@ import {
   applySessionCookies,
   clearSessionCookies,
   evictRefreshTokenCache,
+  extractForwardedClientHeaders,
   isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
@@ -62,6 +63,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     return fail(403);
   const token = request.cookies.get(cookieName)?.value;
   const refreshToken = request.cookies.get(refreshCookieName)?.value;
+  const fwdHeaders = extractForwardedClientHeaders(request);
   const secure = isSecureRequest(request);
   if (
     !token &&
@@ -109,7 +111,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
       let refreshRevoked = false;
       if (!activeToken && refreshToken) {
         try {
-          const refreshed = await refreshSessionToken(refreshToken);
+          const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
           activeToken = refreshed.token;
           rotatedRefresh = refreshed.refreshToken;
         } catch (err) {
@@ -120,7 +122,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
       let session = activeToken ? await currentSession(activeToken, request.signal) : { user: null };
       if (!session.user && refreshToken && !rotatedRefresh && !refreshRevoked) {
         try {
-          const refreshed = await refreshSessionToken(refreshToken);
+          const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
           activeToken = refreshed.token;
           rotatedRefresh = refreshed.refreshToken;
           session = await currentSession(activeToken, request.signal);
@@ -149,11 +151,6 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     };
     const authPath = authPaths[operation];
     if (authPath) {
-      const fwdHeaders: Record<string, string> = {};
-      const xff = request.headers.get("x-forwarded-for");
-      const xri = request.headers.get("x-real-ip");
-      if (xff) fwdHeaders["X-Forwarded-For"] = xff;
-      if (xri) fwdHeaders["X-Real-IP"] = xri;
       const result = await javaRequest(`auth/${authPath}`, undefined, {
         method: "POST",
         headers: fwdHeaders,
@@ -166,7 +163,8 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
       );
     }
     if (operation === "signIn" || operation === "googleSignIn") {
-      const auth = await signIn(parsed.data, request.signal, operation === "googleSignIn");
+      evictRefreshTokenCache(refreshToken);
+      const auth = await signIn(parsed.data, request.signal, operation === "googleSignIn", fwdHeaders);
       const response = NextResponse.json(auth.session, {
         headers: { "Cache-Control": "no-store" },
       });
@@ -199,7 +197,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     let rotatedRefresh: string | undefined;
     if (!activeToken && refreshToken) {
       try {
-        const refreshed = await refreshSessionToken(refreshToken);
+        const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
         activeToken = refreshed.token;
         rotatedRefresh = refreshed.refreshToken;
       } catch (err) {
@@ -225,7 +223,7 @@ async function handle(request: NextRequest, context: { params: Promise<{ operati
     } catch (err) {
       if (err instanceof ApiError && err.status === 401 && refreshToken && !rotatedRefresh) {
         try {
-          const refreshed = await refreshSessionToken(refreshToken);
+          const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
           activeToken = refreshed.token;
           rotatedRefresh = refreshed.refreshToken;
         } catch (refreshErr) {

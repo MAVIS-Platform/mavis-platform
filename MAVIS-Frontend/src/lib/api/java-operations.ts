@@ -68,6 +68,7 @@ export async function signIn(
   input: unknown,
   signal?: AbortSignal,
   provider: boolean | "login" | "google" | "github" = false,
+  forwardHeaders?: Record<string, string>,
 ) {
   const path =
     provider === "github"
@@ -88,6 +89,7 @@ export async function signIn(
     .parse(
       await javaRequest(path, undefined, {
         method: "POST",
+        ...(forwardHeaders && Object.keys(forwardHeaders).length > 0 ? { headers: forwardHeaders } : {}),
         body: JSON.stringify(input),
         ...(signal ? { signal } : {}),
       }),

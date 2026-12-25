@@ -381,3 +381,96 @@ test("MavisShell and /studio enforce explicit role guards", () => {
   const screenPage = read("app/[screen]/page.tsx");
   assert.match(screenPage, /<RequireSession allowedRoles=\{\["lecturer", "admin"\]\} redirectOnForbidden>[\s\S]*<DynamicStudioWorkbench \/>/);
 });
+
+test("signIn and refreshSessionToken forward client IP headers and signIn evicts stale refresh cache", async (t) => {
+  setEnv(t, { MAVIS_API_MODE: "backend", MAVIS_JAVA_URL: "https://java.invalid" });
+  const seen = [];
+  t.mock.method(globalThis, "fetch", async (url, options = {}) => {
+    seen.push({
+      url: String(url),
+      xff: options.headers?.get?.("X-Forwarded-For") ?? null,
+      xri: options.headers?.get?.("X-Real-IP") ?? null,
+    });
+    if (String(url).endsWith("/auth/refresh")) {
+      return Response.json({
+        code: 200,
+        data: { token: "jwt-refreshed-ip", refreshToken: "refresh-refreshed-ip-123456" },
+      });
+    }
+    if (String(url).endsWith("/auth/login")) {
+      return Response.json({
+        code: 200,
+        data: {
+          token: "jwt-login-ip",
+          refreshToken: "refresh-login-ip-1234567890",
+          userId: "44444444-4444-4444-8444-444444444444",
+          fullName: "IP Test User",
+          role: "STUDENT",
+          email: "ip-test@example.invalid",
+        },
+      });
+    }
+    return Response.json({
+      code: 200,
+      data: {
+        id: "44444444-4444-4444-8444-444444444444",
+        email: "ip-test@example.invalid",
+        fullName: "IP Test User",
+        role: "STUDENT",
+      },
+    });
+  });
+
+  const refreshKey = `ip-refresh-${Date.now()}`;
+  const resRefresh = await mavisRoute.GET(
+    new NextRequest("http://127.0.0.1:3000/api/mavis/session?input=%7B%7D", {
+      headers: {
+        host: "127.0.0.1:3000",
+        cookie: `mavis_refresh=${refreshKey}`,
+        "x-forwarded-for": "203.0.113.10",
+        "x-real-ip": "203.0.113.10",
+      },
+    }),
+    { params: Promise.resolve({ operation: "session" }) },
+  );
+  assert.equal(resRefresh.status, 200);
+
+  const resLogin = await mavisRoute.POST(
+    new NextRequest("http://127.0.0.1:3000/api/mavis/signIn", {
+      method: "POST",
+      headers: {
+        host: "127.0.0.1:3000",
+        origin: "http://127.0.0.1:3000",
+        cookie: `mavis_refresh=${refreshKey}`,
+        "x-forwarded-for": "198.51.100.7",
+        "x-real-ip": "198.51.100.7",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: "ip-test@example.invalid", password: "password123" }),
+    }),
+    { params: Promise.resolve({ operation: "signIn" }) },
+  );
+  assert.equal(resLogin.status, 200);
+
+  const refreshCalls = seen.filter((c) => c.url.endsWith("/auth/refresh"));
+  const loginCalls = seen.filter((c) => c.url.endsWith("/auth/login"));
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(refreshCalls[0].xff, "203.0.113.10");
+  assert.equal(refreshCalls[0].xri, "203.0.113.10");
+  assert.equal(loginCalls.length, 1);
+  assert.equal(loginCalls[0].xff, "198.51.100.7");
+  assert.equal(loginCalls[0].xri, "198.51.100.7");
+
+  // Re-using the old cookie key after signIn must NOT return the evicted cached entry.
+  const resAfterEvict = await mavisRoute.GET(
+    new NextRequest("http://127.0.0.1:3000/api/mavis/session?input=%7B%7D", {
+      headers: {
+        host: "127.0.0.1:3000",
+        cookie: `mavis_refresh=${refreshKey}`,
+      },
+    }),
+    { params: Promise.resolve({ operation: "session" }) },
+  );
+  assert.equal(resAfterEvict.status, 200);
+  assert.equal(seen.filter((c) => c.url.endsWith("/auth/refresh")).length, 2);
+});

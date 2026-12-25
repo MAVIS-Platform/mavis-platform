@@ -101,6 +101,7 @@ class MigrationTest(unittest.TestCase):
             ("V58__Course_Lab_List.sql", 58, "course_lab_list_entries"),
             ("V59__Performance_Indexes_And_Trigger_Fix.sql", 59, "idx_runtime_sessions_active_status"),
             ("V60__Runner_Ownership_Fencing.sql", 60, "runner_lease_token"),
+            ("V61__Refresh_Session_Families.sql", 61, "family_id"),
         ):
             registered, probe = module.MIGRATIONS[filename]
             self.assertEqual(registered, version)

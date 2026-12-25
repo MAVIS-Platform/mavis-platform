@@ -447,7 +447,8 @@ class Wf01AcceptanceMatrixTest {
 
         assertThat(loginResp.getRefreshToken()).isNotBlank();
         logoutController.logout("Bearer " + loginResp.getToken(), loginResp.getRefreshToken());
-        verify(jdbc).update("UPDATE refresh_sessions SET revoked_at=coalesce(revoked_at,now()) WHERE token_digest=?",
+        verify(jdbc).update("UPDATE refresh_sessions SET revoked_at=coalesce(revoked_at,now()), revoked_reason=? WHERE token_digest=?",
+                "LOGOUT",
                 HashUtils.sha256Hex(loginResp.getRefreshToken().getBytes(StandardCharsets.UTF_8)));
         assertThat(jwtUtil.activeClaims(loginResp.getToken())).isNull();
     }

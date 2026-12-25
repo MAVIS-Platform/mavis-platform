@@ -268,6 +268,22 @@ SELECT CASE
     THEN 'ready'
     ELSE 'missing' END;
 """),
+    "V61__Refresh_Session_Families.sql": (61, """
+SELECT CASE
+    WHEN to_regclass('refresh_sessions') IS NULL THEN 'partial'
+    WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+          AND table_name = 'refresh_sessions'
+          AND ((column_name = 'family_id' AND data_type = 'uuid' AND is_nullable = 'NO')
+               OR (column_name = 'revoked_reason' AND data_type = 'character varying'))) = 2
+         AND to_regclass('ix_refresh_sessions_family_active') IS NOT NULL
+    THEN 'ready'
+    WHEN (SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema()
+          AND table_name = 'refresh_sessions'
+          AND column_name IN ('family_id', 'revoked_reason')) = 0
+         AND to_regclass('ix_refresh_sessions_family_active') IS NULL
+    THEN 'missing'
+    ELSE 'partial' END;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'

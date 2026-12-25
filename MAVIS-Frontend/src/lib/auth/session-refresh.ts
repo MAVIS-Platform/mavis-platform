@@ -69,12 +69,26 @@ export function evictRefreshTokenCache(refreshToken?: string): void {
   }
 }
 
+export function extractForwardedClientHeaders(request: {
+  headers: { get(name: string): string | null };
+}): Record<string, string> {
+  const fwdHeaders: Record<string, string> = {};
+  const xff = request.headers.get("x-forwarded-for");
+  const xri = request.headers.get("x-real-ip");
+  if (xff) fwdHeaders["X-Forwarded-For"] = xff;
+  if (xri) fwdHeaders["X-Real-IP"] = xri;
+  return fwdHeaders;
+}
+
 /**
  * Deduplicates concurrent and closely-staggered refresh calls sharing the same refresh token
  * across all Next.js BFF route bundles so multi-tab / parallel request bursts do not race
  * single-use refresh rotation into a spurious 401 logout.
  */
-export function refreshSessionToken(refreshToken: string): Promise<RefreshedTokens> {
+export function refreshSessionToken(
+  refreshToken: string,
+  forwardHeaders?: Record<string, string>,
+): Promise<RefreshedTokens> {
   const coordinator = getCoordinator();
   const now = Date.now();
   const cached = coordinator.recent.get(refreshToken);
@@ -89,6 +103,7 @@ export function refreshSessionToken(refreshToken: string): Promise<RefreshedToke
   const promise = (
     javaRequest("auth/refresh", undefined, {
       method: "POST",
+      ...(forwardHeaders && Object.keys(forwardHeaders).length > 0 ? { headers: forwardHeaders } : {}),
       body: JSON.stringify({ refreshToken }),
       signal: AbortSignal.timeout(15000),
     }) as Promise<RefreshedTokens>

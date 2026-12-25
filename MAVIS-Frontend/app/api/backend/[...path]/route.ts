@@ -11,6 +11,7 @@ import {
   applySessionCookies,
   clearSessionCookies,
   evictRefreshTokenCache,
+  extractForwardedClientHeaders,
   isSecureRequest,
   REFRESH_COOKIE_NAME,
   refreshSessionToken,
@@ -37,6 +38,7 @@ function isSameOriginMutation(request: NextRequest): boolean {
 async function handler(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const path = (await context.params).path.join("/");
   const jar = await cookies();
+  const fwdHeaders = extractForwardedClientHeaders(request);
   if (request.method !== "GET" && !isSameOriginMutation(request))
     return NextResponse.json({ errorCode: "ACCESS_DENIED", message: "Cross-origin request denied" }, { status: 403 });
   if (path === "logout" && request.method === "POST") {
@@ -79,7 +81,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
       let refreshRevoked = false;
       if (!activeToken && refreshToken) {
         try {
-          const refreshed = await refreshSessionToken(refreshToken);
+          const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
           activeToken = refreshed.token;
           rotatedRefresh = refreshed.refreshToken;
         } catch (err) {
@@ -90,7 +92,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
       let value = activeToken ? await currentSession(activeToken, request.signal) : { user: null };
       if (!value.user && refreshToken && !rotatedRefresh && !refreshRevoked) {
         try {
-          const refreshed = await refreshSessionToken(refreshToken);
+          const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
           activeToken = refreshed.token;
           rotatedRefresh = refreshed.refreshToken;
           value = await currentSession(activeToken, request.signal);
@@ -130,7 +132,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
   try {
     let rotatedRefresh: string | undefined;
     if (!login && !token && refreshToken) {
-      const refreshed = await refreshSessionToken(refreshToken);
+      const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
       token = refreshed.token;
       rotatedRefresh = refreshed.refreshToken;
     }
@@ -205,7 +207,7 @@ async function handler(request: NextRequest, context: { params: Promise<{ path: 
     };
     let upstream = await fetchUpstream();
     if (upstream.status === 401 && !login && refreshToken && !rotatedRefresh) {
-      const refreshed = await refreshSessionToken(refreshToken);
+      const refreshed = await refreshSessionToken(refreshToken, fwdHeaders);
       token = refreshed.token;
       rotatedRefresh = refreshed.refreshToken;
       headers.set("Authorization", `Bearer ${token}`);
