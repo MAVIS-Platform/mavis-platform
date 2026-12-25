@@ -1884,9 +1884,8 @@ export function ArchitectureSvgViewer({
               );
             })}
           </svg>
+        <FloatingSymbolLegend entries={legendEntries} />
       </div>
-
-      <FloatingSymbolLegend entries={legendEntries} />
     </div>
   );
 }
