@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { DiagramViewportToolbar } from "./diagram-viewport-toolbar";
+import { FloatingSymbolLegend, type FloatingLegendEntry } from "./floating-symbol-legend";
 
 function formatLocalizedScopeMeta(
   raw: string,
@@ -1093,6 +1094,38 @@ export function ArchitectureSvgViewer({
     [effectivePosition, parsed],
   );
 
+  const edgeStrokeDefault = isDark ? "#7c8fa8" : "#475569";
+  const legendEntries = useMemo<FloatingLegendEntry[]>(() => {
+    if (!parsed) return [];
+    const palette = (role: string, shape: ParsedSvgNode["shape"]) => getSvgNodePalette(role, shape, isDark);
+    const entries: FloatingLegendEntry[] = [];
+    if (parsed.hasBoundary) {
+      const c = palette("boundary", "boundary");
+      entries.push({ id: "boundary", label: t("System Boundary", "Ranh giới hệ thống"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><rect x="2" y="3" width="24" height="14" rx="2" fill={c.fill} stroke={c.stroke} strokeDasharray="3 2" /></svg> });
+    }
+    const system = palette("SYSTEM", "card");
+    entries.push({ id: "system", label: t("Service / System", "Dịch vụ / Hệ thống"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><rect x="2" y="3" width="24" height="14" rx="2" fill={system.fill} stroke={system.stroke} /></svg> });
+    if (parsed.hasDatabase) {
+      const c = palette("DATABASE", "cylinder");
+      entries.push({ id: "database", label: t("Database", "Cơ sở dữ liệu"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><path d="M3 5c0-2 22-2 22 0v10c0 2-22 2-22 0Z" fill={c.fill} stroke={c.stroke} /><ellipse cx="14" cy="5" rx="11" ry="3" fill={c.headerFill} stroke={c.stroke} /></svg> });
+    }
+    if (parsed.hasCache) {
+      const c = palette("CACHE_DATABASE", "cylinder");
+      entries.push({ id: "cache", label: t("Cache", "Bộ nhớ đệm"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><path d="M3 5c0-2 22-2 22 0v10c0 2-22 2-22 0Z" fill={c.fill} stroke={c.stroke} /><ellipse cx="14" cy="5" rx="11" ry="3" fill={c.headerFill} stroke={c.stroke} /></svg> });
+    }
+    if (parsed.hasChannel) {
+      const c = palette("MESSAGE_CHANNEL", "channel");
+      entries.push({ id: "channel", label: t("Message Channel", "Kênh sự kiện / Hàng đợi"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><rect x="3" y="3" width="22" height="14" rx="2" fill={c.fill} stroke={c.stroke} /></svg> });
+    }
+    if (parsed.edges.length > 0) {
+      entries.push({ id: "source-call", label: t("Source call", "Lệnh gọi mã nguồn"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><path d="M2 10h21" stroke={edgeStrokeDefault} strokeWidth="1.5" /><path d="m19 6 5 4-5 4" fill="none" stroke={edgeStrokeDefault} strokeWidth="1.5" /></svg> });
+    }
+    if (parsed.hasDashedEdge) {
+      entries.push({ id: "config-call", label: t("Compose / Config", "Cấu hình / Compose"), preview: <svg width="28" height="20" viewBox="0 0 28 20"><path d="M2 10h21" stroke={edgeStrokeDefault} strokeWidth="1.5" strokeDasharray="4 3" /><path d="m19 6 5 4-5 4" fill="none" stroke={edgeStrokeDefault} strokeWidth="1.5" /></svg> });
+    }
+    return entries;
+  }, [edgeStrokeDefault, isDark, parsed, t]);
+
   if (!parsed) {
     const hasXml = Boolean(xml?.trim());
     return (
@@ -1108,7 +1141,6 @@ export function ArchitectureSvgViewer({
   }
 
   const isFullscreen = isOverlayFullscreen;
-  const edgeStrokeDefault = isDark ? "#7c8fa8" : "#475569";
   const edgeStrokeSelected = isDark ? "#38bdf8" : "#2563eb";
   const dotColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(100, 116, 139, 0.28)";
   const cleanScopeMeta = parsed.scopeMeta ? formatLocalizedScopeMeta(parsed.scopeMeta, t) : "";
@@ -1187,11 +1219,11 @@ export function ArchitectureSvgViewer({
           backgroundSize: "18px 18px",
         }}
       >
-        <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[min(70%,520px)] items-center gap-2 rounded-lg border border-border/70 bg-background/90 px-3 py-1.5 text-xs shadow-sm backdrop-blur">
-          {parsed.title && <span className="truncate font-semibold text-foreground">{parsed.title}</span>}
-          {cleanScopeMeta && <span className="shrink-0 text-muted-foreground">{cleanScopeMeta}</span>}
+        <div className="absolute bottom-6 left-1/2 z-10 max-w-[calc(100%-3rem)] -translate-x-1/2 rounded-lg border border-border/70 bg-background/90 px-3 py-1.5 text-center text-xs shadow-sm backdrop-blur">
+          {parsed.title && <span className="font-semibold text-foreground">{parsed.title}</span>}
+          {cleanScopeMeta && <span className="ml-2 text-muted-foreground">{cleanScopeMeta}</span>}
         </div>
-        <div className="absolute right-3 top-3 z-10 rounded-xl border border-border/70 bg-background/90 p-1.5 shadow-sm backdrop-blur">
+        <div className="absolute bottom-6 right-6 z-10 rounded-xl border border-border/70 bg-background/90 p-1.5 shadow-sm backdrop-blur">
           <DiagramViewportToolbar
             onZoomIn={() => zoomAtPoint(1.2)}
             onZoomOut={() => zoomAtPoint(1 / 1.2)}
@@ -1854,59 +1886,7 @@ export function ArchitectureSvgViewer({
           </svg>
       </div>
 
-      {/* Crisp HTML Legend Bar */}
-      {(parsed.hasLegend || parsed.nodes.length > 0) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-slate-300/90 bg-white/95 px-4 py-2 text-[11px] font-medium text-slate-700 dark:border-border/60 dark:bg-muted/15 dark:text-muted-foreground">
-          {parsed.hasBoundary && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-3 w-4 rounded-xs border border-dashed border-slate-500 dark:border-slate-400" />
-              {t("System Boundary", "Ranh giới hệ thống")}
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-3 w-4 rounded-xs border border-blue-600 bg-blue-100 dark:border-sky-500/70 dark:bg-sky-500/20" />
-            {t("Service / System", "Dịch vụ / Hệ thống")}
-          </span>
-          {parsed.hasDatabase && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-3 w-3.5 rounded-full border border-emerald-600 bg-emerald-100 dark:border-emerald-500/70 dark:bg-emerald-500/20" />
-              {t("Database", "Cơ sở dữ liệu")}
-            </span>
-          )}
-          {parsed.hasCache && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-3 w-3.5 rounded-full border border-rose-600 bg-rose-100 dark:border-rose-500/70 dark:bg-rose-500/20" />
-              {t("Cache", "Bộ nhớ đệm")}
-            </span>
-          )}
-          {parsed.hasChannel && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block h-3 w-4 rounded-xs border-x-2 border-y border-violet-600 bg-violet-100 dark:border-violet-500/70 dark:bg-violet-500/20" />
-              {t("Message Channel", "Kênh sự kiện / Hàng đợi")}
-            </span>
-          )}
-          {parsed.edges.length > 0 && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block w-4 border-t-[1.5px] border-slate-500 dark:border-slate-400" />
-              {t("Source call", "Lệnh gọi mã nguồn")}
-            </span>
-          )}
-          {parsed.hasDashedEdge && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="inline-block w-4 border-t-[1.5px] border-dashed border-slate-500 dark:border-slate-400" />
-              {t("Compose / Config", "Cấu hình / Compose")}
-            </span>
-          )}
-          {onSelect && (
-            <span className="ml-auto hidden text-[11px] font-normal text-slate-500 dark:text-muted-foreground/75 sm:inline">
-              {t(
-                "Drag to pan · Ctrl+Scroll to zoom · Click a node or edge to inspect",
-                "Kéo để di chuyển · Ctrl+Cuộn để phóng to · Nhấp phần tử/kết nối để kiểm tra",
-              )}
-            </span>
-          )}
-        </div>
-      )}
+      <FloatingSymbolLegend entries={legendEntries} />
     </div>
   );
 }

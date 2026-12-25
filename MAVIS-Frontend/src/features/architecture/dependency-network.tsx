@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ArchitecturalModel } from "@/types/domain";
 import { Button } from "@/components/ui/button";
 import { DiagramViewportToolbar } from "./diagram-viewport-toolbar";
+import { FloatingSymbolLegend, type FloatingLegendEntry } from "./floating-symbol-legend";
 import { Pagination, SelectField } from "@/components/shared/forms";
 import { useLocale } from "@/lib/i18n/locale-context";
 import {
@@ -255,6 +256,28 @@ export function DependencyNetwork({
     Math.ceil(connections.length / 50),
   );
   const page = Math.min(elementPage, pageCount);
+  const floatingLegendEntries = useMemo<FloatingLegendEntry[]>(
+    () =>
+      graphCategories.map((category) => {
+        const visible = !hiddenCategories.includes(category.id);
+        return {
+          id: category.id,
+          label: category.label,
+          active: visible,
+          interactive: true,
+          onToggle: () => {
+            setElementPage(1);
+            changeHiddenCategories(
+              hiddenCategories.includes(category.id)
+                ? hiddenCategories.filter((id) => id !== category.id)
+                : [...hiddenCategories, category.id],
+            );
+          },
+          preview: <span className="size-3 rounded-full" style={{ background: category.color }} />,
+        };
+      }),
+    [hiddenCategories],
+  );
 
   function zoom(factor: number) {
     const cy = graph.current;
@@ -746,7 +769,7 @@ export function DependencyNetwork({
             Return to selection
           </Button>
         )}
-        <DiagramViewportToolbar
+        {!guidedStatic && <DiagramViewportToolbar
           onZoomIn={() => zoom(1.2)}
           onZoomOut={() => zoom(1 / 1.2)}
           onFit={fitGraph}
@@ -789,7 +812,7 @@ export function DependencyNetwork({
               )}
             </div>
           }
-        />
+        />}
         {fillHeight && (
           <Button
             size="sm"
@@ -1077,8 +1100,25 @@ export function DependencyNetwork({
             No elements available for this filter.
           </p>
         )}
+        {guidedStatic && <FloatingSymbolLegend entries={floatingLegendEntries} />}
+        {guidedStatic && (
+          <div className="absolute bottom-3 right-3 z-30 rounded-xl border border-border/70 bg-background/90 p-1.5 shadow-sm backdrop-blur">
+            <DiagramViewportToolbar
+              onZoomIn={() => zoom(1.2)}
+              onZoomOut={() => zoom(1 / 1.2)}
+              onFit={fitGraph}
+              fullscreen={isFullscreenView}
+              zoomInAriaLabel="Zoom graph in"
+              zoomOutAriaLabel="Zoom graph out"
+              fitAriaLabel="Fit graph"
+              helpAriaLabel="Graph help"
+              helpTourTrigger="graph-help"
+              onToggleFullscreen={() => setOverlayFullscreen((prev) => !prev)}
+            />
+          </div>
+        )}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
+      {!guidedStatic && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
         {mode === "explore" && (
           <div
             className="flex flex-wrap items-center gap-x-3 gap-y-1"
@@ -1148,7 +1188,7 @@ export function DependencyNetwork({
                 )}
           </span>
         </div>
-      </div>
+      </div>}
     </section>
   );
 }
