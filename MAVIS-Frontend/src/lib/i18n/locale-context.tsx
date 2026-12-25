@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
+import React, { createContext, startTransition, useContext, useEffect, useMemo, useState } from "react";
 import { PUBLIC_ERROR_VI_DICTIONARY } from "@/lib/errors/error-messages";
 
 export type Locale = "en" | "vi";
@@ -14,6 +14,16 @@ interface LocaleContextValue {
 }
 
 const STORAGE_KEY = "mavis.locale";
+const LOCALE_COOKIE_NAME = "mavis_locale";
+
+function writeLocaleCookie(next: Locale) {
+  if (typeof document === "undefined") return;
+  try {
+    document.cookie = `${LOCALE_COOKIE_NAME}=${next}; path=/; max-age=31536000; samesite=lax`;
+  } catch {
+    // ignore cookie write errors
+  }
+}
 
 export const EXACT_VI_DICTIONARY: Record<string, string> = {
   "The Lab source failed Runner validation. Ask your lecturer to check the Studio configuration.":
@@ -2657,26 +2667,66 @@ const LocaleContext = createContext<LocaleContextValue>({
   tr: (text) => text,
 });
 
-export function LocaleProvider({ children }: { children: React.ReactNode }) {
-  const [locale, setLocaleState] = useState<Locale>("en");
+export function LocaleProvider({
+  children,
+  initialLocale = "en",
+}: {
+  children: React.ReactNode;
+  initialLocale?: Locale;
+}) {
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
 
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved === "vi" || saved === "en") {
-        setLocaleState(saved);
-        document.documentElement.lang = saved;
+      if (saved !== "vi" && saved !== "en") return undefined;
+      document.documentElement.lang = saved;
+      writeLocaleCookie(saved);
+      if (saved === initialLocale) return undefined;
+
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      let applied = false;
+      const applySavedLocale = () => {
+        if (applied) return;
+        applied = true;
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        startTransition(() => setLocaleState(saved));
+      };
+      const scheduleAfterHydration = () => {
+        timerId = setTimeout(applySavedLocale, 0);
+      };
+      const waitingForLoad =
+        typeof window !== "undefined" &&
+        typeof window.addEventListener === "function" &&
+        typeof document.readyState === "string" &&
+        document.readyState !== "complete";
+
+      if (waitingForLoad) {
+        window.addEventListener("load", scheduleAfterHydration, { once: true });
+        timerId = setTimeout(applySavedLocale, 1500);
+        return () => {
+          window.removeEventListener("load", scheduleAfterHydration);
+          if (timerId !== null) clearTimeout(timerId);
+        };
       }
+      scheduleAfterHydration();
+      return () => {
+        if (timerId !== null) clearTimeout(timerId);
+      };
     } catch {
-      // ignore storage errors
+      return undefined;
     }
-  }, []);
+  }, [initialLocale]);
 
   const setLocale = (next: Locale) => {
     setLocaleState(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, next);
       document.documentElement.lang = next;
+      writeLocaleCookie(next);
     } catch {
       // ignore
     }

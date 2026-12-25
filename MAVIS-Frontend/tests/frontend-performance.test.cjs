@@ -732,3 +732,18 @@ test("TC-N01: Reverse BFS + C4 graph projection on 50 nodes and 150 edges comple
   assert.ok(impact.upstreamImpacted.length > 0, "Target should have upstream reverse BFS callers");
   assert.ok(elapsedMs <= 2000, `Expected <= 2000ms for 50 nodes / 150 edges, took ${Math.round(elapsedMs)}ms`);
 });
+
+test("SSR locale sync: RootLayout reads mavis_locale cookie and LocaleProvider defers localStorage mismatch past hydration", () => {
+  const layout = fs.readFileSync(path.join(root, "app/layout.tsx"), "utf8");
+  assert.match(layout, /import \{ cookies \} from "next\/headers";/);
+  assert.match(layout, /cookieStore\.get\("mavis_locale"\)\?\.value === "vi" \? "vi" : "en"/);
+  assert.match(layout, /<html lang=\{initialLocale\} suppressHydrationWarning>/);
+  assert.match(layout, /<LocaleProvider initialLocale=\{initialLocale\}>/);
+
+  const localeCtx = fs.readFileSync(path.join(root, "src/lib/i18n/locale-context.tsx"), "utf8");
+  assert.match(localeCtx, /const LOCALE_COOKIE_NAME = "mavis_locale";/);
+  assert.match(localeCtx, /writeLocaleCookie\(saved\);/);
+  assert.match(localeCtx, /writeLocaleCookie\(next\);/);
+  assert.match(localeCtx, /startTransition\(\(\) => setLocaleState\(saved\)\);/);
+  assert.match(localeCtx, /document\.readyState !== "complete"/);
+});
