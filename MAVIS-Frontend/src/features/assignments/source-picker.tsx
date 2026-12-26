@@ -119,6 +119,7 @@ type AssignmentSourcePickerProps = {
   variant?: "full" | "library";
   initialMode?: "existing" | "github" | "zip";
   hideExistingMode?: boolean;
+  showImportModeTabs?: boolean;
   onLibraryConfirm?: (version: { modelId: string; projectId: string; snapshotId: string }) => void;
   onLibraryCancel?: () => void;
 };
@@ -135,6 +136,7 @@ function FullAssignmentSourcePicker({
   usageContext = "lab",
   initialMode = "existing",
   hideExistingMode = false,
+  showImportModeTabs = false,
 }: AssignmentSourcePickerProps) {
   const api = useApi(),
     cache = useQueryClient();
@@ -465,11 +467,13 @@ function FullAssignmentSourcePicker({
         </div>
       ) : null}
 
-      {!hideExistingMode ? (
-        <div className="grid gap-2 sm:grid-cols-3">
+      {!hideExistingMode || showImportModeTabs ? (
+        <div className={`grid gap-2 ${showImportModeTabs ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
           {(
             [
-              ["existing", t("Library", "Thư viện"), LibraryBig],
+              ...(!hideExistingMode
+                ? [["existing", t("Library", "Thư viện"), LibraryBig] as const]
+                : []),
               ["github", t("Import GitHub", "Nhập GitHub"), Github],
               ["zip", t("Upload ZIP", "Tải file ZIP"), Upload],
             ] as const
@@ -785,18 +789,30 @@ function FullAssignmentSourcePicker({
               </label>
             </>
           ) : (
-            <label className="block space-y-1 text-sm">
-              <span>{t("Project ZIP (up to 100 MB)", "File nén ZIP dự án (tối đa 100 MB)")}</span>
+            <label className="block space-y-2 text-sm">
+              <span className="font-medium">
+                {t("Project ZIP (up to 100 MB)", "File nén ZIP dự án (tối đa 100 MB)")}
+              </span>
               <Input
                 aria-label={t("Project ZIP", "File ZIP dự án")}
                 type="file"
                 accept=".zip"
+                className="h-12 cursor-pointer border-2 border-amber-400 bg-amber-50 text-slate-700 shadow-sm file:mr-3 file:h-full file:border-0 file:border-r file:border-amber-300 file:bg-amber-100 file:px-4 file:font-semibold file:text-amber-900 hover:border-amber-500 hover:bg-amber-100/70"
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
                   setModelId("");
                   setJobId("");
                 }}
               />
+              <span
+                className={`block rounded-md px-3 py-2 text-xs font-medium ${
+                  file ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-900"
+                }`}
+              >
+                {file
+                  ? t(`Selected file: ${file.name}`, `Đã chọn file: ${file.name}`)
+                  : t("No ZIP file selected yet", "Chưa chọn file ZIP")}
+              </span>
             </label>
           )}
           <Button
