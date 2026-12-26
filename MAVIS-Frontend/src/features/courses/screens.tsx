@@ -19,6 +19,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { MarkdownPreview } from "@/components/shared/markdown-preview";
+import { SourceCodeViewerDialog } from "@/features/architecture/source-code-viewer-dialog";
 import { resolveSystemName } from "@/lib/architecture/system-name";
 import { SearchInput } from "@/components/shared/forms";
 import { useApi, useApiMutation, useApiQuery, useSelection, useSession } from "@/hooks/use-api";
@@ -680,6 +681,7 @@ export function LabWorkspace() {
     setInlineC4View(view);
   };
   const [tocOpen, setTocOpen] = useState(false);
+  const [sourceViewerOpen, setSourceViewerOpen] = useState(false);
   const client = useApi();
   const workspaces = useApiQuery("workspaces", {});
   const assignments = useApiQuery(
@@ -1156,18 +1158,19 @@ export function LabWorkspace() {
                   </>
                 )}
               </div>
-              <Sheet open={tocOpen} onOpenChange={setTocOpen}>
-                <SheetTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0 whitespace-nowrap border-white/30 bg-white/12 text-white hover:bg-white/20 hover:text-white"
-                  >
-                    <List className="mr-1.5 size-4" aria-hidden="true" />
-                    {t("Contents", "Mục lục")}
-                  </Button>
-                </SheetTrigger>
+              <div className="flex shrink-0 flex-col items-end gap-1.5">
+                <Sheet open={tocOpen} onOpenChange={setTocOpen}>
+                  <SheetTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0 whitespace-nowrap border-white/30 bg-white/12 text-white hover:bg-white/20 hover:text-white"
+                    >
+                      <List className="mr-1.5 size-4" aria-hidden="true" />
+                      {t("Contents", "Mục lục")}
+                    </Button>
+                  </SheetTrigger>
                 <SheetContent side="left" className="flex flex-col gap-4">
                   <SheetHeader>
                     <SheetTitle>
@@ -1247,7 +1250,28 @@ export function LabWorkspace() {
                     </Link>
                   </Button>
                 </SheetContent>
-              </Sheet>
+                </Sheet>
+                {activeModelId && (
+                  <>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setSourceViewerOpen(true)}
+                      className="shrink-0 whitespace-nowrap border-white/30 bg-white/12 text-white hover:bg-white/20 hover:text-white"
+                    >
+                      <Code2 className="mr-1.5 size-4" aria-hidden="true" />
+                      {t("View source code", "Xem mã nguồn")}
+                    </Button>
+                    <SourceCodeViewerDialog
+                      open={sourceViewerOpen}
+                      onOpenChange={setSourceViewerOpen}
+                      modelId={activeModelId}
+                      title={lab.title}
+                    />
+                  </>
+                )}
+              </div>
             </div>
             <div className="min-w-0 space-y-1.5">
               <h1 className="text-lg font-bold tracking-tight text-white sm:text-xl">
