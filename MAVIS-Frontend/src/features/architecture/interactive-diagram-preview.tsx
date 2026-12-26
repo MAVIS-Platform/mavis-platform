@@ -10,6 +10,7 @@ import {
   Network,
   PanelsTopLeft,
   RefreshCw,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -149,9 +150,9 @@ export function InteractiveDiagramPreview({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<PreviewView>("CONTAINER");
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
-  const [repositoryDialogMode, setRepositoryDialogMode] = useState<"library" | "github" | "zip">(
-    "library",
-  );
+  const [repositoryDialogMode, setRepositoryDialogMode] = useState<
+    "chooser" | "library" | "github" | "zip"
+  >("library");
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -229,7 +230,7 @@ export function InteractiveDiagramPreview({
     workspaceId,
   ]);
 
-  const openRepositoryPicker = (mode: "library" | "github" | "zip" = "library") => {
+  const openRepositoryPicker = (mode: "chooser" | "library" | "github" | "zip" = "library") => {
     setRepositoryDialogMode(mode);
     setRepositoryDialogOpen(true);
   };
@@ -249,51 +250,88 @@ export function InteractiveDiagramPreview({
             <DialogTitle>
               {repositoryDialogMode === "library"
                 ? "Repository Library"
-                : repositoryDialogMode === "github"
-                  ? "Import from GitHub"
-                  : "Upload ZIP"}
+                : repositoryDialogMode === "chooser"
+                  ? "Import Repository"
+                  : repositoryDialogMode === "github"
+                    ? "Import from GitHub"
+                    : "Upload ZIP"}
             </DialogTitle>
             <DialogDescription>
               {repositoryDialogMode === "library"
                 ? "Choose a repository to use in this lesson."
-                : "Add a repository source to use in this lesson."}
+                : repositoryDialogMode === "chooser"
+                  ? "Choose how to import a repository for this lesson."
+                  : "Add a repository source to use in this lesson."}
             </DialogDescription>
           </DialogHeader>
-          <AssignmentSourcePicker
-            key={`${repositoryDialogMode}-${repositoryDialogOpen ? "open" : "closed"}`}
-            workspaceId={workspaceId}
-            title={t("Repository for Interactive Diagram", "Repository cho Sơ đồ tương tác")}
-            usageContext="repository"
-            variant={repositoryDialogMode === "library" ? "library" : "full"}
-            initialMode={repositoryDialogMode === "library" ? "existing" : repositoryDialogMode}
-            hideExistingMode={repositoryDialogMode !== "library"}
-            initial={
-              projectId && modelId
-                ? { projectId, modelId, snapshotId: selectedVersion?.snapshotId ?? "" }
-                : undefined
-            }
-            onChange={() => undefined}
-            onLibraryCancel={() => setRepositoryDialogOpen(false)}
-            onLibraryConfirm={(version) => {
-              setProjectId(version.projectId);
-              setModelId(version.modelId);
-              setRepositoryDialogOpen(false);
-            }}
-            onVersionChange={(version, pending) => {
-              if (repositoryDialogMode === "library") return;
-              if (pending || !version.projectId || !version.modelId) return;
-              setProjectId(version.projectId);
-              setModelId(version.modelId);
-              setRepositoryDialogOpen(false);
-            }}
-            onAnalysisComplete={(version) => {
-              setProjectId(version.projectId);
-              setModelId(version.modelId);
-              setRepositoryDialogOpen(false);
-              void projects.refetch();
-              void preparedVersions.refetch();
-            }}
-          />
+          {repositoryDialogMode === "chooser" ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto justify-start gap-3 p-4 text-left"
+                onClick={() => setRepositoryDialogMode("github")}
+              >
+                <Github className="size-5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="block font-medium">Import from GitHub</span>
+                  <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                    Import a repository URL and analyze its source.
+                  </span>
+                </span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-auto justify-start gap-3 p-4 text-left"
+                onClick={() => setRepositoryDialogMode("zip")}
+              >
+                <Upload className="size-5 shrink-0" aria-hidden="true" />
+                <span>
+                  <span className="block font-medium">Upload ZIP</span>
+                  <span className="mt-1 block text-xs font-normal text-muted-foreground">
+                    Upload a project archive and analyze its source.
+                  </span>
+                </span>
+              </Button>
+            </div>
+          ) : (
+            <AssignmentSourcePicker
+              key={`${repositoryDialogMode}-${repositoryDialogOpen ? "open" : "closed"}`}
+              workspaceId={workspaceId}
+              title={t("Repository for Interactive Diagram", "Repository cho Sơ đồ tương tác")}
+              usageContext="repository"
+              variant={repositoryDialogMode === "library" ? "library" : "full"}
+              initialMode={repositoryDialogMode === "library" ? "existing" : repositoryDialogMode}
+              hideExistingMode={repositoryDialogMode !== "library"}
+              initial={
+                projectId && modelId
+                  ? { projectId, modelId, snapshotId: selectedVersion?.snapshotId ?? "" }
+                  : undefined
+              }
+              onChange={() => undefined}
+              onLibraryCancel={() => setRepositoryDialogOpen(false)}
+              onLibraryConfirm={(version) => {
+                setProjectId(version.projectId);
+                setModelId(version.modelId);
+                setRepositoryDialogOpen(false);
+              }}
+              onVersionChange={(version, pending) => {
+                if (repositoryDialogMode === "library") return;
+                if (pending || !version.projectId || !version.modelId) return;
+                setProjectId(version.projectId);
+                setModelId(version.modelId);
+                setRepositoryDialogOpen(false);
+              }}
+              onAnalysisComplete={(version) => {
+                setProjectId(version.projectId);
+                setModelId(version.modelId);
+                setRepositoryDialogOpen(false);
+                void projects.refetch();
+                void preparedVersions.refetch();
+              }}
+            />
+          )}
         </DialogContent>
       </Dialog>
 
