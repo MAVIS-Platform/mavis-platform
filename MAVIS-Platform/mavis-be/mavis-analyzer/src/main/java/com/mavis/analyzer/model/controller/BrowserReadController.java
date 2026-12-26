@@ -1,6 +1,7 @@
 package com.mavis.analyzer.model.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.mavis.analyzer.model.service.SnapshotSourceBrowserService;
 import com.mavis.common.dto.ApiResponse;
 import com.mavis.common.entity.*;
 import com.mavis.common.exception.*;
@@ -21,6 +22,7 @@ public class BrowserReadController {
     private final ModelVersionRepository models;
     private final ModelElementRepository elements;
     private final AccessPolicyService accessPolicy;
+    private final SnapshotSourceBrowserService sourceBrowser;
     public record SnapshotView(UUID id, UUID projectId, String sourceType, String branchName, String commitSha,
                                String artifactHash, Boolean published, OffsetDateTime createdAt) {}
     public record ElementView(UUID id, UUID modelVersionId, String name, String elementType, String languageStack,
@@ -53,6 +55,20 @@ public class BrowserReadController {
         var element = elements.findById(elementId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (!element.getModelVersion().getId().equals(modelVersionId)) throw new BusinessException(ErrorCode.NOT_FOUND);
         return ApiResponse.success(elementView(element));
+    }
+    @GetMapping("/api/v1/analyzer/models/{modelVersionId}/source/tree")
+    public ApiResponse<SnapshotSourceBrowserService.SourceTreeResponse> sourceTree(@PathVariable UUID modelVersionId) {
+        var model = models.findById(modelVersionId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        accessPolicy.requireProjectReadAccess(model.getProject());
+        return ApiResponse.success(sourceBrowser.listFiles(model));
+    }
+    @GetMapping("/api/v1/analyzer/models/{modelVersionId}/source/file")
+    public ApiResponse<SnapshotSourceBrowserService.SourceFileResponse> sourceFile(
+            @PathVariable UUID modelVersionId,
+            @RequestParam("path") String path) {
+        var model = models.findById(modelVersionId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        accessPolicy.requireProjectReadAccess(model.getProject());
+        return ApiResponse.success(sourceBrowser.readFile(model, path));
     }
     private SnapshotView snapshotView(SourceSnapshot v) {
         return new SnapshotView(v.getId(), v.getProject().getId(), v.getSourceType(), v.getBranchName(),

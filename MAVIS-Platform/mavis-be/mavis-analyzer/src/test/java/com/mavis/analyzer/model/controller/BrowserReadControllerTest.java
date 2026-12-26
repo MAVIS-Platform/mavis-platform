@@ -1,4 +1,5 @@
 package com.mavis.analyzer.model.controller;
+import com.mavis.analyzer.model.service.SnapshotSourceBrowserService;
 import com.mavis.common.entity.*;
 import com.mavis.common.exception.*;
 import com.mavis.common.repository.*;
@@ -13,7 +14,8 @@ class BrowserReadControllerTest {
     final ModelVersionRepository models=mock(ModelVersionRepository.class);
     final ModelElementRepository elements=mock(ModelElementRepository.class);
     final AccessPolicyService policy=mock(AccessPolicyService.class);
-    final BrowserReadController controller=new BrowserReadController(projects,snapshots,models,elements,policy);
+    final SnapshotSourceBrowserService sourceBrowser=mock(SnapshotSourceBrowserService.class);
+    final BrowserReadController controller=new BrowserReadController(projects,snapshots,models,elements,policy,sourceBrowser);
     @Test void outsiderCannotListProjectSnapshots() {
         var p=Project.builder().id(UUID.randomUUID()).build(); when(projects.findById(p.getId())).thenReturn(Optional.of(p));
         doThrow(new BusinessException(ErrorCode.FORBIDDEN)).when(policy).requireProjectReadAccess(p);

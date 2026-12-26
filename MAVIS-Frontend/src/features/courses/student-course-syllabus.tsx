@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Code2,
   FileText,
   HelpCircle,
   List,
@@ -57,6 +58,7 @@ import {
 } from "./module-steps";
 import { buildStudioLiveHref } from "@/lib/runtime/studio-links";
 import { CurriculumLibrary } from "./curriculum";
+import { SourceCodeViewerDialog } from "@/features/architecture/source-code-viewer-dialog";
 import {
   LIST_RETURN_SCOPES,
   appendReturnTo,
@@ -332,6 +334,7 @@ export function StudentCourseSyllabus({
   const [selectedItemId, setSelectedItemId] = useState<string>("");
   const [selectedModuleId, setSelectedModuleId] = useState<string>("");
   const [tocOpen, setTocOpen] = useState<boolean>(false);
+  const [sourceViewerOpen, setSourceViewerOpen] = useState<boolean>(false);
   const [practicePanel, setPracticePanel] = useState<"none" | "quiz" | "essay">("none");
   const isLearningWorkspace = selectedItemId !== "";
 
@@ -1209,13 +1212,14 @@ export function StudentCourseSyllabus({
                     <ArrowLeft className="mr-1.5 size-4" aria-hidden="true" />
                     {t("Back to course", "Quay lại khóa học")}
                   </Button>
-                  <Sheet open={tocOpen} onOpenChange={setTocOpen}>
-                    <SheetTrigger asChild>
-                      <Button type="button" variant="outline" size="sm">
-                        <List className="mr-1.5 size-4" aria-hidden="true" />
-                        {t("Contents", "Mục lục")}
-                      </Button>
-                    </SheetTrigger>
+                  <div className="flex flex-col items-end gap-1.5">
+                    <Sheet open={tocOpen} onOpenChange={setTocOpen}>
+                      <SheetTrigger asChild>
+                        <Button type="button" variant="outline" size="sm">
+                          <List className="mr-1.5 size-4" aria-hidden="true" />
+                          {t("Contents", "Mục lục")}
+                        </Button>
+                      </SheetTrigger>
                     <SheetContent side="left" className="flex flex-col gap-4">
                       <SheetHeader>
                         <SheetTitle>{activeModule.title}</SheetTitle>
@@ -1276,7 +1280,29 @@ export function StudentCourseSyllabus({
                         })}
                       </nav>
                     </SheetContent>
-                  </Sheet>
+                    </Sheet>
+                    {isStandaloneDiagramItem(activeItem) &&
+                      typeof activeItem.content?.["referenceModelId"] === "string" &&
+                      String(activeItem.content["referenceModelId"]).trim().length > 0 && (
+                        <>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setSourceViewerOpen(true)}
+                          >
+                            <Code2 className="mr-1.5 size-4" aria-hidden="true" />
+                            {t("View source code", "Xem mã nguồn")}
+                          </Button>
+                          <SourceCodeViewerDialog
+                            open={sourceViewerOpen}
+                            onOpenChange={setSourceViewerOpen}
+                            modelId={String(activeItem.content["referenceModelId"])}
+                            title={formatSyllabusItemTitle(activeItem, t)}
+                          />
+                        </>
+                      )}
+                  </div>
                 </div>
                 <section
                   data-tour="student-lesson-body"
