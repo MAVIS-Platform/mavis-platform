@@ -478,7 +478,7 @@ class AssignmentServiceImplTest {
         verify(sourceSnapshotRepository).save(snapshot);
     }
 
-    @Test void rejectsReferenceFromAnotherWorkspace() {
+    @Test void allowsReferenceFromAnotherWorkspaceWhenSourceIsReadable() {
         var assignment = Assignment.builder().id(UUID.randomUUID()).workspace(workspace).title("Task").build();
         var project = com.mavis.common.entity.Project.builder().id(UUID.randomUUID()).name("Other source")
                 .workspace(Workspace.builder().id(UUID.randomUUID()).build()).isReferenceTemplate(true).build();
@@ -486,10 +486,13 @@ class AssignmentServiceImplTest {
                 .sourceSnapshot(com.mavis.common.entity.SourceSnapshot.builder().project(project).build()).build();
         when(assignmentRepository.findLockedById(assignment.getId())).thenReturn(Optional.of(assignment));
         when(modelVersionRepository.findById(model.getId())).thenReturn(Optional.of(model));
-        assertThatThrownBy(() -> assignmentService.updateAssignment(assignment.getId(), AssignmentUpdateRequest.builder()
-                .title("Task").referenceModelId(model.getId()).build())).isInstanceOf(BusinessException.class);
-        verify(assignmentRepository, never()).save(any());
-        verify(sourceSnapshotRepository, never()).save(any());
+        when(assignmentRepository.save(any(Assignment.class))).thenAnswer(call -> call.getArgument(0));
+        assignmentService.updateAssignment(assignment.getId(), AssignmentUpdateRequest.builder()
+                .title("Task").referenceModelId(model.getId()).build());
+        verify(accessPolicyService).requireProjectReadAccess(project);
+        verify(assignmentRepository).save(assignment);
+        verify(sourceSnapshotRepository).save(model.getSourceSnapshot());
+        assertThat(assignment.getReferenceModel()).isSameAs(model);
     }
 
     @Test void clearingReferenceIsExplicitAndOldClientsPreserveThePinnedVersion() {

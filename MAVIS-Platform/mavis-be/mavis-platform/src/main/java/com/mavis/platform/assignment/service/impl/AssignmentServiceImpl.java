@@ -354,11 +354,19 @@ public class AssignmentServiceImpl implements AssignmentService {
         var model = modelVersionRepository.findById(modelId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "Reference version not found"));
         var snapshot = model.getSourceSnapshot();
-        var project = snapshot.getProject();
-        if (project.getWorkspace() == null || !assignment.getWorkspace().getId().equals(project.getWorkspace().getId())
-                || !Boolean.TRUE.equals(project.getIsReferenceTemplate()) || !project.getId().equals(model.getProject().getId())) {
-            throw new BusinessException(ErrorCode.BAD_REQUEST, "Choose a teaching reference from this workspace");
+        if (snapshot == null || snapshot.getProject() == null || model.getProject() == null
+                || !snapshot.getProject().getId().equals(model.getProject().getId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Reference version has no source project");
         }
+        var project = snapshot.getProject();
+        if (!Boolean.TRUE.equals(project.getIsReferenceTemplate())
+                && !"TEACHER_REFERENCE".equalsIgnoreCase(project.getProjectType())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "Choose a teaching reference project");
+        }
+        // A reference model may belong to another class. The current lecturer still
+        // needs read access to the source project; the model remains owned by its
+        // original project and is not cloned into the target class.
+        accessPolicyService.requireProjectReadAccess(project);
         snapshot.setIsPublished(true);
         sourceSnapshotRepository.save(snapshot);
         assignment.setReferenceModel(model);

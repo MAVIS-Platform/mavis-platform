@@ -4,11 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
+  Github,
   GitFork,
+  LibraryBig,
   Network,
   PanelsTopLeft,
-  Plus,
   RefreshCw,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -40,17 +42,40 @@ function ArchitectureIllustration() {
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <path d="M50 74H91M149 74H190M120 45V24" stroke="currentColor" strokeDasharray="4 4" strokeWidth="1.5" />
+      <path
+        d="M50 74H91M149 74H190M120 45V24"
+        stroke="currentColor"
+        strokeDasharray="4 4"
+        strokeWidth="1.5"
+      />
       <path d="M120 124V103" stroke="#94A3B8" strokeDasharray="4 4" strokeWidth="1.5" />
-      <rect x="88" y="50" width="64" height="46" rx="8" fill="#EFF6FF" stroke="#2563EB" strokeWidth="1.5" />
+      <rect
+        x="88"
+        y="50"
+        width="64"
+        height="46"
+        rx="8"
+        fill="#EFF6FF"
+        stroke="#2563EB"
+        strokeWidth="1.5"
+      />
       <rect x="12" y="57" width="38" height="34" rx="7" fill="white" stroke="#CBD5E1" />
       <rect x="190" y="57" width="38" height="34" rx="7" fill="white" stroke="#CBD5E1" />
       <rect x="102" y="8" width="36" height="25" rx="6" fill="white" stroke="#CBD5E1" />
       <ellipse cx="120" cy="116" rx="25" ry="8" fill="#F0FDFA" stroke="#5EEAD4" />
-      <path d="M95 116V127C95 131.4 106.2 135 120 135C133.8 135 145 131.4 145 127V116" fill="#F0FDFA" stroke="#5EEAD4" />
+      <path
+        d="M95 116V127C95 131.4 106.2 135 120 135C133.8 135 145 131.4 145 127V116"
+        fill="#F0FDFA"
+        stroke="#5EEAD4"
+      />
       <circle cx="120" cy="72" r="5" fill="#2563EB" />
       <path d="M107 84H133" stroke="#93C5FD" strokeWidth="2" strokeLinecap="round" />
-      <path d="M22 68H39M22 75H34M200 68H217M200 75H212M111 17H129M111 23H125" stroke="#94A3B8" strokeLinecap="round" strokeWidth="2" />
+      <path
+        d="M22 68H39M22 75H34M200 68H217M200 75H212M111 17H129M111 23H125"
+        stroke="#94A3B8"
+        strokeLinecap="round"
+        strokeWidth="2"
+      />
       <circle cx="50" cy="74" r="2.5" fill="#2563EB" />
       <circle cx="190" cy="74" r="2.5" fill="#2563EB" />
       <circle cx="120" cy="45" r="2.5" fill="#2563EB" />
@@ -77,10 +102,16 @@ function WorkspaceMessage({
       <div className="flex max-w-[440px] flex-col items-center text-center">
         {illustration ? <ArchitectureIllustration /> : null}
         {icon === "loading" ? (
-          <div className="mb-4 rounded-full border-2 border-primary/20 border-t-primary p-3 animate-spin" aria-hidden="true" />
+          <div
+            className="mb-4 rounded-full border-2 border-primary/20 border-t-primary p-3 animate-spin"
+            aria-hidden="true"
+          />
         ) : null}
         {icon === "error" ? (
-          <div className="mb-4 grid size-10 place-items-center rounded-full border border-destructive/20 bg-destructive/10 text-destructive" aria-hidden="true">
+          <div
+            className="mb-4 grid size-10 place-items-center rounded-full border border-destructive/20 bg-destructive/10 text-destructive"
+            aria-hidden="true"
+          >
             <span className="text-lg font-semibold">!</span>
           </div>
         ) : null}
@@ -119,6 +150,9 @@ export function InteractiveDiagramPreview({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<PreviewView>("CONTAINER");
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
+  const [repositoryDialogMode, setRepositoryDialogMode] = useState<"library" | "github" | "zip">(
+    "library",
+  );
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -196,7 +230,10 @@ export function InteractiveDiagramPreview({
     workspaceId,
   ]);
 
-  const openRepositoryPicker = () => setRepositoryDialogOpen(true);
+  const openRepositoryPicker = (mode: "library" | "github" | "zip" = "library") => {
+    setRepositoryDialogMode(mode);
+    setRepositoryDialogOpen(true);
+  };
   const repositoryLabel = selectedProject ? repositoryName(selectedProject) : "Repository";
   const content = (
     <section
@@ -208,22 +245,42 @@ export function InteractiveDiagramPreview({
       aria-labelledby="interactive-diagram-title"
     >
       <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
-        <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
+        <DialogContent className="flex max-h-[90svh] max-w-3xl flex-col gap-4 overflow-hidden">
           <DialogHeader>
-            <DialogTitle>{t("Repository Library", "Thư viện Repository")}</DialogTitle>
+            <DialogTitle>
+              {repositoryDialogMode === "library"
+                ? "Repository Library"
+                : repositoryDialogMode === "github"
+                  ? "Import from GitHub"
+                  : "Upload ZIP"}
+            </DialogTitle>
             <DialogDescription>
-              {t(
-                "Select a saved revision, or import a repository without leaving this editor.",
-                "Chọn revision đã lưu, hoặc nhập repository mới ngay trong trình soạn thảo này.",
-              )}
+              {repositoryDialogMode === "library"
+                ? "Choose a repository to use in this lesson."
+                : "Add a repository source to use in this lesson."}
             </DialogDescription>
           </DialogHeader>
           <AssignmentSourcePicker
+            key={`${repositoryDialogMode}-${repositoryDialogOpen ? "open" : "closed"}`}
             workspaceId={workspaceId}
             title={t("Repository for Interactive Diagram", "Repository cho Sơ đồ tương tác")}
             usageContext="repository"
+            variant={repositoryDialogMode === "library" ? "library" : "full"}
+            initialMode={repositoryDialogMode === "library" ? "existing" : repositoryDialogMode}
+            initial={
+              projectId && modelId
+                ? { projectId, modelId, snapshotId: selectedVersion?.snapshotId ?? "" }
+                : undefined
+            }
             onChange={() => undefined}
+            onLibraryCancel={() => setRepositoryDialogOpen(false)}
+            onLibraryConfirm={(version) => {
+              setProjectId(version.projectId);
+              setModelId(version.modelId);
+              setRepositoryDialogOpen(false);
+            }}
             onVersionChange={(version, pending) => {
+              if (repositoryDialogMode === "library") return;
               if (pending || !version.projectId || !version.modelId) return;
               setProjectId(version.projectId);
               setModelId(version.modelId);
@@ -255,7 +312,10 @@ export function InteractiveDiagramPreview({
             <ChevronRight className="size-4 text-slate-300" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <h2 id="interactive-diagram-title" className="truncate text-sm font-semibold text-slate-900">
+            <h2
+              id="interactive-diagram-title"
+              className="truncate text-sm font-semibold text-slate-900"
+            >
               {t("Interactive Diagram", "Sơ đồ tương tác")}
             </h2>
             {selectedProject && selectedVersion ? (
@@ -280,8 +340,7 @@ export function InteractiveDiagramPreview({
       <main
         className="relative min-h-0 flex-1 overflow-hidden bg-[#FAFBFC]"
         style={{
-          backgroundImage:
-            "radial-gradient(circle, rgba(148,163,184,0.32) 1px, transparent 1px)",
+          backgroundImage: "radial-gradient(circle, rgba(148,163,184,0.32) 1px, transparent 1px)",
           backgroundSize: "22px 22px",
         }}
         aria-label={t("Interactive diagram workspace", "Không gian làm việc sơ đồ tương tác")}
@@ -289,13 +348,19 @@ export function InteractiveDiagramPreview({
         {projects.isPending ? (
           <WorkspaceMessage
             title={t("Loading architecture…", "Đang tải kiến trúc…")}
-            description={t("Preparing repositories for this workspace.", "Đang chuẩn bị repository cho workspace này.")}
+            description={t(
+              "Preparing repositories for this workspace.",
+              "Đang chuẩn bị repository cho workspace này.",
+            )}
             icon="loading"
           />
         ) : projects.isError ? (
           <WorkspaceMessage
             title={t("Unable to load repositories", "Không thể tải repository")}
-            description={t("Try again or return to the Course Builder.", "Hãy thử lại hoặc quay về Course Builder.")}
+            description={t(
+              "Try again or return to the Course Builder.",
+              "Hãy thử lại hoặc quay về Course Builder.",
+            )}
             icon="error"
             action={
               <Button type="button" variant="outline" onClick={() => void projects.refetch()}>
@@ -314,13 +379,21 @@ export function InteractiveDiagramPreview({
             illustration
             action={
               <div className="flex flex-col items-center gap-3 sm:flex-row">
-                <Button type="button" onClick={openRepositoryPicker}>
-                  <Plus className="mr-1.5 size-4" />
-                  {t("Add repository", "Thêm repository")}
+                <Button type="button" onClick={() => openRepositoryPicker("github")}>
+                  <Github className="mr-1.5 size-4" />
+                  Import from GitHub
                 </Button>
-                <Button type="button" variant="ghost" onClick={openRepositoryPicker}>
-                  <GitFork className="mr-1.5 size-4" />
-                  {t("Select existing repository", "Chọn repository có sẵn")}
+                <Button type="button" variant="outline" onClick={() => openRepositoryPicker("zip")}>
+                  <Upload className="mr-1.5 size-4" />
+                  Upload ZIP
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => openRepositoryPicker("library")}
+                >
+                  <LibraryBig className="mr-1.5 size-4" />
+                  Choose from Library
                 </Button>
               </div>
             }
@@ -328,13 +401,19 @@ export function InteractiveDiagramPreview({
         ) : model.isPending && modelId ? (
           <WorkspaceMessage
             title={t("Loading architecture…", "Đang tải kiến trúc…")}
-            description={t("Preparing diagrams from the selected repository.", "Đang chuẩn bị sơ đồ từ repository đã chọn.")}
+            description={t(
+              "Preparing diagrams from the selected repository.",
+              "Đang chuẩn bị sơ đồ từ repository đã chọn.",
+            )}
             icon="loading"
           />
         ) : model.isError ? (
           <WorkspaceMessage
             title={t("Architecture could not be loaded", "Không thể tải kiến trúc")}
-            description={t("The analyzed repository is unavailable right now.", "Repository đã phân tích hiện không khả dụng.")}
+            description={t(
+              "The analyzed repository is unavailable right now.",
+              "Repository đã phân tích hiện không khả dụng.",
+            )}
             icon="error"
             action={
               <div className="flex items-center gap-2">
@@ -342,7 +421,7 @@ export function InteractiveDiagramPreview({
                   <RefreshCw className="mr-1.5 size-4" />
                   {t("Retry", "Thử lại")}
                 </Button>
-                <Button type="button" variant="ghost" onClick={openRepositoryPicker}>
+                <Button type="button" variant="ghost" onClick={() => openRepositoryPicker()}>
                   {t("Change repository", "Đổi repository")}
                 </Button>
               </div>
@@ -350,8 +429,14 @@ export function InteractiveDiagramPreview({
           />
         ) : versions.isError ? (
           <WorkspaceMessage
-            title={t("Unable to load repository revisions", "Không thể tải revision của repository")}
-            description={t("Try again to load the analyzed architecture.", "Hãy thử lại để tải kiến trúc đã phân tích.")}
+            title={t(
+              "Unable to load repository revisions",
+              "Không thể tải revision của repository",
+            )}
+            description={t(
+              "Try again to load the analyzed architecture.",
+              "Hãy thử lại để tải kiến trúc đã phân tích.",
+            )}
             icon="error"
             action={
               <Button type="button" variant="outline" onClick={() => void versions.refetch()}>
@@ -363,9 +448,12 @@ export function InteractiveDiagramPreview({
         ) : !selectedVersion ? (
           <WorkspaceMessage
             title={t("No analyzed revision yet", "Chưa có revision đã phân tích")}
-            description={t("Choose another repository or analyze a new revision to continue.", "Hãy chọn repository khác hoặc phân tích revision mới để tiếp tục.")}
+            description={t(
+              "Choose another repository or analyze a new revision to continue.",
+              "Hãy chọn repository khác hoặc phân tích revision mới để tiếp tục.",
+            )}
             action={
-              <Button type="button" onClick={openRepositoryPicker}>
+              <Button type="button" onClick={() => openRepositoryPicker()}>
                 <GitFork className="mr-1.5 size-4" />
                 {t("Change repository", "Đổi repository")}
               </Button>
@@ -378,15 +466,21 @@ export function InteractiveDiagramPreview({
                 type="button"
                 variant="outline"
                 className="pointer-events-auto h-9 bg-white/95 shadow-[0_2px_8px_rgba(15,23,42,0.06)]"
-                onClick={openRepositoryPicker}
+                onClick={() => openRepositoryPicker()}
               >
                 <GitFork className="mr-1.5 size-3.5" />
                 <span className="max-w-[180px] truncate">{repositoryLabel}</span>
-                <span className="ml-1 text-xs text-muted-foreground">rev {selectedVersion.revision}</span>
+                <span className="ml-1 text-xs text-muted-foreground">
+                  rev {selectedVersion.revision}
+                </span>
               </Button>
             </div>
             <div className="absolute left-1/2 top-4 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 overflow-x-auto rounded-lg border border-slate-200 bg-white/95 p-1 shadow-[0_2px_8px_rgba(15,23,42,0.06)]">
-              <div className="flex shrink-0" role="tablist" aria-label={t("Diagram views", "Các góc nhìn sơ đồ")}>
+              <div
+                className="flex shrink-0"
+                role="tablist"
+                aria-label={t("Diagram views", "Các góc nhìn sơ đồ")}
+              >
                 {(
                   [
                     ["CONTEXT", "C1", PanelsTopLeft, "System Context"],
@@ -411,7 +505,10 @@ export function InteractiveDiagramPreview({
                 ))}
               </div>
             </div>
-            <div className="h-full min-h-0 overflow-hidden pt-16" aria-label={t("Interactive diagram", "Sơ đồ tương tác")}>
+            <div
+              className="h-full min-h-0 overflow-hidden pt-16"
+              aria-label={t("Interactive diagram", "Sơ đồ tương tác")}
+            >
               <ArchitecturePresentationWithLecturerOverrides
                 model={model.data}
                 selectedId={selectedId}

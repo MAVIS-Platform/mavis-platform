@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useApi, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
@@ -95,20 +95,14 @@ export const CURATED_SAMPLE_REPOS: readonly CuratedSampleRepo[] = [
   },
 ];
 
-export function AssignmentSourcePicker({
-  workspaceId,
-  title,
-  initial,
-  initialRepositoryUrl,
-  onChange,
-  onVersionChange,
-  onAnalysisComplete,
-  onAnalysisStarted,
-  usageContext = "lab",
-}: {
+type AssignmentSourcePickerProps = {
   workspaceId: string;
   title: string;
-  initial?: Assignment["referenceSource"];
+  initial?:
+    | (Pick<NonNullable<Assignment["referenceSource"]>, "projectId" | "modelId" | "snapshotId"> &
+        Partial<NonNullable<Assignment["referenceSource"]>>)
+    | null
+    | undefined;
   initialRepositoryUrl?: string | undefined;
   onChange: (modelId: string, pending: boolean) => void;
   onVersionChange?: (
@@ -122,11 +116,28 @@ export function AssignmentSourcePicker({
   }) => void;
   onAnalysisStarted?: (analysis: { projectId: string; snapshotId: string; jobId: string }) => void;
   usageContext?: "lab" | "repository";
-}) {
+  variant?: "full" | "library";
+  initialMode?: "existing" | "github" | "zip";
+  onLibraryConfirm?: (version: { modelId: string; projectId: string; snapshotId: string }) => void;
+  onLibraryCancel?: () => void;
+};
+
+function FullAssignmentSourcePicker({
+  workspaceId,
+  title,
+  initial,
+  initialRepositoryUrl,
+  onChange,
+  onVersionChange,
+  onAnalysisComplete,
+  onAnalysisStarted,
+  usageContext = "lab",
+  initialMode = "existing",
+}: AssignmentSourcePickerProps) {
   const api = useApi(),
     cache = useQueryClient();
   const { t, locale } = useLocale();
-  const [mode, setMode] = useState(initialRepositoryUrl ? "github" : "existing"),
+  const [mode, setMode] = useState(initialRepositoryUrl ? "github" : initialMode),
     [repository, setRepository] = useState(initialRepositoryUrl ?? "");
   const [lookup, setLookup] = useState(initialRepositoryUrl?.trim() ?? ""),
     [branch, setBranch] = useState(""),
@@ -153,6 +164,11 @@ export function AssignmentSourcePicker({
   const projects = useApiQuery("workspaceProjects", { workspaceId });
   const allProjects = useApiQuery("projects", {});
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: !!projectId });
+  const otherVersions = useApiQuery(
+    "modelVersions",
+    { projectId: otherProjectId },
+    { enabled: !!otherProjectId },
+  );
   const snapshots = useApiQuery("snapshots", { projectId }, { enabled: !!projectId });
   useEffect(() => {
     if (!initialRepositoryUrl) return;
@@ -335,7 +351,7 @@ export function AssignmentSourcePicker({
     onVersionChangeRef.current?.({ modelId, projectId, snapshotId }, busyOrPending);
   }, [modelId, busy, pending, projectId, snapshotId]);
   const imported = snapshots.data?.find((s) => s.id === snapshotId);
-  function changeMode(next: string) {
+  function changeMode(next: "existing" | "github" | "zip") {
     setMode(next);
     createdProject.current = "";
     setProjectId(next === "existing" ? (initial?.projectId ?? "") : "");
@@ -569,34 +585,69 @@ export function AssignmentSourcePicker({
                 ))}
               </div>
               {selectedOtherProject && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-                  <span className="truncate font-mono text-muted-foreground">
+                <div className="space-y-2 pt-1 text-xs">
+                  <span className="block truncate font-mono text-muted-foreground">
                     {selectedOtherProject.repository}
                   </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const repoUrl = selectedOtherProject.repository.trim();
-                      setMode("github");
-                      setProjectId("");
-                      setOtherProjectId("");
-                      setRepository(repoUrl);
-                      setLookup(repoUrl);
-                      setBranch(selectedOtherProject.defaultBranch ?? "");
-                      setCommit("");
-                      setModelId("");
-                      setJobId("");
-                    }}
-                  >
-                    {t("Clone into this class & analyze", "Sao chép & phân tích vào lớp này")}
-                  </Button>
+                  {otherVersions.isFetching ? (
+                    <span className="block text-muted-foreground">
+                      {t("Loading analyzed revisions…", "Đang tải các revision đã phân tích…")}
+                    </span>
+                  ) : otherVersions.data?.length ? (
+                    <div className="space-y-2">
+                      <p className="text-sm font-medium">
+                        {t("Choose a revision to use directly", "Chọn revision để dùng trực tiếp")}
+                      </p>
+                      {[...otherVersions.data]
+                        .sort((a, b) => b.revision - a.revision)
+                        .map((version, index) => {
+                          const selected =
+                            projectId === selectedOtherProject.id && modelId === version.id;
+                          return (
+                            <button
+                              key={version.id}
+                              type="button"
+                              className={`flex w-full items-center justify-between gap-3 rounded-xl border p-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                selected
+                                  ? "border-primary bg-primary/5 shadow-sm"
+                                  : "bg-background hover:border-primary/50 hover:bg-muted/40"
+                              }`}
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setProjectId(selectedOtherProject.id);
+                                setModelId(version.id);
+                                setSnapshotId(version.snapshotId);
+                              }}
+                            >
+                              <span>
+                                <span className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+                                  {version.label}
+                                  {index === 0 && (
+                                    <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                                      {t("Latest", "Mới nhất")}
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="mt-1 block text-xs text-muted-foreground">
+                                  {version.snapshotId.slice(0, 8)}
+                                </span>
+                              </span>
+                              {selected && <Check className="size-4 shrink-0 text-primary" />}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  ) : (
+                    <span className="block text-muted-foreground">
+                      {t("No analyzed revision is available.", "Chưa có revision đã phân tích.")}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
           )}
           {projectId &&
+            !otherProjectId &&
             (sortedVersions.length > 0 ? (
               <div className="space-y-2">
                 <p className="text-sm font-medium">{t("Choose a revision", "Chọn revision")}</p>
@@ -837,6 +888,213 @@ export function AssignmentSourcePicker({
         ))}
     </fieldset>
   );
+}
+
+function RepositoryLibraryPicker({
+  workspaceId,
+  initial,
+  onLibraryConfirm,
+  onLibraryCancel,
+}: AssignmentSourcePickerProps) {
+  const { t } = useLocale();
+  const projects = useApiQuery("workspaceProjects", { workspaceId });
+  const allProjects = useApiQuery("projects", {});
+  const [tab, setTab] = useState<"current" | "other">("current");
+  const [search, setSearch] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState(initial?.projectId ?? "");
+  const [selectedVersionId, setSelectedVersionId] = useState(initial?.modelId ?? "");
+  const selectedVersions = useApiQuery(
+    "modelVersions",
+    { projectId: selectedProjectId },
+    { enabled: Boolean(selectedProjectId) },
+  );
+
+  const currentProjects = useMemo(
+    () =>
+      (projects.data ?? []).filter(
+        (project) => project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate,
+      ),
+    [projects.data],
+  );
+  const otherProjects = useMemo(
+    () =>
+      (allProjects.data ?? []).filter(
+        (project) =>
+          project.workspaceId !== workspaceId &&
+          (project.projectType === "TEACHER_REFERENCE" || project.isReferenceTemplate) &&
+          /^https?:\/\/github\.com\//i.test(project.repository ?? ""),
+      ),
+    [allProjects.data, workspaceId],
+  );
+  const visibleProjects = tab === "current" ? currentProjects : otherProjects;
+  const filteredProjects = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    if (!needle) return visibleProjects;
+    return visibleProjects.filter((project) =>
+      [project.name, project.repository].some((value) => value?.toLowerCase().includes(needle)),
+    );
+  }, [search, visibleProjects]);
+  const selectedProject = visibleProjects.find((project) => project.id === selectedProjectId);
+  const orderedVersions = useMemo(
+    () => [...(selectedVersions.data ?? [])].sort((a, b) => b.revision - a.revision),
+    [selectedVersions.data],
+  );
+  const selectedVersion = orderedVersions.find((version) => version.id === selectedVersionId);
+
+  useEffect(() => {
+    if (!selectedProjectId || selectedVersionId || !orderedVersions.length) return;
+    setSelectedVersionId(orderedVersions[0]!.id);
+  }, [orderedVersions, selectedProjectId, selectedVersionId]);
+
+  const formatRepository = (project: (typeof visibleProjects)[number]) => {
+    const repository = project.repository ?? "";
+    const match = repository.match(/github\.com\/([^/\s]+)\/([^/\s]+)/i);
+    return match ? `${match[1] ?? ""}/${(match[2] ?? "").replace(/\.git$/i, "")}` : repository;
+  };
+  const formatDate = (value?: string | null) =>
+    value
+      ? new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value))
+      : "—";
+  const statusLabel = (project: (typeof visibleProjects)[number]) =>
+    project.status === "ready" ? t("Ready", "Sẵn sàng") : project.status;
+  const canConfirm = Boolean(selectedProject && selectedVersion);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="space-y-3">
+        <Input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search repositories..."
+          aria-label="Search repositories..."
+        />
+        <div className="flex gap-1 border-b" role="tablist" aria-label="Repository scope">
+          {(["current", "other"] as const).map((value) => {
+            const count = value === "current" ? currentProjects.length : otherProjects.length;
+            return (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={tab === value}
+                className={`border-b-2 px-3 py-2 text-sm font-medium ${tab === value ? "border-primary text-primary" : "border-transparent text-muted-foreground"}`}
+                onClick={() => {
+                  setTab(value);
+                  setSearch("");
+                  setSelectedProjectId("");
+                  setSelectedVersionId("");
+                }}
+              >
+                {value === "current" ? "This Class" : "Other Classes"} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(7rem,10rem)_auto] gap-3 border-b bg-muted/40 px-4 py-2 text-xs font-semibold text-muted-foreground">
+          <span>Repository</span>
+          <span>Last Analyzed</span>
+          <span>Status</span>
+        </div>
+        {projects.isFetching || allProjects.isFetching ? (
+          <p className="p-6 text-center text-sm text-muted-foreground">Loading repositories...</p>
+        ) : projects.isError || allProjects.isError ? (
+          <div className="space-y-3 p-6 text-center">
+            <p className="text-sm text-destructive">Unable to load repositories.</p>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                void projects.refetch();
+                void allProjects.refetch();
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        ) : filteredProjects.length === 0 ? (
+          <p className="p-6 text-center text-sm text-muted-foreground">
+            {search ? "No repositories match your search." : "No repositories available."}
+          </p>
+        ) : (
+          filteredProjects.map((project) => {
+            const selected = project.id === selectedProjectId;
+            return (
+              <label
+                key={project.id}
+                className={`grid cursor-pointer grid-cols-[minmax(0,1fr)_minmax(7rem,10rem)_auto] items-center gap-3 border-b px-4 py-3 text-sm last:border-b-0 ${selected ? "bg-primary/5" : "hover:bg-muted/30"}`}
+              >
+                <span className="flex min-w-0 items-center gap-3">
+                  <input
+                    type="radio"
+                    name="repository-library-selection"
+                    checked={selected}
+                    onChange={() => {
+                      setSelectedProjectId(project.id);
+                      setSelectedVersionId(
+                        initial?.projectId === project.id ? (initial.modelId ?? "") : "",
+                      );
+                    }}
+                    className="size-4 accent-primary"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium">{formatRepository(project)}</span>
+                    <span className="block truncate text-xs text-muted-foreground">
+                      {tab === "other"
+                        ? `${project.name} · ${project.workspaceId ?? "Other Class"}`
+                        : project.name}
+                    </span>
+                  </span>
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {formatDate(project.updatedAt)}
+                </span>
+                <span className="text-xs font-medium capitalize text-muted-foreground">
+                  {statusLabel(project)}
+                </span>
+              </label>
+            );
+          })
+        )}
+      </div>
+
+      {selectedProject && orderedVersions.length > 1 ? (
+        <SelectField
+          label="Version"
+          value={selectedVersionId}
+          onChange={setSelectedVersionId}
+          options={orderedVersions.map((version) => ({ value: version.id, label: version.label }))}
+        />
+      ) : null}
+
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t pt-4">
+        <Button type="button" variant="outline" onClick={onLibraryCancel}>
+          Cancel
+        </Button>
+        <Button
+          type="button"
+          disabled={!canConfirm}
+          onClick={() => {
+            if (!selectedProject || !selectedVersion) return;
+            onLibraryConfirm?.({
+              modelId: selectedVersion.id,
+              projectId: selectedProject.id,
+              snapshotId: selectedVersion.snapshotId,
+            });
+          }}
+        >
+          Select Repository
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export function AssignmentSourcePicker(props: AssignmentSourcePickerProps) {
+  if (props.variant === "library") return <RepositoryLibraryPicker {...props} />;
+  return <FullAssignmentSourcePicker {...props} />;
 }
 
 export function AssignmentSourceDetails({
