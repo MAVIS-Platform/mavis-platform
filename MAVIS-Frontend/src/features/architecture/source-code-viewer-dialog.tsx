@@ -1,6 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   Check,
   ChevronDown,
@@ -104,7 +113,20 @@ export function buildSourceTree(files: SourceFileEntry[]): SourceTreeNode[] {
     }
   };
   sortNodes(root.children ?? []);
-  return root.children ?? [];
+  const compactNodes = (nodes: SourceTreeNode[]): SourceTreeNode[] =>
+    nodes.map((node) => {
+      if (node.kind !== "folder" || !node.children) return node;
+      const compactedChildren = compactNodes(node.children);
+      if (compactedChildren.length === 1 && compactedChildren[0]!.kind === "folder") {
+        const only = compactedChildren[0]!;
+        return {
+          ...only,
+          name: `${node.name}/${only.name}`,
+        };
+      }
+      return { ...node, children: compactedChildren };
+    });
+  return compactNodes(root.children ?? []);
 }
 
 export function pickDefaultSourceFile(files: SourceFileEntry[]): string | null {
@@ -301,6 +323,77 @@ export function SourceCodeViewerDialog({
   const [fileLoading, setFileLoading] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(340);
+  const [dialogSize, setDialogSize] = useState<{ width: number; height: number } | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const startSidebarResize = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = sidebarWidth;
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      const onMove = (moveEvent: PointerEvent) => {
+        const next = Math.min(640, Math.max(220, startWidth + (moveEvent.clientX - startX)));
+        setSidebarWidth(next);
+      };
+      const onUp = () => {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [sidebarWidth],
+  );
+
+  const startDialogResize = useCallback(
+    (edge: "e" | "w" | "s" | "n" | "se", event: ReactPointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = dialogRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const startWidth = rect.width;
+      const startHeight = rect.height;
+      const maxW = Math.floor(window.innerWidth * 0.98);
+      const maxH = Math.floor(window.innerHeight * 0.96);
+      const prevCursor = document.body.style.cursor;
+      const prevSelect = document.body.style.userSelect;
+      document.body.style.cursor =
+        edge === "se" ? "nwse-resize" : edge === "e" || edge === "w" ? "ew-resize" : "ns-resize";
+      document.body.style.userSelect = "none";
+      const onMove = (moveEvent: PointerEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const dy = moveEvent.clientY - startY;
+        let nextW = startWidth;
+        let nextH = startHeight;
+        if (edge === "e" || edge === "se") nextW = startWidth + dx * 2;
+        if (edge === "w") nextW = startWidth - dx * 2;
+        if (edge === "s" || edge === "se") nextH = startHeight + dy * 2;
+        if (edge === "n") nextH = startHeight - dy * 2;
+        setDialogSize({
+          width: Math.min(maxW, Math.max(680, Math.round(nextW))),
+          height: Math.min(maxH, Math.max(440, Math.round(nextH))),
+        });
+      };
+      const onUp = () => {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevSelect;
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!open || !modelId) return;
@@ -334,9 +427,8 @@ export function SourceCodeViewerDialog({
         if (cancelled) return;
         setTree(data);
         const topFolders = new Set<string>();
-        for (const f of data.files) {
-          const slash = f.path.indexOf("/");
-          if (slash > 0) topFolders.add(f.path.slice(0, slash));
+        for (const node of buildSourceTree(data.files)) {
+          if (node.kind === "folder") topFolders.add(node.path);
         }
         setExpandedFolders(topFolders);
         const initial = pickDefaultSourceFile(data.files);
@@ -446,8 +538,9 @@ export function SourceCodeViewerDialog({
             <button
               type="button"
               onClick={() => toggleFolder(node.path)}
-              style={{ paddingLeft: `${depth * 12 + 8}px` }}
-              className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-[#cccccc] hover:bg-[#2a2d2e]"
+              style={{ paddingLeft: `${depth * 10 + 8}px` }}
+              title={node.path}
+              className="flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-[#cccccc] hover:bg-[#2a2d2e]"
             >
               {isOpen ? (
                 <ChevronDown className="size-3.5 shrink-0 text-[#858585]" aria-hidden="true" />
@@ -459,7 +552,7 @@ export function SourceCodeViewerDialog({
               ) : (
                 <Folder className="size-3.5 shrink-0 text-[#dcb67a]" aria-hidden="true" />
               )}
-              <span className="truncate">{node.name}</span>
+              <span className="min-w-0 truncate">{node.name}</span>
             </button>
             {isOpen && node.children ? renderNodes(node.children, depth + 1) : null}
           </div>
@@ -473,9 +566,9 @@ export function SourceCodeViewerDialog({
           type="button"
           disabled={node.binary}
           onClick={() => setSelectedPath(node.path)}
-          style={{ paddingLeft: `${depth * 12 + 24}px` }}
+          style={{ paddingLeft: `${depth * 10 + 22}px` }}
           title={node.binary ? t("Binary file", "Tệp nhị phân") : node.path}
-          className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs transition-colors ${
+          className={`flex w-full min-w-0 items-center gap-1.5 rounded px-2 py-1 text-left text-xs transition-colors ${
             node.binary
               ? "cursor-not-allowed text-[#6b7280] opacity-60"
               : active
@@ -484,7 +577,7 @@ export function SourceCodeViewerDialog({
           }`}
         >
           {fileIcon(node.name)}
-          <span className="truncate">{node.name}</span>
+          <span className="min-w-0 truncate">{node.name}</span>
         </button>
       );
     });
@@ -492,7 +585,42 @@ export function SourceCodeViewerDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[88vh] max-h-[88vh] w-[96vw] max-w-6xl flex-col gap-0 overflow-hidden border-[#3c3c3c] bg-[#1e1e1e] p-0 text-[#d4d4d4]">
+      <DialogContent
+        ref={dialogRef}
+        style={
+          dialogSize
+            ? { width: `${dialogSize.width}px`, height: `${dialogSize.height}px`, maxWidth: "98vw", maxHeight: "96vh" }
+            : undefined
+        }
+        className="flex h-[90vh] max-h-[96vh] w-[92vw] max-w-[92vw] flex-col gap-0 overflow-hidden border-[#3c3c3c] bg-[#1e1e1e] p-0 text-[#d4d4d4] [color-scheme:dark] sm:max-w-[92vw]"
+      >
+        {/* Outer edge & corner resize handles */}
+        <div
+          aria-hidden="true"
+          onPointerDown={(e) => startDialogResize("e", e)}
+          className="absolute inset-y-2 right-0 z-20 hidden w-1.5 cursor-ew-resize md:block"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={(e) => startDialogResize("w", e)}
+          className="absolute inset-y-2 left-0 z-20 hidden w-1.5 cursor-ew-resize md:block"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={(e) => startDialogResize("s", e)}
+          className="absolute inset-x-2 bottom-0 z-20 hidden h-1.5 cursor-ns-resize md:block"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={(e) => startDialogResize("n", e)}
+          className="absolute inset-x-2 top-0 z-20 hidden h-1.5 cursor-ns-resize md:block"
+        />
+        <div
+          aria-hidden="true"
+          onPointerDown={(e) => startDialogResize("se", e)}
+          className="absolute bottom-0 right-0 z-30 hidden size-3.5 cursor-nwse-resize md:block"
+          title={t("Drag to resize", "Kéo để thay đổi kích thước")}
+        />
         <DialogHeader className="shrink-0 border-b border-[#3c3c3c] bg-[#252526] px-4 py-3 pr-14">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold text-white">
             <Code2 className="size-4 text-sky-400" aria-hidden="true" />
@@ -521,7 +649,10 @@ export function SourceCodeViewerDialog({
 
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
           {/* Explorer Sidebar */}
-          <aside className="flex max-h-56 w-full shrink-0 flex-col border-b border-[#3c3c3c] bg-[#252526] md:max-h-none md:w-72 md:border-b-0 md:border-r">
+          <aside
+            style={{ "--sidebar-w": `${sidebarWidth}px` } as CSSProperties}
+            className="flex max-h-56 w-full shrink-0 flex-col border-b border-[#3c3c3c] bg-[#252526] md:max-h-none md:w-[var(--sidebar-w)] md:border-b-0"
+          >
             <div className="border-b border-[#3c3c3c] p-2">
               <div className="relative">
                 <Search
@@ -553,6 +684,15 @@ export function SourceCodeViewerDialog({
               )}
             </div>
           </aside>
+
+          {/* Draggable vertical splitter */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t("Resize file explorer", "Kéo để chỉnh độ rộng cây thư mục")}
+            onPointerDown={startSidebarResize}
+            className="hidden w-1.5 shrink-0 cursor-col-resize bg-[#2d2d2d] transition-colors hover:bg-sky-500/70 active:bg-sky-500 md:block"
+          />
 
           {/* Code Viewer Pane */}
           <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-[#1e1e1e]">

@@ -65,6 +65,23 @@ test("buildSourceTree groups folders first and sorts case-insensitively", () => 
   assert.equal(gatewayChildren[1].name, "Dockerfile");
 });
 
+test("buildSourceTree compacts single-child folders and preserves multi-child folders", () => {
+  const nodes = buildSourceTree([
+    { path: "api-gateway/src/main/java/com/example/App.java", size: 200, binary: false },
+    { path: "api-gateway/src/main/java/com/example/Controller.java", size: 150, binary: false },
+    { path: "README.md", size: 100, binary: false },
+  ]);
+
+  assert.equal(nodes[0].kind, "folder");
+  assert.equal(nodes[0].name, "api-gateway/src/main/java/com/example");
+  assert.equal(nodes[0].path, "api-gateway/src/main/java/com/example");
+  assert.equal(nodes[0].children.length, 2);
+  assert.equal(nodes[0].children[0].name, "App.java");
+  assert.equal(nodes[0].children[1].name, "Controller.java");
+  assert.equal(nodes[1].kind, "file");
+  assert.equal(nodes[1].name, "README.md");
+});
+
 test("pickDefaultSourceFile prefers README, then docker-compose, then first text file", () => {
   assert.equal(
     pickDefaultSourceFile([
