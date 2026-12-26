@@ -234,6 +234,21 @@ export function InteractiveDiagramPreview({
     setRepositoryDialogMode(mode);
     setRepositoryDialogOpen(true);
   };
+  useEffect(() => {
+    if (!embedded || !onCancel) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (repositoryDialogOpen) {
+        setRepositoryDialogOpen(false);
+        return;
+      }
+      onCancel();
+    };
+    document.addEventListener("keydown", handleEscape, true);
+    return () => document.removeEventListener("keydown", handleEscape, true);
+  }, [embedded, onCancel, repositoryDialogOpen]);
   const repositoryLabel = selectedProject ? repositoryName(selectedProject) : "Repository";
   const content = (
     <section
@@ -417,7 +432,7 @@ export function InteractiveDiagramPreview({
             illustration
             action={
               <div className="flex flex-col items-center gap-3 sm:flex-row">
-                <Button type="button" onClick={() => openRepositoryPicker("github")}>
+                <Button type="button" onClick={() => openRepositoryPicker("chooser")}>
                   <Github className="mr-1.5 size-4" />
                   Import Repository
                 </Button>

@@ -907,6 +907,7 @@ function RepositoryLibraryPicker({
   const allProjects = useApiQuery("projects", {});
   const [tab, setTab] = useState<"current" | "other">("current");
   const [search, setSearch] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedProjectId, setSelectedProjectId] = useState(initial?.projectId ?? "");
   const [selectedVersionId, setSelectedVersionId] = useState(initial?.modelId ?? "");
   const selectedVersions = useApiQuery(
@@ -940,6 +941,15 @@ function RepositoryLibraryPicker({
       [project.name, project.repository].some((value) => value?.toLowerCase().includes(needle)),
     );
   }, [search, visibleProjects]);
+  const pageSize = 5;
+  const pageCount = Math.max(1, Math.ceil(filteredProjects.length / pageSize));
+  const pagedProjects = useMemo(
+    () => filteredProjects.slice((currentPage - 1) * pageSize, currentPage * pageSize),
+    [currentPage, filteredProjects],
+  );
+  useEffect(() => {
+    setCurrentPage((page) => Math.min(page, pageCount));
+  }, [pageCount]);
   const selectedProject = visibleProjects.find((project) => project.id === selectedProjectId);
   const orderedVersions = useMemo(
     () => [...(selectedVersions.data ?? [])].sort((a, b) => b.revision - a.revision),
@@ -970,7 +980,10 @@ function RepositoryLibraryPicker({
       <div className="space-y-3">
         <Input
           value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setCurrentPage(1);
+          }}
           placeholder="Search repositories..."
           aria-label="Search repositories..."
         />
@@ -987,6 +1000,7 @@ function RepositoryLibraryPicker({
                 onClick={() => {
                   setTab(value);
                   setSearch("");
+                  setCurrentPage(1);
                   setSelectedProjectId("");
                   setSelectedVersionId("");
                 }}
@@ -1025,7 +1039,7 @@ function RepositoryLibraryPicker({
             {search ? "No repositories match your search." : "No repositories available."}
           </p>
         ) : (
-          filteredProjects.map((project) => {
+          pagedProjects.map((project) => {
             const selected = project.id === selectedProjectId;
             return (
               <label
@@ -1065,6 +1079,34 @@ function RepositoryLibraryPicker({
           })
         )}
       </div>
+
+      {filteredProjects.length > pageSize ? (
+        <div className="flex shrink-0 items-center justify-between gap-3 text-sm">
+          <span className="text-xs text-muted-foreground">
+            Page {currentPage} of {pageCount}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={currentPage === 1}
+              onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+            >
+              Previous
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={currentPage === pageCount}
+              onClick={() => setCurrentPage((page) => Math.min(pageCount, page + 1))}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {selectedProject && orderedVersions.length > 1 ? (
         <SelectField
