@@ -118,6 +118,7 @@ type AssignmentSourcePickerProps = {
   usageContext?: "lab" | "repository";
   variant?: "full" | "library";
   initialMode?: "existing" | "github" | "zip";
+  hideExistingMode?: boolean;
   onLibraryConfirm?: (version: { modelId: string; projectId: string; snapshotId: string }) => void;
   onLibraryCancel?: () => void;
 };
@@ -133,6 +134,7 @@ function FullAssignmentSourcePicker({
   onAnalysisStarted,
   usageContext = "lab",
   initialMode = "existing",
+  hideExistingMode = false,
 }: AssignmentSourcePickerProps) {
   const api = useApi(),
     cache = useQueryClient();
@@ -443,46 +445,50 @@ function FullAssignmentSourcePicker({
 
   return (
     <fieldset className="space-y-5 rounded-2xl border bg-card p-5 shadow-sm" disabled={busy}>
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
-        <div className="space-y-1">
-          <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
-            <LibraryBig className="size-3.5" aria-hidden="true" />
-            {t("Repository Library", "Thư viện Repository")}
-          </p>
-          <p className="text-sm text-muted-foreground">
-            {t(
-              "Choose an analyzed snapshot, or import a repository for this class.",
-              "Chọn một bản chụp đã phân tích, hoặc nhập repository cho lớp học này.",
-            )}
-          </p>
+      {!hideExistingMode ? (
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-4">
+          <div className="space-y-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-primary">
+              <LibraryBig className="size-3.5" aria-hidden="true" />
+              {t("Repository Library", "Thư viện Repository")}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {t(
+                "Choose an analyzed snapshot, or import a repository for this class.",
+                "Chọn một bản chụp đã phân tích, hoặc nhập repository cho lớp học này.",
+              )}
+            </p>
+          </div>
+          <span className="rounded-full border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
+            {libraryProjects.length} {t("repository", "repository")}
+          </span>
         </div>
-        <span className="rounded-full border bg-muted px-2.5 py-1 text-xs font-medium text-muted-foreground">
-          {libraryProjects.length} {t("repository", "repository")}
-        </span>
-      </div>
+      ) : null}
 
-      <div className="grid gap-2 sm:grid-cols-3">
-        {(
-          [
-            ["existing", t("Library", "Thư viện"), LibraryBig],
-            ["github", t("Import GitHub", "Nhập GitHub"), Github],
-            ["zip", t("Upload ZIP", "Tải file ZIP"), Upload],
-          ] as const
-        ).map(([id, label, Icon]) => (
-          <Button
-            type="button"
-            key={id}
-            size="default"
-            variant={mode === id ? "default" : "outline"}
-            aria-pressed={mode === id}
-            className="justify-start"
-            onClick={() => changeMode(id)}
-          >
-            <Icon className="mr-2 size-4" aria-hidden="true" />
-            {label}
-          </Button>
-        ))}
-      </div>
+      {!hideExistingMode ? (
+        <div className="grid gap-2 sm:grid-cols-3">
+          {(
+            [
+              ["existing", t("Library", "Thư viện"), LibraryBig],
+              ["github", t("Import GitHub", "Nhập GitHub"), Github],
+              ["zip", t("Upload ZIP", "Tải file ZIP"), Upload],
+            ] as const
+          ).map(([id, label, Icon]) => (
+            <Button
+              type="button"
+              key={id}
+              size="default"
+              variant={mode === id ? "default" : "outline"}
+              aria-pressed={mode === id}
+              className="justify-start"
+              onClick={() => changeMode(id)}
+            >
+              <Icon className="mr-2 size-4" aria-hidden="true" />
+              {label}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       {mode === "existing" ? (
         <>
           <div className="space-y-2">

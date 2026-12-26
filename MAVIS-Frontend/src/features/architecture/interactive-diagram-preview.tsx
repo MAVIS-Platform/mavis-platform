@@ -10,7 +10,6 @@ import {
   Network,
   PanelsTopLeft,
   RefreshCw,
-  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -267,6 +266,7 @@ export function InteractiveDiagramPreview({
             usageContext="repository"
             variant={repositoryDialogMode === "library" ? "library" : "full"}
             initialMode={repositoryDialogMode === "library" ? "existing" : repositoryDialogMode}
+            hideExistingMode={repositoryDialogMode !== "library"}
             initial={
               projectId && modelId
                 ? { projectId, modelId, snapshotId: selectedVersion?.snapshotId ?? "" }
@@ -381,11 +381,7 @@ export function InteractiveDiagramPreview({
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button type="button" onClick={() => openRepositoryPicker("github")}>
                   <Github className="mr-1.5 size-4" />
-                  Import from GitHub
-                </Button>
-                <Button type="button" variant="outline" onClick={() => openRepositoryPicker("zip")}>
-                  <Upload className="mr-1.5 size-4" />
-                  Upload ZIP
+                  Import Repository
                 </Button>
                 <Button
                   type="button"
@@ -393,7 +389,7 @@ export function InteractiveDiagramPreview({
                   onClick={() => openRepositoryPicker("library")}
                 >
                   <LibraryBig className="mr-1.5 size-4" />
-                  Choose from Library
+                  Choose Existing Repository
                 </Button>
               </div>
             }
