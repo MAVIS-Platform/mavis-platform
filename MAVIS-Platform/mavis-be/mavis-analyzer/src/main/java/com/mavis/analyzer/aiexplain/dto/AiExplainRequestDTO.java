@@ -44,6 +44,9 @@ public class AiExplainRequestDTO {
     @Schema(description = "Ngôn ngữ hiển thị (en hoặc vi, mặc định en)")
     private String locale;
 
+    @Schema(description = "Cấp độ sơ đồ đang xem (ví dụ: C1 · System Context, C2 · Containers)")
+    private String diagramLevel;
+
     @Builder.Default
     @Schema(description = "Bắt buộc gọi mới không dùng cache (mặc định false)")
     private Boolean forceRefresh = false;

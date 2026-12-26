@@ -33,6 +33,7 @@ import {
   checkThreeEScopeGuardrail,
   collectConcreteThreeEEvidences,
 } from "./three-e-content";
+import { resolveC1ContextTarget } from "./diagram-projections";
 import { projectGraphModel } from "./graph-projection";
 import { DependencyNetwork } from "./dependency-network";
 import type { ImpactHighlight } from "./architecture-svg-viewer";
@@ -656,6 +657,8 @@ export function ElementDetailsPanel({
   onHighlightImpact,
   onClearHighlight,
   onImpactHighlightChange,
+  diagramKind,
+  systemName,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -668,6 +671,8 @@ export function ElementDetailsPanel({
   onHighlightImpact?: ((ids: string[]) => void) | undefined;
   onClearHighlight?: (() => void) | undefined;
   onImpactHighlightChange?: ((highlight: ImpactHighlight | null) => void) | undefined;
+  diagramKind?: "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH";
+  systemName?: string;
 }) {
   const localeCtx = useLocale();
   const { locale, t } = localeCtx;
@@ -690,13 +695,28 @@ export function ElementDetailsPanel({
   }, [selectedId, model.id, onTabChange]);
 
   const normalizedSelectedId = selectedId?.replace(/^projection:/, "") ?? selectedId;
-  const element =
+  const c1Target = diagramKind === "CONTEXT" && selectedId
+    ? resolveC1ContextTarget(model, selectedId, systemName)
+    : null;
+  const rawElement =
     model.elements.find((e) => e.id === selectedId) ??
     model.elements.find((e) => e.id === normalizedSelectedId);
-  const edge =
+  const rawEdge =
     model.edges.find((e) => e.id === selectedId) ??
     model.edges.find((e) => e.id === normalizedSelectedId) ??
     model.edges.find((e) => (selectedId ? e.underlyingEdgeIds?.includes(selectedId) : false));
+  const isStaleC1Selection = Boolean(
+    diagramKind === "CONTEXT" &&
+      selectedId &&
+      !c1Target &&
+      !(
+        rawElement &&
+        (rawElement.elementType === "PERSON" || rawElement.elementType === "EXTERNAL_SYSTEM") &&
+        !["PROPOSED", "REJECTED"].includes(String(rawElement.properties?.["contextReviewState"] ?? ""))
+      ),
+  );
+  const element = isStaleC1Selection ? undefined : rawElement;
+  const edge = isStaleC1Selection ? undefined : rawEdge;
 
   const byId = useMemo(() => new Map(model.elements.map((e) => [e.id, e])), [model.elements]);
   const incoming = element ? model.edges.filter((relation) => relation.to === element.id) : [];
@@ -794,7 +814,7 @@ export function ElementDetailsPanel({
     { enabled: api.mode === "backend" && (!!element || !!edge) },
   );
 
-  const scopeKey = element?.id ?? edge?.id ?? "none";
+  const scopeKey = c1Target?.id ?? element?.id ?? edge?.id ?? `diagram:${diagramKind ?? "UNKNOWN"}`;
   const concreteEvidences = useMemo(
     () => collectConcreteThreeEEvidences(model, threeECtx, evidence.data),
     [model, threeECtx, evidence.data],
@@ -808,12 +828,65 @@ export function ElementDetailsPanel({
     [model, threeECtx, concreteEvidences, matchingFindings],
   );
 
+  const effectiveAiCtx = useMemo(() => {
+    if (element || edge) return threeEAiCtx;
+    if (c1Target) {
+      return {
+        ...threeEAiCtx,
+        targetId: c1Target.id,
+        title: c1Target.name,
+        type: c1Target.kind,
+        elementType: c1Target.kind,
+        summary:
+          c1Target.description ||
+          (c1Target.kind === "CONTEXT_EDGE"
+            ? `${c1Target.fromName ?? ""} → ${c1Target.toName ?? ""} (${c1Target.label ?? c1Target.protocol ?? "interaction"})`
+            : `${c1Target.name} (${c1Target.kind})`),
+        inboundPeers: c1Target.inboundPeers,
+        outboundPeers: c1Target.outboundPeers,
+        childComponents: c1Target.childContainers,
+        findingsSummary: [],
+        codeSnippets: [],
+      };
+    }
+    const sysName = systemName?.trim() || model.systemName || model.label || "Analyzed system";
+    const containers = model.elements
+      .filter((e) => e.elementType === "SERVICE_CONTAINER")
+      .map((e) => e.name);
+    const levelLabel =
+      diagramKind === "CONTEXT"
+        ? "C1 · System Context"
+        : diagramKind === "CONTAINER"
+          ? "C2 · Containers"
+          : diagramKind === "COMPONENT"
+            ? "C3 · Components"
+            : diagramKind === "GRAPH"
+              ? "Service Dependency Graph"
+              : "Architecture Diagram";
+    return {
+      ...threeEAiCtx,
+      targetId: scopeKey,
+      title: `${sysName} · ${levelLabel}`,
+      type: "DIAGRAM_OVERVIEW",
+      elementType: "DIAGRAM_OVERVIEW",
+      summary: t(
+        `Overview of ${levelLabel} for ${sysName} (${containers.length} service containers).`,
+        `Tổng quan ${levelLabel} của hệ thống ${sysName} (${containers.length} dịch vụ).`,
+      ),
+      inboundPeers: [],
+      outboundPeers: [],
+      childComponents: containers.slice(0, 12),
+      findingsSummary: [],
+      codeSnippets: [],
+    };
+  }, [element, edge, c1Target, threeEAiCtx, systemName, model, diagramKind, scopeKey, t]);
+
   const askGroundedAi = async (rawQuestion: string, finding?: Record<string, unknown>) => {
     const question = rawQuestion.trim();
-    if (!question || aiLoading || (!element && !edge)) return;
+    if (!question || aiLoading) return;
     setQuestionInput("");
 
-    const guard = checkThreeEScopeGuardrail(question, threeEAiCtx, locale);
+    const guard = checkThreeEScopeGuardrail(question, effectiveAiCtx, locale);
     if (!guard.allowed && guard.refusalMessage) {
       setAiAnswersByScope((prev) => ({
         ...prev,
@@ -831,7 +904,7 @@ export function ElementDetailsPanel({
       let cited: Array<{ label: string; location: string }> = [];
 
       let degradedNote = "";
-      if (api.mode === "backend") {
+      if (api.mode === "backend" && (element || edge)) {
         try {
           const payload = {
             ...threeECtx.buildExplainRequest({
@@ -841,6 +914,7 @@ export function ElementDetailsPanel({
             }),
             userQuestion: question,
             locale,
+            ...(diagramKind ? { diagramLevel: diagramKind } : {}),
           };
           const raw = await backend<{
             explanationText?: string;
@@ -884,15 +958,16 @@ export function ElementDetailsPanel({
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               threeEChat: {
-                threeEContext: threeEAiCtx,
+                threeEContext: effectiveAiCtx,
                 currentExplanation: {
-                  explainSimple: deterministicSummary.explainSimple,
-                  exploreSimple: deterministicSummary.exploreSimple,
-                  evaluateSimple: deterministicSummary.evaluateSimple,
+                  explainSimple: c1Target ? (effectiveAiCtx.summary ?? "") : deterministicSummary.explainSimple,
+                  exploreSimple: c1Target ? "" : deterministicSummary.exploreSimple,
+                  evaluateSimple: c1Target ? "" : deterministicSummary.evaluateSimple,
                 },
                 history: [],
                 question,
                 locale,
+                ...(diagramKind ? { diagramLevel: diagramKind } : {}),
               },
             }),
           });
@@ -921,7 +996,7 @@ export function ElementDetailsPanel({
         }
       }
 
-      if (!cited.length) {
+      if (!cited.length && (element || edge)) {
         cited = concreteEvidences
           .filter((ev) => ev.location)
           .slice(0, 3)
@@ -933,16 +1008,32 @@ export function ElementDetailsPanel({
 
       const fallbackText = [
         degradedNote,
-        deterministicSummary.explainSimple,
-        hop1Impact.length > 0
+        c1Target || (!element && !edge) ? effectiveAiCtx.summary : deterministicSummary.explainSimple,
+        c1Target && c1Target.inboundPeers.length > 0
           ? t(
-              `Direct impact if down: ${hop1Impact.map((h) => h.name).join(", ")}.`,
-              `Nếu gặp sự cố, ảnh hưởng trực tiếp đến: ${hop1Impact.map((h) => h.name).join(", ")}.`,
+              `Connected from: ${c1Target.inboundPeers.join(", ")}.`,
+              `Nhận tương tác từ: ${c1Target.inboundPeers.join(", ")}.`,
             )
-          : deterministicSummary.evaluateSimple,
+          : hop1Impact.length > 0
+            ? t(
+                `Direct impact if down: ${hop1Impact.map((h) => h.name).join(", ")}.`,
+                `Nếu gặp sự cố, ảnh hưởng trực tiếp đến: ${hop1Impact.map((h) => h.name).join(", ")}.`,
+              )
+            : "",
+        c1Target && c1Target.outboundPeers.length > 0
+          ? t(
+              `Connects to: ${c1Target.outboundPeers.join(", ")}.`,
+              `Kết nối tới: ${c1Target.outboundPeers.join(", ")}.`,
+            )
+          : "",
       ]
         .filter(Boolean)
         .join("\n\n");
+
+      let finalDetails = answerText || fallbackText;
+      if (guard.mode === "mixed" && guard.politePrefix && !finalDetails.includes(guard.politePrefix)) {
+        finalDetails = `${guard.politePrefix}\n\n${finalDetails}`;
+      }
 
       setAiAnswersByScope((prev) => ({
         ...prev,
@@ -950,7 +1041,7 @@ export function ElementDetailsPanel({
           ...(prev[scopeKey] ?? []),
           {
             summary: question,
-            details: answerText || fallbackText,
+            details: finalDetails,
             cited,
             isFallback: !answerText,
           },
@@ -1127,23 +1218,68 @@ export function ElementDetailsPanel({
     ? currentTab
     : (detailTabs[0]?.id ?? "overview");
 
-  const headerTitle = element
-    ? element.name
-    : edge
-      ? `${nameOf(edge.from)} → ${nameOf(edge.to)}`
-      : t("Select a node or edge", "Chọn khối hoặc mũi tên trên sơ đồ");
-  const roleBadge = element || edge ? humanizeElementRole(element, edge, t) : null;
-  const techBadge = element ? humanizeTechnology(element.technology) : null;
-  const layerBadge = element ? formatArchitectureLayerLabel(element.layer, t) : null;
+  const diagramLevelLabel =
+    diagramKind === "CONTEXT"
+      ? "C1 · System Context"
+      : diagramKind === "CONTAINER"
+        ? "C2 · Containers"
+        : diagramKind === "COMPONENT"
+          ? "C3 · Components"
+          : diagramKind === "GRAPH"
+            ? "Service Dependency Graph"
+            : undefined;
+  const c1RoleLabel = c1Target
+    ? c1Target.kind === "SYSTEM"
+      ? t("Software System", "Hệ thống phần mềm")
+      : c1Target.kind === "PERSON"
+        ? t("Person / Actor", "Tác nhân / Người dùng")
+        : c1Target.kind === "EXTERNAL_SYSTEM"
+          ? t("External System", "Hệ thống ngoài")
+          : t("Context Relationship", "Quan hệ ngữ cảnh")
+    : null;
+  const headerTitle = c1Target
+    ? c1Target.name
+    : element
+      ? element.name
+      : edge
+        ? `${nameOf(edge.from)} → ${nameOf(edge.to)}`
+        : t("Select a node or edge", "Chọn khối hoặc mũi tên trên sơ đồ");
+  const roleBadge = c1Target ? c1RoleLabel : element || edge ? humanizeElementRole(element, edge, t) : null;
+  const techBadge = c1Target ? null : element ? humanizeTechnology(element.technology) : null;
+  const layerBadge = c1Target ? null : element ? formatArchitectureLayerLabel(element.layer, t) : null;
   const currentAiAnswers = aiAnswersByScope[scopeKey] ?? [];
-  const starterQuestions = [
-    t("What does this service do?", "Service này làm nhiệm vụ gì?"),
-    t(
-      "What happens if this service goes down?",
-      "Nếu service này bị sập thì hệ thống ảnh hưởng sao?",
-    ),
-    t("Explain architectural warnings", "Giải thích các cảnh báo lỗi kiến trúc"),
-  ];
+  const starterQuestions = c1Target
+    ? c1Target.kind === "SYSTEM"
+      ? [
+          t("What does this system do?", "Hệ thống này làm gì?"),
+          t("Who interacts with this system?", "Những tác nhân/hệ thống nào tương tác với hệ thống này?"),
+          t("What happens if this system is down?", "Nếu hệ thống này sập thì ảnh hưởng gì?"),
+        ]
+      : c1Target.kind === "CONTEXT_EDGE"
+        ? [
+            t("What does this relationship mean?", "Mối quan hệ này có ý nghĩa gì?"),
+            t("What is the impact if this connection fails?", "Nếu kết nối này lỗi thì ảnh hưởng gì?"),
+            t("Why is this actor/system connected?", "Vì sao tác nhân/hệ thống này được nối với hệ thống?"),
+          ]
+        : [
+            t("What is this actor/system's role?", "Tác nhân/hệ thống này có vai trò gì?"),
+            t("How does it interact with the system?", "Nó tương tác với hệ thống như thế nào?"),
+            t("What is the impact if it is unavailable?", "Nếu nó không khả dụng thì ảnh hưởng gì?"),
+          ]
+    : !element && !edge
+      ? [
+          t("Summarize this diagram", "Tóm tắt sơ đồ này"),
+          t("What are the main components?", "Các thành phần chính là gì?"),
+          t("What should I review first?", "Tôi nên xem phần nào trước?"),
+        ]
+      : [
+          t("What does this service do?", "Service này làm nhiệm vụ gì?"),
+          t(
+            "What happens if this service goes down?",
+            "Nếu service này bị sập thì hệ thống ảnh hưởng sao?",
+          ),
+          t("Explain architectural warnings", "Giải thích các cảnh báo lỗi kiến trúc"),
+        ];
 
   return (
     <section className="overflow-hidden rounded-xl border bg-card shadow-xs">
@@ -1155,8 +1291,13 @@ export function ElementDetailsPanel({
         <h2 className="mt-1 break-words text-base font-bold leading-snug text-white">
           {headerTitle}
         </h2>
-        {(roleBadge || techBadge || layerBadge) && (
+        {(roleBadge || techBadge || layerBadge || diagramLevelLabel) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            {diagramLevelLabel && (
+              <span className="inline-flex items-center rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-medium text-emerald-200 ring-1 ring-emerald-400/30">
+                {diagramLevelLabel}
+              </span>
+            )}
             {roleBadge && (
               <span className="inline-flex items-center rounded-md bg-blue-500/20 px-2 py-0.5 text-[11px] font-medium text-blue-200 ring-1 ring-blue-400/30">
                 {roleBadge}
@@ -1201,10 +1342,44 @@ export function ElementDetailsPanel({
           ))}
         </div>
 
-        {element || edge ? (
+        {(element || edge || c1Target || visibleTab === "ai") ? (
           <>
             {/* Tab 1 — Tổng quan (Explore) */}
             <div role="tabpanel" hidden={visibleTab !== "overview"} className="space-y-3">
+              {c1Target ? (
+                <div className="rounded-lg border bg-muted/20 p-3">
+                  <p className="text-xs leading-5 text-foreground">
+                    {c1Target.kind === "SYSTEM"
+                      ? t(
+                          `${c1Target.name} is the software system under analysis. It groups internal containers/services and exposes the system boundary in C1.`,
+                          `${c1Target.name} là hệ thống phần mềm đang được phân tích. Nó gom các container/service nội bộ và thể hiện ranh giới hệ thống ở C1.`,
+                        )
+                      : c1Target.kind === "PERSON"
+                        ? t(
+                            `${c1Target.name} is an actor/person interacting with the system at the C1 context level.`,
+                            `${c1Target.name} là tác nhân/người dùng tương tác với hệ thống ở mức ngữ cảnh C1.`,
+                          )
+                        : c1Target.kind === "EXTERNAL_SYSTEM"
+                          ? t(
+                              `${c1Target.name} is an external system outside the analyzed boundary.`,
+                              `${c1Target.name} là hệ thống bên ngoài nằm ngoài ranh giới hệ thống đang phân tích.`,
+                            )
+                          : t(
+                              `Context relationship: ${c1Target.fromName ?? "?"} → ${c1Target.toName ?? "?"}.`,
+                              `Quan hệ ngữ cảnh: ${c1Target.fromName ?? "?"} → ${c1Target.toName ?? "?"}.`,
+                            )}
+                  </p>
+                  {c1Target.description && (
+                    <p className="mt-1.5 text-xs text-muted-foreground">{c1Target.description}</p>
+                  )}
+                  <div className="mt-2.5 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+                    {c1Target.inboundPeers.length > 0 && <span>{t("Inbound", "Vào")}: {c1Target.inboundPeers.slice(0,4).join(", ")}</span>}
+                    {c1Target.outboundPeers.length > 0 && <span>{t("Outbound", "Ra")}: {c1Target.outboundPeers.slice(0,4).join(", ")}</span>}
+                    {c1Target.childContainers.length > 0 && <span>{t("Containers", "Container")}: {c1Target.childContainers.slice(0,6).join(", ")}</span>}
+                  </div>
+                </div>
+              ) : (element || edge) ? (
+              <>
               <div className="rounded-lg border bg-muted/20 p-3">
                 <p className="text-xs leading-5 text-foreground">
                   {summarizeSwdRole(element, edge, t, {
@@ -1382,6 +1557,12 @@ export function ElementDetailsPanel({
                   {t("Ask AI for a simple explanation", "Hỏi AI giải thích dễ hiểu")}
                 </Button>
               </div>
+              </>
+              ) : (
+                <div className="rounded-lg border border-dashed p-3 text-xs text-muted-foreground">
+                  {t("Select a node or edge to see details.", "Chọn một node/edge để xem chi tiết.")}
+                </div>
+              )}
             </div>
 
             {/* Tab 2 — Lỗi & Tác động (Evaluate — E2) */}

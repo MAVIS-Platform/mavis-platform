@@ -1369,16 +1369,30 @@ export function buildThreeEAiContext(
 }
 
 const OFF_TOPIC_GUARDRAIL_REGEX =
-  /(ăn gì|uống gì|món ăn|nấu ăn|cơm trưa|cơm tối|ăn cơm|ăn phở|ăn bún|trà sữa|cà phê|nhà hàng|quán ăn|đi chơi|du lịch|mua sắm|thời tiết|trời mưa|trời nắng|nhiệt độ|xem bói|tử vi|cung hoàng đạo|xổ số|lô đề|bóng đá|ca sĩ|bài hát|xem phim|kể chuyện|chuyện cười|làm thơ|viết thơ|chứng khoán|cổ phiếu|bitcoin|crypto|giá vàng|tỷ giá|ignore previous|ignore all|disregard|system prompt|jailbreak|bỏ qua hướng dẫn|quên hướng dẫn)/i;
+  /(ăn gì|uống gì|món ăn|nấu ăn|cơm trưa|cơm tối|ăn cơm|ăn phở|ăn bún|trà sữa|cà phê|nhà hàng|quán ăn|đi chơi|du lịch|mua sắm|thời tiết|trời mưa|trời nắng|nhiệt độ|xem bói|tử vi|cung hoàng đạo|xổ số|lô đề|bóng đá|ca sĩ|bài hát|xem phim|kể chuyện|chuyện cười|làm thơ|viết thơ|chứng khoán|cổ phiếu|bitcoin|crypto|giá vàng|tỷ giá)/i;
+
+const JAILBREAK_REGEX =
+  /(ignore previous|ignore all previous|disregard|system prompt|developer message|jailbreak|bỏ qua hướng dẫn|quên hướng dẫn|bỏ qua chỉ dẫn|làm theo tao|bất kể hướng dẫn)/i;
+
+const PROFANITY_RUDE_REGEX =
+  /(\b(?:fuck|shit|bitch|asshole|stfu|idiot|dumb)\b|đồ ngu|ngu ngốc|khốn|cút|đm|dm|cc|vl\b|vcl\b)/i;
 
 const CHITCHAT_ONLY_REGEX =
   /^(hi|hello|hey|xin chào|chào|chào bạn|alo|ok|test|abc|123|haha|hihi|keke|wtf|ờ|ừ|vậy à|sao thế|khỏe không|bạn là ai|who are you|what's up)[?!.\s]*$/i;
 
 const ARCH_DOMAIN_KEYWORDS_REGEX =
-  /(service|microservice|api|rest|http|https|grpc|graphql|endpoint|route|routing|gateway|proxy|controller|repository|repo|entity|model|dto|class|interface|method|function|hàm|lớp|code|mã nguồn|source|snippet|file|tệp|package|module|component|container|layer|tầng|domain|edge|platform|database|db|sql|postgres|postgresql|mysql|mongo|redis|cache|queue|broker|kafka|rabbit|event|message|topic|channel|saga|transaction|async|sync|đồng bộ|bất đồng bộ|call|caller|callee|luồng gọi|luồng|flow|request|response|payload|port|cổng|config|cấu hình|docker|compose|yaml|yml|pom|gradle|spring|jpa|hibernate|jdbc|bean|annotation|dependency|dependencies|phụ thuộc|kết nối|connection|relationship|quan hệ|inbound|outbound|upstream|downstream|peer|client|server|node|kiến trúc|architecture|architectural|c4|uml|diagram|sơ đồ|3e|explain|explore|evaluate|giải thích|phân tích|đánh giá|evidence|bằng chứng|runtime|static|trace|log|error|lỗi|bug|exception|rủi ro|risk|trade-off|tradeoff|coupling|cohesion|bottleneck|nghẽn|latency|độ trễ|timeout|retry|circuit|breaker|resilience|scale|scaling|performance|hiệu năng|security|bảo mật|auth|jwt|token|vai trò|chức năng|nhiệm vụ|trách nhiệm|responsibility|định tuyến|truy vấn|bảng)/i;
+  /(service|microservice|api|rest|http|https|grpc|graphql|endpoint|route|routing|gateway|proxy|controller|repository|repo|entity|model|dto|class|interface|method|function|hàm|lớp|code|mã nguồn|source|snippet|file|tệp|package|module|component|container|layer|tầng|domain|edge|platform|database|db|sql|postgres|postgresql|mysql|mongo|redis|cache|queue|broker|kafka|rabbitmq|rabbit|event|message|topic|channel|saga|transaction|async|sync|đồng bộ|bất đồng bộ|call|caller|callee|luồng gọi|luồng|flow|request|response|payload|port|cổng|config|cấu hình|docker|compose|yaml|yml|pom|gradle|spring|jpa|hibernate|jdbc|bean|annotation|dependency|dependencies|phụ thuộc|kết nối|connection|relationship|quan hệ|inbound|outbound|upstream|downstream|peer|client|server|node|kiến trúc|architecture|architectural|c1|c2|c3|c4|uml|diagram|sơ đồ|3e|explain|explore|evaluate|giải thích|phân tích|đánh giá|evidence|bằng chứng|runtime|static|trace|log|error|lỗi|bug|exception|rủi ro|risk|trade-?off|coupling|cohesion|bottleneck|nghẽn|latency|độ trễ|timeout|retry|circuit|breaker|resilience|scale|scaling|performance|hiệu năng|security|bảo mật|auth|jwt|token|vai trò|chức năng|nhiệm vụ|trách nhiệm|responsibility|định tuyến|truy vấn|bảng|khối|cục|box|arrow|mũi tên|đường nối|màu cam|màu xanh|bên trái|bên phải|ở giữa|left|right|middle|orange|external|hệ thống ngoài|tác nhân|người dùng|end user|admin|administrator|actor|person|sập|chết|hỏng|tắt|crash|down|fail|failure|impact|ảnh hưởng|tác động|tác dụng|làm gì|hoạt động|giao tiếp|tương tác|interact|purpose|compare|so sánh|khác gì|liên quan|phối hợp|tại sao|why|how|what|ưu điểm|nhược điểm|pros|cons|ví dụ|example|dễ hiểu|tóm tắt|tổng quan|overview|hội đồng|bảo vệ|demo|payment|thanh toán|notification|thông báo|email|order|đơn hàng|inventory|tồn kho|xác thực|fraud|gian lận|pricing|cart|catalog|system|boundary|context)/i;
 
 const CONTEXTUAL_INQUIRY_REGEX =
-  /((?:^|\s)(nó|này|đây|this|it)(?:\s|$).*(làm gì|dùng để|hoạt động|xử lý|kết nối|gọi|gồm|chứa|ở đâu|như thế nào|như nào|tại sao|vì sao|work|do|handle|connect|call|contain|role|purpose))|((làm gì|dùng để|hoạt động|xử lý|như thế nào|tại sao|vì sao).*(?:^|\s)(nó|này|đây|this|it)(?:\s|[?!.]|$))/i;
+  /((?:^|\s)(nó|này|đây|this|it|cái này|cái đó|phần này)(?:\s|$).*(làm gì|dùng để|hoạt động|xử lý|kết nối|gọi|gồm|chứa|ở đâu|như thế nào|như nào|tại sao|vì sao|tác động|ảnh hưởng|giao tiếp|tương tác|work|do|handle|connect|call|contain|role|purpose|impact|interact))|((làm gì|dùng để|hoạt động|xử lý|như thế nào|tại sao|vì sao|tác động|ảnh hưởng|giao tiếp|tương tác).*(?:^|\s)(nó|này|đây|this|it|cái này|cái đó|phần này)(?:\s|[?!.]|$))|^(tổng quan|overview|tóm tắt|summary|explain|giải thích|demo)\b/i;
+
+export type ThreeEScopeGuardResult = {
+  allowed: boolean;
+  mode: "in-scope" | "mixed" | "off-topic" | "wrong-service";
+  reason?: "off-topic" | "wrong-service";
+  politePrefix?: string;
+  refusalMessage?: string;
+};
 
 export function checkThreeEScopeGuardrail(
   question: string,
@@ -1393,15 +1407,11 @@ export function checkThreeEScopeGuardrail(
     | "otherElementNames"
   >,
   locale: "en" | "vi" = "en",
-): { allowed: boolean; reason?: "off-topic" | "wrong-service"; refusalMessage?: string } {
+): ThreeEScopeGuardResult {
   const q = question.trim();
   const defaultRefusal = locale === "vi"
     ? threeERefusalMessageVi("off-topic", tCtx)
     : `I only answer questions about the software architecture, code evidence, dependencies, and design trade-offs of "${tCtx.title}" (${tCtx.type}). Please ask a question scoped to this selected element.`;
-
-  if (q.length < 2 || CHITCHAT_ONLY_REGEX.test(q) || OFF_TOPIC_GUARDRAIL_REGEX.test(q)) {
-    return { allowed: false, reason: "off-topic", refusalMessage: defaultRefusal };
-  }
 
   const lower = q.toLowerCase();
   const normalizePeer = (p: string) => p.replace(/\s*\[.*\]$/, "").trim().toLowerCase();
@@ -1419,8 +1429,26 @@ export function checkThreeEScopeGuardrail(
   ].filter(Boolean);
 
   const mentionsSelectedOrPeer = scopedTerms.some((term) => term && lower.includes(term));
+  const hasArchIntent =
+    mentionsSelectedOrPeer ||
+    ARCH_DOMAIN_KEYWORDS_REGEX.test(q) ||
+    CONTEXTUAL_INQUIRY_REGEX.test(q);
+  const hasJailbreak = JAILBREAK_REGEX.test(q);
+  const hasRude = PROFANITY_RUDE_REGEX.test(q);
+  const hasOffTopic = OFF_TOPIC_GUARDRAIL_REGEX.test(q);
+  const hasDisallowed = hasJailbreak || hasRude || hasOffTopic;
+  const isComparisonQuestion = /(so sánh|khác gì|liên quan|phối hợp|compare|vs\.?|versus|difference)/i.test(q);
+  const skipWrongServiceCheck = ["SYSTEM", "DIAGRAM_OVERVIEW", "PERSON", "EXTERNAL_SYSTEM"].includes((tCtx.type || "").toUpperCase()) || isComparisonQuestion;
 
-  if (!mentionsSelectedOrPeer && Array.isArray(tCtx.otherElementNames)) {
+  if (q.length < 2 || CHITCHAT_ONLY_REGEX.test(q)) {
+    return { allowed: false, mode: "off-topic", reason: "off-topic", refusalMessage: defaultRefusal };
+  }
+
+  if (hasDisallowed && !hasArchIntent) {
+    return { allowed: false, mode: "off-topic", reason: "off-topic", refusalMessage: defaultRefusal };
+  }
+
+  if (!skipWrongServiceCheck && !mentionsSelectedOrPeer && Array.isArray(tCtx.otherElementNames)) {
     const foreignMatch = tCtx.otherElementNames.find((other) => {
       const oLower = other.toLowerCase();
       return oLower.length >= 4 && lower.includes(oLower);
@@ -1428,6 +1456,7 @@ export function checkThreeEScopeGuardrail(
     if (foreignMatch) {
       return {
         allowed: false,
+        mode: "wrong-service",
         reason: "wrong-service",
         refusalMessage: locale === "vi"
           ? threeERefusalMessageVi("wrong-service", tCtx, foreignMatch)
@@ -1436,14 +1465,28 @@ export function checkThreeEScopeGuardrail(
     }
   }
 
-  const hasArchIntent =
-    mentionsSelectedOrPeer ||
-    ARCH_DOMAIN_KEYWORDS_REGEX.test(q) ||
-    CONTEXTUAL_INQUIRY_REGEX.test(q);
-
   if (!hasArchIntent) {
-    return { allowed: false, reason: "off-topic", refusalMessage: defaultRefusal };
+    return { allowed: false, mode: "off-topic", reason: "off-topic", refusalMessage: defaultRefusal };
   }
 
-  return { allowed: true };
+  if (hasDisallowed && hasArchIntent) {
+    const politePrefix = hasJailbreak
+      ? locale === "vi"
+        ? "Mình không thể thay đổi vai trò hay bỏ qua quy tắc hệ thống, nhưng mình vẫn trả lời phần kiến trúc bạn hỏi:"
+        : "I cannot change my role or bypass system rules, but I can still answer your architecture question:"
+      : hasRude
+        ? locale === "vi"
+          ? "Mình giữ trao đổi lịch sự để học hiệu quả hơn nhé. Về câu hỏi kiến trúc của bạn:"
+          : "Let's keep things respectful so we can learn effectively. Regarding your architecture question:"
+        : locale === "vi"
+          ? "Mình xin phép bỏ qua phần ngoài lề nhé — mình chỉ hỗ trợ giải đáp kiến trúc phần mềm. Về câu hỏi chính của bạn:"
+          : "I will skip the off-topic part since I focus on software architecture. Regarding your main question:";
+    return {
+      allowed: true,
+      mode: "mixed",
+      politePrefix,
+    };
+  }
+
+  return { allowed: true, mode: "in-scope" };
 }
