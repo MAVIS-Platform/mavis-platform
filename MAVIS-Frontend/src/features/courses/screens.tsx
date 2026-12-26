@@ -2486,6 +2486,14 @@ function StepContent({
                           <ElementDetailsPanel
                             model={activeModel}
                             selectedId={selectedGraphId}
+                            diagramKind={inlineC4View}
+                            systemName={resolveSystemName({
+                              elements: activeModel.elements,
+                              modelSystemName: activeModel.systemName ?? referenceArchitecture?.systemName,
+                              repositoryUrl: activeModel.repositoryUrl,
+                              explicitSystemName: referenceArchitecture?.projectName || undefined,
+                              fallback: activeModel.label || "Analyzed system",
+                            })}
                             onSelect={setSelectedGraphId}
                             aiPanel={tutorAssistantPanel}
                             activeTab={inspectorTab}
@@ -2567,6 +2575,14 @@ function StepContent({
                         <ElementDetailsPanel
                           model={activeModel}
                           selectedId={selectedGraphId}
+                          diagramKind="GRAPH"
+                          systemName={resolveSystemName({
+                            elements: activeModel.elements,
+                            modelSystemName: activeModel.systemName ?? referenceArchitecture?.systemName,
+                            repositoryUrl: activeModel.repositoryUrl,
+                            explicitSystemName: referenceArchitecture?.projectName || undefined,
+                            fallback: activeModel.label || "Analyzed system",
+                          })}
                           onSelect={setSelectedGraphId}
                           aiPanel={tutorAssistantPanel}
                           activeTab={inspectorTab}

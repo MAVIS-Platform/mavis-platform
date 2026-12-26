@@ -334,6 +334,245 @@ export function contextProjection(
   };
 }
 
+export type C1ContextTarget = {
+  kind: "SYSTEM" | "PERSON" | "EXTERNAL_SYSTEM" | "CONTEXT_EDGE";
+  id: string;
+  name: string;
+  description?: string | undefined;
+  fromName?: string | undefined;
+  toName?: string | undefined;
+  protocol?: string | undefined;
+  label?: string | undefined;
+  isSynthetic: boolean;
+  inboundPeers: string[];
+  outboundPeers: string[];
+  childContainers: string[];
+  relatedElements: string[];
+};
+
+export function resolveC1ContextTarget(
+  model: ArchitecturalModel,
+  selectedId: string | null | undefined,
+  systemName?: string,
+): C1ContextTarget | null {
+  if (!selectedId) return null;
+
+  const resolvedSystemName = resolveSystemName({
+    elements: model.elements,
+    modelSystemName: model.systemName,
+    repositoryUrl: model.repositoryUrl,
+    explicitSystemName: systemName,
+    fallback: "System under analysis",
+  });
+  const systemDescription = resolveSystemDescription(model, resolvedSystemName);
+  const systemId = `system:${model.projectId}`;
+  const serviceContainers = model.elements
+    .filter((el) => el.elementType === "SERVICE_CONTAINER")
+    .map((el) => el.name)
+    .filter(Boolean);
+
+  const established = deriveC4ContextModel(model);
+  const personById = new Map(
+    model.elements
+      .filter((el) => el.elementType === "PERSON")
+      .map((el) => [el.id, el] as const),
+  );
+  const externalById = new Map(
+    model.elements
+      .filter((el) => el.elementType === "EXTERNAL_SYSTEM")
+      .map((el) => [el.id, el] as const),
+  );
+
+  const syntheticDefs = [
+    {
+      id: "synth:person:end-user",
+      name: "End User / Client",
+      kind: "PERSON" as const,
+      description: "End user accessing the system via API / Web",
+      direction: "INBOUND" as const,
+      label: "Sends HTTPS / REST API requests",
+      protocol: "HTTPS_REQUEST",
+    },
+    {
+      id: "synth:person:admin",
+      name: "System Administrator",
+      kind: "PERSON" as const,
+      description: "Administrator managing and monitoring the system",
+      direction: "INBOUND" as const,
+      label: "Administers & configures",
+      protocol: "HTTPS_REQUEST",
+    },
+    {
+      id: "synth:ext:payment",
+      name: "External Payment Gateway",
+      kind: "EXTERNAL_SYSTEM" as const,
+      description: "External payment processing gateway",
+      direction: "OUTBOUND" as const,
+      label: "Authorizes & processes payments",
+      protocol: "SERVICE_HTTP_CALL",
+    },
+    {
+      id: "synth:ext:notification",
+      name: "External Notification / Email Service",
+      kind: "EXTERNAL_SYSTEM" as const,
+      description: "External email / notification delivery provider",
+      direction: "OUTBOUND" as const,
+      label: "Delivers emails & notifications",
+      protocol: "SERVICE_HTTP_CALL",
+    },
+  ];
+
+  const activeSynthetic = syntheticDefs.filter((def) => {
+    if (def.id === "synth:person:end-user") return serviceContainers.length >= 2;
+    if (def.id === "synth:person:admin") return serviceContainers.some((s) => /auth|admin|gateway/i.test(s));
+    if (def.id === "synth:ext:payment") return serviceContainers.some((s) => /payment|billing/i.test(s));
+    if (def.id === "synth:ext:notification") return serviceContainers.some((s) => /notification|mail|sms/i.test(s));
+    return false;
+  });
+
+  const contextPeers: Array<{ name: string; direction: "INBOUND" | "OUTBOUND" }> = [];
+  for (const person of established.persons) {
+    contextPeers.push({ name: person.name, direction: person.direction });
+  }
+  for (const ext of established.externals) {
+    contextPeers.push({ name: ext.name, direction: ext.direction });
+  }
+  for (const synth of activeSynthetic) {
+    contextPeers.push({ name: synth.name, direction: synth.direction });
+  }
+
+  if (selectedId === systemId) {
+    return {
+      kind: "SYSTEM",
+      id: systemId,
+      name: resolvedSystemName,
+      description: systemDescription,
+      isSynthetic: false,
+      inboundPeers: contextPeers.filter((p) => p.direction === "INBOUND").map((p) => p.name),
+      outboundPeers: contextPeers.filter((p) => p.direction === "OUTBOUND").map((p) => p.name),
+      childContainers: serviceContainers,
+      relatedElements: [...contextPeers.map((p) => p.name)],
+    };
+  }
+
+  const synth = syntheticDefs.find((def) => def.id === selectedId);
+  if (synth) {
+    return {
+      kind: synth.kind,
+      id: synth.id,
+      name: synth.name,
+      description: synth.description,
+      isSynthetic: true,
+      inboundPeers: synth.direction === "OUTBOUND" ? [resolvedSystemName] : [],
+      outboundPeers: synth.direction === "INBOUND" ? [resolvedSystemName] : [],
+      childContainers: [],
+      relatedElements: [resolvedSystemName],
+    };
+  }
+
+  if (selectedId.startsWith("ctx:")) {
+    const ctxId = selectedId.slice("ctx:".length);
+    const establishedPerson = established.persons.find((p) => p.id === ctxId);
+    if (establishedPerson) {
+      const fromName = establishedPerson.direction === "OUTBOUND" ? resolvedSystemName : establishedPerson.name;
+      const toName = establishedPerson.direction === "OUTBOUND" ? establishedPerson.name : resolvedSystemName;
+      return {
+        kind: "CONTEXT_EDGE",
+        id: selectedId,
+        name: establishedPerson.actionLabel || `${fromName} → ${toName}`,
+        label: establishedPerson.actionLabel,
+        fromName,
+        toName,
+        protocol: "HTTPS_REQUEST",
+        isSynthetic: Boolean(establishedPerson.provisional),
+        inboundPeers: establishedPerson.direction === "INBOUND" ? [establishedPerson.name] : [],
+        outboundPeers: establishedPerson.direction === "OUTBOUND" ? [establishedPerson.name] : [],
+        childContainers: [],
+        relatedElements: [fromName, toName],
+      };
+    }
+    const establishedExt = established.externals.find((e) => e.id === ctxId);
+    if (establishedExt) {
+      const fromName = establishedExt.direction === "INBOUND" ? establishedExt.name : resolvedSystemName;
+      const toName = establishedExt.direction === "INBOUND" ? resolvedSystemName : establishedExt.name;
+      return {
+        kind: "CONTEXT_EDGE",
+        id: selectedId,
+        name: establishedExt.actionLabel || `${fromName} → ${toName}`,
+        label: establishedExt.actionLabel,
+        fromName,
+        toName,
+        protocol: "SERVICE_HTTP_CALL",
+        isSynthetic: false,
+        inboundPeers: establishedExt.direction === "INBOUND" ? [establishedExt.name] : [],
+        outboundPeers: establishedExt.direction === "OUTBOUND" ? [establishedExt.name] : [],
+        childContainers: [],
+        relatedElements: [fromName, toName],
+      };
+    }
+    const synthCtx = syntheticDefs.find((def) => def.id === ctxId);
+    if (synthCtx) {
+      const fromName = synthCtx.direction === "INBOUND" ? synthCtx.name : resolvedSystemName;
+      const toName = synthCtx.direction === "INBOUND" ? resolvedSystemName : synthCtx.name;
+      return {
+        kind: "CONTEXT_EDGE",
+        id: selectedId,
+        name: synthCtx.label || `${fromName} → ${toName}`,
+        label: synthCtx.label,
+        fromName,
+        toName,
+        protocol: synthCtx.protocol,
+        isSynthetic: true,
+        inboundPeers: synthCtx.direction === "INBOUND" ? [synthCtx.name] : [],
+        outboundPeers: synthCtx.direction === "OUTBOUND" ? [synthCtx.name] : [],
+        childContainers: [],
+        relatedElements: [fromName, toName],
+      };
+    }
+    return null;
+  }
+
+  const establishedPerson = established.persons.find((p) => p.id === selectedId);
+  if (establishedPerson || (personById.has(selectedId) && !["PROPOSED", "REJECTED"].includes(String(personById.get(selectedId)?.properties?.["contextReviewState"] ?? "")))) {
+    const personEl = personById.get(selectedId);
+    const name = establishedPerson?.name || personEl?.name || selectedId;
+    const description = establishedPerson?.description || personEl?.description || "Actor in system context.";
+    const direction = establishedPerson?.direction ?? "INBOUND";
+    return {
+      kind: "PERSON",
+      id: selectedId,
+      name,
+      description,
+      isSynthetic: Boolean(establishedPerson?.provisional),
+      inboundPeers: direction === "INBOUND" ? [] : [resolvedSystemName],
+      outboundPeers: direction === "INBOUND" ? [resolvedSystemName] : [],
+      childContainers: [],
+      relatedElements: [resolvedSystemName],
+    };
+  }
+
+  const establishedExt = established.externals.find((e) => e.id === selectedId);
+  if (establishedExt || (externalById.has(selectedId) && !["PROPOSED", "REJECTED"].includes(String(externalById.get(selectedId)?.properties?.["contextReviewState"] ?? "")))) {
+    const extEl = externalById.get(selectedId);
+    const name = establishedExt?.name || extEl?.name || selectedId;
+    const description = establishedExt?.description || extEl?.description || "External system in system context.";
+    const direction = establishedExt?.direction ?? "OUTBOUND";
+    return {
+      kind: "EXTERNAL_SYSTEM",
+      id: selectedId,
+      name,
+      description,
+      isSynthetic: false,
+      inboundPeers: direction === "INBOUND" ? [name] : [resolvedSystemName],
+      outboundPeers: direction === "INBOUND" ? [resolvedSystemName] : [name],
+      childContainers: [],
+      relatedElements: [resolvedSystemName],
+    };
+  }
+
+  return null;
+}
+
 export function logicalProjection(
   model: ArchitecturalModel,
   raw: DiagramDocument,

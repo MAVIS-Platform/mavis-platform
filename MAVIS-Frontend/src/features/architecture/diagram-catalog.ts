@@ -420,31 +420,57 @@ export function syncSelectionForDiagramKind(
   selectedId: string | null,
   nextKind: string,
 ): string | null {
-  if (!selectedId || (nextKind !== "CONTAINER" && nextKind !== "GRAPH")) {
-    return selectedId;
-  }
-  const normalizedId = selectedId.replace(/^(?:projection:|view:|diagram:|c4:)/, "");
-  const selected =
-    model.elements.find((el) => el.id === selectedId) ??
-    model.elements.find((el) => el.id === normalizedId);
-  if (
-    !selected ||
-    (selected.elementType !== "COMPONENT" && selected.elementType !== "CLASS_INTERFACE") ||
-    !selected.parentId
-  ) {
-    return selectedId;
-  }
-  const byId = new Map(model.elements.map((el) => [el.id, el]));
-  const seen = new Set<string>([selected.id]);
-  let cur: ArchitecturalModel["elements"][number] | undefined = byId.get(selected.parentId);
-  while (cur && !seen.has(cur.id)) {
-    if (cur.elementType === "SERVICE_CONTAINER") {
-      return cur.id;
+  const isContextOnlyId = (id: string) => /^(?:system:|synth:|ctx:|candidate:)/.test(id);
+
+  if (nextKind === "CONTEXT") {
+    if (!selectedId) return null;
+    if (isContextOnlyId(selectedId)) return selectedId;
+    const normalizedId = selectedId.replace(/^(?:projection:|view:|diagram:|c4:)/, "");
+    const selected =
+      model.elements.find((el) => el.id === selectedId) ??
+      model.elements.find((el) => el.id === normalizedId);
+    if (
+      selected &&
+      (selected.elementType === "PERSON" || selected.elementType === "EXTERNAL_SYSTEM") &&
+      !["PROPOSED", "REJECTED"].includes(String(selected.properties?.["contextReviewState"] ?? ""))
+    ) {
+      return selected.id;
     }
-    seen.add(cur.id);
-    cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    return null;
   }
-  return selected.parentId;
+
+  if (nextKind === "CONTAINER" || nextKind === "GRAPH") {
+    if (!selectedId || isContextOnlyId(selectedId)) return null;
+    const normalizedId = selectedId.replace(/^(?:projection:|view:|diagram:|c4:)/, "");
+    const selected =
+      model.elements.find((el) => el.id === selectedId) ??
+      model.elements.find((el) => el.id === normalizedId);
+    if (
+      !selected ||
+      (selected.elementType !== "COMPONENT" && selected.elementType !== "CLASS_INTERFACE") ||
+      !selected.parentId
+    ) {
+      return selectedId;
+    }
+    const byId = new Map(model.elements.map((el) => [el.id, el]));
+    const seen = new Set<string>([selected.id]);
+    let cur: ArchitecturalModel["elements"][number] | undefined = byId.get(selected.parentId);
+    while (cur && !seen.has(cur.id)) {
+      if (cur.elementType === "SERVICE_CONTAINER") {
+        return cur.id;
+      }
+      seen.add(cur.id);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    return selected.parentId;
+  }
+
+  if (nextKind === "COMPONENT") {
+    if (!selectedId || isContextOnlyId(selectedId)) return null;
+    return selectedId;
+  }
+
+  return selectedId;
 }
 
 const C3_INTERACTION_TYPES = new Set([

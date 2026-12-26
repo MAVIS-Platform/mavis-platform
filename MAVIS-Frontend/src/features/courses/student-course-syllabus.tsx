@@ -1962,6 +1962,13 @@ function StandaloneInteractiveDiagramPanel({
             <ElementDetailsPanel
               model={activeModel}
               selectedId={selectedId}
+              diagramKind={view}
+              systemName={resolveSystemName({
+                elements: activeModel.elements,
+                modelSystemName: activeModel.systemName,
+                repositoryUrl: activeModel.repositoryUrl,
+                fallback: activeModel.label,
+              })}
               onSelect={setSelectedId}
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}
@@ -2004,6 +2011,13 @@ function StandaloneInteractiveDiagramPanel({
             <ElementDetailsPanel
               model={activeModel}
               selectedId={selectedId}
+              diagramKind="GRAPH"
+              systemName={resolveSystemName({
+                elements: activeModel.elements,
+                modelSystemName: activeModel.systemName,
+                repositoryUrl: activeModel.repositoryUrl,
+                fallback: activeModel.label,
+              })}
               onSelect={setSelectedId}
               activeTab={inspectorTab}
               onTabChange={setInspectorTab}

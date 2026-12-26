@@ -512,7 +512,7 @@ function parseDiagramXml(xml: string): ParsedDiagram | null {
         );
         const canonicalId =
           mavisId &&
-          /^(?:system:|projection:|view:|external:)/.test(mavisId) &&
+          /^(?:projection:|view:|external:)/.test(mavisId) &&
           underlyingIds.length > 0
             ? underlyingIds[0]!
             : mavisId.replace(/^projection:/, "");
@@ -1531,9 +1531,11 @@ export function ArchitectureSvgViewer({
                 const selectTarget = node.canonicalId || node.mavisId;
                 const isSelected = Boolean(
                   selectedId &&
-                    (selectedId === node.mavisId ||
-                      selectedId === selectTarget ||
-                      node.underlyingIds?.includes(selectedId)),
+                    (node.role === "SYSTEM"
+                      ? selectedId === node.mavisId || selectedId === selectTarget
+                      : selectedId === node.mavisId ||
+                        selectedId === selectTarget ||
+                        node.underlyingIds?.includes(selectedId)),
                 );
                 const maxChars = Math.max(20, Math.floor((node.width - 28) / 6.4));
                 const rawLines = node.label.split("\n").filter(Boolean);
