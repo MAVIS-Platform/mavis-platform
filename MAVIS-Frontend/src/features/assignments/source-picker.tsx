@@ -797,22 +797,13 @@ function FullAssignmentSourcePicker({
                 aria-label={t("Project ZIP", "File ZIP dự án")}
                 type="file"
                 accept=".zip"
-                className="h-12 cursor-pointer border-2 border-amber-400 bg-amber-50 text-slate-700 shadow-sm file:mr-3 file:h-full file:border-0 file:border-r file:border-amber-300 file:bg-amber-100 file:px-4 file:font-semibold file:text-amber-900 hover:border-amber-500 hover:bg-amber-100/70"
+                className="h-12 cursor-pointer border border-slate-300 bg-white text-slate-700 shadow-sm file:mr-3 file:h-full file:border-0 file:border-r file:border-slate-300 file:bg-slate-100 file:px-4 file:font-semibold file:text-slate-700 hover:border-slate-400 hover:bg-slate-50"
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
                   setModelId("");
                   setJobId("");
                 }}
               />
-              <span
-                className={`block rounded-md px-3 py-2 text-xs font-medium ${
-                  file ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-900"
-                }`}
-              >
-                {file
-                  ? t(`Selected file: ${file.name}`, `Đã chọn file: ${file.name}`)
-                  : t("No ZIP file selected yet", "Chưa chọn file ZIP")}
-              </span>
             </label>
           )}
           <Button

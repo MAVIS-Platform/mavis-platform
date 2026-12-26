@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronRight,
-  Github,
+  FolderInput,
   GitFork,
   LibraryBig,
   Network,
@@ -259,7 +259,14 @@ export function InteractiveDiagramPreview({
       aria-labelledby="interactive-diagram-title"
     >
       <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
-        <DialogContent className="flex max-h-[90svh] max-w-3xl flex-col gap-4 overflow-hidden">
+        <DialogContent
+          className="flex max-h-[90svh] max-w-3xl flex-col gap-4 overflow-hidden"
+          onEscapeKeyDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setRepositoryDialogOpen(false);
+          }}
+        >
           <DialogHeader>
             <DialogTitle>
               {repositoryDialogMode === "library" ? "Repository Library" : "Import Repository"}
@@ -392,7 +399,7 @@ export function InteractiveDiagramPreview({
             action={
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button type="button" onClick={() => openRepositoryPicker("github")}>
-                  <Github className="mr-1.5 size-4" />
+                  <FolderInput className="mr-1.5 size-4" />
                   Import Repository
                 </Button>
                 <Button

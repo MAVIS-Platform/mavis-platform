@@ -74,6 +74,7 @@ import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
+import { ArchitecturePresentationWithLecturerOverrides } from "@/features/architecture/architecture-presentation";
 import { TheoryLibrary } from "@/features/workspaces/theory-library";
 import { QuizLibrary } from "@/features/courses/quiz-library";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
@@ -86,9 +87,97 @@ import {
 const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTIME_LAB"] as const;
 type ItemType = (typeof itemTypes)[number];
 
+type InteractiveDiagramPreviewKind = "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH";
+
+function InteractiveDiagramItemPreview({
+  modelId,
+  t,
+}: {
+  modelId: string;
+  t: (en: string, vi: string) => string;
+}) {
+  const [view, setView] = useState<InteractiveDiagramPreviewKind>("CONTAINER");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const modelQuery = useApiQuery("model", { modelId }, { enabled: Boolean(modelId) });
+
+  if (modelQuery.isPending) {
+    return (
+      <p
+        role="status"
+        className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground"
+      >
+        {t("Loading edited diagram…", "Đang tải sơ đồ đã chỉnh sửa…")}
+      </p>
+    );
+  }
+
+  if (modelQuery.isError || !modelQuery.data) {
+    return (
+      <div className="rounded-xl border border-dashed p-5 text-sm text-muted-foreground">
+        {t(
+          "The interactive diagram preview is unavailable.",
+          "Không thể tải phần xem trước sơ đồ tương tác.",
+        )}
+      </div>
+    );
+  }
+
+  const model = modelQuery.data;
+  return (
+    <section className="space-y-3 rounded-xl border bg-slate-50/70 p-3 dark:bg-muted/10">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t("Edited diagram preview", "Xem trước sơ đồ đã chỉnh sửa")}
+        </p>
+        <div
+          className="flex flex-wrap gap-1"
+          role="tablist"
+          aria-label={t("Diagram views", "Các góc nhìn sơ đồ")}
+        >
+          {(
+            [
+              ["CONTEXT", "C1"],
+              ["CONTAINER", "C2"],
+              ["COMPONENT", "C3"],
+              ["GRAPH", "Graph"],
+            ] as const
+          ).map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              role="tab"
+              aria-selected={view === kind}
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                view === kind
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-background hover:text-foreground"
+              }`}
+              onClick={() => setView(kind)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="h-[min(52svh,32rem)] min-h-[20rem] overflow-hidden rounded-lg border bg-background">
+        <ArchitecturePresentationWithLecturerOverrides
+          model={model}
+          selectedId={selectedId}
+          onSelect={setSelectedId}
+          mode={view === "GRAPH" ? "graph" : "diagram"}
+          guidedStatic
+          controlledKind={view === "GRAPH" ? undefined : view}
+          hideKindSelector
+          systemName={model.systemName ?? model.label}
+        />
+      </div>
+    </section>
+  );
+}
+
 const TYPE_META: Record<
   ItemType,
-  { en: string; vi: string; shortEn: string; shortVi: string; icon: LucideIcon; tone: string }
+  { en: string; vi: string; shortEn: string; shortVi: string; icon: LucideIcon }
 > = {
   THEORY: {
     en: "Theory",
@@ -96,7 +185,6 @@ const TYPE_META: Record<
     shortEn: "Theory",
     shortVi: "Lý thuyết",
     icon: BookOpen,
-    tone: "text-teal-700 bg-teal-500/10 border-teal-500/25 dark:text-teal-300",
   },
   QUIZ: {
     en: "Quiz",
@@ -104,7 +192,6 @@ const TYPE_META: Record<
     shortEn: "Quiz",
     shortVi: "Trắc nghiệm",
     icon: HelpCircle,
-    tone: "text-indigo-700 bg-indigo-500/10 border-indigo-500/25 dark:text-indigo-300",
   },
   ESSAY: {
     en: "Essay",
@@ -112,7 +199,6 @@ const TYPE_META: Record<
     shortEn: "Essay",
     shortVi: "Tự luận",
     icon: FileText,
-    tone: "text-amber-700 bg-amber-500/10 border-amber-500/25 dark:text-amber-300",
   },
   STATIC_LAB: {
     en: "Interactive Diagram",
@@ -120,7 +206,6 @@ const TYPE_META: Record<
     shortEn: "Interactive Diagram",
     shortVi: "Sơ đồ tương tác",
     icon: Code2,
-    tone: "text-teal-700 bg-teal-500/10 border-teal-500/25 dark:text-teal-300",
   },
   IMPACT_LAB: {
     en: "Theory + Quiz Lab",
@@ -128,7 +213,6 @@ const TYPE_META: Record<
     shortEn: "Theory + Quiz",
     shortVi: "Lý thuyết + Quiz",
     icon: GitFork,
-    tone: "text-indigo-700 bg-indigo-500/10 border-indigo-500/25 dark:text-indigo-300",
   },
   RUNTIME_LAB: {
     en: "Practice",
@@ -136,7 +220,6 @@ const TYPE_META: Record<
     shortEn: "Practice",
     shortVi: "Thực hành",
     icon: Play,
-    tone: "text-emerald-700 bg-emerald-500/10 border-emerald-500/25 dark:text-emerald-300",
   },
 };
 
@@ -296,6 +379,65 @@ type ItemDraft = {
 };
 
 type ContentKind = "LESSON" | "DIAGRAM" | "QUIZ" | "PRACTICE";
+
+type ContentTypeStyle = {
+  menu: string;
+  iconContainer: string;
+  indicator: string;
+  label: string;
+};
+
+const CONTENT_KIND_TO_ITEM_TYPE: Record<ContentKind, ItemType> = {
+  LESSON: "THEORY",
+  DIAGRAM: "STATIC_LAB",
+  QUIZ: "QUIZ",
+  PRACTICE: "RUNTIME_LAB",
+};
+
+const CONTENT_TYPE_STYLES: Record<ItemType, ContentTypeStyle> = {
+  THEORY: {
+    menu: "border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8] hover:border-[#2563EB] hover:bg-[#2563EB] hover:text-white active:border-[#1D4ED8] active:bg-[#1D4ED8] focus-visible:ring-[#2563EB]",
+    iconContainer:
+      "border-[#BFDBFE] bg-[#DBEAFE] text-[#1D4ED8] group-hover:border-white/30 group-hover:bg-white/15 group-hover:text-white",
+    indicator: "border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]",
+    label: "text-[#1D4ED8]",
+  },
+  STATIC_LAB: {
+    menu: "border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9] hover:border-[#7C3AED] hover:bg-[#7C3AED] hover:text-white active:border-[#6D28D9] active:bg-[#6D28D9] focus-visible:ring-[#7C3AED]",
+    iconContainer:
+      "border-[#DDD6FE] bg-[#EDE9FE] text-[#6D28D9] group-hover:border-white/30 group-hover:bg-white/15 group-hover:text-white",
+    indicator: "border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+    label: "text-[#6D28D9]",
+  },
+  QUIZ: {
+    menu: "border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C] hover:border-[#C2410C] hover:bg-[#C2410C] hover:text-white active:border-[#9A3412] active:bg-[#9A3412] focus-visible:ring-[#C2410C]",
+    iconContainer:
+      "border-[#FED7AA] bg-[#FFEDD5] text-[#C2410C] group-hover:border-white/30 group-hover:bg-white/15 group-hover:text-white",
+    indicator: "border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]",
+    label: "text-[#C2410C]",
+  },
+  RUNTIME_LAB: {
+    menu: "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857] hover:border-[#047857] hover:bg-[#047857] hover:text-white active:border-[#065F46] active:bg-[#065F46] focus-visible:ring-[#047857]",
+    iconContainer:
+      "border-[#A7F3D0] bg-[#D1FAE5] text-[#047857] group-hover:border-white/30 group-hover:bg-white/15 group-hover:text-white",
+    indicator: "border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]",
+    label: "text-[#047857]",
+  },
+  ESSAY: {
+    menu: "border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-500 hover:bg-slate-600 hover:text-white active:border-slate-700 active:bg-slate-700 focus-visible:ring-slate-500",
+    iconContainer:
+      "border-slate-200 bg-slate-100 text-slate-700 group-hover:bg-white/15 group-hover:text-white",
+    indicator: "border-slate-200 bg-slate-50 text-slate-700",
+    label: "text-slate-700",
+  },
+  IMPACT_LAB: {
+    menu: "border-indigo-200 bg-indigo-50 text-indigo-700 hover:border-indigo-600 hover:bg-indigo-600 hover:text-white active:border-indigo-700 active:bg-indigo-700 focus-visible:ring-indigo-600",
+    iconContainer:
+      "border-indigo-200 bg-indigo-100 text-indigo-700 group-hover:bg-white/15 group-hover:text-white",
+    indicator: "border-indigo-200 bg-indigo-50 text-indigo-700",
+    label: "text-indigo-700",
+  },
+};
 
 const emptyDraft = (): ItemDraft => ({
   type: "THEORY",
@@ -1042,10 +1184,10 @@ function AddContentDialog({
               isDiagram
                 ? "flex min-h-0 min-w-0 flex-1 overflow-hidden"
                 : `min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 ${
-              contentKind === "LESSON"
-                ? "flex flex-col overflow-hidden"
-                : "space-y-5 overflow-x-hidden overflow-y-auto"
-                }`
+                    contentKind === "LESSON"
+                      ? "flex flex-col overflow-hidden"
+                      : "space-y-5 overflow-x-hidden overflow-y-auto"
+                  }`
             }`}
           >
             {loading && (
@@ -1278,23 +1420,25 @@ function AddContentDialog({
             )}
           </div>
 
-          {!isDiagram ? <DialogFooter className="border-t px-6 py-4">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={saving || createStudioLab.isPending}
-              onClick={() => onOpenChange(false)}
-            >
-              {t("Cancel", "Hủy")}
-            </Button>
-            <Button disabled={saving || loading || createStudioLab.isPending}>
-              {saving
-                ? mode === "edit"
-                  ? t("Saving…", "Đang lưu…")
-                  : t("Adding…", "Đang thêm…")
-                : submitLabel}
-            </Button>
-          </DialogFooter> : null}
+          {!isDiagram ? (
+            <DialogFooter className="border-t px-6 py-4">
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={saving || createStudioLab.isPending}
+                onClick={() => onOpenChange(false)}
+              >
+                {t("Cancel", "Hủy")}
+              </Button>
+              <Button disabled={saving || loading || createStudioLab.isPending}>
+                {saving
+                  ? mode === "edit"
+                    ? t("Saving…", "Đang lưu…")
+                    : t("Adding…", "Đang thêm…")
+                  : submitLabel}
+              </Button>
+            </DialogFooter>
+          ) : null}
         </form>
       </DialogContent>
     </Dialog>
@@ -2121,7 +2265,7 @@ export function CourseBuilder({
       </Dialog>
       {/* Single-Column 1-Scroll Curriculum Accordion + Slide-Over Inspector Drawer */}
       {data && (
-        <div className="min-w-0 bg-muted/10">
+        <div className="min-w-0 bg-[#F1F5F9]">
           <div className="flex min-w-0 flex-col">
             <div className="flex items-center justify-end border-b bg-card/80 px-4 py-2.5">
               {modules.length > 0 && (
@@ -2210,7 +2354,7 @@ export function CourseBuilder({
                                     : "border-slate-300/90 dark:border-border"
                                 }`}
                               >
-                                <div className="flex items-center gap-2 px-4 py-3.5">
+                                <div className="flex items-center gap-2 bg-[#EAF2FF] px-4 py-3.5">
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -2300,6 +2444,9 @@ export function CourseBuilder({
                                               !editingModule &&
                                               !addingItemModuleId &&
                                               inspectedItem?.item.id === item.id;
+                                            const itemMeta = TYPE_META[item.type];
+                                            const itemStyle = CONTENT_TYPE_STYLES[item.type];
+                                            const ItemIcon = itemMeta.icon;
 
                                             return (
                                               <SortableListItem
@@ -2314,7 +2461,7 @@ export function CourseBuilder({
                                                     className={`group flex items-center justify-between gap-3 px-4 py-3 transition-colors ${
                                                       isInspected
                                                         ? "border-l-[3px] border-l-primary bg-[#EEF4FF] pl-[13px] dark:bg-primary/12"
-                                                        : "hover:bg-slate-50 dark:hover:bg-muted/35"
+                                                        : "hover:bg-[#F1F5F9] dark:hover:bg-muted/35"
                                                     }`}
                                                   >
                                                     {dragHandle}
@@ -2330,14 +2477,31 @@ export function CourseBuilder({
                                                       onKeyDown={(event) => event.stopPropagation()}
                                                       className="min-w-0 shrink touch-auto text-left"
                                                     >
-                                                      <span
-                                                        className={`block min-w-0 text-sm font-semibold leading-snug ${
-                                                          isInspected
-                                                            ? "text-primary"
-                                                            : "text-foreground group-hover:text-primary"
-                                                        }`}
-                                                      >
-                                                        {item.title}
+                                                      <span className="flex min-w-0 items-center gap-2.5">
+                                                        <span
+                                                          className={`grid size-7 shrink-0 place-items-center rounded-md border ${itemStyle.indicator}`}
+                                                        >
+                                                          <ItemIcon
+                                                            className="size-3.5"
+                                                            aria-hidden="true"
+                                                          />
+                                                        </span>
+                                                        <span className="min-w-0">
+                                                          <span
+                                                            className={`block text-[10px] font-semibold uppercase tracking-wide ${itemStyle.label}`}
+                                                          >
+                                                            {t(itemMeta.shortEn, itemMeta.shortVi)}
+                                                          </span>
+                                                          <span
+                                                            className={`block min-w-0 text-sm font-semibold leading-snug ${
+                                                              isInspected
+                                                                ? "text-primary"
+                                                                : "text-foreground group-hover:text-primary"
+                                                            }`}
+                                                          >
+                                                            {item.title}
+                                                          </span>
+                                                        </span>
                                                       </span>
                                                     </button>
                                                     {isDraft && (
@@ -2501,7 +2665,10 @@ export function CourseBuilder({
                                     )}
 
                                     {isDraft && canCreateModules && (
-                                      <div data-speed-dial-root className="relative border-t p-2.5">
+                                      <div
+                                        data-speed-dial-root
+                                        className="relative border-t bg-[#F8FAFC] p-2.5"
+                                      >
                                         {contentMenuModuleId === module.id && (
                                           <div
                                             id={`content-speed-dial-${module.id}`}
@@ -2533,9 +2700,11 @@ export function CourseBuilder({
                                                   animationDelay: `${index * 45}ms`,
                                                   animationFillMode: "both",
                                                 }}
-                                                className="flex min-h-9 min-w-40 items-center gap-2 rounded-full border bg-card px-3 py-2 text-left text-xs font-semibold shadow-md animate-in fade-in-0 slide-in-from-bottom-2 duration-200 transition-all hover:-translate-y-0.5 hover:border-primary hover:bg-primary hover:text-primary-foreground hover:shadow-lg hover:[&>span:first-child]:bg-primary-foreground/15 hover:[&>span:first-child]:text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 motion-reduce:animate-none"
+                                                className={`group flex min-h-9 min-w-40 items-center gap-2 rounded-full border px-3 py-2 text-left text-xs font-semibold shadow-sm animate-in fade-in-0 slide-in-from-bottom-2 duration-200 transition-[background-color,border-color,color,box-shadow] ease-out hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 motion-reduce:animate-none ${CONTENT_TYPE_STYLES[CONTENT_KIND_TO_ITEM_TYPE[kind]].menu}`}
                                               >
-                                                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/10 text-primary">
+                                                <span
+                                                  className={`grid size-6 shrink-0 place-items-center rounded-full border transition-colors duration-150 ${CONTENT_TYPE_STYLES[CONTENT_KIND_TO_ITEM_TYPE[kind]].iconContainer}`}
+                                                >
                                                   <Icon className="size-3.5" aria-hidden="true" />
                                                 </span>
                                                 <span>{label}</span>
@@ -2552,7 +2721,7 @@ export function CourseBuilder({
                                               current === module.id ? null : module.id,
                                             )
                                           }
-                                          className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors hover:border-primary/60 hover:bg-primary/5 dark:border-border"
+                                          className="flex w-full items-center gap-3 rounded-lg border border-dashed border-slate-300 bg-[#F8FAFC] px-3 py-2.5 text-left text-sm font-semibold text-primary transition-colors duration-150 ease-out hover:border-[#BFDBFE] hover:bg-[#EFF6FF] dark:border-border dark:bg-muted/10 dark:hover:border-primary/50 dark:hover:bg-primary/10"
                                         >
                                           <span
                                             className={`grid size-7 shrink-0 place-items-center rounded-md border border-dashed border-current transition-transform duration-200 ${
@@ -2868,6 +3037,15 @@ export function CourseBuilder({
                               <MarkdownPreview markdown={inspectedLinkedAssignment.instructions} />
                             </div>
                           </div>
+                        )}
+
+                      {inspectedResolvedType === "STATIC_LAB" &&
+                        typeof inspectedItem.item.content?.["referenceModelId"] === "string" &&
+                        inspectedItem.item.content["referenceModelId"].trim() && (
+                          <InteractiveDiagramItemPreview
+                            modelId={inspectedItem.item.content["referenceModelId"].trim()}
+                            t={t}
+                          />
                         )}
 
                       {inspectedItem.item.type === "ESSAY" && (
