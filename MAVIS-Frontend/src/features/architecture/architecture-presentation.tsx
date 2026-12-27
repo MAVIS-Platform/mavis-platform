@@ -41,6 +41,8 @@ export type ArchitecturePresentationProps = {
   systemName?: string | undefined;
   mode?: "graph" | "diagram" | undefined;
   guidedStatic?: boolean;
+  showPresentationOptions?: boolean | undefined;
+  showLegend?: boolean | undefined;
   controlledKind?: DiagramKind | undefined;
   controlledService?: string | undefined;
   onServiceChange?: ((serviceId: string) => void) | undefined;
@@ -72,6 +74,8 @@ export function ArchitecturePresentation({
   systemName,
   mode = "graph",
   guidedStatic = false,
+  showPresentationOptions = true,
+  showLegend = true,
   controlledKind,
   controlledService,
   onServiceChange,
@@ -288,6 +292,8 @@ export function ArchitecturePresentation({
               key={displayModel.id}
               fillHeight={dockOpen || guidedStatic}
               guidedStatic={guidedStatic}
+              showPresentationOptions={showPresentationOptions && !guidedStatic}
+              showLegend={showLegend}
               model={displayModel}
               selectedId={activeRelationshipId}
               onSelect={(id) => {

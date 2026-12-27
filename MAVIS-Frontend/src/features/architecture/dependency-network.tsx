@@ -54,6 +54,7 @@ export function DependencyNetwork({
   fillHeight = false,
   guidedStatic = false,
   showPresentationOptions = true,
+  showLegend = true,
   relationshipScopeCount = 0,
   connections: controlledConnections,
   selectedConnectionKey = null,
@@ -75,6 +76,7 @@ export function DependencyNetwork({
   fillHeight?: boolean;
   guidedStatic?: boolean;
   showPresentationOptions?: boolean;
+  showLegend?: boolean;
   relationshipScopeCount?: number;
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -1100,7 +1102,7 @@ export function DependencyNetwork({
             No elements available for this filter.
           </p>
         )}
-        {guidedStatic && <FloatingSymbolLegend entries={floatingLegendEntries} />}
+        {guidedStatic && showLegend && <FloatingSymbolLegend entries={floatingLegendEntries} />}
         {guidedStatic && (
           <div className="absolute bottom-3 right-3 z-30 rounded-xl border border-border/70 bg-background/90 p-1.5 shadow-sm backdrop-blur">
             <DiagramViewportToolbar

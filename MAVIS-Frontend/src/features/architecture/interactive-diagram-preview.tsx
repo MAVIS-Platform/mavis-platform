@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft,
   ChevronRight,
@@ -21,7 +22,10 @@ import {
 } from "@/components/ui/dialog";
 import { useApiMutation, useApiQuery } from "@/hooks/use-api";
 import { useLocale } from "@/lib/i18n/locale-context";
-import { CourseSetupFlowFrame } from "@/features/courses/course-setup-flow-navigation";
+import {
+  CourseSetupFlowFrame,
+  courseSetupStepHref,
+} from "@/features/courses/course-setup-flow-navigation";
 import { ArchitecturePresentationWithLecturerOverrides } from "./architecture-presentation";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
 
@@ -330,14 +334,13 @@ export function InteractiveDiagramPreview({
 
       <header className="flex h-16 flex-none items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-3">
-          <button
-            type="button"
+          <Link
+            href={courseSetupStepHref(workspaceId, "arrange", "interactive-diagram", flowMode)}
             className="rounded-md p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            onClick={() => window.history.back()}
-            aria-label={t("Back", "Quay lại")}
+            aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
           >
             <ArrowLeft className="size-4" />
-          </button>
+          </Link>
           <div className="hidden items-center gap-2 text-sm text-slate-500 sm:flex">
             <span>{t("Course Builder", "Course Builder")}</span>
             <ChevronRight className="size-4 text-slate-300" aria-hidden="true" />
@@ -543,6 +546,8 @@ export function InteractiveDiagramPreview({
                 systemName={selectedProject ? repositoryName(selectedProject) : undefined}
                 mode={view === "GRAPH" ? "graph" : "diagram"}
                 guidedStatic
+                showPresentationOptions={false}
+                showLegend={false}
                 controlledKind={view === "GRAPH" ? undefined : view}
                 hideKindSelector
               />
