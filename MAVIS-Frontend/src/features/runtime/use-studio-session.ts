@@ -113,6 +113,7 @@ export function useStudioSession(sessionId: string) {
     {
       enabled: !!sessionId,
       poll: Boolean(sessionId) && !isTerminalCached && !sseHealthyRunning,
+      keepPreviousData: false,
     },
   );
   const action = useApiMutation("studioAction", { suppressToast: true });

@@ -81,7 +81,8 @@ export default function LoginPage() {
     });
     const nextParam = params.get("next");
     const destination = await loginDestination(nextParam, session.user?.role ?? "student", api);
-    router.replace(destination);
+    // Full navigation ensures the fresh HttpOnly session cookie bypasses stale App Router cache.
+    window.location.replace(destination);
   };
   async function sample(role: AppRole) {
     if (submitting.current) return;

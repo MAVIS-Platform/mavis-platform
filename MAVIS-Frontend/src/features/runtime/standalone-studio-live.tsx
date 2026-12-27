@@ -3041,6 +3041,8 @@ function StandaloneStudioContent() {
                     void workspaces.refetch();
                     if (isAuthorMode) void assignments.refetch();
                     else void studentContext.refetch();
+                    void projectSessions.refetch();
+                    if (activeSessionId) void studioStateQuery.refetch();
                   }}
                 />
                 <Button asChild size="sm" variant="outline">
