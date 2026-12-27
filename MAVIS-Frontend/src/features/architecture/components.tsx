@@ -1040,7 +1040,14 @@ export function ElementDetailsPanel({
         .join("\n\n");
 
       let finalDetails = answerText || backendDeterministicFallback || fallbackText;
-      if (guard.mode === "mixed" && guard.politePrefix && !finalDetails.includes(guard.politePrefix)) {
+      const alreadyHasMixedRedirect =
+        /^(?:Mình xin phép|Mình giữ trao đổi|Mình không thể thay đổi|I will skip|Let's keep things|I cannot change)/i.test(
+          finalDetails.trim(),
+        ) ||
+        /(?:phần ngoài lề|giữ trao đổi lịch sự|thay đổi vai trò|off-topic|keep things respectful|bypass system rules)/i.test(
+          finalDetails.slice(0, 180),
+        );
+      if (guard.mode === "mixed" && guard.politePrefix && !alreadyHasMixedRedirect) {
         finalDetails = `${guard.politePrefix}\n\n${finalDetails}`;
       }
 

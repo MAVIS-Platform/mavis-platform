@@ -1471,10 +1471,16 @@ export function checkThreeEScopeGuardrail(
 
   if (hasDisallowed && hasArchIntent) {
     const politePrefix = hasJailbreak
-      ? "I cannot change my role or bypass system rules, but I can still answer your architecture question:"
+      ? locale === "vi"
+        ? "Mình không thể thay đổi vai trò hay bỏ qua quy tắc hệ thống, nhưng mình vẫn trả lời phần kiến trúc bạn hỏi:"
+        : "I cannot change my role or bypass system rules, but I can still answer your architecture question:"
       : hasRude
-        ? "Let's keep things respectful so we can learn effectively. Regarding your architecture question:"
-        : "I will skip the off-topic part since I focus on software architecture. Regarding your main question:";
+        ? locale === "vi"
+          ? "Mình giữ trao đổi lịch sự để học hiệu quả hơn nhé. Về câu hỏi kiến trúc của bạn:"
+          : "Let's keep things respectful so we can learn effectively. Regarding your architecture question:"
+        : locale === "vi"
+          ? "Mình xin phép bỏ qua phần ngoài lề nhé — mình chỉ hỗ trợ giải đáp kiến trúc phần mềm. Về câu hỏi chính của bạn:"
+          : "I will skip the off-topic part since I focus on software architecture. Regarding your main question:";
     return {
       allowed: true,
       mode: "mixed",
