@@ -6873,13 +6873,17 @@ export function LiveStudioWorkbench({
                           : 100;
                   const selActiveQuotaPct = selLiveQuotaPct < 100 ? selLiveQuotaPct : null;
                   const selQuotaObservedPct =
-                    typeof selObs?.cpuQuotaObservedPercent === "number"
+                    !isBlindDiagnosisActive && typeof selObs?.cpuQuotaObservedPercent === "number"
                       ? selObs.cpuQuotaObservedPercent
                       : undefined;
                   const selQuotaVerified =
-                    typeof selObs?.cpuQuotaVerified === "boolean" ? selObs.cpuQuotaVerified : undefined;
+                    !isBlindDiagnosisActive && typeof selObs?.cpuQuotaVerified === "boolean"
+                      ? selObs.cpuQuotaVerified
+                      : undefined;
                   const selQuotaError =
-                    typeof selObs?.cpuQuotaError === "string" ? selObs.cpuQuotaError : undefined;
+                    !isBlindDiagnosisActive && typeof selObs?.cpuQuotaError === "string"
+                      ? selObs.cpuQuotaError
+                      : undefined;
                   const selExerciseTypeUpper = String(
                     (data.exerciseCriteria as { exerciseType?: string } | null | undefined)?.exerciseType ??
                       data.exerciseEvaluation?.exerciseType ??

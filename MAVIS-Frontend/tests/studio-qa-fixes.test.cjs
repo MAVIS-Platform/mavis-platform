@@ -46,15 +46,45 @@ test("F-17: extractRepoEndpointOptions filters internal non-gateway and -sim rou
       { method: "GET", service: "api-gateway", path: "/api/v1/checkout/live-flow" },
       { method: "GET", service: "api-gateway", path: "/api/v1/storefront/live-flow" },
       { method: "GET", service: "api-gateway", path: "/api/v1/orders/overview" },
+      { method: "GET", service: "pricing-service", path: "/api/v1/pricing/quote" },
+      { method: "GET", service: "inventory-service", path: "/api/v1/inventory/stock" },
       { method: "GET", service: "order-service", path: "/api/v1/orders/checkout-sim" },
       { method: "GET", service: "api-gateway", path: "/api/v1/chaos/fail" },
     ],
+    scenario: {
+      steps: [
+        { method: "GET", service: "pricing-service", path: "/api/v1/pricing/scenario-internal", source: "AI + Static Analysis" },
+        { method: "GET", service: "api-gateway", path: "/api/v1/checkout/scenario-gw", source: "AI + Static Analysis" },
+      ],
+    },
   });
   const paths = options.map((ep) => ep.path);
   assert.ok(paths.includes("/api/v1/checkout/live-flow"));
   assert.ok(paths.includes("/api/v1/orders/overview"));
+  assert.ok(paths.includes("/api/v1/checkout/scenario-gw"));
+  assert.ok(!paths.includes("/api/v1/pricing/quote"), "must exclude internal pricing-service route when gateway exists");
+  assert.ok(!paths.includes("/api/v1/inventory/stock"), "must exclude internal inventory-service route when gateway exists");
+  assert.ok(!paths.includes("/api/v1/pricing/scenario-internal"), "must exclude internal scenario route when gateway exists");
   assert.ok(!paths.includes("/api/v1/orders/checkout-sim"), "must exclude -sim and internal service routes");
   assert.ok(!paths.includes("/api/v1/chaos/fail"), "must exclude chaos/fail routes");
+
+  // Repos without a gateway keep their non-gateway routes.
+  const noGateway = extractRepoEndpointOptions({
+    detectedEndpoints: [
+      { method: "GET", service: "pricing-service", path: "/api/v1/pricing/quote" },
+    ],
+  }).map((ep) => ep.path);
+  assert.ok(noGateway.includes("/api/v1/pricing/quote"));
+});
+
+test("Blind Mode masks inspector CPU quota observation/verification/error fields", () => {
+  const workbenchSrc = fs.readFileSync(
+    path.join(root, "src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  assert.match(workbenchSrc, /const selQuotaObservedPct =\s*!isBlindDiagnosisActive && typeof selObs\?\.cpuQuotaObservedPercent === "number"/);
+  assert.match(workbenchSrc, /const selQuotaVerified =\s*!isBlindDiagnosisActive && typeof selObs\?\.cpuQuotaVerified === "boolean"/);
+  assert.match(workbenchSrc, /const selQuotaError =\s*!isBlindDiagnosisActive && typeof selObs\?\.cpuQuotaError === "string"/);
 });
 
 test("F-10 & F-19: buildStudentExerciseInstructions includes RESUME recovery step and extra composable rules", () => {

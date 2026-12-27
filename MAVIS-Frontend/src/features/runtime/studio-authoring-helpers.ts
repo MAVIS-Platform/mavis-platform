@@ -765,6 +765,14 @@ export function extractRepoEndpointOptions(
         });
       }
     }
+    const hasGatewayDetected = detectedRoutes.some((ep) => {
+      if (ep.method !== "GET" && ep.method !== "HEAD") return false;
+      const p = typeof ep.path === "string" ? ep.path.trim() : "";
+      if (!p.startsWith("/") || p === "/" || p === "/health" || p.includes("{") || p.includes("*") || isFaultOrSimPath(p)) {
+        return false;
+      }
+      return isGatewayName(typeof ep.service === "string" ? ep.service : undefined);
+    });
     const scenario = profile["scenario"];
     if (scenario && typeof scenario === "object") {
       const steps = (scenario as Record<string, unknown>)["steps"];
@@ -776,6 +784,7 @@ export function extractRepoEndpointOptions(
           if (method !== "GET" && method !== "HEAD") continue;
           if (isFaultOrSimPath(rec["path"])) continue;
           const svc = typeof rec["service"] === "string" ? rec["service"] : undefined;
+          if (hasGatewayDetected && svc && !isGatewayName(svc)) continue;
           const rawPath = typeof rec["path"] === "string" ? rec["path"] : "";
           const matched = findMatchingDetectedEndpoint({ method, path: rawPath }, detectedRoutes);
           const stepOrigin = scenarioStepSourceOrigin(typeof rec["source"] === "string" ? rec["source"] : undefined);
@@ -792,6 +801,7 @@ export function extractRepoEndpointOptions(
         const rawPath = rec["path"];
         if (typeof rawPath !== "string" || isFaultOrSimPath(rawPath)) continue;
         const svc = typeof rec["service"] === "string" ? rec["service"] : undefined;
+        if (hasGatewayDetected && svc && !isGatewayName(svc)) continue;
         add(rawPath, svc, isGatewayName(svc) ? 20 : 10, true, "repo");
       }
     }
