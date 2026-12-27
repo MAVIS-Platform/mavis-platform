@@ -3212,7 +3212,7 @@ function StandaloneStudioContent() {
             onStartSession={isAuthorMode ? undefined : () => {
               retryStudioStart();
             }}
-            starting={isAuthorMode ? false : startStudio.isPending || cooldownRemainingSec > 0}
+            starting={isAuthorMode ? false : startStudio.isPending || (isFreshPlaytest && canManage) || cooldownRemainingSec > 0}
             hideSwitchToSandbox
             previewTopology={displayTopology}
             previewModelId={previewModelId}

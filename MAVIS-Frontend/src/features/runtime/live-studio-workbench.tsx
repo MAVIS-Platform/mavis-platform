@@ -582,7 +582,7 @@ export function LiveStudioWorkbench({
   const startHref = projectId
     ? `/sessions?${new URLSearchParams({ project: projectId, studio: "1" })}`
     : "/sessions?studio=1";
-  const activeSessionId = authoring ? sessionId : sessionId || sessions[0]?.id || "";
+  const activeSessionId = authoring || starting ? sessionId : sessionId || sessions[0]?.id || "";
   const studio = useStudioSession(activeSessionId);
   const {
     state,
