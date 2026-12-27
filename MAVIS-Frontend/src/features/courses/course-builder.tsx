@@ -1235,6 +1235,9 @@ function AddContentDialog({
               <InteractiveDiagramPreview
                 embedded
                 workspaceId={workspaceId}
+                {...(mode === "edit" && draft.referenceModelId
+                  ? { initialModelId: draft.referenceModelId }
+                  : {})}
                 onCancel={() => onOpenChange(false)}
                 submitDisabled={
                   saving || loading || createStudioLab.isPending || !draftValid(draft)

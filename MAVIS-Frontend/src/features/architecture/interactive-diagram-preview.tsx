@@ -37,7 +37,7 @@ function ArchitectureIllustration() {
     <svg
       aria-hidden="true"
       viewBox="0 0 240 148"
-      className="h-auto w-[220px] text-primary"
+      className="h-auto w-[320px] max-w-[70vw] text-primary"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
@@ -131,6 +131,7 @@ export function InteractiveDiagramPreview({
   workspaceId,
   flowMode = "content",
   embedded = false,
+  initialModelId,
   onModelSelected,
   onCancel,
   submitDisabled = false,
@@ -138,6 +139,7 @@ export function InteractiveDiagramPreview({
   workspaceId: string;
   flowMode?: "setup" | "content";
   embedded?: boolean;
+  initialModelId?: string;
   onModelSelected?: (selection: { modelId: string; snapshotId: string; title: string }) => void;
   onCancel?: () => void;
   submitDisabled?: boolean;
@@ -145,7 +147,7 @@ export function InteractiveDiagramPreview({
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
   const [projectId, setProjectId] = useState("");
-  const [modelId, setModelId] = useState("");
+  const [modelId, setModelId] = useState(initialModelId ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [view, setView] = useState<PreviewView>("CONTAINER");
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
@@ -176,6 +178,16 @@ export function InteractiveDiagramPreview({
       (version) => version.snapshot.id === selectedVersion.snapshotId,
     ),
   );
+
+  useEffect(() => {
+    if (!initialModelId || projectId || !preparedVersions.data) return;
+    const savedReference = preparedVersions.data.find(
+      (version) => version.model.id === initialModelId,
+    );
+    if (!savedReference) return;
+    setProjectId(savedReference.model.projectId);
+    setModelId(initialModelId);
+  }, [initialModelId, preparedVersions.data, projectId]);
 
   useEffect(() => {
     if (!latestVersion || modelId) return;
