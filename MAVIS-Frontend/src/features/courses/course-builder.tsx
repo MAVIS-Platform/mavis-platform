@@ -1311,69 +1311,65 @@ function AddContentDialog({
                     onChange={(title) => onChange({ title })}
                   />
 
-                  {!draft.referenceModelId ? (
-                    <p
-                      role="status"
-                      className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground"
-                    >
-                      {t(
-                        "Add or select a repository before choosing a Studio Lab.",
-                        "Hãy thêm hoặc chọn repository trước khi chọn Studio Lab.",
-                      )}
-                    </p>
-                  ) : (
-                    <div className="space-y-3">
-                      <label className="block space-y-1.5 text-sm font-medium">
-                        <span>{t("Select Studio Lab", "Chọn Studio Lab")}</span>
-                        <select
-                          className="w-full rounded-md border bg-background px-3 py-2.5"
-                          value={draft.assignmentId}
-                          onChange={(event) => {
-                            const lab = studioLabs.find((entry) => entry.id === event.target.value);
-                            onChange({
-                              assignmentId: event.target.value,
-                              title: lab?.title ?? "",
-                              referenceModelId:
-                                lab?.referenceSource?.modelId ?? draft.referenceModelId,
-                              description:
-                                lab?.instructions
-                                  ?.split("\n")[0]
-                                  ?.replace(/^#+\s*/, "")
-                                  .slice(0, 160) ?? "",
-                            });
-                          }}
-                        >
-                          <option value="">
-                            {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
+                  <div className="space-y-3">
+                    <label className="block space-y-1.5 text-sm font-medium">
+                      <span>{t("Studio Lab Library", "Thư viện Studio Lab")}</span>
+                      <select
+                        className="w-full rounded-md border bg-background px-3 py-2.5"
+                        value={draft.assignmentId}
+                        onChange={(event) => {
+                          const lab = studioLabs.find((entry) => entry.id === event.target.value);
+                          onChange({
+                            assignmentId: event.target.value,
+                            title: lab?.title ?? "",
+                            referenceModelId:
+                              lab?.referenceSource?.modelId ?? draft.referenceModelId,
+                            description:
+                              lab?.instructions
+                                ?.split("\n")[0]
+                                ?.replace(/^#+\s*/, "")
+                                .slice(0, 160) ?? "",
+                          });
+                        }}
+                      >
+                        <option value="">
+                          {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
+                        </option>
+                        {studioLabs.map((lab) => (
+                          <option key={lab.id} value={lab.id}>
+                            {lab.title}
                           </option>
-                          {studioLabs.map((lab) => (
-                            <option key={lab.id} value={lab.id}>
-                              {lab.title}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      {!loading && studioLabs.length === 0 && (
-                        <p
-                          role="alert"
-                          className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
-                        >
-                          {t(
-                            "No Runtime/Studio Lab is ready. Configure Studio Live first.",
-                            "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.",
-                          )}
-                        </p>
-                      )}
-                      {selectedLab && (
-                        <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
-                          {t(
-                            "The student mission and completion criteria are managed in MAVIS Studio.",
-                            "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                        ))}
+                      </select>
+                    </label>
+                    {!loading && studioLabs.length === 0 && (
+                      <p
+                        role="alert"
+                        className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
+                      >
+                        {t(
+                          "No Runtime/Studio Lab is ready. Configure Studio Live first.",
+                          "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.",
+                        )}
+                      </p>
+                    )}
+                    {!draft.referenceModelId && studioLabs.length > 0 && (
+                      <p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">
+                        {t(
+                          "Select a Lab from the library, or add a repository to create a new one.",
+                          "Chọn Lab từ thư viện hoặc thêm repository để tạo Lab mới.",
+                        )}
+                      </p>
+                    )}
+                    {selectedLab && (
+                      <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
+                        {t(
+                          "The student mission and completion criteria are managed in MAVIS Studio.",
+                          "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
+                        )}
+                      </p>
+                    )}
+                  </div>
                 </section>
 
                 <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
