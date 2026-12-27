@@ -138,6 +138,9 @@ test("checkThreeEScopeGuardrail allows casual student/council questions and bloc
     assert.equal(r.allowed, true, q);
     assert.equal(r.mode, "mixed", q);
     assert.ok(r.politePrefix, q);
+    assert.match(r.politePrefix, /Mình/i, `Expected Vietnamese politePrefix for: ${q}`);
+    const rEn = checkThreeEScopeGuardrail(q, tCtx, "en");
+    assert.match(rEn.politePrefix, /^(I cannot|Let's|I will)/i, `Expected English politePrefix for: ${q}`);
   }
 
   const blocked = [

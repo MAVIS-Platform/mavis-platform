@@ -541,9 +541,9 @@ public class AiExplanationServiceImpl implements AiExplanationService {
             ObjectNode openAiReq = objectMapper.createObjectNode();
             openAiReq.put("model", targetModel);
             if (deepSeek) {
-                openAiReq.put("max_tokens", 420);
+                openAiReq.put("max_tokens", 750);
             } else {
-                openAiReq.put("max_completion_tokens", 500);
+                openAiReq.put("max_completion_tokens", 850);
                 openAiReq.put("reasoning_effort", "minimal");
             }
             openAiReq.putObject("response_format").put("type", "json_object");
@@ -586,7 +586,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
             ObjectNode genConfig = geminiRequest.putObject("generationConfig");
             genConfig.put("temperature", 0.2);
-            genConfig.put("maxOutputTokens", 420);
+            genConfig.put("maxOutputTokens", 850);
             genConfig.put("responseMimeType", "application/json");
 
             HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()

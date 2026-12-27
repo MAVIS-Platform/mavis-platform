@@ -422,13 +422,16 @@ export function resolveC1ContextTarget(
     },
   ];
 
-  const activeSynthetic = syntheticDefs.filter((def) => {
-    if (def.id === "synth:person:end-user") return serviceContainers.length >= 2;
-    if (def.id === "synth:person:admin") return serviceContainers.some((s) => /auth|admin|gateway/i.test(s));
-    if (def.id === "synth:ext:payment") return serviceContainers.some((s) => /payment|billing/i.test(s));
-    if (def.id === "synth:ext:notification") return serviceContainers.some((s) => /notification|mail|sms/i.test(s));
-    return false;
-  });
+  const hasRealContextActors = established.persons.length > 0 || established.externals.length > 0;
+  const activeSynthetic = hasRealContextActors
+    ? []
+    : syntheticDefs.filter((def) => {
+        if (def.id === "synth:person:end-user") return serviceContainers.length >= 2;
+        if (def.id === "synth:person:admin") return serviceContainers.some((s) => /auth|admin|gateway/i.test(s));
+        if (def.id === "synth:ext:payment") return serviceContainers.some((s) => /payment|billing/i.test(s));
+        if (def.id === "synth:ext:notification") return serviceContainers.some((s) => /notification|mail|sms/i.test(s));
+        return false;
+      });
 
   const contextPeers: Array<{ name: string; direction: "INBOUND" | "OUTBOUND" }> = [];
   for (const person of established.persons) {

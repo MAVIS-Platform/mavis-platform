@@ -512,8 +512,15 @@ export async function POST(request: NextRequest) {
       const rawAnswer = typeof parsedChat?.answer === "string" ? redactEvidenceText(parsedChat.answer.trim()) : "";
       const citedOk = tCtx.codeSnippets.length === 0 ? Boolean(rawAnswer) : hasAllowedEvidenceRefs(parsedChat?.evidenceRefs, allowed);
       const citedAnswer = rawAnswer && citedOk ? rawAnswer : "";
+      const hasMixedRedirect = (text: string) =>
+        /^(?:Mình xin phép|Mình giữ trao đổi|Mình không thể thay đổi|I will skip|Let's keep things|I cannot change)/i.test(
+          text.trim(),
+        ) ||
+        /(?:phần ngoài lề|giữ trao đổi lịch sự|thay đổi vai trò|off-topic|keep things respectful|bypass system rules)/i.test(
+          text.slice(0, 180),
+        );
       let answer = citedAnswer || buildFallbackAnswer();
-      if (guard.mode === "mixed" && guard.politePrefix && !answer.includes(guard.politePrefix)) {
+      if (guard.mode === "mixed" && guard.politePrefix && !hasMixedRedirect(answer)) {
         answer = `${guard.politePrefix}\n\n${answer}`;
       }
 
