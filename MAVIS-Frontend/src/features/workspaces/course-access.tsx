@@ -304,7 +304,7 @@ export type AuthoringCourse = {
   publishedVersion: number;
   modules: AuthoringModule[];
 };
-type AuthoringModule = {
+export type AuthoringModule = {
   id: string;
   title: string;
   description: string | null;
@@ -312,7 +312,7 @@ type AuthoringModule = {
   prerequisiteModuleId: string | null;
   items: AuthoringItem[];
 };
-type AuthoringItem = {
+export type AuthoringItem = {
   id: string;
   type: "THEORY" | "QUIZ" | "ESSAY" | "STATIC_LAB" | "IMPACT_LAB" | "RUNTIME_LAB";
   title: string;

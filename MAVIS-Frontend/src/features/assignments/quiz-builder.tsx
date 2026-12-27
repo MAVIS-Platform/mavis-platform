@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Copy,
   Eye,
   History,
   Library,
+  Search,
   Plus,
   Save,
   Sparkles,
@@ -39,6 +41,11 @@ import {
   type QuizQuestion,
   type QuizQuestionType,
 } from "./quiz-types";
+import {
+  hasTheoryContent,
+  theorySourcesFromModules,
+  type TheorySourceModule,
+} from "./quiz-theory-sources";
 
 type Version = { version: number; lesson: string; passPercent: number; publishedAt: string };
 type Tab = "questions" | "preview" | "versions";
@@ -74,6 +81,32 @@ function localizeQuizGenerationError(
   return "";
 }
 
+function ChapterCheckbox({
+  checked,
+  indeterminate,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      onChange={(event) => onChange(event.target.checked)}
+    />
+  );
+}
+
 export function QuizBuilder({
   workspaceId,
   assignmentId,
@@ -85,6 +118,9 @@ export function QuizBuilder({
   onImportQuiz,
   onDraftChange,
   hideSaveActions = false,
+  currentModuleId,
+  courseModules,
+  courseSourcesLoading = false,
 }: {
   workspaceId: string;
   assignmentId?: string | undefined;
@@ -97,6 +133,9 @@ export function QuizBuilder({
   onImportQuiz?: (() => void) | undefined;
   onDraftChange?: ((draft: QuizDraft) => void) | undefined;
   hideSaveActions?: boolean | undefined;
+  currentModuleId?: string | undefined;
+  courseModules?: TheorySourceModule[] | undefined;
+  courseSourcesLoading?: boolean | undefined;
 }) {
   const { t, locale } = useLocale();
   const cache = useQueryClient();
@@ -126,13 +165,39 @@ export function QuizBuilder({
   const [tab, setTab] = useState<Tab>("questions");
   const [message, setMessage] = useState<{ en: string; vi: string } | null>(null);
   const [showValidation, setShowValidation] = useState(false);
-  const [aiCount, setAiCount] = useState(5);
-  const [includeTheory, setIncludeTheory] = useState(true);
-  const [includeStaticDiagrams, setIncludeStaticDiagrams] = useState(true);
+  const [sourceScope, setSourceScope] = useState<"current" | "course">("current");
+  const [selectedTheoryIds, setSelectedTheoryIds] = useState<string[]>([]);
+  const [sourceSearch, setSourceSearch] = useState("");
+  const [expandedModuleIds, setExpandedModuleIds] = useState<string[]>([]);
+  const [aiCountInput, setAiCountInput] = useState("5");
   const [generationOpen, setGenerationOpen] = useState(false);
   const [showAnswerKey, setShowAnswerKey] = useState(false);
   const hydrated = useRef(false);
   const draftChangeRef = useRef(onDraftChange);
+  const theorySelectionMode = Boolean(currentModuleId);
+  const theorySources = useMemo(
+    () => theorySourcesFromModules(courseModules ?? []),
+    [courseModules],
+  );
+  const eligibleTheorySources = useMemo(
+    () => theorySources.filter(hasTheoryContent),
+    [theorySources],
+  );
+  const currentModuleSources = useMemo(
+    () => eligibleTheorySources.filter((source) => source.moduleId === currentModuleId),
+    [currentModuleId, eligibleTheorySources],
+  );
+  const selectedTheorySet = useMemo(() => new Set(selectedTheoryIds), [selectedTheoryIds]);
+  const aiCount = Number(aiCountInput);
+  const validAiCount = Number.isInteger(aiCount) && aiCount >= 1 && aiCount <= 20;
+
+  useEffect(() => {
+    if (!generationOpen || !theorySelectionMode) return;
+    setSourceScope("current");
+    setSourceSearch("");
+    setSelectedTheoryIds(currentModuleSources.map((source) => source.id));
+    setExpandedModuleIds(currentModuleId ? [currentModuleId] : []);
+  }, [generationOpen, theorySelectionMode, currentModuleId, currentModuleSources]);
 
   useEffect(() => {
     draftChangeRef.current = onDraftChange;
@@ -220,8 +285,16 @@ export function QuizBuilder({
           body: JSON.stringify({
             count: aiCount,
             locale,
-            includeTheory,
-            includeStaticDiagrams,
+            ...(theorySelectionMode
+              ? {
+                  includeTheory: true,
+                  includeStaticDiagrams: false,
+                  theoryItemIds: selectedTheoryIds,
+                }
+              : {
+                  includeTheory: true,
+                  includeStaticDiagrams: true,
+                }),
           }),
         },
       ),
@@ -235,8 +308,12 @@ export function QuizBuilder({
       setGenerationOpen(false);
       const diagramCount = result.sourceDiagramElements ?? 0;
       setMessage({
-        en: `Generated ${incoming.length} source-grounded question(s) (${result.sourceTheoryItems} theory item(s), ${diagramCount} C1–C3 architecture element(s)). Review before saving or publishing.`,
-        vi: `Đã tạo ${incoming.length} câu hỏi bám sát học liệu (${result.sourceTheoryItems} mục lý thuyết, ${diagramCount} thành phần sơ đồ C1–C3). Hãy rà soát trước khi lưu hoặc công bố.`,
+        en: theorySelectionMode
+          ? `Generated ${incoming.length} question(s) from ${selectedTheoryIds.length} selected theory lesson(s). Review before saving or publishing.`
+          : `Generated ${incoming.length} source-grounded question(s) (${result.sourceTheoryItems} theory item(s), ${diagramCount} C1–C3 architecture element(s)). Review before saving or publishing.`,
+        vi: theorySelectionMode
+          ? `Đã tạo ${incoming.length} câu hỏi từ ${selectedTheoryIds.length} bài lý thuyết đã chọn. Hãy rà soát trước khi lưu hoặc công bố.`
+          : `Đã tạo ${incoming.length} câu hỏi bám sát học liệu (${result.sourceTheoryItems} mục lý thuyết, ${diagramCount} thành phần sơ đồ C1–C3). Hãy rà soát trước khi lưu hoặc công bố.`,
       });
     },
   });
@@ -400,7 +477,7 @@ export function QuizBuilder({
           if (!open) generateFromTheory.reset();
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="flex max-h-[88vh] flex-col sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("Generate Quiz from materials", "Tạo Quiz từ học liệu")}</DialogTitle>
             <DialogDescription>
@@ -410,31 +487,204 @@ export function QuizBuilder({
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <div className="space-y-2 rounded-lg border bg-muted/30 p-3 text-sm">
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={includeTheory}
-                  onChange={(event) => {
-                    setIncludeTheory(event.target.checked);
+          <div className="min-h-0 space-y-4 overflow-y-auto pr-1">
+            {theorySelectionMode ? (
+              <>
+                {courseSourcesLoading && (
+                  <p className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
+                    {t("Loading theory lessons…", "Đang tải các bài lý thuyết…")}
+                  </p>
+                )}
+                <div className="flex flex-wrap gap-2 rounded-lg border bg-muted/30 p-2">
+                  {(
+                    [
+                      ["current", t("Current chapter", "Chapter hiện tại")],
+                      ["course", t("Entire course", "Toàn bộ khóa học")],
+                    ] as const
+                  ).map(([scope, label]) => (
+                    <Button
+                      key={scope}
+                      type="button"
+                      size="sm"
+                      variant={sourceScope === scope ? "default" : "outline"}
+                      onClick={() => setSourceScope(scope)}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+
+                {sourceScope === "course" && (
+                  <label className="relative block">
+                    <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+                    <Input
+                      className="pl-9"
+                      value={sourceSearch}
+                      onChange={(event) => setSourceSearch(event.target.value)}
+                      placeholder={t(
+                        "Search theory lessons or chapters…",
+                        "Tìm bài lý thuyết hoặc chapter…",
+                      )}
+                      aria-label={t("Search theory lessons", "Tìm bài lý thuyết")}
+                    />
+                  </label>
+                )}
+
+                {(() => {
+                  const normalizedSearch = sourceSearch.trim().toLowerCase();
+                  const modules = (courseModules ?? [])
+                    .slice()
+                    .sort((left, right) => left.position - right.position)
+                    .map((module) => {
+                      const moduleSources = eligibleTheorySources.filter(
+                        (source) => source.moduleId === module.id,
+                      );
+                      const visibleSources = moduleSources.filter((source) =>
+                        sourceScope === "current"
+                          ? source.moduleId === currentModuleId
+                          : !normalizedSearch ||
+                            source.title.toLowerCase().includes(normalizedSearch) ||
+                            module.title.toLowerCase().includes(normalizedSearch),
+                      );
+                      return { module, moduleSources, visibleSources };
+                    })
+                    .filter(({ visibleSources }) => visibleSources.length > 0);
+                  const visibleIds = modules.flatMap(({ visibleSources }) =>
+                    visibleSources.map((source) => source.id),
+                  );
+                  const allVisibleSelected =
+                    visibleIds.length > 0 && visibleIds.every((id) => selectedTheorySet.has(id));
+                  const someVisibleSelected = visibleIds.some((id) => selectedTheorySet.has(id));
+                  const toggleIds = (ids: string[], checked: boolean) => {
+                    setSelectedTheoryIds((current) => {
+                      const next = new Set(current);
+                      ids.forEach((id) => (checked ? next.add(id) : next.delete(id)));
+                      return [...next];
+                    });
                     if (generateFromTheory.error) generateFromTheory.reset();
-                  }}
-                />
-                <span>{t("Theory chapters", "Lý thuyết các Chương")}</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={includeStaticDiagrams}
-                  onChange={(event) => {
-                    setIncludeStaticDiagrams(event.target.checked);
-                    if (generateFromTheory.error) generateFromTheory.reset();
-                  }}
-                />
-                <span>{t("Static C1–C3 & Sample Repo", "Sơ đồ tĩnh C1–C3 & Repo mẫu")}</span>
-              </label>
-            </div>
+                  };
+                  return (
+                    <div className="space-y-2 rounded-lg border p-2 text-sm">
+                      <div className="flex items-center justify-between gap-3 border-b px-2 pb-2">
+                        <label className="flex items-center gap-2 font-medium">
+                          <ChapterCheckbox
+                            checked={allVisibleSelected}
+                            indeterminate={!allVisibleSelected && someVisibleSelected}
+                            label={t(
+                              "Select all visible theory lessons",
+                              "Chọn tất cả bài lý thuyết đang hiển thị",
+                            )}
+                            onChange={(checked) => toggleIds(visibleIds, checked)}
+                          />
+                          <span>{t("Select all", "Chọn tất cả")}</span>
+                        </label>
+                        <span className="text-xs text-muted-foreground">
+                          {selectedTheoryIds.length} {t("selected", "đã chọn")}
+                        </span>
+                      </div>
+                      {modules.map(({ module, moduleSources, visibleSources }) => {
+                        const expanded =
+                          expandedModuleIds.includes(module.id) || sourceScope === "current";
+                        const ids = visibleSources.map((source) => source.id);
+                        const selectedCount = ids.filter((id) => selectedTheorySet.has(id)).length;
+                        return (
+                          <div key={module.id} className="rounded-md border bg-muted/20">
+                            <div className="flex items-center gap-2 px-2 py-2">
+                              <button
+                                type="button"
+                                className="rounded p-0.5 text-muted-foreground hover:bg-muted"
+                                aria-label={
+                                  expanded
+                                    ? t("Collapse chapter", "Thu gọn chapter")
+                                    : t("Expand chapter", "Mở chapter")
+                                }
+                                onClick={() =>
+                                  setExpandedModuleIds((current) =>
+                                    current.includes(module.id)
+                                      ? current.filter((id) => id !== module.id)
+                                      : [...current, module.id],
+                                  )
+                                }
+                              >
+                                {expanded ? (
+                                  <ChevronDown className="size-4" />
+                                ) : (
+                                  <ChevronRight className="size-4" />
+                                )}
+                              </button>
+                              <ChapterCheckbox
+                                checked={ids.length > 0 && selectedCount === ids.length}
+                                indeterminate={selectedCount > 0 && selectedCount < ids.length}
+                                label={t(
+                                  `Select all theory lessons in ${module.title}`,
+                                  `Chọn tất cả bài lý thuyết trong ${module.title}`,
+                                )}
+                                onChange={(checked) => toggleIds(ids, checked)}
+                              />
+                              <span className="font-medium">{module.title}</span>
+                              {module.id === currentModuleId && (
+                                <Badge variant="secondary">{t("Current", "Hiện tại")}</Badge>
+                              )}
+                              <span className="ml-auto text-xs text-muted-foreground">
+                                {selectedCount}/{moduleSources.length}
+                              </span>
+                            </div>
+                            {expanded && (
+                              <div className="space-y-1 border-t px-2 py-1">
+                                {visibleSources.map((source) => (
+                                  <label
+                                    key={source.id}
+                                    className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedTheorySet.has(source.id)}
+                                      onChange={(event) =>
+                                        toggleIds([source.id], event.target.checked)
+                                      }
+                                    />
+                                    <span className="min-w-0 flex-1 truncate">{source.title}</span>
+                                  </label>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {!modules.length && (
+                        <p className="px-2 py-3 text-sm text-muted-foreground">
+                          {sourceScope === "current"
+                            ? t(
+                                "This chapter has no theory lessons with content. Choose Entire course to select another chapter.",
+                                "Chapter này chưa có bài lý thuyết có nội dung. Hãy chọn Toàn bộ khóa học để chọn chapter khác.",
+                              )
+                            : t(
+                                "No theory lessons match your search.",
+                                "Không có bài lý thuyết phù hợp với tìm kiếm.",
+                              )}
+                        </p>
+                      )}
+                      {sourceScope === "course" &&
+                        selectedTheoryIds.some((id) => !visibleIds.includes(id)) && (
+                          <p className="px-2 py-1 text-xs text-muted-foreground">
+                            {t(
+                              "Selections from other chapters are preserved.",
+                              "Các lựa chọn ở chapter khác vẫn được giữ lại.",
+                            )}
+                          </p>
+                        )}
+                    </div>
+                  );
+                })()}
+              </>
+            ) : (
+              <div className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground">
+                {t(
+                  "Select theory lessons or static diagrams to ground the generated questions.",
+                  "Chọn bài lý thuyết hoặc sơ đồ tĩnh làm căn cứ tạo câu hỏi.",
+                )}
+              </div>
+            )}
             <label className="flex items-center justify-between gap-3 text-sm font-medium">
               <span>{t("Questions", "Số câu")}</span>
               <Input
@@ -443,12 +693,15 @@ export function QuizBuilder({
                 type="number"
                 min={1}
                 max={20}
-                value={aiCount}
-                onChange={(event) =>
-                  setAiCount(Math.min(20, Math.max(1, Number(event.target.value) || 1)))
-                }
+                value={aiCountInput}
+                onChange={(event) => setAiCountInput(event.target.value)}
               />
             </label>
+            {!validAiCount && (
+              <p className="text-xs text-destructive">
+                {t("Enter a whole number from 1 to 20.", "Nhập số nguyên từ 1 đến 20.")}
+              </p>
+            )}
             {generateFromTheory.error && (
               <p role="alert" className="text-xs text-destructive">
                 {localizeQuizGenerationError(generateFromTheory.error.message, t) ||
@@ -462,7 +715,12 @@ export function QuizBuilder({
             </Button>
             <Button
               type="button"
-              disabled={generateFromTheory.isPending || (!includeTheory && !includeStaticDiagrams)}
+              disabled={
+                generateFromTheory.isPending ||
+                courseSourcesLoading ||
+                !validAiCount ||
+                (theorySelectionMode && selectedTheoryIds.length === 0)
+              }
               onClick={() => generateFromTheory.mutate()}
             >
               <Sparkles className="mr-1.5 size-4" aria-hidden="true" />

@@ -59,7 +59,7 @@ public class CourseQuizGenerationService {
         List<UUID> selectedTheoryIds = request == null ? null : request.theoryItemIds();
 
         Theory theory = useTheory
-                ? (selectedTheoryIds != null && !selectedTheoryIds.isEmpty()
+                ? (selectedTheoryIds != null
                     ? theoryByIds(workspaceId, selectedTheoryIds)
                     : theoryFor(workspaceId, lab.getId()))
                 : new Theory("", 0);
@@ -82,7 +82,7 @@ public class CourseQuizGenerationService {
         List<UUID> selectedTheoryIds = request == null ? null : request.theoryItemIds();
 
         Theory theory = useTheory
-                ? (selectedTheoryIds != null && !selectedTheoryIds.isEmpty()
+                ? (selectedTheoryIds != null
                     ? theoryByIds(workspaceId, selectedTheoryIds)
                     : workspaceTheory(workspaceId))
                 : new Theory("", 0);
@@ -173,8 +173,9 @@ public class CourseQuizGenerationService {
         int count = 0;
         for (Row row : rows) {
             if (!wanted.contains(row.id())) continue;
+            if (row.body() == null || row.body().isBlank()) continue;
             if (count > 0) sb.append("\n\n---\n\n");
-            sb.append(row.title() == null ? "" : row.title()).append("\n\n").append(row.body() == null ? "" : row.body());
+            sb.append(row.title() == null ? "" : row.title()).append("\n\n").append(row.body());
             count++;
         }
         String text = sb.toString();

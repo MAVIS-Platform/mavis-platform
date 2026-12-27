@@ -1256,6 +1256,7 @@ function AddContentDialog({
               <QuizLibrary
                 embedded
                 workspaceId={workspaceId}
+                {...(moduleId ? { currentModuleId: moduleId } : {})}
                 composer={{
                   quizAssetId: draft.quizAssetId,
                   title: draft.title,
@@ -3131,6 +3132,7 @@ export function CourseBuilder({
           }
         }}
         workspaceId={workspaceId}
+        {...(editingItem?.moduleId ? { moduleId: editingItem.moduleId } : {})}
         draft={editingItem?.draft ?? emptyDraft()}
         onChange={(patch) => {
           setEditingItem((current) =>

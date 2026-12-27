@@ -31,6 +31,7 @@ import { api } from "@/lib/mainflow-api";
 import { getLocalizedErrorMessage } from "@/lib/errors/error-messages";
 import { useLocale } from "@/lib/i18n/locale-context";
 import { CourseSetupFlowFrame } from "./course-setup-flow-navigation";
+import { useCourseAuthoring } from "@/features/workspaces/course-access";
 
 type QuizAsset = {
   id: string;
@@ -66,6 +67,7 @@ const NEW_ASSET: QuizAsset = {
 type QuizLibraryProps = {
   workspaceId: string;
   embedded?: boolean;
+  currentModuleId?: string;
   composer?: {
     quizAssetId: string;
     title: string;
@@ -82,7 +84,12 @@ type QuizLibraryProps = {
   };
 };
 
-export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLibraryProps) {
+export function QuizLibrary({
+  workspaceId,
+  embedded = false,
+  currentModuleId,
+  composer,
+}: QuizLibraryProps) {
   const params = useSearchParams();
   const flowMode = params?.get("flow") === "setup" ? "setup" : "content";
   const { locale, t } = useLocale();
@@ -98,6 +105,7 @@ export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLib
   const [importErrors, setImportErrors] = useState<Array<{ en: string; vi: string } | unknown>>([]);
   const [error, setError] = useState<unknown>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizAsset | null>(null);
+  const courseAuthoring = useCourseAuthoring(workspaceId, Boolean(currentModuleId));
 
   const hasComposer = Boolean(composer);
   const composerQuizAssetId = composer?.quizAssetId ?? "";
@@ -367,6 +375,13 @@ export function QuizLibrary({ workspaceId, embedded = false, composer }: QuizLib
         <QuizBuilder
           key={`${editing.id}-${editorRevision}`}
           workspaceId={workspaceId}
+          {...(currentModuleId
+            ? {
+                currentModuleId,
+                courseModules: courseAuthoring.data?.modules,
+                courseSourcesLoading: courseAuthoring.isPending,
+              }
+            : {})}
           asset={editing}
           onSaveAsset={composer ? async () => undefined : saveAsset}
           onCancel={composer ? undefined : () => setEditing(null)}
