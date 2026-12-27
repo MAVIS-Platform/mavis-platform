@@ -246,3 +246,19 @@ test("Pre-session stale flash guard and Logs drawer session persistence", () => 
   assert.ok(terminal.includes("const sessionKey = data.sessionId || \"__preview__\";"));
   assert.ok(terminal.includes("setTerminalCache(sessionKey, {"));
 });
+
+test("Studio initial load never flashes ErrorState/Retry while queries are pending", () => {
+  const standalone = fs.readFileSync(
+    path.join(root, "src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  assert.ok(standalone.includes("Boolean(workspaceId && assignmentId && !workspaces.isPending && !isAuthorMode)"));
+  assert.ok(standalone.includes("!workspaces.isFetching ? workspaces.error : null"));
+  assert.ok(standalone.includes("!workspaces.isPending && !studentContext.isFetching"));
+
+  const workbench = fs.readFileSync(
+    path.join(root, "src/features/runtime/live-studio-workbench.tsx"),
+    "utf8",
+  );
+  assert.ok(workbench.includes("{state.isError && !state.data && !state.isFetching && !starting ? ("));
+});

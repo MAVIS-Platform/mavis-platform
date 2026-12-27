@@ -4117,7 +4117,7 @@ export function LiveStudioWorkbench({
                 </Button>
               </div>
             )}
-            {state.isError && !state.data ? (
+            {state.isError && !state.data && !state.isFetching && !starting ? (
               <div className="p-6">
                 <ErrorState error={state.error} onRetry={() => void state.refetch()} />
               </div>

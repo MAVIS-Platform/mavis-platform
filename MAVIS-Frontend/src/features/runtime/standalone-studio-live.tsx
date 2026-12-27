@@ -203,11 +203,11 @@ function StandaloneStudioContent() {
   const studentContext = useStudentLabContext(
     workspaceId,
     assignmentId,
-    Boolean(workspaceId && assignmentId && !isAuthorMode),
+    Boolean(workspaceId && assignmentId && !workspaces.isPending && !isAuthorMode),
   );
   const publishedCourse = usePublishedCourse(
     workspaceId,
-    Boolean(workspaceId && assignmentId && !isAuthorMode),
+    Boolean(workspaceId && assignmentId && !workspaces.isPending && !isAuthorMode),
   );
 
   // Shared Lab Studio sessions & mutations
@@ -2415,8 +2415,14 @@ function StandaloneStudioContent() {
         (Boolean(projectId) && !previewTopology && (runtimeConfig.isPending || readiness.isPending))
       : studentContext.isPending);
   const initialLoadError =
-    workspaces.error ??
-    (isAuthorMode ? assignments.error : studentContext.error) ??
+    (!workspaces.isFetching ? workspaces.error : null) ??
+    (isAuthorMode
+      ? !assignments.isFetching
+        ? assignments.error
+        : null
+      : !workspaces.isPending && !studentContext.isFetching
+        ? studentContext.error
+        : null) ??
     null;
 
   const isWorkbenchActive =
