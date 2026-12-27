@@ -901,6 +901,7 @@ export function ElementDetailsPanel({
     setAiLoading(true);
     try {
       let answerText = "";
+      let backendDeterministicFallback = "";
       let cited: Array<{ label: string; location: string }> = [];
 
       let degradedNote = "";
@@ -918,6 +919,7 @@ export function ElementDetailsPanel({
           };
           const raw = await backend<{
             explanationText?: string;
+            providerMode?: string | null;
             degradedReason?: string | null;
             structuredContent?: { summary?: string; whyItMatters?: string };
             citedEvidences?: Array<{ locator?: string | null }>;
@@ -925,12 +927,19 @@ export function ElementDetailsPanel({
             method: "POST",
             body: JSON.stringify(payload),
           });
-          answerText =
+          const rawText =
             raw?.structuredContent?.summary?.trim() ||
             raw?.explanationText?.trim() ||
             "";
-          if (raw?.structuredContent?.whyItMatters?.trim()) {
-            answerText = `${answerText}\n\n${raw.structuredContent.whyItMatters.trim()}`;
+          const composed = raw?.structuredContent?.whyItMatters?.trim()
+            ? `${rawText}\n\n${raw.structuredContent.whyItMatters.trim()}`
+            : rawText;
+          // If backend fell back to deterministic synthesis (e.g. LLM unavailable),
+          // keep it as fallback and still try /api/ai-diagram-semantics for a live LLM reply.
+          if (raw?.providerMode === "DETERMINISTIC_EVIDENCE_SYNTHESIS") {
+            backendDeterministicFallback = composed;
+          } else {
+            answerText = composed;
           }
           if (raw?.degradedReason) {
             const degraded = publicErrorCode(raw.degradedReason);
@@ -1030,7 +1039,7 @@ export function ElementDetailsPanel({
         .filter(Boolean)
         .join("\n\n");
 
-      let finalDetails = answerText || fallbackText;
+      let finalDetails = answerText || backendDeterministicFallback || fallbackText;
       if (guard.mode === "mixed" && guard.politePrefix && !finalDetails.includes(guard.politePrefix)) {
         finalDetails = `${guard.politePrefix}\n\n${finalDetails}`;
       }

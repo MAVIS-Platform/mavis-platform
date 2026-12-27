@@ -88,7 +88,7 @@ export function ArchitectureDiagrams({
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
-  onSelect: (id: string) => void;
+  onSelect: (id: string | null) => void;
   onSelectSequence?:
     ((id: string | null, seqCtx: SequenceSelectionContext | null) => void) | undefined;
   systemName?: string | undefined;
@@ -330,7 +330,7 @@ export function ArchitectureDiagrams({
     setKind(nextKind);
     onKindChange?.(nextKind);
     const synced = syncSelectionForDiagramKind(model, selectedId, nextKind);
-    if (synced && synced !== selectedId) {
+    if (synced !== selectedId) {
       onSelect(synced);
     }
     if (nextKind !== "SCENARIOS" && nextKind !== "UML_SEQUENCE" && onSelectSequence) {

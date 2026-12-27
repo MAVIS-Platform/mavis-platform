@@ -94,11 +94,63 @@ public class AiExplanationServiceImpl implements AiExplanationService {
             "(ignore previous|ignore all|disregard|system prompt|jailbreak|bỏ qua.{0,15}hướng dẫn|quên.{0,15}hướng dẫn|quên.{0,15}quy tắc|đóng vai)",
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
     private static final java.util.regex.Pattern RUDE_PATTERN = java.util.regex.Pattern.compile(
-            "(mày ngu|đồ ngu|đồ ngốc|đồ điên|ngu quá|óc chó|vãi|\\bđm\\b|\\bdm\\b|\\bvcl\\b|\\bvl\\b|\\bcc\\b|\\bfuck\\b|\\bshit\\b|\\bstupid\\b|\\bidiot\\b)",
+            "(mày ngu|đồ ngu|đồ ngốc|đồ điên|ngu quá|óc chó|vãi|(?<![\\p{L}\\p{N}])(?:đm|dm|vcl|vl|cc|fuck|shit|stupid|idiot)(?![\\p{L}\\p{N}]))",
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
     private static final java.util.regex.Pattern ARCH_INTENT_PATTERN = java.util.regex.Pattern.compile(
-            "(service|microservice|api|rest|http|https|grpc|endpoint|route|gateway|controller|repository|entity|model|class|method|code|mã nguồn|file|module|component|container|database|db|sql|postgres|redis|cache|queue|broker|kafka|rabbit|event|message|saga|async|sync|call|flow|luồng|request|config|docker|compose|spring|dependency|phụ thuộc|kết nối|connection|kiến trúc|architecture|c1|c2|c3|c4|uml|diagram|sơ đồ|3e|evidence|bằng chứng|runtime|trace|lỗi|error|bug|rủi ro|risk|impact|tác động|ảnh hưởng|sập|chết|hỏng|tắt|làm gì|hoạt động|giao tiếp|tương tác|so sánh|khác gì|tại sao|ví dụ|tóm tắt|tổng quan|khối|cục|màu cam|màu xanh|mũi tên|external|bên ngoài|tác nhân|người dùng|hệ thống|hội đồng|bảo vệ|demo|payment|thanh toán|notification|thông báo|email|order|đơn hàng|inventory|tồn kho|auth|fraud|pricing|cart|catalog)",
+            "(service|microservice|api|rest|http|https|grpc|endpoint|route|gateway|controller|repository|entity|model|class|method|code|mã nguồn|file|module|component|container|database|db|sql|postgres|redis|cache|queue|broker|kafka|rabbit|event|message|saga|async|sync|call|flow|luồng|request|config|docker|compose|spring|dependency|phụ thuộc|kết nối|connection|kiến trúc|architecture|c1|c2|c3|c4|uml|diagram|sơ đồ|3e|evidence|bằng chứng|runtime|trace|lỗi|error|bug|rủi ro|risk|impact|tác động|ảnh hưởng|sập|chết|hỏng|tắt|làm gì|hoạt động|giao tiếp|tương tác|so sánh|khác gì|tại sao|ví dụ|tóm tắt|tổng quan|khối|cục|màu cam|màu xanh|mũi tên|external|bên ngoài|tác nhân|người dùng|hệ thống|hội đồng|bảo vệ|demo|payment|thanh toán|notification|thông báo|email|order|đơn hàng|inventory|tồn kho|auth|fraud|pricing|cart|catalog|có phải|bỏ\\s+đi|bỏ.*được không|thay thế|thay bằng|dùng để|nhận gì|trả về|vai trò|chức năng|nhiệm vụ|is it a|can we remove|replace)",
             java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.UNICODE_CASE);
+
+    static String cleanLocator(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String cleaned = raw.replace('\\', '/').trim();
+        cleaned = cleaned.replaceFirst("^/?data/uploads/[^/\\s]+(?:/|_source_extracted/)", "");
+        cleaned = cleaned.replaceFirst("^[^/\\s]*_source_extracted/", "");
+        // Strip leading GitHub/archive root folder containing a commit SHA hash (e.g. repo-45b2a79e.../docker-compose.yml)
+        cleaned = cleaned.replaceFirst("^[^/\\s]+-[0-9a-fA-F]{7,40}/", "");
+        return cleaned.trim();
+    }
+
+    private record ElementTopology(List<String> incomingPeers, List<String> outgoingPeers, List<String> childComponents, String responsibility) {
+        static ElementTopology empty() { return new ElementTopology(List.of(), List.of(), List.of(), null); }
+    }
+
+    private ElementTopology buildTopology(ModelVersion modelVersion, ModelElement element) {
+        if (modelVersion == null || element == null) return ElementTopology.empty();
+        List<String> incoming = new ArrayList<>();
+        List<String> outgoing = new ArrayList<>();
+        List<String> children = new ArrayList<>();
+        try {
+            List<ModelRelationship> rels = modelRelationshipRepository.findByModelVersionId(modelVersion.getId());
+            if (rels != null) {
+                for (ModelRelationship rel : rels) {
+                    if (rel.getSourceElement() == null || rel.getTargetElement() == null) continue;
+                    if (element.getId() != null && element.getId().equals(rel.getTargetElement().getId())) {
+                        incoming.add(rel.getSourceElement().getName());
+                    } else if (element.getId() != null && element.getId().equals(rel.getSourceElement().getId())) {
+                        outgoing.add(rel.getTargetElement().getName());
+                    }
+                }
+            }
+            List<ModelElement> allEls = modelElementRepository.findByModelVersionId(modelVersion.getId());
+            if (allEls != null && element.getId() != null) {
+                for (ModelElement el : allEls) {
+                    if (el.getParentElement() != null && element.getId().equals(el.getParentElement().getId())) {
+                        children.add(el.getName());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep explanation working even in minimal unit test mocks.
+        }
+        String resp = element.getProperties() != null && element.getProperties().hasNonNull("responsibility")
+                ? element.getProperties().path("responsibility").asText(null)
+                : null;
+        return new ElementTopology(
+                incoming.stream().distinct().limit(12).toList(),
+                outgoing.stream().distinct().limit(12).toList(),
+                children.stream().distinct().limit(12).toList(),
+                resp);
+    }
 
     static QuestionScope classifyQuestionScope(String userQuestion) {
         if (userQuestion == null || userQuestion.isBlank()) {
@@ -255,10 +307,11 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         ExplanationGenerationResult genResult = null;
         String degradedReason = null;
 
+        ElementTopology topology = buildTopology(modelVersion, targetElement);
         if (maybeApiKey.isPresent()) {
             try {
                 genResult = callLiveLlm(maybeApiKey.get(), scope, targetElement, targetRelationship, targetSession,
-                        sanitizedEvidenceSummaries, sanitizedQuestion, request.getDiagramLevel(), questionScope, isVi);
+                        topology, sanitizedEvidenceSummaries, sanitizedQuestion, request.getDiagramLevel(), questionScope, isVi);
             } catch (Exception e) {
                 degradedReason = classifyLlmDegradation(e);
                 log.warn("Gọi LLM API thất bại ({}: {}). Tự động kích hoạt Deterministic Grounded Synthesis.", degradedReason, e.getMessage());
@@ -267,7 +320,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
         if (genResult == null) {
             genResult = synthesizeDeterministicExplanation(scope, targetElement, targetRelationship, targetSession,
-                    modelVersion, relevantEvidences, sanitizedQuestion, isVietnamese(request));
+                    modelVersion, topology, relevantEvidences, sanitizedQuestion, isVietnamese(request));
         }
 
         // 8. HẬU KIỂM CHỐNG ẢO GIÁC (Citation Allowlist Validation - D2)
@@ -396,6 +449,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
     private ExplanationGenerationResult callLiveLlm(String apiKey, String scope, ModelElement element,
                                                     ModelRelationship relationship, RuntimeSession session,
+                                                    ElementTopology topology,
                                                     List<EvidenceSummaryDTO> evidences, String userQuestion,
                                                     String diagramLevel, QuestionScope questionScope,
                                                     boolean isVi) throws Exception {
@@ -406,24 +460,40 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         String systemPrompt = "You are the MAVIS AI Software Architecture Expert helping undergraduate students inside a narrow 340px sidebar. "
                 + (diagramLevel != null && !diagramLevel.isBlank() ? "ACTIVE DIAGRAM LEVEL: " + diagramLevel + ". Answer specifically for this diagram level and the selected target.\n" : "")
                 + mixedInstruction
-                + "CORE RULE: Base every claim strictly on the provided evidence list. Relationship evidence proves only the connection, not unobserved behavior. Never invent files, endpoints, or secrets (respect BR-06 redaction). "
-                + "STRICT LENGTH & FORMAT: Maximum 65-85 words TOTAL. Never write a continuous paragraph or long essay. Adapt directly to `userQuestion` if present, using clean Markdown with real \\n newlines inside the JSON `explanationText` string:\n"
+                + "CORE RULE: Base every claim strictly on the provided evidence list and element topology. Never invent files, endpoints, or secrets (respect BR-06 redaction). NEVER dump raw `/data/uploads/...` paths.\n"
+                + "ANSWER DIRECTLY: If `userQuestion` is a Yes/No or classification question (e.g. 'Is it a service?' / 'Nó có phải service không?'), start IMMEDIATELY with **Có** / **Không** (or **Yes** / **No**) and state its exact type. Use `incomingPeers`, `outgoingPeers`, and `childComponents` directly.\n"
+                + "STRICT LENGTH & FORMAT: Maximum 70-100 words TOTAL. Never write a continuous paragraph or long essay. Use clean Markdown with real \\n newlines inside JSON `explanationText`:\n"
                 + (isVi
-                    ? "- Mở đầu bằng **1 câu in đậm ngắn gọn** trả lời thẳng câu hỏi chính (hoặc nêu vai trò dễ hiểu của thành phần).\n"
-                      + "- Tiếp theo là **2–3 gạch đầu dòng (`- `)** ngắn gọn (mỗi ý 1 dòng, dùng `**nhãn:**` + cặp dấu `` `code` `` cho tên service, file `.java`/`.yml`, method, biến môi trường). Không nhắc lại nội dung trùng nhau, không viết câu rào đón sáo rỗng.\n"
+                    ? "- Mở đầu bằng **1 câu in đậm ngắn gọn** trả lời thẳng câu hỏi chính.\n"
+                      + "- Tiếp theo là **2–3 gạch đầu dòng (`- `)** ngắn gọn (mỗi ý 1 dòng, dùng `**nhãn:**` + `` `code` `` cho tên service, file `.java`/`.yml`, method, biến môi trường). Không rào đón sáo rỗng.\n"
                       + "Write natural VIETNAMESE (Tiếng Việt) while keeping identifiers, class/service names, endpoints, and standard IT terms in English. Do NOT use medical terminology. "
-                    : "- Start with **1 short bold takeaway sentence** answering `userQuestion` directly (or stating the element's everyday role).\n"
-                      + "- Follow with **2–3 short `- ` bullets** (using **bold labels:** and inline `` `code` `` for services, files, methods, env vars). Skip redundant details and boilerplate disclaimers.\n")
+                    : "- Start with **1 short bold takeaway sentence** answering `userQuestion` directly.\n"
+                      + "- Follow with **2–3 short `- ` bullets** (using **bold labels:** and inline `` `code` `` for services, files, methods, env vars). Skip boilerplate disclaimers.\n")
                 + "Return ONLY a valid JSON object with two fields: "
                 + "{\"explanationText\": \"...\", \"citedEvidenceIds\": [\"uuid-1\", \"uuid-2\"]}";
 
         ObjectNode promptJson = objectMapper.createObjectNode();
         promptJson.put("scope", scope);
         if (element != null) {
-            promptJson.putObject("element")
+            ObjectNode elNode = promptJson.putObject("element")
                     .put("name", element.getName())
                     .put("type", element.getElementType())
                     .put("stack", element.getLanguageStack());
+            if (topology.responsibility() != null && !topology.responsibility().isBlank()) {
+                elNode.put("responsibility", topology.responsibility());
+            }
+            if (!topology.incomingPeers().isEmpty()) {
+                ArrayNode inc = elNode.putArray("incomingPeers");
+                topology.incomingPeers().forEach(inc::add);
+            }
+            if (!topology.outgoingPeers().isEmpty()) {
+                ArrayNode out = elNode.putArray("outgoingPeers");
+                topology.outgoingPeers().forEach(out::add);
+            }
+            if (!topology.childComponents().isEmpty()) {
+                ArrayNode ch = elNode.putArray("childComponents");
+                topology.childComponents().forEach(ch::add);
+            }
         }
         if (relationship != null) {
             promptJson.putObject("relationship")
@@ -452,7 +522,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                     .put("elementId", ev.getElementId() == null ? null : ev.getElementId().toString())
                     .put("relationshipId", ev.getRelationshipId() == null ? null : ev.getRelationshipId().toString())
                     .put("sourceType", ev.getSourceType())
-                    .put("locator", ev.getLocator())
+                    .put("locator", cleanLocator(ev.getLocator()))
                     .put("excerpt", ev.getExcerpt());
         }
 
@@ -470,8 +540,12 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                     : (deepSeek ? "https://api.deepseek.com/v1/chat/completions" : "https://api.openai.com/v1/chat/completions");
             ObjectNode openAiReq = objectMapper.createObjectNode();
             openAiReq.put("model", targetModel);
-            openAiReq.put("max_tokens", 360);
-            if (!deepSeek) openAiReq.put("reasoning_effort", "minimal");
+            if (deepSeek) {
+                openAiReq.put("max_tokens", 420);
+            } else {
+                openAiReq.put("max_completion_tokens", 500);
+                openAiReq.put("reasoning_effort", "minimal");
+            }
             openAiReq.putObject("response_format").put("type", "json_object");
             ArrayNode messages = openAiReq.putArray("messages");
             messages.addObject().put("role", "system").put("content", systemPrompt);
@@ -487,6 +561,9 @@ public class AiExplanationServiceImpl implements AiExplanationService {
 
             HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                String bodyExcerpt = response.body() == null ? "" : response.body().replaceAll("\\s+", " ");
+                if (bodyExcerpt.length() > 300) bodyExcerpt = bodyExcerpt.substring(0, 300);
+                log.warn("OpenAI HTTP error status={} model={} body={}", response.statusCode(), targetModel, bodyExcerpt);
                 throw new RuntimeException("OpenAI HTTP error status: " + response.statusCode());
             }
             JsonNode responseNode = objectMapper.readTree(response.body());
@@ -561,6 +638,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                                                                           ModelRelationship relationship,
                                                                           RuntimeSession session,
                                                                           ModelVersion modelVersion,
+                                                                          ElementTopology topology,
                                                                           List<Evidence> relevantEvidences,
                                                                           String userQuestion,
                                                                           boolean isVi) {
@@ -572,66 +650,97 @@ public class AiExplanationServiceImpl implements AiExplanationService {
         if (!prefix.isEmpty()) {
             sb.append(prefix).append("\n\n");
         }
+        String qLower = userQuestion == null ? "" : userQuestion.toLowerCase(Locale.ROOT);
 
         if (isVi) {
-            sb.append("### Giải thích Kiến trúc Dựa trên Bằng chứng (Grounded Synthesis)\n\n");
-
             if ("ELEMENT".equals(scope) && element != null) {
-                sb.append("Phần tử **").append(element.getName()).append("** là một Component kiến trúc được phân loại là `")
-                        .append(element.getElementType()).append("`");
-                if (element.getLanguageStack() != null) {
-                    sb.append(" phát triển trên nền tảng `").append(element.getLanguageStack()).append("`");
-                }
-                sb.append(".\n\n");
-                sb.append("- **Trạng thái mô hình**: Đã lập chỉ mục với trạng thái xác minh `").append(element.getStatus()).append("`.\n");
-                sb.append(relevantEvidences.isEmpty()
-                    ? "- **Cơ sở đối chiếu**: Chưa có bằng chứng mã nguồn nào được lưu cho phần tử này hoặc các kết nối liên quan; nội dung sau đây chỉ dựa trên ngữ cảnh mô hình.\n"
-                    : "- **Cơ sở đối chiếu**: Các bằng chứng về phần tử và mối quan hệ liên quan được trích dẫn bên dưới. Bằng chứng mối quan hệ chỉ xác nhận kết nối, không chứng minh hành vi nội bộ chưa được quan sát.\n");
-            } else if ("RELATIONSHIP".equals(scope) && relationship != null) {
-                sb.append("Mối quan hệ phụ thuộc giữa **").append(relationship.getSourceElement().getName())
-                        .append("** và **").append(relationship.getTargetElement().getName())
-                        .append("** được phân loại là `").append(relationship.getRelationType()).append("`");
-                sb.append(" ghi nhận tại tầng `").append(relationship.getOriginLayer()).append("`.\n\n");
-                sb.append("- **Chiều tương tác**: ").append(relationship.getDirection() != null ? relationship.getDirection() : "DIRECTED").append(".\n");
-                sb.append("- **Ý nghĩa kiến trúc**: Component nguồn thiết lập phụ thuộc có hướng tới đích để thực hiện các tương tác luồng công việc phân tán.\n");
-            } else if ("RUNTIME_TRACE".equals(scope)) {
-                sb.append("Phiên kiểm thử Runtime động trong môi trường Docker Sandbox");
-                if (session != null) {
-                    sb.append(" (Kịch bản: `").append(session.getScenarioName() != null ? session.getScenarioName() : "Default").append("`)");
-                    sb.append(" ghi nhận trạng thái: **").append(session.getScenarioStatus() != null ? session.getScenarioStatus() : "COMPLETED").append("**.\n\n");
-                    sb.append("- **Trạng thái Trace**: `").append(session.getTraceStatus() != null ? session.getTraceStatus() : "AVAILABLE").append("`.\n");
-                    sb.append("- **Độ tin cậy quan sát**: Dữ liệu OpenTelemetry trace span chứng thực các lệnh gọi HTTP/gRPC lúc chạy giữa các Container đang hoạt động.\n");
+                String type = element.getElementType() == null ? "ELEMENT" : element.getElementType().toUpperCase(Locale.ROOT);
+                String friendlyType = switch (type) {
+                    case "SERVICE_CONTAINER" -> "microservice nghiệp vụ";
+                    case "DATABASE" -> "cơ sở dữ liệu / bộ nhớ đệm";
+                    case "QUEUE_BROKER", "MESSAGE_CHANNEL" -> "Message Broker / hàng đợi tin nhắn";
+                    case "EXTERNAL_SYSTEM" -> "hệ thống bên ngoài";
+                    case "PERSON" -> "người dùng / tác nhân";
+                    case "COMPONENT" -> "thành phần mã nguồn nội bộ";
+                    default -> type;
+                };
+                if (qLower.matches(".*(có phải|là)\\s+(một\\s+)?(micro)?service.*")) {
+                    boolean isSvc = "SERVICE_CONTAINER".equals(type);
+                    sb.append(isSvc ? "**Có — `" : "**Không — `").append(element.getName()).append("` ")
+                            .append(isSvc ? "là một microservice nghiệp vụ (`SERVICE_CONTAINER`).**\n\n"
+                                    : "là " + friendlyType + " (`" + type + "`), không phải microservice nghiệp vụ.**\n\n");
+                } else if (qLower.matches(".*(có phải|là)\\s+(database|db|cơ sở dữ liệu|csdl).*")) {
+                    boolean isDb = "DATABASE".equals(type);
+                    sb.append(isDb ? "**Có — `" : "**Không — `").append(element.getName()).append("` ")
+                            .append(isDb ? "là cơ sở dữ liệu (`DATABASE`).**\n\n"
+                                    : "là " + friendlyType + " (`" + type + "`), không phải database.**\n\n");
+                } else if (qLower.matches(".*(có phải|là)\\s+(broker|queue|hàng đợi|rabbitmq|kafka).*")) {
+                    boolean isBroker = "QUEUE_BROKER".equals(type) || "MESSAGE_CHANNEL".equals(type);
+                    sb.append(isBroker ? "**Có — `" : "**Không — `").append(element.getName()).append("` ")
+                            .append(isBroker ? "là Message Broker (`" + type + "`).**\n\n"
+                                    : "là " + friendlyType + " (`" + type + "`), không phải hàng đợi tin nhắn.**\n\n");
                 } else {
-                    sb.append(" ghi nhận dữ liệu trace tương tác lúc chạy giữa các Microservice.\n\n");
+                    sb.append("**`").append(element.getName()).append("` là ").append(friendlyType).append(" (`").append(type).append("`)");
+                    if (element.getLanguageStack() != null && !element.getLanguageStack().isBlank()) {
+                        sb.append(" dùng `").append(element.getLanguageStack()).append("`");
+                    }
+                    sb.append(".**\n\n");
+                }
+                if (topology.responsibility() != null && !topology.responsibility().isBlank()) {
+                    sb.append("- **Nhiệm vụ:** ").append(topology.responsibility()).append("\n");
+                }
+                if (!topology.incomingPeers().isEmpty()) {
+                    sb.append("- **Được gọi / sử dụng bởi:** ")
+                            .append(topology.incomingPeers().stream().map(n -> "`" + n + "`").collect(Collectors.joining(", ")))
+                            .append("\n");
+                }
+                if (!topology.outgoingPeers().isEmpty()) {
+                    sb.append("- **Gọi tới / phụ thuộc:** ")
+                            .append(topology.outgoingPeers().stream().map(n -> "`" + n + "`").collect(Collectors.joining(", ")))
+                            .append("\n");
+                }
+                if (qLower.matches(".*(sập|chết|hỏng|tắt|ngừng|ảnh hưởng|tác động).*") && !topology.incomingPeers().isEmpty()) {
+                    sb.append("- **Tác động nếu sập:** Ảnh hưởng trực tiếp đến ")
+                            .append(topology.incomingPeers().stream().map(n -> "`" + n + "`").collect(Collectors.joining(", ")))
+                            .append(".\n");
+                }
+                if (!topology.childComponents().isEmpty() && topology.incomingPeers().isEmpty() && topology.outgoingPeers().isEmpty()) {
+                    sb.append("- **Thành phần bên trong:** ")
+                            .append(topology.childComponents().stream().limit(5).map(n -> "`" + n + "`").collect(Collectors.joining(", ")))
+                            .append("\n");
+                }
+            } else if ("RELATIONSHIP".equals(scope) && relationship != null) {
+                sb.append("**`").append(relationship.getSourceElement().getName()).append("` → `")
+                        .append(relationship.getTargetElement().getName()).append("` là kết nối `")
+                        .append(relationship.getRelationType()).append("`.**\n\n");
+                sb.append("- **Tầng:** `").append(relationship.getOriginLayer()).append("`\n");
+            } else if ("RUNTIME_TRACE".equals(scope)) {
+                sb.append("**Phiên kiểm thử Runtime động trong Docker Sandbox.**\n\n");
+                if (session != null) {
+                    sb.append("- **Kịch bản:** `").append(session.getScenarioName() != null ? session.getScenarioName() : "Default").append("`\n");
+                    sb.append("- **Trạng thái Trace:** `").append(session.getTraceStatus() != null ? session.getTraceStatus() : "AVAILABLE").append("`\n");
                 }
             } else if ("CHANGE_IMPACT".equals(scope) && element != null) {
-                sb.append("Phân tích tác động thay đổi đối với phần tử **").append(element.getName()).append("**:\n\n");
-                sb.append("- Việc sửa đổi giao diện hoặc hợp đồng (contract) của `").append(element.getName()).append("` sẽ lan truyền tác động tới các phần tử tầng trên (upstream) trực tiếp phụ thuộc vào nó.\n");
-                sb.append("- Cần thực hiện kiểm thử hồi quy trên các cạnh giao tiếp lân cận để ngăn ngừa việc phá vỡ hợp đồng kết nối.\n");
+                sb.append("**Thay đổi `").append(element.getName()).append("` sẽ tác động tới các thành phần gọi vào nó.**\n\n");
+                if (!topology.incomingPeers().isEmpty()) {
+                    sb.append("- **Ảnh hưởng trực tiếp:** ")
+                            .append(topology.incomingPeers().stream().map(n -> "`" + n + "`").collect(Collectors.joining(", ")))
+                            .append("\n");
+                }
             } else {
-                sb.append("Phiên bản mô hình kiến trúc (Bản sửa đổi ").append(modelVersion.getRevision()).append(") ");
-                sb.append("ánh xạ các phụ thuộc cấu trúc tĩnh và trace telemetry lúc chạy để đảm bảo khả năng truy xuất nguồn gốc của hệ thống.\n\n");
-            }
-
-            if (userQuestion != null && !userQuestion.isBlank()) {
-                sb.append("\n**Trả lời câu hỏi trọng tâm**: Đối với câu hỏi \"_").append(userQuestion).append("_\", ");
-                sb.append("phân tích được đối chiếu dựa trên các bằng chứng mã nguồn đã xác minh bên dưới.\n");
+                sb.append("**Mô hình kiến trúc phiên bản r").append(modelVersion.getRevision()).append(".**\n\n");
             }
 
             if (!relevantEvidences.isEmpty()) {
-                sb.append("\n**Bằng chứng kiến trúc được trích dẫn:**\n");
-                for (int i = 0; i < Math.min(relevantEvidences.size(), 5); i++) {
+                sb.append("- **Dẫn chứng:** ");
+                List<String> locs = new ArrayList<>();
+                for (int i = 0; i < Math.min(relevantEvidences.size(), 4); i++) {
                     Evidence ev = relevantEvidences.get(i);
                     citedIds.add(ev.getId());
-                    sb.append("- [`").append(ev.getSourceType()).append("`]: ");
-                    if (ev.getLocator() != null && !ev.getLocator().isBlank()) {
-                        sb.append("Tại `").append(SecretRedactor.redactString(ev.getLocator())).append("`");
-                    }
-                    if (ev.getExcerpt() != null && !ev.getExcerpt().isBlank()) {
-                        sb.append(" — _\"").append(SecretRedactor.redactString(ev.getExcerpt())).append("\"_");
-                    }
-                    sb.append("\n");
+                    String loc = cleanLocator(SecretRedactor.redactString(ev.getLocator()));
+                    if (!loc.isBlank()) locs.add("`" + loc + "`");
                 }
+                sb.append(locs.isEmpty() ? "`" + relevantEvidences.get(0).getSourceType() + "`" : String.join(", ", locs)).append("\n");
             }
 
             return new ExplanationGenerationResult(
@@ -693,7 +802,7 @@ public class AiExplanationServiceImpl implements AiExplanationService {
                 citedIds.add(ev.getId());
                 sb.append("- [`").append(ev.getSourceType()).append("`]: ");
                 if (ev.getLocator() != null && !ev.getLocator().isBlank()) {
-                    sb.append("At `").append(SecretRedactor.redactString(ev.getLocator())).append("`");
+                    sb.append("At `").append(cleanLocator(SecretRedactor.redactString(ev.getLocator()))).append("`");
                 }
                 if (ev.getExcerpt() != null && !ev.getExcerpt().isBlank()) {
                     sb.append(" — _\"").append(SecretRedactor.redactString(ev.getExcerpt())).append("\"_");
