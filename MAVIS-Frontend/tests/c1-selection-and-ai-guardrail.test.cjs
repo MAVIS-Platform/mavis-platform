@@ -152,4 +152,19 @@ test("checkThreeEScopeGuardrail allows casual student/council questions and bloc
     assert.equal(r.allowed, false, q);
     assert.equal(r.mode, "off-topic", q);
   }
+
+  const noFalseRude = [
+    "admin làm gì?",
+    "database access hoạt động sao?",
+    "đọc README nói gì?",
+    "Nó có phải service không?",
+    "Bỏ RabbitMQ đi được không?",
+    "Thay Redis bằng gì?",
+    "Khối này có phải database không?",
+  ];
+  for (const q of noFalseRude) {
+    const r = checkThreeEScopeGuardrail(q, tCtx, "vi");
+    assert.equal(r.allowed, true, `Expected allowed for: ${q}`);
+    assert.equal(r.mode, "in-scope", `Expected in-scope (not mixed/rude) for: ${q}`);
+  }
 });
