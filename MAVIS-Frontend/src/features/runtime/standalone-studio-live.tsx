@@ -492,7 +492,7 @@ function StandaloneStudioContent() {
       return selectedSessionId;
     }
     if (activeLabLiveOrBooting) return activeLabLiveOrBooting.id;
-    if (isFreshPlaytest && canManage) return "";
+    if ((isFreshPlaytest && canManage) || startStudio.isPending) return "";
     // Never auto-select dead CANCELLED/FAILED/TIMED_OUT sessions on entry; only resume verified/completed evidence.
     const verifiedOrCompleted = sessionList.find(
       (item) =>
@@ -503,6 +503,7 @@ function StandaloneStudioContent() {
   }, [
     selectedSessionId,
     startStudio.data?.id,
+    startStudio.isPending,
     sessionList,
     assignmentId,
     isAuthorMode,
@@ -669,13 +670,16 @@ function StandaloneStudioContent() {
     if (freshPlaytestTriggeredRef.current || startStudio.isPending) return;
     if (!studentContext.isSuccess || labSessions.isPending) return;
     freshPlaytestTriggeredRef.current = true;
-    if (typeof window !== "undefined") {
+    const clearPlaytestParam = () => {
+      if (typeof window === "undefined") return;
       const url = new URL(window.location.href);
+      if (!url.searchParams.has("playtest")) return;
       url.searchParams.delete("playtest");
       window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
-    }
+    };
     if (activeLabLiveOrBooting) {
       selectSession(activeLabLiveOrBooting.id);
+      clearPlaytestParam();
       return;
     }
     setVisualError(null);
@@ -683,9 +687,13 @@ function StandaloneStudioContent() {
     startStudio.mutate(undefined, {
       onSuccess: (created) => {
         if (created?.id) selectSession(created.id);
+        clearPlaytestParam();
         void labSessions.refetch();
       },
-      onError: handleStartStudioError,
+      onError: (err) => {
+        clearPlaytestParam();
+        handleStartStudioError(err);
+      },
     });
   }, [
     isFreshPlaytest,
@@ -708,6 +716,7 @@ function StandaloneStudioContent() {
         !studentQuizLocked &&
         Boolean(activeSessionId),
       poll: false,
+      keepPreviousData: false,
     },
   );
 

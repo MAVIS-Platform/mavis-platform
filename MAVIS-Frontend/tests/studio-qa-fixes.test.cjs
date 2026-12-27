@@ -212,3 +212,27 @@ test("Demo-Readiness P0/P1 Fixes: infra target guard, Active->Inactive toggle, V
   assert.ok(adminPage.includes('if (screen === "overview") redirect("/administration/health")'));
   assert.ok(adminPage.includes('if (screen === "ai-usage") redirect("/administration/profiles")'));
 });
+
+test("Pre-session stale flash guard and Logs drawer session persistence", () => {
+  const standalone = fs.readFileSync(
+    path.join(root, "src/features/runtime/standalone-studio-live.tsx"),
+    "utf8",
+  );
+  assert.ok(standalone.includes('if ((isFreshPlaytest && canManage) || startStudio.isPending) return "";'));
+  assert.ok(standalone.includes("keepPreviousData: false,"));
+  const clearIdx = standalone.indexOf("const clearPlaytestParam =");
+  const deleteIdx = standalone.indexOf('url.searchParams.delete("playtest");');
+  const mutateIdx = standalone.indexOf("startStudio.mutate(undefined, {");
+  const onSuccessIdx = standalone.indexOf("onSuccess: (created) => {");
+  assert.ok(clearIdx > 0 && deleteIdx > clearIdx && mutateIdx > deleteIdx);
+  assert.ok(standalone.indexOf("clearPlaytestParam();", onSuccessIdx) > onSuccessIdx);
+
+  const terminal = fs.readFileSync(
+    path.join(root, "src/features/runtime/live-terminal-console.tsx"),
+    "utf8",
+  );
+  assert.ok(terminal.includes("const terminalSessionCache = new Map<string, PersistedTerminalState>();"));
+  assert.ok(terminal.includes("MAX_TERMINAL_CACHE_SESSIONS = 6"));
+  assert.ok(terminal.includes("const sessionKey = data.sessionId || \"__preview__\";"));
+  assert.ok(terminal.includes("setTerminalCache(sessionKey, {"));
+});

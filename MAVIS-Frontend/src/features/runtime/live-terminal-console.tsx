@@ -511,6 +511,29 @@ type LiveTerminalConsoleProps = {
 };
 
 const MAX_VISIBLE_LOG_ROWS = 250;
+const MAX_TERMINAL_CACHE_SESSIONS = 6;
+
+type PersistedTerminalState = {
+  runnerEvents: TerminalLogEntry[];
+  hideNoise: boolean;
+  view: "console" | "traces";
+  lastTrackedState: string;
+  lastTrackedError: string;
+  eventSeq: number;
+};
+
+// Survives bottom-dock collapse and tab switches (which unmount LiveTerminalConsole).
+const terminalSessionCache = new Map<string, PersistedTerminalState>();
+
+function setTerminalCache(key: string, value: PersistedTerminalState): void {
+  terminalSessionCache.delete(key);
+  terminalSessionCache.set(key, value);
+  while (terminalSessionCache.size > MAX_TERMINAL_CACHE_SESSIONS) {
+    const oldest = terminalSessionCache.keys().next().value;
+    if (oldest === undefined) break;
+    terminalSessionCache.delete(oldest);
+  }
+}
 
 export const LiveTerminalConsole = memo(function LiveTerminalConsole({
   data,
@@ -532,7 +555,9 @@ export const LiveTerminalConsole = memo(function LiveTerminalConsole({
   const resolvedStyle: StudioStyleId = studioStyle ?? (isLight ? "daylight" : "control");
   const styleCfg = STUDIO_STYLES[resolvedStyle];
   const isLightTheme = !styleCfg.isDark;
-  const [view, setView] = useState<"console" | "traces">("console");
+  const sessionKey = data.sessionId || "__preview__";
+  const initialCached = terminalSessionCache.get(sessionKey);
+  const [view, setView] = useState<"console" | "traces">(() => initialCached?.view ?? "console");
   const [localTraceId, setLocalTraceId] = useState<string | null>(null);
   const activeTraceId = selectedTraceId !== undefined ? selectedTraceId : localTraceId;
   const setActiveTraceId = (tid: string | null) => {
@@ -544,24 +569,45 @@ export const LiveTerminalConsole = memo(function LiveTerminalConsole({
   }, [selectedTraceId]);
   const [serviceFilter, setServiceFilter] = useState<string>("ALL");
   const [levelFilter, setLevelFilter] = useState<"ALL" | "ACT" | "WARN" | "ERROR">("ALL");
-  const [hideNoise, setHideNoise] = useState(true);
+  const [hideNoise, setHideNoise] = useState(() => initialCached?.hideNoise ?? true);
   const [query, setQuery] = useState("");
   const [followLatest, setFollowLatest] = useState(true);
   const [showAllRows, setShowAllRows] = useState(false);
-  const [runnerEvents, setRunnerEvents] = useState<TerminalLogEntry[]>([]);
+  const [runnerEvents, setRunnerEvents] = useState<TerminalLogEntry[]>(
+    () => initialCached?.runnerEvents ?? [],
+  );
   const scrollRef = useRef<HTMLDivElement>(null);
   const tracesScrollRef = useRef<HTMLDivElement>(null);
-  const lastTrackedStateRef = useRef<string>("");
-  const lastTrackedErrorRef = useRef<string>("");
-  const eventSeqRef = useRef(0);
+  const lastTrackedStateRef = useRef<string>(initialCached?.lastTrackedState ?? "");
+  const lastTrackedErrorRef = useRef<string>(initialCached?.lastTrackedError ?? "");
+  const eventSeqRef = useRef(initialCached?.eventSeq ?? 0);
+  const prevSessionKeyRef = useRef(sessionKey);
 
-  // Reset client-side runner timeline only when switching to a different live session
+  // Hydrate or reset client-side runner timeline only when switching to a different live session
   useEffect(() => {
-    setRunnerEvents([]);
+    if (prevSessionKeyRef.current === sessionKey) return;
+    prevSessionKeyRef.current = sessionKey;
+    const cached = terminalSessionCache.get(sessionKey);
+    setView(cached?.view ?? "console");
+    setHideNoise(cached?.hideNoise ?? true);
+    setRunnerEvents(cached?.runnerEvents ?? []);
     setShowAllRows(false);
-    lastTrackedStateRef.current = "";
-    lastTrackedErrorRef.current = "";
-  }, [data.sessionId]);
+    lastTrackedStateRef.current = cached?.lastTrackedState ?? "";
+    lastTrackedErrorRef.current = cached?.lastTrackedError ?? "";
+    eventSeqRef.current = cached?.eventSeq ?? 0;
+  }, [sessionKey]);
+
+  // Persist runner timeline and display toggles across dock collapse / tab switch
+  useEffect(() => {
+    setTerminalCache(sessionKey, {
+      runnerEvents,
+      hideNoise,
+      view,
+      lastTrackedState: lastTrackedStateRef.current,
+      lastTrackedError: lastTrackedErrorRef.current,
+      eventSeq: eventSeqRef.current,
+    });
+  }, [sessionKey, runnerEvents, hideNoise, view]);
 
   // Stream real Docker provisioning / lifecycle transitions directly into the terminal
   useEffect(() => {
