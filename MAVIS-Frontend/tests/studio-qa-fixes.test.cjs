@@ -220,7 +220,7 @@ test("Pre-session stale flash guard and Logs drawer session persistence", () => 
   );
   assert.ok(standalone.includes('if ((isFreshPlaytest && canManage) || startStudio.isPending) return "";'));
   assert.ok(standalone.includes("keepPreviousData: false,"));
-  assert.ok(standalone.includes("startStudio.isPending || (isFreshPlaytest && canManage) || cooldownRemainingSec > 0"));
+  assert.ok(standalone.includes("startStudio.isPending || (isFreshPlaytest && canManage && !activeSessionId) || cooldownRemainingSec > 0"));
   const workbench = fs.readFileSync(
     path.join(root, "src/features/runtime/live-studio-workbench.tsx"),
     "utf8",
