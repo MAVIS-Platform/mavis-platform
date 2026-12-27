@@ -633,6 +633,7 @@ function StandaloneStudioContent() {
     autoLinkedLabRef.current = assignmentId;
     autoStudio.mutate(undefined, {
       onSuccess: () => {
+        void assignments.refetch();
         void exercise.refetch();
         void runtimeConfig.refetch();
         void readiness.refetch();
@@ -647,6 +648,7 @@ function StandaloneStudioContent() {
     setup.isPending,
     setup.data?.status,
     published,
+    assignments,
     assignments.isPending,
     exercise.isPending,
     exercise.data,
@@ -874,6 +876,7 @@ function StandaloneStudioContent() {
   const runPrepareRuntime = () => {
     autoStudio.mutate(undefined, {
       onSuccess: () => {
+        void assignments.refetch();
         void exercise.refetch();
         void runtimeConfig.refetch();
         void readiness.refetch();
@@ -2403,7 +2406,14 @@ function StandaloneStudioContent() {
       !previewTopology &&
       !isRuntimeReady &&
       sessionList.length === 0 &&
-      (autoStudio.isPending || (!autoStudio.error && autoLinkedLabRef.current !== assignmentId && setup.data?.status !== "ARCHIVED")),
+      (autoStudio.isPending ||
+        (!autoStudio.error &&
+          (autoLinkedLabRef.current !== assignmentId && setup.data?.status !== "ARCHIVED" ||
+            runtimeConfig.isFetching ||
+            readiness.isFetching ||
+            exercise.isFetching ||
+            setup.isFetching ||
+            assignments.isFetching))),
   );
   const showAuthorCanvas =
     isRuntimeReady || Boolean(previewTopology) || sessionList.length > 0;
@@ -3166,13 +3176,20 @@ function StandaloneStudioContent() {
               <h1 className="text-base font-semibold text-foreground">
                 {t("Unable to load 3D Studio topology", "Không thể tải sơ đồ Studio 3D")}
               </h1>
-              {readinessBlockers.length > 0 && (
+              {readinessBlockers.length > 0 ? (
                 <ul className="list-disc space-y-1 rounded-lg border border-amber-400/40 bg-amber-50/80 px-4 py-2.5 text-left text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-300">
                   {readinessBlockers.slice(0, 4).map((issue) => (
                     <li key={issue}>{issue}</li>
                   ))}
                 </ul>
-              )}
+              ) : (runtimeConfig.error ?? readiness.error) ? (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-2.5 text-left text-xs text-destructive"
+                >
+                  {getLocalizedErrorMessage(runtimeConfig.error ?? readiness.error, locale)}
+                </p>
+              ) : null}
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
                 <Button type="button" size="sm" disabled={autoStudio.isPending} onClick={runPrepareRuntime}>
                   {t("Retry", "Thử lại")}

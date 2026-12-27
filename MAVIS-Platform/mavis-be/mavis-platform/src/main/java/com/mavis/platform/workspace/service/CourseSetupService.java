@@ -497,10 +497,10 @@ public class CourseSetupService {
             refModel = models.findById(exercise.getRuntimeModelId()).orElse(null);
         }
         if (refModel == null) {
-            refModel = resolveCourseReferenceModel(workspaceId);
+            refModel = lab.getReferenceModel();
         }
         if (refModel == null) {
-            refModel = lab.getReferenceModel();
+            refModel = resolveCourseReferenceModel(workspaceId);
         }
         if (refModel != null && (lab.getReferenceModel() == null
                 || !refModel.getId().equals(lab.getReferenceModel().getId()))) {
