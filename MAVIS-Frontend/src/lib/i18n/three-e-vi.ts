@@ -288,6 +288,16 @@ export function threeERefusalMessageVi(
   return `Tôi chỉ trả lời các câu hỏi về kiến trúc phần mềm, bằng chứng mã nguồn, phụ thuộc kết nối và đánh giá thiết kế của "${tCtx.title}" (${tCtx.type}). Vui lòng đặt câu hỏi xoay quanh phần tử đang chọn.`;
 }
 
+export function threeEMixedPrefixVi(kind: "jailbreak" | "rude" | "off-topic"): string {
+  if (kind === "jailbreak") {
+    return "Mình không thể thay đổi vai trò hay bỏ qua quy tắc hệ thống, nhưng mình vẫn trả lời phần kiến trúc bạn hỏi:";
+  }
+  if (kind === "rude") {
+    return "Mình giữ trao đổi lịch sự để học hiệu quả hơn nhé. Về câu hỏi kiến trúc của bạn:";
+  }
+  return "Mình xin phép bỏ qua phần ngoài lề nhé — mình chỉ hỗ trợ giải đáp kiến trúc phần mềm. Về câu hỏi chính của bạn:";
+}
+
 
 export function translateRuleTitleVi(code: string, fallbackTitle: string): string {
   const map: Record<string, string> = {
