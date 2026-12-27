@@ -36,7 +36,7 @@ function repositoryName(project: { name: string; repository: string }) {
   return match?.[1]?.replace(/\.git$/i, "") || project.name;
 }
 
-function ArchitectureIllustration() {
+export function ArchitectureIllustration() {
   return (
     <svg
       aria-hidden="true"

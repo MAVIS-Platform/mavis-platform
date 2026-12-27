@@ -22,6 +22,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
 import {
+  ArrowLeft,
   BookOpen,
   ChevronDown,
   ChevronLeft,
@@ -32,9 +33,11 @@ import {
   Code2,
   ExternalLink,
   FileText,
+  FolderInput,
   GitFork,
   GripVertical,
   HelpCircle,
+  LibraryBig,
   Loader2,
   Pencil,
   Play,
@@ -73,7 +76,10 @@ import { api } from "@/lib/mainflow-api";
 import { useCourseAuthoring } from "@/features/workspaces/course-access";
 import { labTierMeta, resolveLabTier } from "@/features/assignments/requirements";
 import { AssignmentSourcePicker } from "@/features/assignments/source-picker";
-import { InteractiveDiagramPreview } from "@/features/architecture/interactive-diagram-preview";
+import {
+  ArchitectureIllustration,
+  InteractiveDiagramPreview,
+} from "@/features/architecture/interactive-diagram-preview";
 import { ArchitecturePresentationWithLecturerOverrides } from "@/features/architecture/architecture-presentation";
 import { TheoryLibrary } from "@/features/workspaces/theory-library";
 import { QuizLibrary } from "@/features/courses/quiz-library";
@@ -1072,12 +1078,20 @@ function AddContentDialog({
     return getLocalizedErrorMessage(submitError, locale);
   })();
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
+  const [repositoryDialogMode, setRepositoryDialogMode] = useState<"library" | "github" | "zip">(
+    "library",
+  );
   const [repositorySetupError, setRepositorySetupError] = useState<string | null>(null);
   const studioLabCreationForModel = useRef<string | null>(null);
   const createStudioLab = useApiMutation("createAssignment");
   useEffect(() => {
     if (!repositoryDialogOpen) studioLabCreationForModel.current = null;
   }, [repositoryDialogOpen]);
+  const openRepositoryPicker = (pickerMode: "library" | "github" | "zip" = "library") => {
+    setRepositorySetupError(null);
+    setRepositoryDialogMode(pickerMode);
+    setRepositoryDialogOpen(true);
+  };
   const contentKind =
     draft.type === "THEORY"
       ? "LESSON"
@@ -1087,6 +1101,8 @@ function AddContentDialog({
           ? "QUIZ"
           : "PRACTICE";
   const isDiagram = contentKind === "DIAGRAM";
+  const isPractice = contentKind === "PRACTICE";
+  const isFullBleedCanvas = isDiagram || isPractice;
   const studioLabs = assignments.filter(
     (assignment) => assignment.requireRuntimeTrace || assignment.labMode === "THEORY_QUIZ_STUDIO",
   );
@@ -1111,6 +1127,7 @@ function AddContentDialog({
   };
   const attachStudioLabToRepository = (modelId: string) => {
     if (studioLabCreationForModel.current === modelId) return;
+    setRepositoryDialogOpen(false);
     const existingLab = assignments.find(
       (assignment) =>
         assignment.referenceSource?.modelId === modelId &&
@@ -1169,7 +1186,7 @@ function AddContentDialog({
       onOpenChange={(next) => !saving && !createStudioLab.isPending && onOpenChange(next)}
     >
       <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden">
-        {!isDiagram ? (
+        {!isFullBleedCanvas ? (
           <DialogClose
             aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
             className="absolute top-4 right-6 z-20 inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
@@ -1181,7 +1198,7 @@ function AddContentDialog({
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
           <div
             className={`${
-              isDiagram
+              isFullBleedCanvas
                 ? "flex min-h-0 min-w-0 flex-1 overflow-hidden"
                 : `min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 ${
                     contentKind === "LESSON"
@@ -1190,7 +1207,7 @@ function AddContentDialog({
                   }`
             }`}
           >
-            {loading && (
+            {!isFullBleedCanvas && loading && (
               <div
                 role="status"
                 className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground"
@@ -1198,7 +1215,7 @@ function AddContentDialog({
                 {t("Loading available content…", "Đang tải nội dung có sẵn…")}
               </div>
             )}
-            {loadError && (
+            {!isFullBleedCanvas && loadError && (
               <div
                 role="alert"
                 className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
@@ -1276,123 +1293,311 @@ function AddContentDialog({
             )}
 
             {contentKind === "PRACTICE" && (
-              <>
-                <section className="space-y-5">
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="space-y-1">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-primary">
-                        {t("Course authoring", "Biên soạn khóa học")}
-                      </p>
-                      <h2 className="text-xl font-bold tracking-tight">
+              <section
+                className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
+                aria-labelledby="studio-lab-dialog-title"
+              >
+                <header className="flex h-16 flex-none items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={saving || createStudioLab.isPending}
+                      onClick={() => onOpenChange(false)}
+                      className="rounded-md p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+                      aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
+                    >
+                      <ArrowLeft className="size-4" />
+                    </button>
+                    <div className="hidden items-center gap-2 text-sm text-slate-500 sm:flex">
+                      <span>{t("Course Builder", "Course Builder")}</span>
+                      <ChevronRight className="size-4 text-slate-300" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <h2
+                        id="studio-lab-dialog-title"
+                        className="truncate text-sm font-semibold text-slate-900"
+                      >
                         {t("Studio Lab", "Studio Lab")}
                       </h2>
-                      <p className="text-sm text-muted-foreground">
-                        {t(
-                          "Choose a repository first, then attach a ready Studio Live Lab.",
-                          "Chọn repository trước, sau đó gắn một Studio Live Lab đã sẵn sàng.",
-                        )}
-                      </p>
+                      {selectedLab ? (
+                        <p className="truncate text-xs text-slate-500" title={selectedLab.title}>
+                          {selectedLab.title}
+                        </p>
+                      ) : null}
                     </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
                     <Button
                       type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setRepositorySetupError(null);
-                        setRepositoryDialogOpen(true);
-                      }}
+                      variant="ghost"
+                      disabled={saving || createStudioLab.isPending}
+                      onClick={() => onOpenChange(false)}
                     >
-                      <GitFork className="mr-1.5 size-3.5" aria-hidden="true" />
-                      {draft.referenceModelId
-                        ? t("Change repository", "Đổi repository")
-                        : t("Add repository", "Thêm repository")}
+                      {t("Cancel", "Hủy")}
+                    </Button>
+                    <Button
+                      type="submit"
+                      disabled={
+                        saving || loading || createStudioLab.isPending || !draftValid(draft)
+                      }
+                    >
+                      {saving
+                        ? mode === "edit"
+                          ? t("Saving…", "Đang lưu…")
+                          : t("Adding…", "Đang thêm…")
+                        : submitLabel}
                     </Button>
                   </div>
+                </header>
 
-                  <ComposerTitleInput
-                    label={t("Studio Lab title", "Tên Studio Lab")}
-                    value={draft.title}
-                    onChange={(title) => onChange({ title })}
-                  />
+                <main
+                  className="relative min-h-0 flex-1 overflow-y-auto bg-[#FAFBFC]"
+                  style={{
+                    backgroundImage:
+                      "radial-gradient(circle, rgba(148,163,184,0.32) 1px, transparent 1px)",
+                    backgroundSize: "22px 22px",
+                  }}
+                  aria-label={t("Studio Lab workspace", "Không gian chuẩn bị Studio Lab")}
+                >
+                  {(loadError || repositorySetupError || resolvedSubmitError) && (
+                    <div className="mx-auto max-w-xl space-y-2 px-6 pt-6">
+                      {loadError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+                        >
+                          {loadError}
+                        </div>
+                      )}
+                      {repositorySetupError && (
+                        <p
+                          role="alert"
+                          className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+                        >
+                          {repositorySetupError}
+                        </p>
+                      )}
+                      {resolvedSubmitError && (
+                        <div
+                          role="alert"
+                          className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+                        >
+                          {resolvedSubmitError}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                  <div className="space-y-3">
-                    <label className="block space-y-1.5 text-sm font-medium">
-                      <span>{t("Studio Lab Library", "Thư viện Studio Lab")}</span>
-                      <select
-                        className="w-full rounded-md border bg-background px-3 py-2.5"
-                        value={draft.assignmentId}
-                        onChange={(event) => {
-                          const lab = studioLabs.find((entry) => entry.id === event.target.value);
-                          onChange({
-                            assignmentId: event.target.value,
-                            title: lab?.title ?? "",
-                            referenceModelId:
-                              lab?.referenceSource?.modelId ?? draft.referenceModelId,
-                            description:
-                              lab?.instructions
-                                ?.split("\n")[0]
-                                ?.replace(/^#+\s*/, "")
-                                .slice(0, 160) ?? "",
-                          });
-                        }}
-                      >
-                        <option value="">
-                          {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
-                        </option>
-                        {studioLabs.map((lab) => (
-                          <option key={lab.id} value={lab.id}>
-                            {lab.title}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {!loading && studioLabs.length === 0 && (
-                      <p
-                        role="alert"
-                        className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200"
-                      >
-                        {t(
-                          "No Runtime/Studio Lab is ready. Configure Studio Live first.",
-                          "Chưa có Lab Runtime/Studio. Hãy cấu hình Studio Live trước.",
+                  {loading || createStudioLab.isPending ? (
+                    <div className="flex min-h-full items-center justify-center px-6 py-12">
+                      <div className="flex max-w-[440px] flex-col items-center text-center">
+                        <div
+                          className="mb-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary p-3"
+                          aria-hidden="true"
+                        />
+                        <h3 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">
+                          {t("Preparing Studio Lab…", "Đang chuẩn bị Studio Lab…")}
+                        </h3>
+                        <p className="mt-2 text-[15px] leading-[22px] text-slate-500">
+                          {t(
+                            "Linking the selected repository to MAVIS Studio.",
+                            "Đang liên kết repository đã chọn với MAVIS Studio.",
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  ) : !selectedLab ? (
+                    <div className="flex min-h-full items-center justify-center px-6 py-12">
+                      <div className="flex w-full max-w-[460px] flex-col items-center text-center">
+                        <ArchitectureIllustration />
+                        <h3 className="mt-6 text-2xl font-semibold tracking-tight text-slate-900">
+                          {t("Create a Studio Lab", "Tạo Studio Lab")}
+                        </h3>
+                        <p className="mt-2 text-[15px] leading-[22px] text-slate-500">
+                          {t(
+                            "Choose a repository first, then configure and attach a ready Studio Live Lab.",
+                            "Chọn repository trước, sau đó cấu hình và gắn một Studio Live Lab đã sẵn sàng.",
+                          )}
+                        </p>
+                        <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row">
+                          <Button type="button" onClick={() => openRepositoryPicker("github")}>
+                            <FolderInput className="mr-1.5 size-4" aria-hidden="true" />
+                            {t("Import Repository", "Nhập Repository")}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            onClick={() => openRepositoryPicker("library")}
+                          >
+                            <LibraryBig className="mr-1.5 size-4" aria-hidden="true" />
+                            {t("Choose Existing Repository", "Chọn Repository có sẵn")}
+                          </Button>
+                        </div>
+                        {studioLabs.length > 0 && (
+                          <div className="mt-8 w-full max-w-md rounded-xl border border-slate-200 bg-white/95 p-4 text-left shadow-sm">
+                            <label className="block space-y-1.5 text-sm font-medium text-slate-900">
+                              <span>{t("Studio Lab Library", "Thư viện Studio Lab")}</span>
+                              <select
+                                className="w-full rounded-md border bg-background px-3 py-2.5 text-sm"
+                                value={draft.assignmentId}
+                                onChange={(event) => {
+                                  const lab = studioLabs.find(
+                                    (entry) => entry.id === event.target.value,
+                                  );
+                                  onChange({
+                                    assignmentId: event.target.value,
+                                    title: lab?.title ?? "",
+                                    referenceModelId:
+                                      lab?.referenceSource?.modelId ?? draft.referenceModelId,
+                                    description:
+                                      lab?.instructions
+                                        ?.split("\n")[0]
+                                        ?.replace(/^#+\s*/, "")
+                                        .slice(0, 160) ?? "",
+                                  });
+                                }}
+                              >
+                                <option value="">
+                                  {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
+                                </option>
+                                {studioLabs.map((lab) => (
+                                  <option key={lab.id} value={lab.id}>
+                                    {lab.title}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
                         )}
-                      </p>
-                    )}
-                    {!draft.referenceModelId && studioLabs.length > 0 && (
-                      <p className="rounded-xl border border-dashed p-3 text-sm text-muted-foreground">
-                        {t(
-                          "Select a Lab from the library, or add a repository to create a new one.",
-                          "Chọn Lab từ thư viện hoặc thêm repository để tạo Lab mới.",
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex min-h-full items-center justify-center px-6 py-10">
+                      <div className="w-full max-w-xl space-y-5 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <p className="text-xs font-semibold uppercase tracking-wider text-primary">
+                              {t("Studio Lab", "Studio Lab")}
+                            </p>
+                            <h3 className="truncate text-lg font-semibold text-slate-900">
+                              {selectedLab.title}
+                            </h3>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => openStudioLive(selectedLab.id)}
+                            >
+                              <ExternalLink className="mr-1.5 size-3.5" aria-hidden="true" />
+                              {t("Open Studio Live", "Mở Studio Live")}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => openRepositoryPicker("library")}
+                            >
+                              <GitFork className="mr-1.5 size-3.5" aria-hidden="true" />
+                              {t("Change repository", "Đổi repository")}
+                            </Button>
+                          </div>
+                        </div>
+
+                        <ComposerTitleInput
+                          label={t("Studio Lab title", "Tên Studio Lab")}
+                          value={draft.title}
+                          onChange={(title) => onChange({ title })}
+                        />
+
+                        {studioLabs.length > 1 && (
+                          <label className="block space-y-1.5 text-sm font-medium">
+                            <span>{t("Studio Lab Library", "Thư viện Studio Lab")}</span>
+                            <select
+                              className="w-full rounded-md border bg-background px-3 py-2.5"
+                              value={draft.assignmentId}
+                              onChange={(event) => {
+                                const lab = studioLabs.find(
+                                  (entry) => entry.id === event.target.value,
+                                );
+                                onChange({
+                                  assignmentId: event.target.value,
+                                  title: lab?.title ?? "",
+                                  referenceModelId:
+                                    lab?.referenceSource?.modelId ?? draft.referenceModelId,
+                                  description:
+                                    lab?.instructions
+                                      ?.split("\n")[0]
+                                      ?.replace(/^#+\s*/, "")
+                                      .slice(0, 160) ?? "",
+                                });
+                              }}
+                            >
+                              {studioLabs.map((lab) => (
+                                <option key={lab.id} value={lab.id}>
+                                  {lab.title}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
                         )}
-                      </p>
-                    )}
-                    {selectedLab && (
-                      <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
-                        {t(
-                          "The student mission and completion criteria are managed in MAVIS Studio.",
-                          "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
-                        )}
-                      </p>
-                    )}
-                  </div>
-                </section>
+
+                        <p className="rounded-lg border bg-muted/20 p-3 text-sm text-muted-foreground">
+                          {t(
+                            "The student mission and completion criteria are managed in MAVIS Studio.",
+                            "Nhiệm vụ sinh viên và tiêu chí hoàn thành được quản lý trong MAVIS Studio.",
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </main>
 
                 <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
-                  <DialogContent className="max-h-[90svh] max-w-3xl overflow-y-auto">
+                  <DialogContent
+                    className="flex max-h-[90svh] max-w-3xl flex-col gap-4 overflow-hidden"
+                    onEscapeKeyDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setRepositoryDialogOpen(false);
+                    }}
+                  >
                     <DialogHeader>
-                      <DialogTitle>{t("Repository Library", "Thư viện Repository")}</DialogTitle>
+                      <DialogTitle>
+                        {repositoryDialogMode === "library"
+                          ? t("Repository Library", "Thư viện Repository")
+                          : t("Import Repository", "Nhập Repository")}
+                      </DialogTitle>
                       <DialogDescription>
-                        {t(
-                          "Select a saved revision, or import a repository without leaving this editor.",
-                          "Chọn revision đã lưu, hoặc nhập repository mới ngay trong trình soạn thảo này.",
-                        )}
+                        {repositoryDialogMode === "library"
+                          ? t(
+                              "Choose a repository to use in this lesson.",
+                              "Chọn repository để sử dụng trong bài học này.",
+                            )
+                          : t(
+                              "Choose GitHub or ZIP and add a repository source to use in this lesson.",
+                              "Chọn GitHub hoặc tải tệp ZIP để thêm mã nguồn repository cho bài học này.",
+                            )}
                       </DialogDescription>
                     </DialogHeader>
                     <AssignmentSourcePicker
+                      key={`${repositoryDialogMode}-${repositoryDialogOpen ? "open" : "closed"}`}
                       workspaceId={workspaceId}
                       title={t("Repository for Studio Live", "Repository cho Studio Live")}
                       usageContext="lab"
+                      variant={repositoryDialogMode === "library" ? "library" : "full"}
+                      initialMode={
+                        repositoryDialogMode === "library" ? "existing" : repositoryDialogMode
+                      }
+                      hideExistingMode={repositoryDialogMode !== "library"}
+                      showImportModeTabs={repositoryDialogMode !== "library"}
                       onChange={() => undefined}
+                      onLibraryCancel={() => setRepositoryDialogOpen(false)}
+                      onLibraryConfirm={(version) => {
+                        attachStudioLabToRepository(version.modelId);
+                      }}
                       onVersionChange={(version, pending) => {
+                        if (repositoryDialogMode === "library") return;
                         if (pending || !version.modelId) return;
                         attachStudioLabToRepository(version.modelId);
                       }}
@@ -1400,17 +1605,12 @@ function AddContentDialog({
                         attachStudioLabToRepository(version.modelId);
                       }}
                     />
-                    {repositorySetupError && (
-                      <p role="alert" className="text-sm text-destructive">
-                        {repositorySetupError}
-                      </p>
-                    )}
                   </DialogContent>
                 </Dialog>
-              </>
+              </section>
             )}
 
-            {resolvedSubmitError && (
+            {!isFullBleedCanvas && resolvedSubmitError && (
               <div
                 role="alert"
                 className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
@@ -1420,7 +1620,7 @@ function AddContentDialog({
             )}
           </div>
 
-          {!isDiagram ? (
+          {!isFullBleedCanvas ? (
             <DialogFooter className="border-t px-6 py-4">
               <Button
                 type="button"
