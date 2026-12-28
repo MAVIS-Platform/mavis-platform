@@ -391,7 +391,7 @@ test("Studio Live UI surfaces capacity and trace trust states and evidence cards
   assert.ok(standalone.includes("readStudioCapacitySnapshot(studioStateQuery.data)"));
   assert.ok(standalone.includes("studio-trace-coverage-indicator"));
   assert.ok(standalone.includes("studio-trace-coverage-popover"));
-  assert.ok(standalone.includes("studio-trace-coverage-banner"));
+  assert.ok(!standalone.includes("studio-trace-coverage-banner"));
   assert.ok(standalone.includes("describeStudioTraceCoverage(studioStateQuery.data)"));
   assert.ok(standalone.includes("traceStatus: {traceCoverage.rawStatus"));
   assert.ok(!standalone.includes("STUDIO_CAPACITY_FULL\": \"\""), "no placeholder backend code");

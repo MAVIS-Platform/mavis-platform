@@ -3203,27 +3203,6 @@ function StandaloneStudioContent() {
             </div>
           )
         ) : (
-          <>
-          {showTraceCoverage && (traceCoverage.telemetryDerived || (traceCoverage.status !== "COMPLETE" && traceCoverage.status !== "UNKNOWN")) && (
-            <div
-              role="status"
-              data-testid="studio-trace-coverage-banner"
-              className={`flex shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 border-b px-3 py-1.5 text-[11px] leading-relaxed ${
-                traceCoverageCopy.tone === "warn"
-                  ? "border-amber-300/70 bg-amber-50/80 text-amber-950 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100"
-                  : traceCoverageCopy.tone === "bad"
-                    ? "border-rose-300/70 bg-rose-50/80 text-rose-950 dark:border-rose-800/60 dark:bg-rose-950/30 dark:text-rose-100"
-                    : "border-border bg-muted/40 text-muted-foreground"
-              }`}
-            >
-              <Activity className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="shrink-0 font-semibold">{traceCoverageCopy.label}</span>
-              <span className="min-w-0 flex-1 text-muted-foreground">{traceCoverageCopy.explanation}</span>
-              {traceCoverageCopy.countsText && (
-                <span className="shrink-0 font-mono text-[10.5px]">{traceCoverageCopy.countsText}</span>
-              )}
-            </div>
-          )}
           <LiveStudioWorkbench
             standalone
             standaloneHeader={{ left: headerLeft, right: headerRight }}
@@ -3243,7 +3222,6 @@ function StandaloneStudioContent() {
             authoring={authoringProps}
             missionCard={missionCardProps}
           />
-          </>
         )}
       </main>
       {exportModalOpen && assignment && (
