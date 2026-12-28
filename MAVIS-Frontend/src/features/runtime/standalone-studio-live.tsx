@@ -75,6 +75,39 @@ function safeRelativeHref(raw: string | null, fallback: string) {
   return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : fallback;
 }
 
+function studioPreparationErrorCopy(
+  error: unknown,
+  locale: "en" | "vi",
+  t: (en: string, vi: string) => string,
+): string {
+  const detail = getLocalizedErrorMessage(error, locale);
+  const code = error instanceof ApiError ? error.code : undefined;
+  if (
+    code === "GITHUB_IMPORT" ||
+    code === "ZIP_INVALID_OR_CORRUPT" ||
+    code === "ZIP_EMPTY_OR_NO_SOURCES" ||
+    code === "ANALYSIS_PARSE_FAILED"
+  ) {
+    return t(
+      `The imported repository could not be prepared for Docker Studio. ${detail} Check the repository's Docker Compose/Dockerfile and import it again.`,
+      `Repository đã nhập không thể chuẩn bị cho Docker Studio. ${detail} Hãy kiểm tra Docker Compose/Dockerfile của repository rồi nhập lại.`,
+    );
+  }
+  if (
+    code === "DOCKER_DAEMON_UNAVAILABLE" ||
+    code === "SANDBOX_IMAGE_MISSING" ||
+    code === "RUNTIME_EXECUTION_FAILED" ||
+    code === "STUDIO_TOPOLOGY_MISSING" ||
+    code === "PREFLIGHT_FAILED"
+  ) {
+    return t(
+      `Docker Studio preparation failed for this imported repository. ${detail} Fix the Docker/runtime issue, then click Retry.`,
+      `Không thể chuẩn bị Docker Studio cho repository đã nhập. ${detail} Hãy xử lý lỗi Docker/runtime rồi bấm Thử lại.`,
+    );
+  }
+  return detail;
+}
+
 function StandaloneStudioContent() {
   const { locale, t } = useLocale();
   const router = useRouter();
@@ -2974,7 +3007,11 @@ function StandaloneStudioContent() {
           role="alert"
           className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
         >
-          {autoStudio.error && <ErrorState error={autoStudio.error} />}
+          {autoStudio.error && (
+            <p className="text-xs font-medium text-destructive">
+              {studioPreparationErrorCopy(autoStudio.error, locale, t)}
+            </p>
+          )}
           {!isAuthorMode && Boolean(visualError) && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
               <span>{getLocalizedErrorMessage(visualError, locale)}</span>
@@ -3176,7 +3213,15 @@ function StandaloneStudioContent() {
               <h1 className="text-base font-semibold text-foreground">
                 {t("Unable to load 3D Studio topology", "Không thể tải sơ đồ Studio 3D")}
               </h1>
-              {readinessBlockers.length > 0 ? (
+               {autoStudio.error && (
+                 <p
+                   role="alert"
+                   className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-xs leading-5 text-destructive"
+                   >
+                   {studioPreparationErrorCopy(autoStudio.error, locale, t)}
+                 </p>
+               )}
+               {readinessBlockers.length > 0 ? (
                 <ul className="list-disc space-y-1 rounded-lg border border-amber-400/40 bg-amber-50/80 px-4 py-2.5 text-left text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-300">
                   {readinessBlockers.slice(0, 4).map((issue) => (
                     <li key={issue}>{issue}</li>

@@ -753,6 +753,53 @@ function collectPublishIssues(
   return issues;
 }
 
+type PublishChecklistEntry = {
+  code?: unknown;
+  message?: unknown;
+  itemTitle?: unknown;
+  moduleTitle?: unknown;
+};
+
+function localizedPublishChecklistEntry(
+  entry: PublishChecklistEntry,
+  t: (en: string, vi: string) => string,
+): string {
+  const code = typeof entry.code === "string" ? entry.code : "";
+  const rawMessage = typeof entry.message === "string" ? entry.message : "";
+  const itemTitle = typeof entry.itemTitle === "string" ? entry.itemTitle.trim() : "";
+  const prefix = itemTitle ? `${itemTitle}: ` : "";
+
+  if (
+    code === "STUDIO_READINESS_BLOCKED" ||
+    code === "COURSE_STUDIO_TOPOLOGY" ||
+    rawMessage.includes("Docker runtime topology is not ready")
+  ) {
+    return t(
+      `${prefix}Docker runtime topology is not ready. Open this Studio Lab, run Prepare Docker runtime/Sync Docker in Step 5, save it, then publish again.`,
+      `${prefix}Docker runtime topology chưa sẵn sàng. Hãy mở Studio Lab này, chạy Prepare Docker runtime/Sync Docker ở Step 5, lưu lại rồi công bố lại.`,
+    );
+  }
+  if (
+    code === "COURSE_RUNTIME_REQUIRED" ||
+    rawMessage === "Runtime Lab must require a runtime trace"
+  ) {
+    return t(
+      `${prefix}This Studio Lab must have Runtime/Studio configured before publishing.`,
+      `${prefix}Studio Lab này phải được cấu hình Runtime/Studio trước khi công bố.`,
+    );
+  }
+  if (
+    code === "COURSE_LAB_LINK" ||
+    rawMessage === "Lab item must link to a published Workspace Assignment"
+  ) {
+    return t(
+      `${prefix}Link this Practice item to a Lab in the current class before publishing.`,
+      `${prefix}Hãy liên kết mục Practice này với một bài Lab trong lớp trước khi công bố.`,
+    );
+  }
+  return rawMessage || t("This item is not ready to publish.", "Mục này chưa sẵn sàng để công bố.");
+}
+
 function ItemFields({
   draft,
   onChange,
@@ -2041,15 +2088,20 @@ export function CourseBuilder({
             Array.isArray((cause.details as { checklist?: unknown }).checklist)
               ? ((cause.details as { checklist: unknown[] }).checklist
                   .map((entry) => {
-                    if (typeof entry === "string") return entry;
-                    if (entry && typeof entry === "object" && "message" in entry) {
-                      return String((entry as { message: unknown }).message);
+                    if (typeof entry === "string") {
+                      return localizedPublishChecklistEntry({ message: entry }, t);
+                    }
+                    if (entry && typeof entry === "object") {
+                      return localizedPublishChecklistEntry(entry as PublishChecklistEntry, t);
                     }
                     return "";
                   })
                   .filter(Boolean) as string[])
               : [];
-          const message = getLocalizedErrorMessage(cause, locale);
+          const message =
+            cause instanceof ApiError && cause.code === "COURSE_STUDIO_TOPOLOGY"
+              ? localizedPublishChecklistEntry({ code: "COURSE_STUDIO_TOPOLOGY" }, t)
+              : getLocalizedErrorMessage(cause, locale);
           if (checklist.length > 0) {
             setPublishIssues(checklist);
           } else {
