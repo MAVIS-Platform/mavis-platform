@@ -85,6 +85,18 @@ export function ArchitectureDiagrams({
   onScenarioConnectionCreate,
   scenarioLayout,
   onScenarioNodeMove,
+  editable = false,
+  onRelationshipCreate,
+  onRelationshipDelete,
+  onRelationshipReverse,
+  onRelationshipLabelChange,
+  onRelationshipRouteChange,
+  onRelationshipReconnect,
+  onRelationshipUndo,
+  onRelationshipRedo,
+  canRelationshipUndo = false,
+  canRelationshipRedo = false,
+  relationshipRoutes,
 }: {
   model: ArchitecturalModel;
   selectedId: string | null;
@@ -104,6 +116,18 @@ export function ArchitectureDiagrams({
   onScenarioConnectionCreate?: ((fromId: string, toId: string) => void) | undefined;
   scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
   onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
+  editable?: boolean;
+  onRelationshipCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onRelationshipDelete?: ((id: string) => void) | undefined;
+  onRelationshipReverse?: ((id: string) => void) | undefined;
+  onRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
+  onRelationshipRouteChange?: ((id: string, route: Array<{ x: number; y: number }>) => void) | undefined;
+  onRelationshipReconnect?: ((id: string, fromId: string, toId: string) => void) | undefined;
+  onRelationshipUndo?: (() => void) | undefined;
+  onRelationshipRedo?: (() => void) | undefined;
+  canRelationshipUndo?: boolean;
+  canRelationshipRedo?: boolean;
+  relationshipRoutes?: Readonly<Record<string, ReadonlyArray<{ x: number; y: number }>>>;
 }) {
   const { locale, t } = useLocale();
   const searchParams = useSearchParams();
@@ -358,6 +382,16 @@ export function ArchitectureDiagrams({
     const matchedDocEdge = c4DocEdges.find((edge) => edge.key === rawId);
     onSelect(matchedDocEdge?.canonicalId ?? rawId);
   };
+  const resolveElementId = (rawId: string) => {
+    const stripped = rawId.replace(/^(?:diagram|projection|c4):/, "");
+    return model.elements.find((element) => element.id === rawId || element.id === stripped)?.id ?? stripped;
+  };
+  const resolveRelationshipId = (rawId: string) => {
+    const stripped = rawId.replace(/^(?:diagram|projection|c4):/, "");
+    return model.edges.find((edge) =>
+      edge.id === rawId || edge.id === stripped || edge.underlyingEdgeIds?.includes(rawId) || edge.underlyingEdgeIds?.includes(stripped),
+    )?.id ?? stripped;
+  };
   const scenarioRelationships = useMemo<ScenarioSvgRelationship[]>(
     () =>
       model.edges
@@ -551,6 +585,11 @@ export function ArchitectureDiagrams({
 
           {guidedStatic ? (
             <ArchitectureSvgViewer
+              // Each C1/C2/C3 scope needs an independent viewport state. Without
+              // a scope key, switching tabs can carry the previous diagram's
+              // zoom/pan into the next diagram and make its layout appear
+              // clipped or off-center.
+              key={`${model.id}:${key}`}
               xml={xml}
               selectedId={selectedId}
               focusFilter={focusFilter}
@@ -561,6 +600,18 @@ export function ArchitectureDiagrams({
               scenarioLayout={scenarioLayout}
               onScenarioNodeMove={onScenarioNodeMove}
               scenarioRelationships={scenarioRelationships}
+              editable={editable}
+              onRelationshipCreate={(from, to) => onRelationshipCreate?.(resolveElementId(from), resolveElementId(to))}
+              onRelationshipDelete={(id) => onRelationshipDelete?.(resolveRelationshipId(id))}
+              onRelationshipReverse={(id) => onRelationshipReverse?.(resolveRelationshipId(id))}
+              onRelationshipLabelChange={(id, label) => onRelationshipLabelChange?.(resolveRelationshipId(id), label)}
+              onRelationshipRouteChange={(id, route) => onRelationshipRouteChange?.(resolveRelationshipId(id), route)}
+              onRelationshipReconnect={(id, from, to) => onRelationshipReconnect?.(resolveRelationshipId(id), resolveElementId(from), resolveElementId(to))}
+              onRelationshipUndo={onRelationshipUndo}
+              onRelationshipRedo={onRelationshipRedo}
+              canRelationshipUndo={canRelationshipUndo}
+              canRelationshipRedo={canRelationshipRedo}
+              {...(relationshipRoutes ? { relationshipRoutes } : {})}
               onDoubleClickNode={
                 kind === "CONTAINER"
                   ? (rawId) => {

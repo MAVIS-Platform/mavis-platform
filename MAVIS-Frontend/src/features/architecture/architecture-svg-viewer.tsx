@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useLocale } from "@/lib/i18n/locale-context";
 import { DiagramViewportToolbar } from "./diagram-viewport-toolbar";
 import { FloatingSymbolLegend, type FloatingLegendEntry } from "./floating-symbol-legend";
+import { Hand, Link2, MousePointer2, Redo2, RotateCcw, Trash2, Type, Undo2 } from "lucide-react";
 
 function formatLocalizedScopeMeta(
   raw: string,
@@ -858,6 +859,18 @@ export function ArchitectureSvgViewer({
   scenarioRelationships = [],
   scenarioLayout = {},
   onScenarioNodeMove,
+  editable = false,
+  onRelationshipCreate,
+  onRelationshipDelete,
+  onRelationshipReverse,
+  onRelationshipLabelChange,
+  onRelationshipRouteChange,
+  onRelationshipReconnect,
+  onRelationshipUndo,
+  onRelationshipRedo,
+  canRelationshipUndo = false,
+  canRelationshipRedo = false,
+  relationshipRoutes = {},
   focusFilter,
   impactHighlight,
 }: {
@@ -871,6 +884,18 @@ export function ArchitectureSvgViewer({
   scenarioRelationships?: ReadonlyArray<ScenarioSvgRelationship>;
   scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
   onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
+  editable?: boolean;
+  onRelationshipCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onRelationshipDelete?: ((id: string) => void) | undefined;
+  onRelationshipReverse?: ((id: string) => void) | undefined;
+  onRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
+  onRelationshipRouteChange?: ((id: string, route: Array<{ x: number; y: number }>) => void) | undefined;
+  onRelationshipReconnect?: ((id: string, fromId: string, toId: string) => void) | undefined;
+  onRelationshipUndo?: (() => void) | undefined;
+  onRelationshipRedo?: (() => void) | undefined;
+  canRelationshipUndo?: boolean;
+  canRelationshipRedo?: boolean;
+  relationshipRoutes?: Readonly<Record<string, ReadonlyArray<{ x: number; y: number }>>>;
   focusFilter?: DiagramFocusFilter | undefined;
   impactHighlight?: ImpactHighlight | null | undefined;
 }) {
@@ -908,6 +933,12 @@ export function ArchitectureSvgViewer({
     current: { x: number; y: number };
   } | null>(null);
   const [scenarioHoverId, setScenarioHoverId] = useState<string | null>(null);
+  const [editTool, setEditTool] = useState<"select" | "pan" | "connect" | "label">("select");
+  const [editConnect, setEditConnect] = useState<string | null>(null);
+  const [labelEditor, setLabelEditor] = useState<{ id: string; value: string; x: number; y: number } | null>(null);
+  const [draftRoutes, setDraftRoutes] = useState<Record<string, Array<{ x: number; y: number }>>>({});
+  const [routeDrag, setRouteDrag] = useState<{ id: string; index: number; pointerId: number } | null>(null);
+  const [reconnectDrag, setReconnectDrag] = useState<{ id: string; endpoint: "from" | "to" } | null>(null);
   const [scenarioNodeDrag, setScenarioNodeDrag] = useState<{
     id: string;
     pointerId: number;
@@ -933,6 +964,17 @@ export function ArchitectureSvgViewer({
   }, []);
 
   const parsed = useMemo(() => parseDiagramXml(xml), [xml]);
+  const selectedParsedEdge = useMemo(
+    () =>
+      parsed?.edges.find(
+        (edge) =>
+          edge.id === selectedId ||
+          edge.mavisId === selectedId ||
+          edge.canonicalId === selectedId ||
+          edge.underlyingIds?.includes(selectedId ?? ""),
+      ),
+    [parsed, selectedId],
+  );
 
   const effectiveFocusFilter = useMemo<DiagramFocusFilter | undefined>(() => {
     if (!focusFilter?.active || !parsed) return focusFilter;
@@ -1034,6 +1076,20 @@ export function ArchitectureSvgViewer({
   }, [isOverlayFullscreen]);
 
   useEffect(() => {
+    if (!editable || typeof window === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      if (labelEditor || !selectedId) return;
+      if (!parsed?.edges.some((edge) => edge.mavisId === selectedId || edge.canonicalId === selectedId || edge.id === selectedId)) return;
+      event.preventDefault();
+      onRelationshipDelete?.(selectedId);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editable, labelEditor, onRelationshipDelete, parsed, selectedId]);
+  useEffect(() => setDraftRoutes({}), [xml]);
+
+  useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const onWheel = (event: WheelEvent) => {
@@ -1075,6 +1131,8 @@ export function ArchitectureSvgViewer({
   );
   const adjustedEdgePoints = useCallback(
     (edge: ParsedSvgEdge) => {
+      const route = draftRoutes[edge.mavisId] ?? draftRoutes[edge.canonicalId ?? ""] ?? draftRoutes[edge.id] ?? relationshipRoutes[edge.mavisId] ?? relationshipRoutes[edge.canonicalId ?? ""] ?? relationshipRoutes[edge.id];
+      if (route && route.length >= 2) return route.map((point) => ({ x: point.x, y: point.y }));
       const points = resolveEdgePoints(edge, parsed?.resolvedById ?? new Map());
       if (!parsed) return points;
       const source = parsed.resolvedById.get(edge.source);
@@ -1091,7 +1149,7 @@ export function ArchitectureSvgViewer({
         return point;
       });
     },
-    [effectivePosition, parsed],
+    [draftRoutes, effectivePosition, parsed, relationshipRoutes],
   );
 
   const edgeStrokeDefault = isDark ? "#7c8fa8" : "#475569";
@@ -1163,6 +1221,7 @@ export function ArchitectureSvgViewer({
         }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
+          if (editable && editTool !== "pan") return;
           dragRef.current = {
             active: true,
             pointerId: event.pointerId,
@@ -1212,13 +1271,51 @@ export function ArchitectureSvgViewer({
             event.stopPropagation();
           }
         }}
-        className={`relative min-h-[360px] w-full flex-1 overflow-hidden ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
+        className={`relative min-h-[360px] w-full flex-1 overflow-hidden ${isDragging ? "cursor-grabbing" : editable && editTool !== "pan" ? "cursor-default" : "cursor-grab"}`}
         style={{
           backgroundColor: isDark ? "#080d17" : "#FAFBFC",
           backgroundImage: `radial-gradient(${dotColor} 1px, transparent 1px)`,
           backgroundSize: "18px 18px",
         }}
       >
+        {editable && (
+          <div className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border/70 bg-background/95 p-1.5 shadow-lg backdrop-blur" aria-label="Relationship editing toolbar">
+            {([
+              ["select", MousePointer2, "Select"],
+              ["pan", Hand, "Pan"],
+              ["connect", Link2, "Connect"],
+              ["label", Type, "Label"],
+            ] as const).map(([tool, Icon, label]) => (
+              <button
+                key={tool}
+                type="button"
+                className={`inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium ${editTool === tool ? "bg-primary text-primary-foreground" : "hover:bg-muted"}`}
+                onClick={() => {
+                  setEditTool(tool);
+                  setEditConnect(null);
+                  setLabelEditor(null);
+                }}
+                aria-pressed={editTool === tool}
+              >
+                <Icon className="size-3.5" aria-hidden="true" />
+                {label}
+              </button>
+            ))}
+            <span className="mx-0.5 h-5 w-px bg-border" />
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => selectedParsedEdge && onRelationshipReverse?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId)}>
+              <RotateCcw className="size-3.5" aria-hidden="true" /> Reverse
+            </button>
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => selectedParsedEdge && onRelationshipDelete?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId)}>
+              <Trash2 className="size-3.5" aria-hidden="true" /> Delete
+            </button>
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!canRelationshipUndo} onClick={onRelationshipUndo} aria-label="Undo">
+              <Undo2 className="size-3.5" aria-hidden="true" />
+            </button>
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!canRelationshipRedo} onClick={onRelationshipRedo} aria-label="Redo">
+              <Redo2 className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
         <div className="absolute bottom-6 left-1/2 z-10 max-w-[calc(100%-3rem)] -translate-x-1/2 rounded-lg border border-border/70 bg-background/90 px-3 py-1.5 text-center text-xs shadow-sm backdrop-blur">
           {parsed.title && <span className="font-semibold text-foreground">{parsed.title}</span>}
           {cleanScopeMeta && <span className="ml-2 text-muted-foreground">{cleanScopeMeta}</span>}
@@ -1248,6 +1345,17 @@ export function ArchitectureSvgViewer({
           aria-label="Architecture diagram SVG preview"
           data-no-translate="true"
         onPointerMove={(event) => {
+            if (routeDrag) {
+              event.stopPropagation();
+              const point = svgPointFromClient(event.clientX, event.clientY);
+              setDraftRoutes((current) => {
+                const route = current[routeDrag.id];
+                if (!route) return current;
+                const next = route.map((item, index) => index === routeDrag.index ? point : item);
+                return { ...current, [routeDrag.id]: next };
+              });
+              return;
+            }
             if (scenarioNodeDrag) {
               event.stopPropagation();
               const point = svgPointFromClient(event.clientX, event.clientY);
@@ -1267,6 +1375,13 @@ export function ArchitectureSvgViewer({
             );
           }}
         onPointerUp={(event) => {
+          if (routeDrag) {
+            event.stopPropagation();
+            const route = draftRoutes[routeDrag.id];
+            if (route) onRelationshipRouteChange?.(routeDrag.id, route);
+            setRouteDrag(null);
+            return;
+          }
           if (scenarioNodeDrag) {
             event.stopPropagation();
             const position = draftLayout[scenarioNodeDrag.id];
@@ -1402,8 +1517,10 @@ export function ArchitectureSvgViewer({
                   ? { x: (startPt.x + endPt.x) / 2, y: (startPt.y + endPt.y) / 2 }
                   : (allPts[Math.floor(allPts.length / 2)] ?? {
                       x: (startPt.x + endPt.x) / 2,
-                      y: (startPt.y + endPt.y) / 2,
-                    });
+                    y: (startPt.y + endPt.y) / 2,
+                  });
+              const routePoints = allPts.length >= 3 ? allPts : [startPt, mid, endPt];
+              const routeHandle = routePoints[Math.floor(routePoints.length / 2)] ?? mid;
 
               const isFocusedEdge = isSvgEdgeFocused(edge, effectiveFocusFilter, parsed.resolvedById);
               const edgeOpacity = hasImpactHighlight
@@ -1420,9 +1537,19 @@ export function ArchitectureSvgViewer({
                   key={edge.id}
                   data-svg-edge={edge.id}
                   opacity={edgeOpacity}
-                  onClick={
-                    onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
-                  }
+                  onClick={() => {
+                    if (!selectTarget) return;
+                    onSelect?.(selectTarget);
+                    if (editable && editTool === "label") {
+                      setLabelEditor({ id: selectTarget, value: edge.label ?? "", x: mid.x, y: mid.y - 6 });
+                    }
+                  }}
+                  onDoubleClick={(event) => {
+                    if (!editable || !selectTarget) return;
+                    event.stopPropagation();
+                    onSelect?.(selectTarget);
+                    setLabelEditor({ id: selectTarget, value: edge.label ?? "", x: mid.x, y: mid.y - 6 });
+                  }}
                   className={onSelect && selectTarget ? "cursor-pointer" : undefined}
                 >
                   <path d={pathD} fill="none" stroke="transparent" strokeWidth={12} />
@@ -1440,6 +1567,55 @@ export function ArchitectureSvgViewer({
                           : `url(#${arrowId})`
                     }
                   />
+                  {editable && isSelected && routePoints.length >= 3 && (
+                    <circle
+                      cx={routeHandle.x}
+                      cy={routeHandle.y}
+                      r={5}
+                      fill={isDark ? "#0f172a" : "#ffffff"}
+                      stroke={edgeStrokeSelected}
+                      strokeWidth={2}
+                      className="cursor-move"
+                      onPointerDown={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setDraftRoutes((current) => ({ ...current, [selectTarget]: routePoints }));
+                        setRouteDrag({ id: selectTarget, index: Math.floor(routePoints.length / 2), pointerId: event.pointerId });
+                      }}
+                    />
+                  )}
+                  {editable && isSelected && (
+                    <>
+                      <circle
+                        cx={startPt.x}
+                        cy={startPt.y}
+                        r={5}
+                        fill={isDark ? "#0f172a" : "#ffffff"}
+                        stroke={edgeStrokeSelected}
+                        strokeWidth={2}
+                        className="cursor-crosshair"
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setReconnectDrag({ id: selectTarget, endpoint: "from" });
+                        }}
+                      />
+                      <circle
+                        cx={endPt.x}
+                        cy={endPt.y}
+                        r={5}
+                        fill={isDark ? "#0f172a" : "#ffffff"}
+                        stroke={edgeStrokeSelected}
+                        strokeWidth={2}
+                        className="cursor-crosshair"
+                        onPointerDown={(event) => {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          setReconnectDrag({ id: selectTarget, endpoint: "to" });
+                        }}
+                      />
+                    </>
+                  )}
                   {edge.label && (
                     <g transform={`translate(${mid.x}, ${mid.y - 6})`}>
                       <rect
@@ -1635,6 +1811,12 @@ export function ArchitectureSvgViewer({
                         : undefined
                     }
                     onPointerDown={(event) => {
+                      if (editable && editTool === "connect" && event.button === 0 && selectTarget) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setEditConnect(selectTarget);
+                        return;
+                      }
                       if (!scenarioEditing || event.button !== 0 || !selectTarget) return;
                       event.preventDefault();
                       event.stopPropagation();
@@ -1654,6 +1836,27 @@ export function ArchitectureSvgViewer({
                       if (scenarioEditing && !isScenarioSource) setScenarioHoverId(null);
                     }}
                     onPointerUp={(event) => {
+                      if (editable && reconnectDrag && selectTarget) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const edge = parsed.edges.find((item) => item.id === reconnectDrag.id || item.mavisId === reconnectDrag.id || item.canonicalId === reconnectDrag.id);
+                        if (edge && edge.source !== selectTarget && edge.target !== selectTarget) {
+                          onRelationshipReconnect?.(
+                            reconnectDrag.id,
+                            reconnectDrag.endpoint === "from" ? selectTarget : edge.source,
+                            reconnectDrag.endpoint === "to" ? selectTarget : edge.target,
+                          );
+                        }
+                        setReconnectDrag(null);
+                        return;
+                      }
+                      if (editable && editConnect && selectTarget && editConnect !== selectTarget) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onRelationshipCreate?.(editConnect, selectTarget);
+                        setEditConnect(null);
+                        return;
+                      }
                       if (!scenarioDrag || !selectTarget || scenarioDrag.sourceId === selectTarget) return;
                       event.stopPropagation();
                       onScenarioConnectionCreate?.(scenarioDrag.sourceId, selectTarget);
@@ -1886,6 +2089,28 @@ export function ArchitectureSvgViewer({
               );
             })}
           </svg>
+        {labelEditor && (
+          <input
+            autoFocus
+            value={labelEditor.value}
+            onChange={(event) => setLabelEditor((current) => (current ? { ...current, value: event.target.value } : current))}
+            onBlur={() => {
+              onRelationshipLabelChange?.(labelEditor.id, labelEditor.value);
+              setLabelEditor(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                onRelationshipLabelChange?.(labelEditor.id, labelEditor.value);
+                setLabelEditor(null);
+              }
+              if (event.key === "Escape") setLabelEditor(null);
+            }}
+            className="absolute z-30 h-8 min-w-32 -translate-x-1/2 -translate-y-1/2 rounded-md border border-primary bg-background px-2 text-xs shadow-lg outline-none"
+            style={{ left: view.pan.x + labelEditor.x * view.zoom, top: view.pan.y + labelEditor.y * view.zoom }}
+            aria-label="Relationship label"
+          />
+        )}
         <FloatingSymbolLegend entries={legendEntries} />
       </div>
     </div>

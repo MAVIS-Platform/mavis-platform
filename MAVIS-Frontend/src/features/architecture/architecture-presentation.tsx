@@ -22,6 +22,7 @@ import {
   emptyLecturerArchitectureOverrides,
   LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
   parseLecturerArchitectureOverrides,
+  serializeLecturerArchitectureOverrides,
   type LecturerArchitectureOverrides,
 } from "./lecturer-architecture-overrides";
 import {
@@ -57,6 +58,19 @@ export type ArchitecturePresentationProps = {
   onScenarioRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
   onScenarioRelationshipDelete?: ((id: string) => void) | undefined;
   onScenarioSaveState?: ((state: "idle" | "saving" | "saved" | "error") => void) | undefined;
+  editable?: boolean | undefined;
+  onRegisterDraftSave?: ((save: () => Promise<void>) => void) | undefined;
+  onRelationshipCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onRelationshipDelete?: ((id: string) => void) | undefined;
+  onRelationshipReverse?: ((id: string) => void) | undefined;
+  onRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
+  onRelationshipRouteChange?: ((id: string, route: Array<{ x: number; y: number }>) => void) | undefined;
+  onRelationshipReconnect?: ((id: string, fromId: string, toId: string) => void) | undefined;
+  onRelationshipUndo?: (() => void) | undefined;
+  onRelationshipRedo?: (() => void) | undefined;
+  canRelationshipUndo?: boolean | undefined;
+  canRelationshipRedo?: boolean | undefined;
+  relationshipRoutes?: Readonly<Record<string, ReadonlyArray<{ x: number; y: number }>>> | undefined;
 };
 
 const DEFAULT_GUIDED_HIDDEN_CATEGORIES: GraphCategory[] = [
@@ -90,6 +104,18 @@ export function ArchitecturePresentation({
   onScenarioRelationshipLabelChange,
   onScenarioRelationshipDelete,
   onScenarioSaveState,
+  editable = false,
+  onRelationshipCreate,
+  onRelationshipDelete,
+  onRelationshipReverse,
+  onRelationshipLabelChange,
+  onRelationshipRouteChange,
+  onRelationshipReconnect,
+  onRelationshipUndo,
+  onRelationshipRedo,
+  canRelationshipUndo = false,
+  canRelationshipRedo = false,
+  relationshipRoutes,
 }: ArchitecturePresentationProps) {
   const displayModel = useMemo(
     () => applyLecturerArchitectureOverrides(model, lecturerOverrides),
@@ -354,6 +380,18 @@ export function ArchitecturePresentation({
               onScenarioConnectionCreate={onScenarioConnectionCreate}
               scenarioLayout={scenarioLayout}
               onScenarioNodeMove={onScenarioNodeMove}
+              editable={editable}
+              onRelationshipCreate={onRelationshipCreate}
+              onRelationshipDelete={onRelationshipDelete}
+              onRelationshipReverse={onRelationshipReverse}
+              onRelationshipLabelChange={onRelationshipLabelChange}
+              onRelationshipRouteChange={onRelationshipRouteChange}
+              onRelationshipReconnect={onRelationshipReconnect}
+              onRelationshipUndo={onRelationshipUndo}
+              onRelationshipRedo={onRelationshipRedo}
+              canRelationshipUndo={canRelationshipUndo}
+              canRelationshipRedo={canRelationshipRedo}
+              {...(relationshipRoutes ? { relationshipRoutes } : {})}
               onSelectSequence={(id, seqCtx) => {
                 setHighlight(null);
                 setDrilledSourceEdgeId(null);
@@ -483,13 +521,63 @@ export function ArchitecturePresentationWithLecturerOverrides(
   });
   const [scenario, setScenario] = useState(() => parseTeachingScenario(undefined));
   const [scenarioDirty, setScenarioDirty] = useState(false);
+  const [draftOverrides, setDraftOverrides] = useState<LecturerArchitectureOverrides>(() => emptyLecturerArchitectureOverrides());
+  const [overridesDirty, setOverridesDirty] = useState(false);
+  const historyRef = useRef<LecturerArchitectureOverrides[]>([]);
+  const redoRef = useRef<LecturerArchitectureOverrides[]>([]);
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const savingRef = useRef(false);
   const onScenarioSaveState = props.onScenarioSaveState;
-  const lecturerOverrides = useMemo(
+  const savedOverrides = useMemo(
     () => parseLecturerArchitectureOverrides(saved.data?.xml),
     [saved.data?.xml],
   );
+  const lecturerOverrides = overridesDirty ? draftOverrides : savedOverrides;
+  useEffect(() => {
+    if (!overridesDirty) setDraftOverrides(savedOverrides);
+  }, [overridesDirty, savedOverrides]);
+  const updateOverrides = useCallback((mutate: (current: LecturerArchitectureOverrides) => LecturerArchitectureOverrides) => {
+    setDraftOverrides((current) => {
+      historyRef.current = [...historyRef.current.slice(-39), current];
+      redoRef.current = [];
+      return mutate(current);
+    });
+    setOverridesDirty(true);
+  }, []);
+  const undoOverrides = useCallback(() => {
+    const previous = historyRef.current.pop();
+    if (!previous) return;
+    setDraftOverrides((current) => {
+      redoRef.current = [...redoRef.current.slice(-39), current];
+      return previous;
+    });
+    setOverridesDirty(true);
+  }, []);
+  const redoOverrides = useCallback(() => {
+    const next = redoRef.current.pop();
+    if (!next) return;
+    setDraftOverrides((current) => {
+      historyRef.current = [...historyRef.current.slice(-39), current];
+      return next;
+    });
+    setOverridesDirty(true);
+  }, []);
+  const persistOverrides = useCallback(async () => {
+    if (!saved.data || !overridesDirty) return;
+    await api.execute("saveArchitectureDocument", {
+      modelId: props.model.id,
+      viewId: LECTURER_ARCHITECTURE_OVERRIDES_VIEW,
+      expectedRevision: saved.data.revision,
+      xml: serializeLecturerArchitectureOverrides(draftOverrides),
+    });
+    historyRef.current = [];
+    redoRef.current = [];
+    setOverridesDirty(false);
+    await saved.refetch();
+  }, [api, draftOverrides, overridesDirty, props.model.id, saved]);
+  useEffect(() => {
+    props.onRegisterDraftSave?.(persistOverrides);
+  }, [props.onRegisterDraftSave, persistOverrides]);
   const scenarioModel = useMemo(
     () => withTeachingScenario(props.model, scenario),
     [props.model, scenario],
@@ -551,6 +639,59 @@ export function ArchitecturePresentationWithLecturerOverrides(
       {...props}
       model={scenarioModel}
       lecturerOverrides={lecturerOverrides}
+      editable={props.editable}
+      onRegisterDraftSave={props.onRegisterDraftSave}
+      onRelationshipCreate={(from, to) => {
+        if (from === to || lecturerOverrides.createdRelationships?.some((edge) => edge.from === from && edge.to === to)) return;
+        updateOverrides((current) => ({
+          ...current,
+          createdRelationships: [
+            ...(current.createdRelationships ?? []),
+            {
+              id: `lecturer:${crypto.randomUUID()}`,
+              from,
+              to,
+              protocol: "LECTURER_RELATIONSHIP",
+              evidence: [],
+              uncertain: false,
+              properties: { label: "" },
+            },
+          ],
+        }));
+      }}
+      onRelationshipDelete={(id) => updateOverrides((current) => ({
+        ...current,
+        relationships: { ...current.relationships, [id]: { ...current.relationships[id], hidden: true } },
+      }))}
+      onRelationshipReverse={(id) => updateOverrides((current) => {
+        const existing = props.model.edges.find((edge) => edge.id === id) ?? current.createdRelationships?.find((edge) => edge.id === id);
+        const override = current.relationships[id] ?? {};
+        const from = override.from ?? existing?.from;
+        const to = override.to ?? existing?.to;
+        if (!from || !to) return current;
+        return { ...current, relationships: { ...current.relationships, [id]: { ...override, from: to, to: from } } };
+      })}
+      onRelationshipLabelChange={(id, label) => updateOverrides((current) => ({
+        ...current,
+        relationships: { ...current.relationships, [id]: { ...current.relationships[id], label } },
+      }))}
+      onRelationshipRouteChange={(id, route) => updateOverrides((current) => ({
+        ...current,
+        relationships: { ...current.relationships, [id]: { ...current.relationships[id], route } },
+      }))}
+      onRelationshipReconnect={(id, from, to) => updateOverrides((current) => ({
+        ...current,
+        relationships: { ...current.relationships, [id]: { ...current.relationships[id], from, to } },
+      }))}
+      onRelationshipUndo={undoOverrides}
+      onRelationshipRedo={redoOverrides}
+      canRelationshipUndo={historyRef.current.length > 0}
+      canRelationshipRedo={redoRef.current.length > 0}
+      relationshipRoutes={Object.fromEntries(
+        Object.entries(lecturerOverrides.relationships)
+          .filter(([, value]) => Array.isArray(value.route))
+          .map(([id, value]) => [id, value.route ?? []]),
+      )}
       scenarioEditing={props.scenarioEditing}
       onScenarioConnectionCreate={addScenarioRelationship}
       scenarioLayout={scenario.layout}

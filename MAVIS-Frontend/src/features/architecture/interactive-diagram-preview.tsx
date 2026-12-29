@@ -136,6 +136,7 @@ export function InteractiveDiagramPreview({
   onModelSelected,
   onCancel,
   submitDisabled = false,
+  onRegisterDraftSave,
 }: {
   workspaceId: string;
   mode?: "create" | "edit";
@@ -145,6 +146,7 @@ export function InteractiveDiagramPreview({
   onModelSelected?: (selection: { modelId: string; snapshotId: string; title: string }) => void;
   onCancel?: () => void;
   submitDisabled?: boolean;
+  onRegisterDraftSave?: ((save: () => Promise<void>) => void) | undefined;
 }) {
   const { t } = useLocale();
   const projects = useApiQuery("workspaceProjects", { workspaceId });
@@ -156,6 +158,7 @@ export function InteractiveDiagramPreview({
   const [repositoryDialogMode, setRepositoryDialogMode] = useState<"library" | "github" | "zip">(
     "library",
   );
+  const draftSaveRef = useRef<(() => Promise<void>) | null>(null);
   const publishedOnSelection = useRef(new Set<string>());
   const versions = useApiQuery("modelVersions", { projectId }, { enabled: Boolean(projectId) });
   const model = useApiQuery(
@@ -371,7 +374,14 @@ export function InteractiveDiagramPreview({
             <Button type="button" variant="ghost" onClick={onCancel}>
               {t("Cancel", "Hủy")}
             </Button>
-            <Button type="submit" disabled={submitDisabled}>
+            <Button
+              type="button"
+              disabled={submitDisabled}
+              onClick={async (event) => {
+                if (mode === "edit") await draftSaveRef.current?.();
+                event.currentTarget.form?.requestSubmit();
+              }}
+            >
               {mode === "edit"
                 ? t("Save changes", "Lưu thay đổi")
                 : t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")}
@@ -559,6 +569,11 @@ export function InteractiveDiagramPreview({
                 showLegend={mode === "edit"}
                 controlledKind={view === "GRAPH" ? undefined : view}
                 hideKindSelector
+                editable={mode === "edit" && view !== "GRAPH"}
+                onRegisterDraftSave={(save) => {
+                  draftSaveRef.current = save;
+                  onRegisterDraftSave?.(save);
+                }}
               />
             </div>
           </div>

@@ -7,7 +7,14 @@ import type { ArchitecturalModel } from "@/types/domain";
 export type LecturerArchitectureOverrides = {
   version: 1;
   elements: Record<string, { name?: string; description?: string; hidden?: boolean }>;
-  relationships: Record<string, { hidden?: boolean }>;
+  relationships: Record<string, {
+    hidden?: boolean;
+    from?: string;
+    to?: string;
+    label?: string;
+    route?: Array<{ x: number; y: number }>;
+  }>;
+  createdRelationships?: ArchitecturalModel["edges"];
 };
 
 export const LECTURER_ARCHITECTURE_OVERRIDES_VIEW = "lecturer-overrides";
@@ -16,6 +23,7 @@ export const emptyLecturerArchitectureOverrides = (): LecturerArchitectureOverri
   version: 1,
   elements: {},
   relationships: {},
+  createdRelationships: [],
 });
 
 export function parseLecturerArchitectureOverrides(
@@ -34,6 +42,9 @@ export function parseLecturerArchitectureOverrides(
       version: 1,
       elements: parsed.elements,
       relationships: parsed.relationships,
+      createdRelationships: Array.isArray(parsed.createdRelationships)
+        ? parsed.createdRelationships
+        : [],
     };
   } catch {
     return emptyLecturerArchitectureOverrides();
@@ -63,11 +74,27 @@ export function applyLecturerArchitectureOverrides(
         name: overrides.elements[element.id]?.name?.trim() || element.name,
         description: overrides.elements[element.id]?.description?.trim() || element.description,
       })),
-    edges: model.edges.filter(
-      (relationship) =>
-        !overrides.relationships[relationship.id]?.hidden &&
-        visibleElementIds.has(relationship.from) &&
-        visibleElementIds.has(relationship.to),
-    ),
+    edges: [
+      ...model.edges,
+      ...(overrides.createdRelationships ?? []),
+    ]
+      .map((relationship) => {
+        const override = overrides.relationships[relationship.id];
+        if (!override) return relationship;
+        return {
+          ...relationship,
+          ...(override.from ? { from: override.from } : {}),
+          ...(override.to ? { to: override.to } : {}),
+          ...(override.label !== undefined
+            ? { properties: { ...(relationship.properties ?? {}), label: override.label } }
+            : {}),
+        };
+      })
+      .filter(
+        (relationship) =>
+          !overrides.relationships[relationship.id]?.hidden &&
+          visibleElementIds.has(relationship.from) &&
+          visibleElementIds.has(relationship.to),
+      ),
   };
 }
