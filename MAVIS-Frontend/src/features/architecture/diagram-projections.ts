@@ -1350,7 +1350,7 @@ export function buildContextDiagramDrawioXml(
   );
   const legendY = maxBottomY + 48;
   const legendLines = [
-    "SYSTEM CONTEXT LEGEND (C4 LEVEL 1 — SYSTEM CONTEXT)",
+    "SYSTEM CONTEXT SYMBOLS (C4 LEVEL 1 — SYSTEM CONTEXT)",
     "• [Person] (Perimeter): Explicit actors with declared model relationships; roles are never inferred from controller or entity names.",
     "• Dashed security principal: inferred from a source access rule, not a confirmed human actor or observed interaction. Please verify the business role.",
     "• [Software System] (Center): Target software system treated as a black box (internal microservices, databases, and brokers are detailed in the C2 Container diagram).",

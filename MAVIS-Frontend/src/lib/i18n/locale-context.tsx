@@ -839,7 +839,7 @@ export const EXACT_VI_DICTIONARY: Record<string, string> = {
   Explore: "Khám phá",
   "Explore application architecture, service internals and deployment dependencies.":
     "Khám phá kiến trúc ứng dụng, cấu trúc nội bộ Service và phụ thuộc triển khai.",
-  "Explore cluster legend": "Khám phá chú giải cụm (Cluster)",
+  "Explore cluster symbols": "Khám phá biểu tượng cụm (Cluster)",
   "Explore model": "Khám phá mô hình",
   "Explore the architecture": "Khám phá kiến trúc",
   Export: "Xuất file",

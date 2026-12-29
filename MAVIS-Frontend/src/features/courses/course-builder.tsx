@@ -102,7 +102,7 @@ function InteractiveDiagramItemPreview({
   modelId: string;
   t: (en: string, vi: string) => string;
 }) {
-  const [view, setView] = useState<InteractiveDiagramPreviewKind>("CONTAINER");
+  const [view, setView] = useState<InteractiveDiagramPreviewKind>("CONTEXT");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const modelQuery = useApiQuery("model", { modelId }, { enabled: Boolean(modelId) });
 

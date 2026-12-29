@@ -872,12 +872,12 @@ export async function generateDrawio(
   const legendLines =
     doc.notation === "ARCHITECTURE_OVERVIEW"
       ? [
-          "ARCHITECTURE OVERVIEW LEGEND",
+          "ARCHITECTURE OVERVIEW SYMBOLS",
           "• Element Groups: Lists services, message channels, and data stores grouped by architectural tier.",
           "• Directed Edges (───►): Static source or deployment-declared dependencies (does not imply live runtime traffic).",
         ]
       : [
-          `NOTATION LEGEND (${doc.notation} · ${doc.level}) — ${nodes.length} elements · ${edges.length} relationships`,
+          `NOTATION SYMBOLS (${doc.notation} · ${doc.level}) — ${nodes.length} elements · ${edges.length} relationships`,
           "• Elements: Dashed frame = System / Container Boundary  |  Rectangle = Service / Component  |  Cylinder = Database  |  Pipe = Message Channel",
           "• Relationships: Solid arrow (───►) = Source-inferred dependency  |  Dashed arrow (- - ►) = Declared configuration (Compose / Deployment)",
           ...(typeof doc["scopeWarning"] === "string" && doc["scopeWarning"].trim()

@@ -1846,7 +1846,7 @@ function StandaloneInteractiveDiagramPanel({
   onToggleCompleted?: (() => void) | undefined;
   t: (en: string, vi: string) => string;
 }) {
-  const [view, setView] = useState<"CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH">("CONTAINER");
+  const [view, setView] = useState<"CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH">("CONTEXT");
   const [c3Service, setC3Service] = useState<string | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview");

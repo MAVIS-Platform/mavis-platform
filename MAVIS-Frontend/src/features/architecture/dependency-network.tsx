@@ -1166,7 +1166,7 @@ export function DependencyNetwork({
         {mode === "explore" && (
           <div
             className="flex flex-wrap items-center gap-x-3 gap-y-1"
-            aria-label="Explore cluster legend"
+            aria-label="Explore cluster symbols"
           >
             {clusterLegend.map((cluster) => (
               <span key={cluster.id} className="inline-flex items-center gap-1.5">

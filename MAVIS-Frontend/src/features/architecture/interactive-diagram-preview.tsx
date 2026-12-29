@@ -151,7 +151,7 @@ export function InteractiveDiagramPreview({
   const [projectId, setProjectId] = useState("");
   const [modelId, setModelId] = useState(initialModelId ?? "");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [view, setView] = useState<PreviewView>("CONTAINER");
+  const [view, setView] = useState<PreviewView>("CONTEXT");
   const [repositoryDialogOpen, setRepositoryDialogOpen] = useState(false);
   const [repositoryDialogMode, setRepositoryDialogMode] = useState<"library" | "github" | "zip">(
     "library",
@@ -252,7 +252,7 @@ export function InteractiveDiagramPreview({
     setProjectId("");
     setModelId("");
     setSelectedId(null);
-    setView("CONTAINER");
+    setView("CONTEXT");
   };
   useEffect(() => {
     if (!embedded || !onCancel) return;

@@ -16,7 +16,9 @@ export interface FloatingLegendEntry {
 
 export function FloatingSymbolLegend({
   entries,
-  defaultCollapsed = false,
+  // Keep the canvas unobstructed on first open. Users can expand the legend
+  // explicitly when they need the symbol descriptions.
+  defaultCollapsed = true,
   title,
   className = "",
 }: {
@@ -36,7 +38,7 @@ export function FloatingSymbolLegend({
   }, []);
 
   if (!entries.length) return null;
-  const resolvedTitle = title ?? t("Legend", "Chú giải");
+  const resolvedTitle = title ?? t("Symbol", "Biểu tượng");
 
   return (
     <section
@@ -51,7 +53,7 @@ export function FloatingSymbolLegend({
           className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:hover:bg-muted"
           aria-expanded={!collapsed}
           aria-controls={contentId}
-          aria-label={collapsed ? t("Expand legend", "Mở chú giải") : t("Collapse legend", "Thu gọn chú giải")}
+          aria-label={collapsed ? t("Expand symbol", "Mở biểu tượng") : t("Collapse symbol", "Thu gọn biểu tượng")}
           onClick={() => setCollapsed((value) => !value)}
         >
           <ChevronDown className={`size-4 transition-transform motion-reduce:transition-none ${collapsed ? "-rotate-90" : ""}`} aria-hidden="true" />
