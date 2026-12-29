@@ -32,12 +32,83 @@ export type EdgeRoutingMetrics = {
   averageRouteLength: number;
 };
 
+type Position = { x: number; y: number };
+
+const ROUTING_LABEL_WIDTH = 168;
+const ROUTING_LABEL_HEIGHT = 68;
+
 type Rect = RoutingNode;
 
 const DEFAULT_CLEARANCE = 24;
 const DEFAULT_LANE_SPACING = 26;
 const MAX_BLOCKING_OBSTACLES = 8;
 const EPSILON = 0.001;
+
+function overlaps(a: Position, b: Position) {
+  return Math.abs(a.x - b.x) < ROUTING_LABEL_WIDTH && Math.abs(a.y - b.y) < ROUTING_LABEL_HEIGHT;
+}
+
+function candidateOffsets() {
+  const offsets: Position[] = [{ x: 0, y: 0 }];
+  for (let radius = 1; radius <= 18; radius++) {
+    const distance = radius * 96;
+    offsets.push(
+      { x: distance, y: 0 },
+      { x: -distance, y: 0 },
+      { x: 0, y: distance },
+      { x: 0, y: -distance },
+      { x: distance, y: distance },
+      { x: -distance, y: distance },
+      { x: distance, y: -distance },
+      { x: -distance, y: -distance },
+    );
+  }
+  return offsets;
+}
+
+/**
+ * Preserve the current camera snapshot and place only newly revealed nodes.
+ * The reserved footprint includes the Cytoscape node label, not only the node
+ * body, so a filter/expand action cannot put a new label on top of an existing
+ * visible node.
+ */
+export function reconcileNetworkPositions(
+  model: { elements: ReadonlyArray<{ id: string }> },
+  saved: ReadonlyMap<string, Position> | undefined,
+  fallback: ReadonlyMap<string, Position>,
+) {
+  const positions = new Map<string, Position>();
+  const occupied: Position[] = [];
+
+  for (const node of model.elements) {
+    const savedPosition = saved?.get(`node:${node.id}`) ?? saved?.get(node.id);
+    if (!savedPosition || !Number.isFinite(savedPosition.x) || !Number.isFinite(savedPosition.y)) {
+      continue;
+    }
+    positions.set(node.id, { x: savedPosition.x, y: savedPosition.y });
+    occupied.push({ x: savedPosition.x, y: savedPosition.y });
+  }
+
+  const offsets = candidateOffsets();
+  for (const node of model.elements) {
+    if (positions.has(node.id)) continue;
+    const base = fallback.get(node.id) ?? { x: positions.size * 220, y: 0 };
+    const candidate = offsets.find((offset) => {
+      const point = { x: base.x + offset.x, y: base.y + offset.y };
+      return occupied.every((other) => !overlaps(point, other));
+    });
+    const point = candidate
+      ? { x: base.x + candidate.x, y: base.y + candidate.y }
+      : {
+          x: base.x + (positions.size % 8) * 220,
+          y: base.y + Math.floor(positions.size / 8) * 120,
+        };
+    positions.set(node.id, point);
+    occupied.push(point);
+  }
+
+  return positions;
+}
 
 function center(node: RoutingNode): RoutingPoint {
   return { x: node.x, y: node.y };

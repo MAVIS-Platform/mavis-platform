@@ -15,9 +15,31 @@ function load(relative) {
   return module.exports;
 }
 
-const { routeNetworkEdges, routeMetrics } = load(
+const { reconcileNetworkPositions, routeNetworkEdges, routeMetrics } = load(
   "src/features/architecture/network-edge-routing.ts",
 );
+
+test("preserves saved visible positions and places newly revealed nodes safely", () => {
+  const saved = new Map([
+    ["node:existing", { x: 0, y: 0 }],
+    ["node:other", { x: 300, y: 0 }],
+  ]);
+  const positions = reconcileNetworkPositions(
+    { elements: [{ id: "existing" }, { id: "other" }, { id: "revealed" }] },
+    saved,
+    new Map([
+      ["existing", { x: 0, y: 0 }],
+      ["other", { x: 300, y: 0 }],
+      ["revealed", { x: 0, y: 0 }],
+    ]),
+  );
+  assert.deepEqual(positions.get("existing"), { x: 0, y: 0 });
+  assert.deepEqual(positions.get("other"), { x: 300, y: 0 });
+  assert.notDeepEqual(positions.get("revealed"), { x: 0, y: 0 });
+  assert.ok(
+    Math.abs(positions.get("revealed").x) >= 168 || Math.abs(positions.get("revealed").y) >= 68,
+  );
+});
 
 test("routes around an unrelated node and reports obstacle avoidance", () => {
   const routes = routeNetworkEdges(
