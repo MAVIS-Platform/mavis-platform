@@ -278,7 +278,7 @@ export function ArchitecturePresentation({
               : "min-w-0"
           }
         >
-          {mode === "graph" && !selectedId && !connection && (
+          {mode === "graph" && !selectedId && !connection && !guidedStatic && (
             <div className="mb-2 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-muted-foreground">
               <p className="text-xs text-foreground">
                 Click any Service node on the graph to open the Component Inspection Drawer (source

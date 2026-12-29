@@ -556,7 +556,7 @@ export function InteractiveDiagramPreview({
                 mode={view === "GRAPH" ? "graph" : "diagram"}
                 guidedStatic
                 showPresentationOptions={false}
-                showLegend={false}
+                showLegend={mode === "edit"}
                 controlledKind={view === "GRAPH" ? undefined : view}
                 hideKindSelector
               />

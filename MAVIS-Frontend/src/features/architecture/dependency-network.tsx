@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ArchitecturalModel } from "@/types/domain";
 import { Button } from "@/components/ui/button";
+import * as Popover from "@radix-ui/react-popover";
 import { DiagramViewportToolbar } from "./diagram-viewport-toolbar";
 import { FloatingSymbolLegend, type FloatingLegendEntry } from "./floating-symbol-legend";
 import { Pagination, SelectField } from "@/components/shared/forms";
@@ -131,7 +132,7 @@ export function DependencyNetwork({
   const hiddenCategories = controlledHiddenCategories ?? internalHiddenCategories;
   const changeHiddenCategories = onHiddenCategoriesChange ?? setInternalHiddenCategories;
   const [query, setQuery] = useState("");
-  const [dockToolsOpen, setDockToolsOpen] = useState(false);
+  const [graphControlsOpen, setGraphControlsOpen] = useState(false);
   const [mode, setMode] = useState<NetworkMode>("analysis");
   const currentMode = useRef(mode);
   currentMode.current = mode;
@@ -723,8 +724,8 @@ export function DependencyNetwork({
         overlayFullscreen
           ? "fixed inset-0 z-[120] flex h-screen w-screen flex-col overflow-hidden bg-background"
           : fillHeight || fullscreen
-            ? "flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card [&>details]:shrink-0 [&>details]:max-h-40 [&>details]:overflow-y-auto"
-            : "min-w-0 overflow-hidden rounded-xl border bg-card"
+            ? "relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-card"
+            : "relative min-w-0 overflow-hidden rounded-xl border bg-card"
       }
       aria-label="Dependency graph"
     >
@@ -755,7 +756,7 @@ export function DependencyNetwork({
             </Button>
           </div>
         )}
-        <label className="mr-auto text-sm">
+        <label className={`${fillHeight ? "ml-auto" : "mr-auto"} text-sm`}>
           <span className="sr-only">Search graph</span>
           <input
             aria-label="Search graph"
@@ -817,17 +818,122 @@ export function DependencyNetwork({
             </div>
           }
         />}
-        {fillHeight && (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            aria-pressed={dockToolsOpen}
-            onClick={() => setDockToolsOpen(!dockToolsOpen)}
+        <Popover.Root open={graphControlsOpen} onOpenChange={setGraphControlsOpen}>
+          <Popover.Trigger asChild>
+            <Button type="button" size="sm" variant="outline" aria-expanded={graphControlsOpen}>
+              Graph controls
+            </Button>
+          </Popover.Trigger>
+          <Popover.Content
+            align="end"
+            sideOffset={8}
+            className="z-50 w-[min(360px,calc(100vw-24px))] rounded-xl border bg-popover p-4 text-sm text-popover-foreground shadow-xl outline-none"
           >
-            Graph controls
-          </Button>
-        )}
+            <div className="flex items-center justify-between gap-3">
+              <p className="font-semibold">Graph controls</p>
+              <Popover.Close asChild>
+                <Button type="button" variant="ghost" size="sm" aria-label="Close graph controls">
+                  ×
+                </Button>
+              </Popover.Close>
+            </div>
+            <section className="mt-3 border-t pt-3" aria-labelledby="graph-visibility-heading">
+              <h3 id="graph-visibility-heading" className="font-semibold">
+                Visibility
+              </h3>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {graphCategories
+                  .filter(
+                    (category) =>
+                      category.id !== "unknown" ||
+                      baseProjection.model.elements.some(
+                        (node) => graphCategory(node.elementType) === "unknown",
+                      ),
+                  )
+                  .map((category) => {
+                    const visible = !hiddenCategories.includes(category.id);
+                    return (
+                      <button
+                        key={category.id}
+                        type="button"
+                        aria-pressed={visible}
+                        onClick={() => {
+                          setElementPage(1);
+                          changeHiddenCategories(
+                            hiddenCategories.includes(category.id)
+                              ? hiddenCategories.filter((id) => id !== category.id)
+                              : [...hiddenCategories, category.id],
+                          );
+                        }}
+                        className={`rounded-md border px-2 py-1.5 text-xs ${visible ? "border-primary/40 bg-primary/10" : "border-border text-muted-foreground line-through"}`}
+                      >
+                        {category.label}
+                      </button>
+                    );
+                  })}
+              </div>
+            </section>
+            <section className="mt-3 border-t pt-3" aria-labelledby="graph-options-heading">
+              <h3 id="graph-options-heading" className="font-semibold">
+                Graph options
+              </h3>
+              {showPresentationOptions && (
+                <SelectField
+                  label="Relationship origin"
+                  value={origin}
+                  onChange={(value) => changeOrigin(value as typeof origin)}
+                  options={[
+                    { value: "all", label: "All relationships" },
+                    { value: "source", label: "Source and configuration" },
+                    { value: "deployment", label: "Deployment dependencies" },
+                    { value: "runtime", label: "Runtime observations" },
+                  ]}
+                />
+              )}
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={toggleExpanded}>
+                {expanded ? "Collapse service internals" : "Expand service internals"}
+              </Button>
+            </section>
+            <details className="mt-3 border-t pt-3">
+              <summary className="cursor-pointer font-semibold">Elements explorer</summary>
+              <div className="mt-3 max-h-64 space-y-2 overflow-auto">
+                {matchingNodes.slice((page - 1) * 30, page * 30).map((node) => (
+                  <button
+                    key={node.id}
+                    type="button"
+                    data-no-translate="true"
+                    className="block w-full rounded px-2 py-1 text-left hover:bg-muted focus-visible:outline"
+                    aria-label={`Select ${node.name}`}
+                    aria-pressed={selectedId === node.id}
+                    onClick={() => onSelect(selectedId === node.id ? null : node.id)}
+                  >
+                    {node.name} · {node.elementType}
+                  </button>
+                ))}
+                {connections.slice((page - 1) * 50, page * 50).map((connection) => (
+                  <button
+                    key={connection.key}
+                    type="button"
+                    className="block w-full rounded px-2 py-1 text-left hover:bg-muted focus-visible:outline"
+                    aria-label={`Inspect connection ${byId.get(connection.elementIds[0])?.name} and ${byId.get(connection.elementIds[1])?.name}`}
+                    aria-pressed={
+                      selectedConnectionKey === connection.key ||
+                      connection.relationshipIds.includes(selectedId ?? "")
+                    }
+                    onClick={() => inspectConnection(connection)}
+                  >
+                    {byId.get(connection.elementIds[0])?.name} — {" "}
+                    {byId.get(connection.elementIds[1])?.name} · {connection.relationshipIds.length}{" "}
+                    relationship(s)
+                  </button>
+                ))}
+              </div>
+              {pageCount > 1 && (
+                <Pagination page={page} pageCount={pageCount} onPageChange={setElementPage} />
+              )}
+            </details>
+          </Popover.Content>
+        </Popover.Root>
       </div>
       {runtimeEdgeCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-600/30 bg-emerald-50 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-950/30 dark:text-emerald-200">
@@ -870,10 +976,7 @@ export function DependencyNetwork({
         hiddenCategories.length > 0 ||
         query.trim() !== "" ||
         nodes.length > 300) && (
-        <div
-          hidden={fillHeight && !dockToolsOpen}
-          className={`${fillHeight && !dockToolsOpen ? "!hidden" : ""} flex flex-wrap items-center gap-x-4 gap-y-1 border-b bg-muted/30 px-3 py-2 text-xs text-muted-foreground`}
-        >
+        <div className="pointer-events-none absolute bottom-16 left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-x-4 gap-y-1 rounded-lg border bg-background/90 px-3 py-1.5 text-center text-xs text-muted-foreground shadow-sm backdrop-blur">
           {relationshipScopeCount > 0 && (
             <span>
               {t(
@@ -915,81 +1018,12 @@ export function DependencyNetwork({
           )}
         </div>
       )}
-      <>
-        <details hidden={fillHeight && !dockToolsOpen} className="border-b p-3 text-sm">
-          <summary className="cursor-pointer">Graph elements (keyboard navigation)</summary>
-          <div className="mt-3 max-h-64 space-y-2 overflow-auto">
-            {matchingNodes.slice((page - 1) * 30, page * 30).map((node) => (
-              <button
-                key={node.id}
-                type="button"
-                data-no-translate="true"
-                className="block rounded px-2 py-1 text-left hover:bg-muted focus-visible:outline"
-                aria-label={`Select ${node.name}`}
-                aria-pressed={selectedId === node.id}
-                onClick={() => onSelect(selectedId === node.id ? null : node.id)}
-              >
-                {node.name} · {node.elementType}
-              </button>
-            ))}
-            {connections.slice((page - 1) * 50, page * 50).map((connection) => (
-              <button
-                key={connection.key}
-                type="button"
-                className="block rounded px-2 py-1 text-left hover:bg-muted focus-visible:outline"
-                aria-label={`Inspect connection ${byId.get(connection.elementIds[0])?.name} and ${byId.get(connection.elementIds[1])?.name}`}
-                aria-pressed={
-                  selectedConnectionKey === connection.key ||
-                  connection.relationshipIds.includes(selectedId ?? "")
-                }
-                onClick={() => inspectConnection(connection)}
-              >
-                {byId.get(connection.elementIds[0])?.name} —{" "}
-                {byId.get(connection.elementIds[1])?.name} · {connection.relationshipIds.length}{" "}
-                relationship(s)
-              </button>
-            ))}
-          </div>
-          {pageCount > 1 && (
-            <Pagination page={page} pageCount={pageCount} onPageChange={setElementPage} />
-          )}
-        </details>
-        <details hidden={fillHeight && !dockToolsOpen} className="border-b p-3 text-sm">
-          <summary className="cursor-pointer">Graph options</summary>
-          <div className="mt-3 flex flex-wrap items-end gap-3">
-            {showPresentationOptions && (
-              <SelectField
-                label="Relationship origin"
-                value={origin}
-                onChange={(v) => {
-                  changeOrigin(v as typeof origin);
-                }}
-                options={[
-                  { value: "all", label: "All relationships" },
-                  { value: "source", label: "Source and configuration" },
-                  { value: "deployment", label: "Deployment dependencies" },
-                  { value: "runtime", label: "Runtime observations" },
-                ]}
-              />
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                toggleExpanded();
-              }}
-            >
-              {expanded ? "Collapse service internals" : "Expand service internals"}
-            </Button>
-          </div>
-        </details>
-      </>
       <div className={fillHeight || isFullscreenView ? "relative min-h-24 flex-1" : "relative"}>
         <div
           ref={viewport}
           role="region"
           aria-label="Service dependency network"
-          aria-description="Drag nodes or background (or right-click drag to pan). Scroll or right-click to zoom. Use Graph elements above to inspect nodes and relationships with the keyboard."
+          aria-description="Drag nodes or background (or right-click drag to pan). Scroll or right-click to zoom. Use Graph controls to inspect nodes and relationships with the keyboard."
           tabIndex={0}
           className={`relative ${fillHeight || isFullscreenView ? "h-full min-h-24" : "h-[620px]"} touch-none select-none overflow-hidden ${mode === "explore" ? "bg-[#080b16] text-slate-200" : "bg-background text-foreground"}`}
           data-tour="graph-canvas"
@@ -1118,6 +1152,12 @@ export function DependencyNetwork({
               helpAriaLabel="Graph help"
               helpTourTrigger="graph-help"
               onToggleFullscreen={() => setOverlayFullscreen((prev) => !prev)}
+              guideFooter={
+                <p className="mt-3 border-t pt-3 text-xs leading-relaxed text-muted-foreground">
+                  Click a Service node to inspect source files, dependencies and evaluation
+                  warnings. Click an edge to inspect its code and configuration evidence.
+                </p>
+              }
             />
           </div>
         )}

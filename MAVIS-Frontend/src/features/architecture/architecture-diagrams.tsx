@@ -376,14 +376,14 @@ export function ArchitectureDiagrams({
   return (
     <section
       aria-label="Architecture diagrams"
-      className={guidedStatic ? "flex h-full min-h-0 min-w-0 flex-col" : "min-w-0 space-y-2.5"}
+      className={guidedStatic ? "relative flex h-full min-h-0 min-w-0 flex-col" : "min-w-0 space-y-2.5"}
     >
       {(!hideKindSelector || showServiceSelect || showServiceScopeSelect) && (
         <div
           data-tour="diagram-type-bar"
           className={
             guidedStatic
-              ? "flex flex-wrap items-end gap-3 border-b border-border/60 bg-background/90 px-3 py-2 backdrop-blur"
+              ? "absolute right-4 top-4 z-20 flex w-[min(320px,calc(100%-2rem))] flex-wrap items-end gap-3 rounded-lg border border-border/60 bg-background/95 p-3 shadow-lg backdrop-blur"
               : "flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3"
           }
         >
