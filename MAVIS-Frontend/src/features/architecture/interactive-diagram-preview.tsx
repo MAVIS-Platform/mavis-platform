@@ -247,6 +247,13 @@ export function InteractiveDiagramPreview({
     setRepositoryDialogMode(mode);
     setRepositoryDialogOpen(true);
   };
+  const returnToRepositorySelection = () => {
+    setRepositoryDialogOpen(false);
+    setProjectId("");
+    setModelId("");
+    setSelectedId(null);
+    setView("CONTAINER");
+  };
   useEffect(() => {
     if (!embedded || !onCancel) return;
     const handleEscape = (event: KeyboardEvent) => {
@@ -332,13 +339,13 @@ export function InteractiveDiagramPreview({
 
       <header className="flex h-16 flex-none items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-3">
-          {mode === "create" ? (
+          {mode === "create" && modelId ? (
             <button
               type="button"
-              onClick={() => openRepositoryPicker("github")}
+              onClick={returnToRepositorySelection}
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              aria-label={t("Back to repository import", "Quay lại nhập repository")}
-              title={t("Back to repository import", "Quay lại nhập repository")}
+              aria-label={t("Back to Course Builder", "Quay lại Course Builder")}
+              title={t("Back to Course Builder", "Quay lại Course Builder")}
             >
               <ArrowLeft className="size-4" />
               <span>{t("Course Builder", "Course Builder")}</span>
