@@ -736,6 +736,7 @@ export function DependencyNetwork({
             className="flex gap-1 rounded-lg border p-1"
           >
             <Button
+              type="button"
               size="sm"
               variant={mode === "analysis" ? "secondary" : "ghost"}
               aria-pressed={mode === "analysis"}
@@ -744,6 +745,7 @@ export function DependencyNetwork({
               Analysis
             </Button>
             <Button
+              type="button"
               size="sm"
               variant={mode === "explore" ? "secondary" : "ghost"}
               aria-pressed={mode === "explore"}
@@ -767,7 +769,7 @@ export function DependencyNetwork({
           />
         </label>
         {highlightIds.length > 0 && (
-          <Button variant="outline" size="sm" onClick={onClearHighlight}>
+          <Button type="button" variant="outline" size="sm" onClick={onClearHighlight}>
             Return to selection
           </Button>
         )}
@@ -817,6 +819,7 @@ export function DependencyNetwork({
         />}
         {fillHeight && (
           <Button
+            type="button"
             size="sm"
             variant="outline"
             aria-pressed={dockToolsOpen}
@@ -970,6 +973,7 @@ export function DependencyNetwork({
               />
             )}
             <Button
+              type="button"
               variant="outline"
               onClick={() => {
                 toggleExpanded();
