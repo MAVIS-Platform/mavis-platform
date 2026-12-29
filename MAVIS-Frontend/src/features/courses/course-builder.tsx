@@ -1299,6 +1299,7 @@ function AddContentDialog({
               <InteractiveDiagramPreview
                 embedded
                 workspaceId={workspaceId}
+                mode={mode}
                 {...(mode === "edit" && draft.referenceModelId
                   ? { initialModelId: draft.referenceModelId }
                   : {})}
