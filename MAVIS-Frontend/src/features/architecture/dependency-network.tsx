@@ -14,9 +14,10 @@ import {
   graphCategory,
   type GraphCategory,
 } from "./graph-projection";
-import cytoscape, { type Core } from "cytoscape";
+import cytoscape, { type Core, type EdgeSingular } from "cytoscape";
 import { networkConnections, type NetworkConnection } from "./network-connections";
 import { networkElements, networkFocus } from "./cytoscape-network";
+import { routeNetworkEdges } from "./network-edge-routing";
 import { networkPositions } from "./network-layout";
 import { startNetworkPulse } from "./network-pulse";
 import { exploreAppearance, exploreClusters } from "./explore-layout";
@@ -137,6 +138,7 @@ export function DependencyNetwork({
   const currentMode = useRef(mode);
   currentMode.current = mode;
   const cameraSnapshots = useRef(new Map<NetworkMode, NetworkSnapshot>());
+  const edgeRoutingCache = useRef(new Map<string, ReturnType<typeof routeNetworkEdges>>());
   const scenarioLayoutRef = useRef<Record<string, { x: number; y: number }>>({});
   scenarioLayoutRef.current = scenarioLayout ?? {};
   const [fullscreen, setFullscreen] = useState(false);
@@ -306,19 +308,70 @@ export function DependencyNetwork({
           container.clientWidth / Math.max(1, container.clientHeight),
         )
       : new Map<string, { x: number; y: number }>();
+    const positionedElements = elements.map((element) => {
+      if (element.group !== "nodes") return element;
+      const sourceId = String(element.data["sourceId"] ?? "");
+      return {
+        ...element,
+        position:
+          scenarioLayoutRef.current[sourceId] ??
+          saved?.positions.get(String(element.data["id"] ?? "")) ??
+          positions.get(sourceId)!,
+      };
+    });
+    const positionedNodes = positionedElements.filter(
+      (element) => element.group === "nodes" && element.position,
+    );
+    const routingNodes = positionedNodes.map((element) => {
+      const size = Number(element.data["size"] ?? 46);
+      return {
+        id: String(element.data["sourceId"] ?? ""),
+        x: element.position!.x,
+        y: element.position!.y,
+        // Include the rendered label footprint as an obstacle, not just the
+        // circular node body. This prevents routes from crossing node labels.
+        width: Math.max(size, 168),
+        height: Math.max(size, 32),
+      };
+    });
+    const routingEdges = positionedElements
+      .filter((element) => element.group === "edges")
+      .map((element) => ({
+        id: String(element.data["id"] ?? ""),
+        source: String(element.data["source"] ?? "").replace(/^node:/, ""),
+        target: String(element.data["target"] ?? "").replace(/^node:/, ""),
+      }));
+    const routingKey = [
+      currentMode.current,
+      routingNodes
+        .map(
+          (node) =>
+            `${node.id}:${node.x.toFixed(1)},${node.y.toFixed(1)},${node.width}x${node.height}`,
+        )
+        .join(";"),
+      routingEdges.map((edge) => `${edge.id}:${edge.source}>${edge.target}`).join(";"),
+    ].join("|");
+    const routes =
+      edgeRoutingCache.current.get(routingKey) ?? routeNetworkEdges(routingNodes, routingEdges);
+    edgeRoutingCache.current.set(routingKey, routes);
+    const routedElements = positionedElements.map((element) => {
+      if (element.group !== "edges") return element;
+      const route = routes.get(String(element.data["id"] ?? ""));
+      return route
+        ? {
+            ...element,
+            data: {
+              ...element.data,
+              routeCurveStyle: route.curveStyle,
+              routeSegmentWeights: route.segmentWeights,
+              routeSegmentDistances: route.segmentDistances,
+            },
+          }
+        : element;
+    });
     const cy = cytoscape({
       container,
-      elements: elements.map((element) =>
-        element.group === "nodes"
-          ? {
-              ...element,
-              position:
-                scenarioLayoutRef.current[String(element.data["sourceId"] ?? "")] ??
-                saved?.positions.get(element.data["id"] ?? "") ??
-                positions.get(element.data["sourceId"])!,
-            }
-          : element,
-      ),
+      elements: routedElements,
       minZoom: 0.05,
       maxZoom: 5,
       userZoomingEnabled: false,
@@ -367,7 +420,10 @@ export function DependencyNetwork({
           style: {
             width: guidedStatic ? 1.8 : 1.5,
             "curve-style": (edge) =>
-              guidedStatic || edge.data("source") === edge.data("target") ? "bezier" : "straight",
+              edge.data("routeCurveStyle") ??
+              (guidedStatic || edge.data("source") === edge.data("target") ? "bezier" : "straight"),
+            "segment-weights": (edge: EdgeSingular) => edge.data("routeSegmentWeights") ?? [0.5],
+            "segment-distances": (edge: EdgeSingular) => edge.data("routeSegmentDistances") ?? [0],
             "control-point-step-size": 45,
             "line-color": "data(color)",
             "target-arrow-color": "data(color)",
@@ -427,7 +483,11 @@ export function DependencyNetwork({
                 selector:
                   "edge.directed-static, edge.directed-static.explore, edge.directed-static.explore.focused, edge.directed-static.explore.hover-neighbor",
                 style: {
-                  "curve-style": "bezier" as const,
+                  "curve-style": "round-segments" as const,
+                  "segment-weights": (edge: EdgeSingular) =>
+                    edge.data("routeSegmentWeights") ?? [0.5],
+                  "segment-distances": (edge: EdgeSingular) =>
+                    edge.data("routeSegmentDistances") ?? [0],
                   "target-arrow-shape": "triangle" as const,
                   "arrow-scale": 0.9,
                   "target-arrow-color": "data(color)",
@@ -775,48 +835,48 @@ export function DependencyNetwork({
           </Button>
         )}
         {!guidedStatic && <DiagramViewportToolbar
-          onZoomIn={() => zoom(1.2)}
-          onZoomOut={() => zoom(1 / 1.2)}
-          onFit={fitGraph}
-          fullscreen={isFullscreenView}
-          zoomInAriaLabel="Zoom graph in"
-          zoomOutAriaLabel="Zoom graph out"
-          fitAriaLabel="Fit graph"
-          helpAriaLabel="Graph help"
-          helpTourTrigger="graph-help"
-          onToggleFullscreen={() => setOverlayFullscreen((prev) => !prev)}
-          guideFooter={
-            <div className="mt-3 border-t pt-3 text-xs leading-relaxed">
-              <p className="font-semibold">
-                {mode === "explore" ? "Explore mode" : "Analysis mode"}
-              </p>
-              {mode === "explore" ? (
-                <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
-                  <li>
+            onZoomIn={() => zoom(1.2)}
+            onZoomOut={() => zoom(1 / 1.2)}
+            onFit={fitGraph}
+            fullscreen={isFullscreenView}
+            zoomInAriaLabel="Zoom graph in"
+            zoomOutAriaLabel="Zoom graph out"
+            fitAriaLabel="Fit graph"
+            helpAriaLabel="Graph help"
+            helpTourTrigger="graph-help"
+            onToggleFullscreen={() => setOverlayFullscreen((prev) => !prev)}
+            guideFooter={
+              <div className="mt-3 border-t pt-3 text-xs leading-relaxed">
+                <p className="font-semibold">
+                  {mode === "explore" ? "Explore mode" : "Analysis mode"}
+                </p>
+                {mode === "explore" ? (
+                  <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
+                    <li>
                     Node size reflects relationship connectivity before line grouping, not traffic.
-                  </li>
-                  <li>
+                    </li>
+                    <li>
                     Color groups connected service clusters; gray means unclassified or unconnected.
                     Grouping does not establish ownership.
-                  </li>
-                  <li>
-                    Hover, select, search or zoom in to reveal labels. Hover or select to reveal
-                    direction arrows.
-                  </li>
-                  <li>
+                    </li>
+                    <li>
+                      Hover, select, search or zoom in to reveal labels. Hover or select to reveal
+                      direction arrows.
+                    </li>
+                    <li>
                     Select a node to light up its connections. This pulse is a selection effect, not
                     live traffic.
-                  </li>
-                </ul>
-              ) : (
-                <p className="mt-2 text-muted-foreground">
-                  Colors and badges identify element types. A plain line groups recorded
-                  relationships; select a line for its original directions, types, sources and
-                  evidence.
-                </p>
-              )}
-            </div>
-          }
+                    </li>
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-muted-foreground">
+                    Colors and badges identify element types. A plain line groups recorded
+                    relationships; select a line for its original directions, types, sources and
+                    evidence.
+                  </p>
+                )}
+              </div>
+            }
         />}
         <Popover.Root open={graphControlsOpen} onOpenChange={setGraphControlsOpen}>
           <Popover.Trigger asChild>
@@ -922,7 +982,7 @@ export function DependencyNetwork({
                     }
                     onClick={() => inspectConnection(connection)}
                   >
-                    {byId.get(connection.elementIds[0])?.name} — {" "}
+                    {byId.get(connection.elementIds[0])?.name} —{" "}
                     {byId.get(connection.elementIds[1])?.name} · {connection.relationshipIds.length}{" "}
                     relationship(s)
                   </button>
@@ -1163,75 +1223,75 @@ export function DependencyNetwork({
         )}
       </div>
       {!guidedStatic && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
-        {mode === "explore" && (
-          <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-1"
-            aria-label="Explore cluster legend"
-          >
-            {clusterLegend.map((cluster) => (
-              <span key={cluster.id} className="inline-flex items-center gap-1.5">
-                <span
-                  className="inline-block size-2.5 rounded-full"
-                  style={{ background: cluster.color }}
-                />
-                {cluster.name}
-              </span>
-            ))}
-          </div>
-        )}
-        <div
-          className="flex flex-wrap items-center gap-1"
-          role="group"
-          aria-label="Visible element types"
-        >
-          {graphCategories
-            .filter(
-              (category) =>
-                category.id !== "unknown" ||
-                baseProjection.model.elements.some(
-                  (node) => graphCategory(node.elementType) === "unknown",
-                ),
-            )
-            .map((category) => {
-              const visible = !hiddenCategories.includes(category.id);
-              return (
-                <button
-                  key={category.id}
-                  type="button"
-                  aria-pressed={visible}
-                  title={`${visible ? "Hide" : "Show"} ${category.label}`}
-                  onClick={() => {
-                    setElementPage(1);
-                    changeHiddenCategories(
-                      hiddenCategories.includes(category.id)
-                        ? hiddenCategories.filter((id) => id !== category.id)
-                        : [...hiddenCategories, category.id],
-                    );
-                  }}
-                  className={`inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2 py-1 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${visible ? "border-transparent text-foreground" : "border-border text-muted-foreground line-through opacity-60"}`}
-                >
+          {mode === "explore" && (
+            <div
+              className="flex flex-wrap items-center gap-x-3 gap-y-1"
+              aria-label="Explore cluster legend"
+            >
+              {clusterLegend.map((cluster) => (
+                <span key={cluster.id} className="inline-flex items-center gap-1.5">
                   <span
-                    style={{ background: category.color }}
                     className="inline-block size-2.5 rounded-full"
+                    style={{ background: cluster.color }}
                   />
-                  {category.label}
-                </button>
-              );
-            })}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
-          <span>
-            {guidedStatic
-              ? t(
-                  "Directed arrows & protocol labels · click a node or edge for 3E evidence",
-                  "Mũi tên có hướng & nhãn giao thức · nhấp vào phần tử hoặc kết nối để xem bằng chứng 3E",
-                )
-              : t(
-                  "One plain line per pair · select for direction, source & evidence",
-                  "Một đường nối cho mỗi cặp · chọn để xem hướng, mã nguồn & bằng chứng",
-                )}
-          </span>
-        </div>
+                  {cluster.name}
+                </span>
+              ))}
+            </div>
+          )}
+          <div
+            className="flex flex-wrap items-center gap-1"
+            role="group"
+            aria-label="Visible element types"
+          >
+            {graphCategories
+              .filter(
+                (category) =>
+                  category.id !== "unknown" ||
+                  baseProjection.model.elements.some(
+                    (node) => graphCategory(node.elementType) === "unknown",
+                  ),
+              )
+              .map((category) => {
+                const visible = !hiddenCategories.includes(category.id);
+                return (
+                  <button
+                    key={category.id}
+                    type="button"
+                    aria-pressed={visible}
+                    title={`${visible ? "Hide" : "Show"} ${category.label}`}
+                    onClick={() => {
+                      setElementPage(1);
+                      changeHiddenCategories(
+                        hiddenCategories.includes(category.id)
+                          ? hiddenCategories.filter((id) => id !== category.id)
+                          : [...hiddenCategories, category.id],
+                      );
+                    }}
+                    className={`inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2 py-1 transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${visible ? "border-transparent text-foreground" : "border-border text-muted-foreground line-through opacity-60"}`}
+                  >
+                    <span
+                      style={{ background: category.color }}
+                      className="inline-block size-2.5 rounded-full"
+                    />
+                    {category.label}
+                  </button>
+                );
+              })}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]">
+            <span>
+              {guidedStatic
+                ? t(
+                    "Directed arrows & protocol labels · click a node or edge for 3E evidence",
+                    "Mũi tên có hướng & nhãn giao thức · nhấp vào phần tử hoặc kết nối để xem bằng chứng 3E",
+                  )
+                : t(
+                    "One plain line per pair · select for direction, source & evidence",
+                    "Một đường nối cho mỗi cặp · chọn để xem hướng, mã nguồn & bằng chứng",
+                  )}
+            </span>
+          </div>
       </div>}
     </section>
   );
