@@ -17,7 +17,7 @@ import {
 import cytoscape, { type Core, type EdgeSingular } from "cytoscape";
 import { networkConnections, type NetworkConnection } from "./network-connections";
 import { networkElements, networkFocus } from "./cytoscape-network";
-import { reconcileNetworkPositions, routeNetworkEdges } from "./network-edge-routing";
+import { routeNetworkEdges } from "./network-edge-routing";
 import { networkPositions } from "./network-layout";
 import { startNetworkPulse } from "./network-pulse";
 import { exploreAppearance, exploreClusters } from "./explore-layout";
@@ -28,9 +28,6 @@ import {
   type NetworkMode,
   type NetworkSnapshot,
 } from "./network-presentation";
-
-const GRAPH_FIT_PADDING = 88;
-const MAX_EDGE_ROUTING_CACHE_ENTRIES = 32;
 
 function isDarkThemeActive(): boolean {
   return (
@@ -155,7 +152,7 @@ export function DependencyNetwork({
       );
       requestAnimationFrame(() => {
         graph.current?.resize();
-        graph.current?.fit(undefined, GRAPH_FIT_PADDING);
+        graph.current?.fit(undefined, 28);
       });
     };
     update();
@@ -178,7 +175,7 @@ export function DependencyNetwork({
     if (!overlayFullscreen) return;
     requestAnimationFrame(() => {
       graph.current?.resize();
-      graph.current?.fit(undefined, GRAPH_FIT_PADDING);
+      graph.current?.fit(undefined, 28);
     });
   }, [overlayFullscreen]);
   const { t } = useLocale();
@@ -284,7 +281,7 @@ export function DependencyNetwork({
           preview: <span className="size-3 rounded-full" style={{ background: category.color }} />,
         };
       }),
-    [changeHiddenCategories, hiddenCategories],
+    [hiddenCategories],
   );
 
   function zoom(factor: number) {
@@ -296,7 +293,7 @@ export function DependencyNetwork({
     });
   }
   function fitGraph() {
-    graph.current?.fit(undefined, GRAPH_FIT_PADDING);
+    graph.current?.fit(undefined, 28);
   }
 
   useEffect(() => {
@@ -304,21 +301,13 @@ export function DependencyNetwork({
     if (!container || !active) return;
     const snapshots = cameraSnapshots.current;
     const saved = snapshots.get(currentMode.current);
-    const needsPositions = nodes.some((node) => {
-      const position = saved?.positions.get(`node:${node.id}`);
-      return !position || !Number.isFinite(position.x) || !Number.isFinite(position.y);
-    });
-    const fallbackPositions = needsPositions
+    const needsPositions = nodes.some((node) => !saved?.positions.has(`node:${node.id}`));
+    const positions = needsPositions
       ? networkPositions(
           projection.model,
           container.clientWidth / Math.max(1, container.clientHeight),
         )
       : new Map<string, { x: number; y: number }>();
-    const positions = reconcileNetworkPositions(
-      projection.model,
-      saved?.positions,
-      fallbackPositions,
-    );
     const positionedElements = elements.map((element) => {
       if (element.group !== "nodes") return element;
       const sourceId = String(element.data["sourceId"] ?? "");
@@ -362,15 +351,9 @@ export function DependencyNetwork({
         .join(";"),
       routingEdges.map((edge) => `${edge.id}:${edge.source}>${edge.target}`).join(";"),
     ].join("|");
-    let routes = edgeRoutingCache.current.get(routingKey);
-    if (!routes) {
-      routes = routeNetworkEdges(routingNodes, routingEdges);
-      edgeRoutingCache.current.set(routingKey, routes);
-      if (edgeRoutingCache.current.size > MAX_EDGE_ROUTING_CACHE_ENTRIES) {
-        const oldestKey = edgeRoutingCache.current.keys().next().value;
-        if (oldestKey) edgeRoutingCache.current.delete(oldestKey);
-      }
-    }
+    const routes =
+      edgeRoutingCache.current.get(routingKey) ?? routeNetworkEdges(routingNodes, routingEdges);
+    edgeRoutingCache.current.set(routingKey, routes);
     const routedElements = positionedElements.map((element) => {
       if (element.group !== "edges") return element;
       const route = routes.get(String(element.data["id"] ?? ""));
@@ -407,7 +390,7 @@ export function DependencyNetwork({
             }
           : {
               name: "preset",
-              padding: GRAPH_FIT_PADDING,
+              padding: 28,
               fit: !saved,
             },
       style: [
@@ -634,8 +617,7 @@ export function DependencyNetwork({
     container.addEventListener("wheel", onWheel, { passive: false });
     const resize = new ResizeObserver(() => {
       cy.resize();
-      if (fillHeightRef.current && cy.width() > 0 && cy.height() > 0)
-        cy.fit(cy.elements(), GRAPH_FIT_PADDING);
+      if (fillHeightRef.current && cy.width() > 0 && cy.height() > 0) cy.fit(cy.elements(), 20);
     });
     resize.observe(container);
     const updateTheme = () => {
@@ -687,7 +669,7 @@ export function DependencyNetwork({
         const cy = graph.current;
         if (cy) {
           cy.resize();
-          cy.fit(cy.elements(), GRAPH_FIT_PADDING);
+          cy.fit(cy.elements(), 32);
         }
       });
     });
@@ -837,14 +819,8 @@ export function DependencyNetwork({
         <label className={`${fillHeight ? "ml-auto" : "mr-auto"} text-sm`}>
           <span className="sr-only">Search graph</span>
           <input
-            type="search"
             aria-label="Search graph"
             value={query}
-            onKeyDown={(event) => {
-              // Search is an exploration control. It must never submit the
-              // surrounding Interactive Diagram form when Enter is pressed.
-              if (event.key === "Enter") event.preventDefault();
-            }}
             onChange={(e) => {
               setQuery(e.target.value);
               setElementPage(1);
@@ -858,8 +834,7 @@ export function DependencyNetwork({
             Return to selection
           </Button>
         )}
-        {!guidedStatic && (
-          <DiagramViewportToolbar
+        {!guidedStatic && <DiagramViewportToolbar
             onZoomIn={() => zoom(1.2)}
             onZoomOut={() => zoom(1 / 1.2)}
             onFit={fitGraph}
@@ -878,20 +853,19 @@ export function DependencyNetwork({
                 {mode === "explore" ? (
                   <ul className="mt-2 list-disc space-y-1 pl-4 text-muted-foreground">
                     <li>
-                      Node size reflects relationship connectivity before line grouping, not
-                      traffic.
+                    Node size reflects relationship connectivity before line grouping, not traffic.
                     </li>
                     <li>
-                      Color groups connected service clusters; gray means unclassified or
-                      unconnected. Grouping does not establish ownership.
+                    Color groups connected service clusters; gray means unclassified or unconnected.
+                    Grouping does not establish ownership.
                     </li>
                     <li>
                       Hover, select, search or zoom in to reveal labels. Hover or select to reveal
                       direction arrows.
                     </li>
                     <li>
-                      Select a node to light up its connections. This pulse is a selection effect,
-                      not live traffic.
+                    Select a node to light up its connections. This pulse is a selection effect, not
+                    live traffic.
                     </li>
                   </ul>
                 ) : (
@@ -903,8 +877,7 @@ export function DependencyNetwork({
                 )}
               </div>
             }
-          />
-        )}
+        />}
         <Popover.Root open={graphControlsOpen} onOpenChange={setGraphControlsOpen}>
           <Popover.Trigger asChild>
             <Button type="button" size="sm" variant="outline" aria-expanded={graphControlsOpen}>
@@ -977,13 +950,7 @@ export function DependencyNetwork({
                   ]}
                 />
               )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                onClick={toggleExpanded}
-              >
+              <Button type="button" variant="outline" size="sm" className="mt-2" onClick={toggleExpanded}>
                 {expanded ? "Collapse service internals" : "Expand service internals"}
               </Button>
             </section>
@@ -1255,8 +1222,7 @@ export function DependencyNetwork({
           </div>
         )}
       </div>
-      {!guidedStatic && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
+      {!guidedStatic && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
           {mode === "explore" && (
             <div
               className="flex flex-wrap items-center gap-x-3 gap-y-1"
@@ -1326,8 +1292,7 @@ export function DependencyNetwork({
                   )}
             </span>
           </div>
-        </div>
-      )}
+      </div>}
     </section>
   );
 }
