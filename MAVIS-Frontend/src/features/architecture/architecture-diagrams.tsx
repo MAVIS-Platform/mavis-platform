@@ -455,7 +455,10 @@ export function ArchitectureDiagrams({
           {selection.notice}
         </p>
       )}
-      <div data-tour="diagram-canvas" className={guidedStatic ? "min-h-0 min-w-0 flex-1" : undefined}>
+      <div
+        data-tour="diagram-canvas"
+        className={guidedStatic ? "flex min-h-0 min-w-0 flex-1" : undefined}
+      >
       {kind === "SCENARIOS" || kind === "UML_SEQUENCE" ? (
         <ScenarioDiagram
           model={model}
@@ -498,7 +501,7 @@ export function ArchitectureDiagrams({
           {t("Preparing diagram…", "Đang dựng sơ đồ kiến trúc…")}
         </p>
       ) : (
-        <div className={guidedStatic ? "" : "space-y-2.5"}>
+        <div className={guidedStatic ? "flex min-h-0 min-w-0 flex-1" : "space-y-2.5"}>
           {/* C4 Top 3E Element & Relationship Inspector Bar (omitted in student guidedStatic mode) */}
           {!guidedStatic && c4DocNodes.length > 0 && (
             <div
