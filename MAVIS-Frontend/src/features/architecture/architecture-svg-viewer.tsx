@@ -1099,12 +1099,14 @@ export function ArchitectureSvgViewer({
         setLabelEditor(null);
         return;
       }
-      if (editConnect || reconnectDrag || routeDrag) {
+      if (editConnect || reconnectDrag || routeDrag || editTool !== "select") {
         event.preventDefault();
+        event.stopPropagation();
         setEditConnect(null);
         setEditConnectPoint(null);
         setReconnectDrag(null);
         setRouteDrag(null);
+        setEditTool("select");
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
@@ -1342,10 +1344,10 @@ export function ArchitectureSvgViewer({
               </button>
             ))}
             <span className="mx-0.5 h-5 w-px bg-border" />
-            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => selectedParsedEdge && onRelationshipReverse?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId)}>
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => selectedParsedEdge && onRelationshipReverse?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId || selectedParsedEdge.id)}>
               <RotateCcw className="size-3.5" aria-hidden="true" /> Reverse
             </button>
-            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => { if (!selectedParsedEdge) return; onRelationshipDelete?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId); onSelect?.(""); }}>
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => { if (!selectedParsedEdge) return; onRelationshipDelete?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId || selectedParsedEdge.id); onSelect?.(""); }}>
               <Trash2 className="size-3.5" aria-hidden="true" /> Delete
             </button>
             <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!canRelationshipUndo} onClick={onRelationshipUndo} aria-label="Undo">
@@ -1554,10 +1556,14 @@ export function ArchitectureSvgViewer({
             {parsed.edges.map((edge) => {
               const allPts = adjustedEdgePoints(edge);
               const pathD = buildRoundedPolylinePath(allPts, 6);
-              const selectTarget = edge.canonicalId || edge.mavisId;
+              // Some C1/C2/C3 relationships only have the parsed edge id.
+              // Keep that id as the final fallback so the canvas can select
+              // and edit every rendered relationship.
+              const selectTarget = edge.canonicalId || edge.mavisId || edge.id;
               const isSelected = Boolean(
                 selectedId &&
-                  (selectedId === edge.mavisId ||
+                  (selectedId === edge.id ||
+                    selectedId === edge.mavisId ||
                     selectedId === selectTarget ||
                     edge.underlyingIds?.includes(selectedId)),
               );
