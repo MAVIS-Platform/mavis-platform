@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
   KeyboardSensor,
@@ -96,6 +96,17 @@ const itemTypes = ["THEORY", "QUIZ", "ESSAY", "STATIC_LAB", "IMPACT_LAB", "RUNTI
 type ItemType = (typeof itemTypes)[number];
 
 type InteractiveDiagramPreviewKind = "CONTEXT" | "CONTAINER" | "COMPONENT" | "GRAPH";
+
+type ReusableStudioLab = {
+  id: string;
+  sourceWorkspaceId: string;
+  sourceWorkspaceName: string;
+  title: string;
+  description: string | null;
+  labMode: string;
+  requireRuntimeTrace: boolean;
+  updatedAt: string;
+};
 
 function InteractiveDiagramItemPreview({
   modelId,
@@ -1521,6 +1532,8 @@ function AddContentDialog({
   );
   const [repositorySetupError, setRepositorySetupError] = useState<string | null>(null);
   const [studioLabLibraryOpen, setStudioLabLibraryOpen] = useState(false);
+  const [studioLabLibraryTab, setStudioLabLibraryTab] = useState<"current" | "other">("current");
+  const [importingStudioLabId, setImportingStudioLabId] = useState<string | null>(null);
   const [discardChangesOpen, setDiscardChangesOpen] = useState(false);
   const initialLessonDraftRef = useRef({ title: draft.title, body: draft.body });
   const previousOpenRef = useRef(false);
@@ -1567,9 +1580,39 @@ function AddContentDialog({
   const studioLabs = assignments.filter(
     (assignment) => assignment.requireRuntimeTrace || assignment.labMode === "THEORY_QUIZ_STUDIO",
   );
+  const queryClient = useQueryClient();
+  const reusableStudioLabs = useQuery({
+    queryKey: ["api", "reusable-studio-labs", workspaceId],
+    queryFn: ({ signal }) =>
+      api<ReusableStudioLab[]>(`workspaces/${workspaceId}/course-labs/reusable`, { signal }),
+    enabled: Boolean(workspaceId && studioLabLibraryOpen && studioLabLibraryTab === "other"),
+    retry: false,
+  });
   const selectedLab = (contentKind === "DIAGRAM" ? assignments : studioLabs).find(
     (assignment) => assignment.id === draft.assignmentId,
   );
+  const importReusableStudioLab = async (lab: ReusableStudioLab) => {
+    if (importingStudioLabId) return;
+    setImportingStudioLabId(lab.id);
+    try {
+      const bundle = await api(`workspaces/${lab.sourceWorkspaceId}/course-labs/${lab.id}/export`);
+      const imported = await api<{ assignmentId: string; title: string }>(
+        `workspaces/${workspaceId}/course-labs/import`,
+        { method: "POST", body: JSON.stringify(bundle) },
+      );
+      onChange({
+        assignmentId: imported.assignmentId,
+        title: imported.title,
+        referenceModelId: "",
+        description: lab.description ?? "",
+      });
+      onStudioLabReviewChange?.(true);
+      setStudioLabLibraryOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["api", "assignments", workspaceId] });
+    } finally {
+      setImportingStudioLabId(null);
+    }
+  };
   const submitLabel =
     mode === "edit"
       ? t("Save changes", "Lưu thay đổi")
@@ -2144,18 +2187,47 @@ function AddContentDialog({
                         )}
                       </DialogDescription>
                     </DialogHeader>
-                    {loading ? (
+                    <div
+                      className="flex border-b border-slate-200"
+                      role="tablist"
+                      aria-label={t("Studio Lab library scope", "Phạm vi thư viện Studio Lab")}
+                    >
+                      {(["current", "other"] as const).map((value) => (
+                        <button
+                          key={value}
+                          type="button"
+                          role="tab"
+                          aria-selected={studioLabLibraryTab === value}
+                          className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                            studioLabLibraryTab === value
+                              ? "border-primary text-primary"
+                              : "border-transparent text-slate-500 hover:text-slate-900"
+                          }`}
+                          onClick={() => setStudioLabLibraryTab(value)}
+                        >
+                          {value === "current"
+                            ? t("This Class", "Lớp này")
+                            : t("Other Classes", "Lớp khác")}{" "}
+                          (
+                          {value === "current"
+                            ? studioLabs.length
+                            : (reusableStudioLabs.data?.length ?? 0)}
+                          )
+                        </button>
+                      ))}
+                    </div>
+                    {studioLabLibraryTab === "current" && loading ? (
                       <p className="py-8 text-center text-sm text-slate-500">
                         {t("Loading Labs…", "Đang tải Lab…")}
                       </p>
-                    ) : studioLabs.length === 0 ? (
+                    ) : studioLabLibraryTab === "current" && studioLabs.length === 0 ? (
                       <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">
                         {t(
                           "No saved Studio Labs are available yet.",
                           "Chưa có Studio Lab nào được lưu.",
                         )}
                       </div>
-                    ) : (
+                    ) : studioLabLibraryTab === "current" ? (
                       <div className="max-h-[55vh] space-y-2 overflow-y-auto">
                         {studioLabs.map((lab) => (
                           <button
@@ -2190,6 +2262,48 @@ function AddContentDialog({
                               {t("Ready", "Sẵn sàng")}
                             </span>
                           </button>
+                        ))}
+                      </div>
+                    ) : reusableStudioLabs.isPending ? (
+                      <p className="py-8 text-center text-sm text-slate-500">
+                        {t("Loading Labs…", "Đang tải Lab…")}
+                      </p>
+                    ) : !(reusableStudioLabs.data ?? []).length ? (
+                      <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">
+                        {t(
+                          "No Studio Labs from other classes yet.",
+                          "Chưa có Studio Lab từ lớp khác.",
+                        )}
+                      </div>
+                    ) : (
+                      <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+                        {(reusableStudioLabs.data ?? []).map((lab) => (
+                          <div
+                            key={lab.id}
+                            className="flex items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left"
+                          >
+                            <span className="min-w-0">
+                              <span className="mb-1 inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                {lab.sourceWorkspaceName}
+                              </span>
+                              <span className="block truncate font-semibold text-slate-950">
+                                {lab.title}
+                              </span>
+                              <span className="mt-1 block truncate text-xs text-slate-500">
+                                {lab.description || t("Studio Lab", "Studio Lab")}
+                              </span>
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={Boolean(importingStudioLabId)}
+                              onClick={() => void importReusableStudioLab(lab)}
+                            >
+                              {importingStudioLabId === lab.id
+                                ? t("Adding…", "Đang thêm…")
+                                : t("Add", "Thêm")}
+                            </Button>
+                          </div>
                         ))}
                       </div>
                     )}

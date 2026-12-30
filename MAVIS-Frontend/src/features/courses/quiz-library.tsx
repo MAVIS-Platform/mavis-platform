@@ -113,6 +113,7 @@ export function QuizLibrary({
   const [editorRevision, setEditorRevision] = useState(0);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogTab, setCatalogTab] = useState<"current" | "other">("current");
   const [importOpen, setImportOpen] = useState(false);
   const [importFormat, setImportFormat] = useState<ImportFormat>("notebooklm");
   const [importText, setImportText] = useState("");
@@ -398,35 +399,56 @@ export function QuizLibrary({
               )}
             </DialogDescription>
           </DialogHeader>
+          <div
+            className="flex border-b border-border"
+            role="tablist"
+            aria-label={t("Quiz library scope", "Phạm vi thư viện Quiz")}
+          >
+            {(["current", "other"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={catalogTab === value}
+                className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                  catalogTab === value
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => {
+                  setCatalogTab(value);
+                  setCatalogSearch("");
+                }}
+              >
+                {value === "current" ? t("This Class", "Lớp này") : t("Other Classes", "Lớp khác")}{" "}
+                (
+                {value === "current"
+                  ? (assets.data?.length ?? 0)
+                  : (catalog.data?.reusableQuizzes.length ?? 0)}
+                )
+              </button>
+            ))}
+          </div>
           <Input
             value={catalogSearch}
             onChange={(event) => setCatalogSearch(event.target.value)}
             placeholder={t("Search quizzes…", "Tìm kiếm Quiz…")}
           />
           <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
-            {(catalog.data?.reusableQuizzes ?? [])
-              .filter((item) => {
-                const term = catalogSearch.trim().toLowerCase();
-                return (
-                  !term ||
-                  item.title.toLowerCase().includes(term) ||
-                  item.sourceWorkspaceName.toLowerCase().includes(term)
-                );
-              })
-              .map((item) => {
-                const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
-                return (
+            {catalogTab === "current" &&
+              (assets.data ?? []).length > 0 &&
+              (assets.data ?? [])
+                .filter((item) => {
+                  const term = catalogSearch.trim().toLowerCase();
+                  return !term || item.title.toLowerCase().includes(term);
+                })
+                .map((item) => (
                   <div
                     key={item.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm"
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="secondary" className="text-[10px]">
-                          {item.sourceWorkspaceName}
-                        </Badge>
-                        <span className="truncate font-semibold">{item.title}</span>
-                      </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="truncate font-semibold">{item.title}</span>
                       <p className="text-xs text-muted-foreground">
                         {item.questions.length} {t("questions", "câu hỏi")} · {item.passPercent}%
                       </p>
@@ -434,27 +456,74 @@ export function QuizLibrary({
                     <Button
                       type="button"
                       size="sm"
-                      variant={alreadyAdded ? "secondary" : "default"}
-                      disabled={importPreset.isPending || alreadyAdded}
-                      onClick={() =>
-                        importPreset.mutate({
-                          title: item.title,
-                          description: item.description,
-                          passPercent: item.passPercent,
-                          questions: item.questions,
-                        })
-                      }
+                      onClick={() => {
+                        setEditing(item);
+                        setCatalogOpen(false);
+                      }}
                     >
-                      {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
+                      {t("Use", "Dùng")}
                     </Button>
                   </div>
-                );
-              })}
-            {!catalog.isPending && !(catalog.data?.reusableQuizzes ?? []).length && (
+                ))}
+            {catalogTab === "current" && !(assets.data ?? []).length && (
               <p className="py-4 text-center text-sm text-muted-foreground">
-                {t("No reusable Quizzes yet.", "Chưa có Quiz nào để dùng lại.")}
+                {t("No Quizzes in this class yet.", "Lớp này chưa có Quiz.")}
               </p>
             )}
+            {catalogTab === "other" &&
+              (catalog.data?.reusableQuizzes ?? [])
+                .filter((item) => {
+                  const term = catalogSearch.trim().toLowerCase();
+                  return (
+                    !term ||
+                    item.title.toLowerCase().includes(term) ||
+                    item.sourceWorkspaceName.toLowerCase().includes(term)
+                  );
+                })
+                .map((item) => {
+                  const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-muted/20 p-3 text-sm"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary" className="text-[10px]">
+                            {item.sourceWorkspaceName}
+                          </Badge>
+                          <span className="truncate font-semibold">{item.title}</span>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {item.questions.length} {t("questions", "câu hỏi")} · {item.passPercent}%
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={alreadyAdded ? "secondary" : "default"}
+                        disabled={importPreset.isPending || alreadyAdded}
+                        onClick={() =>
+                          importPreset.mutate({
+                            title: item.title,
+                            description: item.description,
+                            passPercent: item.passPercent,
+                            questions: item.questions,
+                          })
+                        }
+                      >
+                        {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
+                      </Button>
+                    </div>
+                  );
+                })}
+            {catalogTab === "other" &&
+              !catalog.isPending &&
+              !(catalog.data?.reusableQuizzes ?? []).length && (
+                <p className="py-4 text-center text-sm text-muted-foreground">
+                  {t("No reusable Quizzes yet.", "Chưa có Quiz nào để dùng lại.")}
+                </p>
+              )}
           </div>
         </DialogContent>
       </Dialog>

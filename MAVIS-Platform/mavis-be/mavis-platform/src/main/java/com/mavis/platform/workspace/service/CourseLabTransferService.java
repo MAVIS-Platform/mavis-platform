@@ -71,6 +71,32 @@ public class CourseLabTransferService {
     public record ImportResult(UUID assignmentId, String title, int theoryCount, boolean quizImported,
                                List<String> notes) {}
 
+    public record ReusableLab(UUID id, UUID sourceWorkspaceId, String sourceWorkspaceName,
+                              String title, String description, String labMode,
+                              Boolean requireRuntimeTrace, OffsetDateTime updatedAt) {}
+
+    @Transactional(readOnly = true)
+    public List<ReusableLab> reusableLabs(UUID workspaceId) {
+        access.requireWorkspaceLecturer(workspaceId);
+        User actor = access.requireCurrentActiveUser();
+        return assignments.findByCreatedById(actor.getId()).stream()
+                .filter(lab -> lab.getWorkspace() != null
+                        && !workspaceId.equals(lab.getWorkspace().getId())
+                        && (Boolean.TRUE.equals(lab.getRequireRuntimeTrace())
+                        || "THEORY_QUIZ_STUDIO".equalsIgnoreCase(lab.getLabMode())))
+                .sorted((left, right) -> right.getUpdatedAt().compareTo(left.getUpdatedAt()))
+                .map(lab -> new ReusableLab(
+                        lab.getId(),
+                        lab.getWorkspace().getId(),
+                        lab.getWorkspace().getName(),
+                        lab.getTitle(),
+                        lab.getDescription(),
+                        lab.getLabMode(),
+                        lab.getRequireRuntimeTrace(),
+                        lab.getUpdatedAt()))
+                .toList();
+    }
+
     @Transactional(readOnly = true)
     public Bundle exportLab(UUID workspaceId, UUID assignmentId) {
         access.requireWorkspaceLecturer(workspaceId);

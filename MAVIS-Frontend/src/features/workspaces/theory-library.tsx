@@ -134,6 +134,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const cache = useQueryClient();
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [catalogTab, setCatalogTab] = useState<"current" | "other">("current");
   const [editorId, setEditorId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [editTheme, setEditTheme] = useState<MarkdownTheme>("coursera");
@@ -473,6 +474,37 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             </DialogDescription>
           </DialogHeader>
 
+          <div
+            className="flex border-b border-border"
+            role="tablist"
+            aria-label={t("Lesson library scope", "Phạm vi thư viện bài học")}
+          >
+            {(["current", "other"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={catalogTab === value}
+                className={`border-b-2 px-3 py-2 text-sm font-medium transition-colors ${
+                  catalogTab === value
+                    ? "border-primary text-primary"
+                    : "border-transparent text-muted-foreground hover:text-foreground"
+                }`}
+                onClick={() => {
+                  setCatalogTab(value);
+                  setCatalogSearch("");
+                }}
+              >
+                {value === "current" ? t("This Class", "Lớp này") : t("Other Classes", "Lớp khác")}{" "}
+                (
+                {value === "current"
+                  ? (assets.data?.length ?? 0)
+                  : (reusableCatalog.data?.length ?? 0)}
+                )
+              </button>
+            ))}
+          </div>
+
           <Input
             value={catalogSearch}
             onChange={(event) => setCatalogSearch(event.target.value)}
@@ -482,11 +514,8 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
           />
 
           <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
-            {composer && (assets.data ?? []).length > 0 && (
+            {catalogTab === "current" && (assets.data ?? []).length > 0 && (
               <>
-                <p className="pt-1 text-xs font-semibold text-muted-foreground">
-                  {t("Lessons in this class", "Bài học của lớp này")}
-                </p>
                 {(assets.data ?? [])
                   .filter((item) => {
                     const term = catalogSearch.trim().toLowerCase();
@@ -512,61 +541,71 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                       </Button>
                     </div>
                   ))}
-                <p className="pt-2 text-xs font-semibold text-muted-foreground">
-                  {t("Reuse from another class", "Dùng lại từ lớp khác")}
-                </p>
               </>
             )}
-            {(reusableCatalog.data ?? [])
-              .filter((item) => {
-                const term = catalogSearch.trim().toLowerCase();
-                return (
-                  !term ||
-                  item.title.toLowerCase().includes(term) ||
-                  item.sourceWorkspaceName.toLowerCase().includes(term)
-                );
-              })
-              .map((item) => {
-                const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
-                return (
-                  <div
-                    key={item.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3 text-sm"
-                  >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="secondary" className="text-[10px]">
-                          {item.sourceWorkspaceName}
-                        </Badge>
-                        <span className="truncate font-semibold">{item.title}</span>
-                      </div>
-                      <p className="line-clamp-1 text-xs text-muted-foreground">
-                        {extractMarkdownTheme(item.body)
-                          .body.replace(/[#*_>`-]/g, " ")
-                          .trim()
-                          .slice(0, 140)}
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={alreadyAdded ? "secondary" : "default"}
-                      disabled={importToLibrary.isPending || alreadyAdded}
-                      onClick={() =>
-                        importToLibrary.mutate({
-                          title: item.title,
-                          body: item.body,
-                          language: item.language || "vi",
-                          style: item.style || "CUSTOM",
-                          source: "IMPORT",
-                        })
-                      }
+            {catalogTab === "current" && !(assets.data ?? []).length && (
+              <p className="py-4 text-center text-sm text-muted-foreground">
+                {t("No lessons in this class yet.", "Lớp này chưa có bài học.")}
+              </p>
+            )}
+            {catalogTab === "other" &&
+              (reusableCatalog.data ?? [])
+                .filter((item) => {
+                  const term = catalogSearch.trim().toLowerCase();
+                  return (
+                    !term ||
+                    item.title.toLowerCase().includes(term) ||
+                    item.sourceWorkspaceName.toLowerCase().includes(term)
+                  );
+                })
+                .map((item) => {
+                  const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 p-3 text-sm"
                     >
-                      {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
-                    </Button>
-                  </div>
-                );
-              })}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary" className="text-[10px]">
+                            {item.sourceWorkspaceName}
+                          </Badge>
+                          <span className="truncate font-semibold">{item.title}</span>
+                        </div>
+                        <p className="line-clamp-1 text-xs text-muted-foreground">
+                          {extractMarkdownTheme(item.body)
+                            .body.replace(/[#*_>`-]/g, " ")
+                            .trim()
+                            .slice(0, 140)}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={alreadyAdded ? "secondary" : "default"}
+                        disabled={importToLibrary.isPending || alreadyAdded}
+                        onClick={() =>
+                          importToLibrary.mutate({
+                            title: item.title,
+                            body: item.body,
+                            language: item.language || "vi",
+                            style: item.style || "CUSTOM",
+                            source: "IMPORT",
+                          })
+                        }
+                      >
+                        {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
+                      </Button>
+                    </div>
+                  );
+                })}
+            {catalogTab === "other" &&
+              !reusableCatalog.isPending &&
+              !(reusableCatalog.data ?? []).length && (
+                <p className="py-4 text-center text-sm text-muted-foreground">
+                  {t("No reusable lessons yet.", "Chưa có bài học dùng lại.")}
+                </p>
+              )}
           </div>
         </DialogContent>
       </Dialog>
