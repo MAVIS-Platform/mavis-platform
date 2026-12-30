@@ -101,29 +101,29 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --background: #e4eaf2;
-  --card: #ffffff;
-  --muted: #d8e2ee;
-  --popover: #ffffff;
-  --foreground: #0b1220;
+  --background: #E4EAF2;
+  --card: #FFFFFF;
+  --muted: #D8E2EE;
+  --popover: #FFFFFF;
+  --foreground: #0B1220;
   --muted-foreground: #334155;
-  --border: #9fb0c4;
-  --input: #64748b;
-  --primary: #0056d2;
-  --primary-foreground: #ffffff;
-  --primary-hover: #00419e;
-  --secondary: #d8e2ee;
-  --secondary-foreground: #0b1220;
-  --accent: #f3f8ff;
-  --pressed: #dcebff;
-  --selected: #ebf3ff;
-  --selected-foreground: #00419e;
-  --ring: #0056d2;
-  --disabled-background: #d8e2ee;
+  --border: #9FB0C4;
+  --input: #64748B;
+  --primary: #0056D2;
+  --primary-foreground: #FFFFFF;
+  --primary-hover: #00419E;
+  --secondary: #D8E2EE;
+  --secondary-foreground: #0B1220;
+  --accent: #F3F8FF;
+  --pressed: #DCEBFF;
+  --selected: #EBF3FF;
+  --selected-foreground: #00419E;
+  --ring: #0056D2;
+  --disabled-background: #D8E2EE;
   --disabled-foreground: #475569;
-  --hero-background: #f3f8ff;
-  --section-background: #dce4ee;
-  --body-text: #1e293b;
+  --hero-background: #F3F8FF;
+  --section-background: #DCE4EE;
+  --body-text: #1E293B;
   --success: oklch(0.44908 0.089321 161.530163);
   --success-subtle: oklch(0.955505 0.016565 162.747628);
   --warning: oklch(0.474537 0.102676 70.192909);
@@ -140,8 +140,8 @@
   --runtime-subtle: oklch(0.951161 0.017691 179.32776);
   --ai: oklch(0.464945 0.138663 298.712661);
   --ai-subtle: oklch(0.945777 0.019688 305.261559);
-  --code: #dce4ee;
-  --code-foreground: #0b1220;
+  --code: #DCE4EE;
+  --code-foreground: #0B1220;
   --graph-edge: oklch(0.488045 0.035179 256.102248);
   --overlay: oklch(0.16 0.02 263 / 64%);
   --card-foreground: var(--foreground);
@@ -156,7 +156,7 @@
   --chart-3: var(--warning);
   --chart-4: var(--ai);
   --chart-5: var(--destructive);
-  --sidebar: #ffffff;
+  --sidebar: #FFFFFF;
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -541,20 +541,8 @@
   animation: mavis-indeterminate 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 /* Floor all legacy arbitrary micro/small font utilities so every badge, eyebrow, and telemetry label stays readable. */
-.text-\[8\.5px\],
-.text-\[9px\],
-.text-\[9\.5px\],
-.text-\[10px\],
-.text-\[10\.5px\] {
-  font-size: 0.8125rem;
-  line-height: 1.2rem;
-}
-.text-\[11px\],
-.text-\[11\.5px\],
-.text-\[0\.8rem\] {
-  font-size: 0.875rem;
-  line-height: 1.3rem;
-}
+.text-\[8\.5px\], .text-\[9px\], .text-\[9\.5px\], .text-\[10px\], .text-\[10\.5px\] { font-size: 0.8125rem; line-height: 1.2rem; }
+.text-\[11px\], .text-\[11\.5px\], .text-\[0\.8rem\] { font-size: 0.875rem; line-height: 1.3rem; }
 .text-\[13px\],
 .text-\[13\.5px\] {
   font-size: 0.9375rem;
