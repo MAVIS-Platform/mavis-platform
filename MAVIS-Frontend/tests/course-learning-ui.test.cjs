@@ -3093,3 +3093,19 @@ test("Lecturer Create Lesson uses the fullscreen composer with preview and unsav
   assert.match(theory, /Import lesson/);
   assert.match(theory, /min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden/);
 });
+
+test("Studio Lab start illustrations use native reusable SVG geometry and scoped motion", () => {
+  const builder = read("src/features/courses/course-builder.tsx");
+  const styles = read("src/styles.css");
+
+  assert.match(builder, /function IsometricServer\(/);
+  assert.match(builder, /function CreateLabIllustration\(\{ className \}: IllustrationProps\)/);
+  assert.match(builder, /function ExistingLabIllustration\(\{ className \}: IllustrationProps\)/);
+  assert.strictEqual((builder.match(/viewBox=\"0 0 360 200\"/g) ?? []).length, 2);
+  assert.match(builder, /useId\(\)\.replace\(\/\:\/g, \"\"\)/);
+  assert.match(builder, /aria-hidden=\"true\"[\s\S]{0,60}focusable=\"false\"/);
+  assert.doesNotMatch(builder, /<image\b|data:image:|https?:\/\//i);
+  assert.match(styles, /mavis-studio-create-card:hover \.mavis-studio-create-folder/);
+  assert.match(styles, /mavis-studio-existing-card:hover \.mavis-studio-existing-main/);
+  assert.match(styles, /prefers-reduced-motion: reduce/);
+});

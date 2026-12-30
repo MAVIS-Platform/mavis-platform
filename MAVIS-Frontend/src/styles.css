@@ -1233,3 +1233,64 @@
     overflow-y: auto;
   }
 }
+
+/* Add Studio Lab inline SVG artwork: motion is scoped to each choice card. */
+.mavis-studio-lab-choice-card .mavis-studio-create-illustration,
+.mavis-studio-lab-choice-card .mavis-studio-existing-illustration {
+  pointer-events: none;
+  overflow: visible;
+}
+.mavis-studio-create-folder {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(0.2, 0, 0, 1);
+}
+.mavis-studio-create-connections {
+  stroke-dashoffset: 0;
+}
+.mavis-studio-existing-rear-left,
+.mavis-studio-existing-rear-right,
+.mavis-studio-existing-main {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 250ms cubic-bezier(0.2, 0, 0, 1);
+}
+.mavis-studio-existing-main {
+  filter: drop-shadow(0 4px 4px rgba(37, 99, 235, 0.12));
+}
+.mavis-studio-create-card:hover .mavis-studio-create-folder,
+.mavis-studio-create-card:focus-within .mavis-studio-create-folder {
+  transform: translateY(-5px);
+}
+.mavis-studio-create-card:hover .mavis-studio-create-connections,
+.mavis-studio-create-card:focus-within .mavis-studio-create-connections {
+  animation: mavis-studio-create-wire 1000ms linear infinite;
+}
+.mavis-studio-existing-card:hover .mavis-studio-existing-rear-left,
+.mavis-studio-existing-card:focus-within .mavis-studio-existing-rear-left {
+  transform: translateX(-5px) rotate(-3deg);
+}
+.mavis-studio-existing-card:hover .mavis-studio-existing-rear-right,
+.mavis-studio-existing-card:focus-within .mavis-studio-existing-rear-right {
+  transform: translateX(5px) rotate(3deg);
+}
+.mavis-studio-existing-card:hover .mavis-studio-existing-main,
+.mavis-studio-existing-card:focus-within .mavis-studio-existing-main {
+  transform: translateY(-4px);
+  filter: drop-shadow(0 8px 7px rgba(37, 99, 235, 0.18));
+}
+@keyframes mavis-studio-create-wire {
+  to { stroke-dashoffset: -14; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mavis-studio-create-folder,
+  .mavis-studio-existing-rear-left,
+  .mavis-studio-existing-rear-right,
+  .mavis-studio-existing-main {
+    transition: none;
+  }
+  .mavis-studio-create-card:hover .mavis-studio-create-connections,
+  .mavis-studio-create-card:focus-within .mavis-studio-create-connections {
+    animation: none;
+  }
+}

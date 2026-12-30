@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   DndContext,
@@ -1136,79 +1136,221 @@ function StudioLabArchitecturePreview({
   );
 }
 
-function CreateLabIllustration() {
+type IllustrationProps = { className?: string };
+
+function IsometricServer({
+  x,
+  y,
+  scale = 1,
+  opacity = 1,
+  className,
+}: {
+  x: number;
+  y: number;
+  scale?: number;
+  opacity?: number;
+  className?: string;
+}) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${scale})`} opacity={opacity} className={className}>
+      <ellipse cx="0" cy="24" rx="36" ry="6" fill="rgba(37, 99, 235, 0.12)" />
+      <path
+        d="M-35 1 0 18 35 1v8L0 27-35 9Z"
+        fill="#0066F5"
+        stroke="#075BE8"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M-32 -2 0 14 32 -2v12L0 26-32 10Z"
+        fill="#BDD9FF"
+        stroke="#075BE8"
+        strokeWidth="1.6"
+      />
+      <path d="M-32 -2v12L0 26V14Z" fill="#DBECFF" stroke="#075BE8" strokeWidth="1.1" />
+      <path d="M0 14v12L32 10V-2Z" fill="#9EC8FA" stroke="#075BE8" strokeWidth="1.1" />
+      <path
+        d="M-32 -2Q-32 -4-29 -5L0-19Q3-20 5-19L32-5Q35-4 32-2L3 13Q0 15-3 13Z"
+        fill="#FFF"
+        stroke="#075BE8"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <path d="M-21 2 0 12 21 2" fill="none" stroke="#3182F6" strokeWidth=".9" />
+      <circle cx="-22" cy="5" r="1.4" fill="#00A6AD" />
+      <path d="M-15 7h9M-15 10h5M14 4h7" stroke="#2485FF" strokeWidth="1" strokeLinecap="round" />
+    </g>
+  );
+}
+
+function CreateLabIllustration({ className }: IllustrationProps) {
+  const id = useId().replace(/:/g, "");
   return (
     <svg
-      viewBox="0 0 320 220"
-      className="h-52 w-full max-w-[320px]"
+      viewBox="0 0 360 200"
+      className={`mavis-studio-create-illustration h-auto w-full ${className ?? ""}`}
       role="img"
       aria-label="Repository connected to service nodes"
+      aria-hidden="true"
+      focusable="false"
     >
-      <path
-        d="M47 148 160 92l113 56-113 57Z"
-        fill="#F8FBFF"
-        stroke="#1670F5"
-        strokeDasharray="5 5"
-        strokeWidth="2"
+      <defs>
+        <linearGradient id={`${id}-folder`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#A1F5EC" />
+          <stop offset="1" stopColor="#62E8DF" />
+        </linearGradient>
+        <linearGradient id={`${id}-front`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#FFF" />
+          <stop offset="1" stopColor="#EAF4FF" />
+        </linearGradient>
+        <filter id={`${id}-shadow`} x="-20%" y="-50%" width="140%" height="220%">
+          <feGaussianBlur stdDeviation="2.2" />
+        </filter>
+      </defs>
+      <ellipse
+        cx="180"
+        cy="190"
+        rx="126"
+        ry="7"
+        fill="#3182F6"
+        opacity=".12"
+        filter={`url(#${id}-shadow)`}
       />
-      <path d="M160 95v-33" stroke="#1670F5" strokeDasharray="4 5" strokeWidth="3" />
-      <g fill="#FFF" stroke="#1670F5" strokeWidth="3">
-        <path d="m76 113 34-18 34 18-34 18Z" />
-        <path d="m76 114v17l34 18 34-18v-18" fill="#EFF6FF" />
-        <path d="m76 130 34 18 34-18" fill="none" />
-        <path d="m145 113 34-18 34 18-34 18Z" />
-        <path d="m145 114v17l34 18 34-18v-18" fill="#EFF6FF" />
-        <path d="m145 130 34 18 34-18" fill="none" />
-        <path d="m111 157 34-18 34 18-34 18Z" />
-        <path d="m111 158v17l34 18 34-18v-18" fill="#EFF6FF" />
-        <path d="m111 174 34 18 34-18" fill="none" />
+      <path
+        d="M40 126 180 65l140 61-140 68Z"
+        fill="#EAF4FF"
+        stroke="#3182F6"
+        strokeWidth="1.5"
+        strokeDasharray="4 5"
+        strokeLinejoin="round"
+      />
+      <g
+        className="mavis-studio-create-connections"
+        fill="none"
+        stroke="#075BE8"
+        strokeWidth="1.5"
+        strokeDasharray="2 5"
+        strokeLinecap="round"
+      >
+        <path d="M108 103h144M180 103v30" />
+        <path d="M180 50v53" />
+        <circle cx="180" cy="103" r="2" fill="#075BE8" stroke="none" />
       </g>
-      <g transform="translate(127 18)">
-        <path d="M8 14V6h25l7 8h25v34H8Z" fill="#D7F6F6" stroke="#0FA6B4" strokeWidth="3" />
-        <rect
-          x="1"
-          y="17"
-          width="52"
-          height="37"
-          rx="5"
-          fill="#FFF"
-          stroke="#1670F5"
-          strokeWidth="3"
-        />
-        <path d="m17 35 8-7-8-7M37 21l-8 14 8 0" fill="none" stroke="#1670F5" strokeWidth="3" />
+      <IsometricServer x={108} y={103} className="mavis-studio-create-server" />
+      <IsometricServer x={252} y={103} className="mavis-studio-create-server" />
+      <IsometricServer x={180} y={143} scale={1.08} className="mavis-studio-create-server" />
+      <g transform="translate(148 17)">
+        <g className="mavis-studio-create-folder">
+          <path
+            d="M5 18V5h25l8 9h25v39H5Z"
+            fill={`url(#${id}-folder)`}
+            stroke="#00A6AD"
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <rect
+            x="0"
+            y="17"
+            width="62"
+            height="42"
+            rx="6"
+            fill={`url(#${id}-front)`}
+            stroke="#075BE8"
+            strokeWidth="2.2"
+          />
+          <path
+            d="m17 38 9-8-9-8M43 22l-9 16h9"
+            fill="none"
+            stroke="#075BE8"
+            strokeWidth="2.6"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </g>
       </g>
     </svg>
   );
 }
 
-function ExistingLabIllustration() {
+function ExistingLabIllustration({ className }: IllustrationProps) {
+  const id = useId().replace(/:/g, "");
   return (
     <svg
-      viewBox="0 0 320 220"
-      className="h-52 w-full max-w-[320px]"
+      viewBox="0 0 360 200"
+      className={`mavis-studio-existing-illustration h-auto w-full ${className ?? ""}`}
       role="img"
       aria-label="Saved Studio Lab cards"
+      aria-hidden="true"
+      focusable="false"
     >
-      <g opacity=".45" transform="translate(8 42) rotate(-10 58 58)">
-        <rect width="110" height="120" rx="18" fill="#EFF6FF" stroke="#4C91FA" strokeWidth="3" />
-        <path d="M18 86h72M18 101h56" stroke="#8DBAF8" strokeLinecap="round" strokeWidth="8" />
-      </g>
-      <g opacity=".45" transform="translate(202 42) rotate(10 58 58)">
-        <rect width="110" height="120" rx="18" fill="#EFF6FF" stroke="#4C91FA" strokeWidth="3" />
-        <path d="M18 86h72M18 101h56" stroke="#8DBAF8" strokeLinecap="round" strokeWidth="8" />
-      </g>
-      <g transform="translate(65 24)">
-        <rect width="190" height="150" rx="18" fill="#FFF" stroke="#1267E8" strokeWidth="3" />
-        <path d="M160 0v30l-11-7-11 7V0Z" fill="#3CC7C5" stroke="#079FA6" strokeWidth="2" />
-        <g fill="#EFF6FF" stroke="#1267E8" strokeWidth="3">
-          <path d="m72 42 27-15 27 15-27 15Z" />
-          <path d="m72 43v13l27 15 27-15V43" />
-          <path d="m52 82 27-15 27 15-27 15Z" />
-          <path d="m52 83v13l27 15 27-15V83" />
-          <path d="m102 82 27-15 27 15-27 15Z" />
-          <path d="m102 83v13l27 15 27-15V83" />
+      <defs>
+        <filter id={`${id}-shadow`} x="-20%" y="-50%" width="140%" height="220%">
+          <feGaussianBlur stdDeviation="3" />
+        </filter>
+      </defs>
+      <ellipse
+        cx="180"
+        cy="188"
+        rx="128"
+        ry="7"
+        fill="#3182F6"
+        opacity=".14"
+        filter={`url(#${id}-shadow)`}
+      />
+      <g transform="translate(20 48) rotate(-10 58 58)" opacity=".5">
+        <g className="mavis-studio-existing-rear-left">
+          <rect
+            width="110"
+            height="120"
+            rx="16"
+            fill="#EAF4FF"
+            stroke="#3182F6"
+            strokeWidth="1.8"
+          />
+          <IsometricServer x={56} y={44} scale={0.42} />
+          <path d="M18 88h72M18 103h56" stroke="#9EC8FA" strokeWidth="7" strokeLinecap="round" />
         </g>
-        <path d="M32 125h126M32 139h94" stroke="#8DBAF8" strokeLinecap="round" strokeWidth="8" />
+      </g>
+      <g transform="translate(230 48) rotate(10 58 58)" opacity=".5">
+        <g className="mavis-studio-existing-rear-right">
+          <rect
+            width="110"
+            height="120"
+            rx="16"
+            fill="#EAF4FF"
+            stroke="#3182F6"
+            strokeWidth="1.8"
+          />
+          <IsometricServer x={56} y={44} scale={0.42} />
+          <path d="M18 88h72M18 103h56" stroke="#9EC8FA" strokeWidth="7" strokeLinecap="round" />
+        </g>
+      </g>
+      <g transform="translate(94 39)">
+        <g className="mavis-studio-existing-main">
+          <rect width="172" height="140" rx="15" fill="#FFF" stroke="#075BE8" strokeWidth="2" />
+          <path d="M0 137h172" stroke="#0066F5" strokeWidth="2.4" />
+          <path
+            d="M141 0v30l-11-7-11 7V0Z"
+            fill="#62E8DF"
+            stroke="#00A6AD"
+            strokeWidth="1.8"
+            strokeLinejoin="round"
+          />
+          <g
+            className="mavis-studio-existing-diagram"
+            fill="none"
+            stroke="#075BE8"
+            strokeWidth="1.1"
+            strokeDasharray="2 3"
+            strokeLinecap="round"
+          >
+            <path d="M85 49v24M85 73 56 91M85 73l30 18" />
+          </g>
+          <IsometricServer x={85} y={61} scale={0.56} />
+          <IsometricServer x={56} y={99} scale={0.56} />
+          <IsometricServer x={115} y={99} scale={0.56} />
+          <path d="M24 119h124M24 132h82" stroke="#9EC8FA" strokeWidth="7" strokeLinecap="round" />
+        </g>
       </g>
     </svg>
   );
@@ -1772,7 +1914,7 @@ function AddContentDialog({
                         </p>
                         <div className="mt-10 grid gap-6 text-left lg:grid-cols-2">
                           {/* Choose a repository first, then build the exercise in Studio Live. */}
-                          <section className="flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
+                          <section className="mavis-studio-lab-choice-card mavis-studio-create-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
                               <CreateLabIllustration />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
@@ -1805,7 +1947,7 @@ function AddContentDialog({
                               </Button>
                             </div>
                           </section>
-                          <section className="flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
+                          <section className="mavis-studio-lab-choice-card mavis-studio-existing-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
                               <ExistingLabIllustration />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
