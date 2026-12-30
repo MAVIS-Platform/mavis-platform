@@ -355,7 +355,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
     <div
       className={
         embeddedComposer
-          ? "flex h-full min-h-0 flex-col overflow-hidden bg-[#EEF4FB]"
+          ? "flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[#EEF4FB]"
           : embedded
             ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden"
             : "space-y-4"

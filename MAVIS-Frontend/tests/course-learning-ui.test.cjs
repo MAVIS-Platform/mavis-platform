@@ -3091,4 +3091,5 @@ test("Lecturer Create Lesson uses the fullscreen composer with preview and unsav
   assert.match(theory, /composerPane/);
   assert.match(theory, /Lesson Library/);
   assert.match(theory, /Import lesson/);
+  assert.match(theory, /min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden/);
 });
