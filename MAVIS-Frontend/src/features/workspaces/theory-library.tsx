@@ -146,6 +146,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [assetToDelete, setAssetToDelete] = useState<TheoryAsset | null>(null);
   const [composerPane, setComposerPane] = useState<"editor" | "preview">("editor");
+  const [smartFormatNotice, setSmartFormatNotice] = useState("");
 
   const updateDraft = (next: Draft, theoryAssetId = "") => {
     setDraft(next);
@@ -155,6 +156,16 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const isComposerMode = Boolean(composer);
   const composerTitle = composer?.title ?? "";
   const composerBody = composer?.body ?? "";
+  const smartFormatSource = draft.body || composerBody;
+  const handleSmartFormat = () => {
+    const formatted = smartFormatTheoryMarkdown(smartFormatSource);
+    updateDraft({ ...draft, body: formatted });
+    setSmartFormatNotice(
+      formatted === smartFormatSource
+        ? t("Content is already formatted.", "Nội dung đã được định dạng.")
+        : t("Content formatted.", "Đã định dạng nội dung."),
+    );
+  };
 
   useEffect(() => {
     if (!isComposerMode) return;
@@ -392,12 +403,12 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button type="button" variant="outline" onClick={() => setCatalogOpen(true)}>
+            <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
               <Library className="mr-1.5 size-4" aria-hidden="true" />
               <span className="hidden sm:inline">{t("Lesson Library", "Thư viện bài học")}</span>
               <span className="sm:hidden">{t("Library", "Thư viện")}</span>
             </Button>
-            <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+            <Button type="button" variant="default" onClick={() => setImportOpen(true)}>
               <FileUp className="mr-1.5 size-4" aria-hidden="true" />
               <span className="hidden sm:inline">{t("Import lesson", "Nhập bài học")}</span>
               <span className="sm:hidden">{t("Import", "Nhập")}</span>
@@ -677,14 +688,15 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                     type="button"
                     size="sm"
                     variant="outline"
-                    disabled={!draft.body.trim()}
-                    onClick={() =>
-                      updateDraft({ ...draft, body: smartFormatTheoryMarkdown(draft.body) })
-                    }
+                    disabled={!smartFormatSource.trim()}
+                    onClick={handleSmartFormat}
                   >
                     <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
                     {t("Smart Format", "Định dạng thông minh")}
                   </Button>
+                  <span className="sr-only" aria-live="polite">
+                    {smartFormatNotice}
+                  </span>
                 </div>
                 <label className="sr-only" htmlFor="lesson-markdown-editor">
                   {t("Lesson body (Markdown)", "Nội dung bài học (Markdown)")}
@@ -786,10 +798,8 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                 size="sm"
                 variant="default"
                 className="h-8 px-2.5 text-xs"
-                disabled={!draft.body.trim()}
-                onClick={() =>
-                  updateDraft({ ...draft, body: smartFormatTheoryMarkdown(draft.body) })
-                }
+                disabled={!smartFormatSource.trim()}
+                onClick={handleSmartFormat}
               >
                 <Sparkles className="mr-1 size-3.5" aria-hidden="true" />
                 {t("Smart Format", "Định dạng thông minh")}
