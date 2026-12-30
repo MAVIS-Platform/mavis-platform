@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  ChevronRight,
   FolderInput,
   GitFork,
   LibraryBig,
@@ -342,20 +341,29 @@ export function InteractiveDiagramPreview({
 
       <header className="flex h-16 flex-none items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center gap-3">
-          {mode === "create" && modelId ? (
+          {mode === "create" ? (
             <button
               type="button"
-              onClick={returnToRepositorySelection}
+              onClick={() => {
+                if (modelId) {
+                  returnToRepositorySelection();
+                  return;
+                }
+                if (embedded && onCancel) {
+                  onCancel();
+                  return;
+                }
+                window.history.back();
+              }}
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              aria-label={t("Back to Course Builder", "Quay lại Course Builder")}
-              title={t("Back to Course Builder", "Quay lại Course Builder")}
+              aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
+              title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >
               <ArrowLeft className="size-4" />
-              <span>{t("Course Builder", "Course Builder")}</span>
-              <ChevronRight className="size-4 text-slate-300" aria-hidden="true" />
+              <span>{t("Curriculum Builder", "Curriculum Builder")}</span>
             </button>
           ) : null}
-          <div className="min-w-0">
+          <div className="min-w-0 border-l border-slate-200 pl-3">
             <h2
               id="interactive-diagram-title"
               className="truncate text-sm font-semibold text-slate-900"

@@ -1155,6 +1155,13 @@ function IsometricServer({
     <g transform={`translate(${x} ${y}) scale(${scale})`} opacity={opacity} className={className}>
       <ellipse cx="0" cy="38" rx="36" ry="6" fill="rgba(37, 99, 235, 0.12)" />
       <path
+        d="M-27 16 0 29 27 16v7L0 36-27 23Z"
+        fill="#0066F5"
+        stroke="#075BE8"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
         d="M-35 1 0 18 35 1v8L0 27-35 9Z"
         fill="#0066F5"
         stroke="#075BE8"
@@ -1175,26 +1182,6 @@ function IsometricServer({
         stroke="#075BE8"
         strokeWidth="1.8"
         strokeLinejoin="round"
-      />
-      <path
-        d="M-32 10 0 26 32 10v7L0 33-32 17Z"
-        fill="#3182F6"
-        stroke="#075BE8"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M-29 18 0 32 29 18v6L0 38-29 24Z"
-        fill="#0066F5"
-        stroke="#075BE8"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M-23 20 0 31 23 20M-20 28 0 37 20 28"
-        fill="none"
-        stroke="#9EC8FA"
-        strokeWidth=".9"
       />
       <path d="M-21 2 0 12 21 2" fill="none" stroke="#3182F6" strokeWidth=".9" />
       <circle cx="-22" cy="5" r="1.4" fill="#00A6AD" />
@@ -1591,7 +1578,7 @@ function AddContentDialog({
         : contentKind === "DIAGRAM"
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
-            ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
+            ? t("Add Quiz", "Thêm Quiz")
             : t("Add lab to milestone", "Thêm bài thực hành vào mốc");
   const openStudioLive = (assignmentId: string, savedFromStudio = false) => {
     const returnTo = `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&intent=studio-lab-review&assignment=${encodeURIComponent(assignmentId)}${moduleId ? `&module=${encodeURIComponent(moduleId)}` : ""}${savedFromStudio ? "&saved=1" : ""}`;
@@ -2275,7 +2262,7 @@ function AddContentDialog({
                   isLessonComposer
                     ? "mavis-create-lesson-primary"
                     : contentKind === "QUIZ"
-                      ? "mavis-create-quiz-primary"
+                      ? "mavis-create-lesson-primary"
                       : undefined
                 }
                 disabled={
