@@ -3082,7 +3082,7 @@ test("Lecturer Create Lesson uses the fullscreen composer with preview and unsav
   assert.match(builder, /requestClose\(\)/);
   assert.match(builder, /Discard changes\?/);
   assert.match(builder, /Your unsaved lesson content will be lost\./);
-  assert.match(builder, /Add lesson to milestone/);
+  assert.match(builder, /Add Lesson/);
   assert.match(theory, /Create lesson/);
   assert.match(theory, /Curriculum Builder/);
   assert.match(theory, /Markdown editor/);

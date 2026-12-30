@@ -301,7 +301,7 @@ export function QuizLibrary({
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              className="mavis-create-quiz-back group inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium"
+              className="mavis-create-quiz-back group inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold"
               onClick={(event) => {
                 event.preventDefault();
                 event.stopPropagation();

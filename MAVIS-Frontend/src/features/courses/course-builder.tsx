@@ -1426,7 +1426,7 @@ function AddContentDialog({
     mode === "edit"
       ? t("Save changes", "Lưu thay đổi")
       : contentKind === "LESSON"
-        ? t("Add lesson to milestone", "Thêm bài học vào mốc")
+        ? t("Add Lesson", "Thêm bài học")
         : contentKind === "DIAGRAM"
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
@@ -1638,10 +1638,13 @@ function AddContentDialog({
                       type="button"
                       disabled={saving || createStudioLab.isPending}
                       onClick={() => onOpenChange(false)}
-                      className="group inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#EFF6FF] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] disabled:opacity-50"
+                      className="group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#EFF6FF] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] disabled:opacity-50"
                       aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
                     >
-                      <ArrowLeft className="size-4 transition-transform group-hover:-translate-x-0.5" />
+                      <ArrowLeft
+                        className="size-4 transition-transform duration-150 group-hover:-translate-x-0.5 motion-reduce:transition-none"
+                        aria-hidden="true"
+                      />
                       <span>{t("Curriculum Builder", "Curriculum Builder")}</span>
                     </button>
                     <div className="min-w-0">

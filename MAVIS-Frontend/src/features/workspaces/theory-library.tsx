@@ -401,7 +401,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                 event.stopPropagation();
                 composer?.onCancel?.();
               }}
-              className="mavis-create-lesson-back group z-10 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium"
+              className="mavis-create-lesson-back group z-10 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold"
               aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
               title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >
