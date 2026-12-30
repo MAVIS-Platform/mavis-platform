@@ -1083,7 +1083,9 @@ function AddContentDialog({
   open,
   onOpenChange,
   workspaceId,
+  workspaceName,
   moduleId,
+  moduleTitle,
   draft,
   onChange,
   assignments,
@@ -1098,7 +1100,9 @@ function AddContentDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   workspaceId: string;
+  workspaceName?: string;
   moduleId?: string;
+  moduleTitle?: string;
   draft: ItemDraft;
   onChange: (patch: Partial<ItemDraft>) => void;
   assignments: AssignmentRow[];
@@ -1129,8 +1133,17 @@ function AddContentDialog({
     "library",
   );
   const [repositorySetupError, setRepositorySetupError] = useState<string | null>(null);
+  const [discardChangesOpen, setDiscardChangesOpen] = useState(false);
+  const initialLessonDraftRef = useRef({ title: draft.title, body: draft.body });
+  const previousOpenRef = useRef(false);
   const studioLabCreationForModel = useRef<string | null>(null);
   const createStudioLab = useApiMutation("createAssignment");
+  useEffect(() => {
+    if (open && !previousOpenRef.current) {
+      initialLessonDraftRef.current = { title: draft.title, body: draft.body };
+    }
+    previousOpenRef.current = open;
+  }, [draft.body, draft.title, open]);
   useEffect(() => {
     if (!repositoryDialogOpen) studioLabCreationForModel.current = null;
   }, [repositoryDialogOpen]);
@@ -1149,7 +1162,20 @@ function AddContentDialog({
           : "PRACTICE";
   const isDiagram = contentKind === "DIAGRAM";
   const isPractice = contentKind === "PRACTICE";
+  const isLessonComposer = contentKind === "LESSON";
   const isFullBleedCanvas = isDiagram || isPractice;
+  const usesFullscreenEditor = isFullBleedCanvas || isLessonComposer;
+  const lessonDraftDirty =
+    isLessonComposer &&
+    (draft.title !== initialLessonDraftRef.current.title ||
+      draft.body !== initialLessonDraftRef.current.body);
+  const requestClose = () => {
+    if (lessonDraftDirty) {
+      setDiscardChangesOpen(true);
+      return;
+    }
+    onOpenChange(false);
+  };
   const studioLabs = assignments.filter(
     (assignment) => assignment.requireRuntimeTrace || assignment.labMode === "THEORY_QUIZ_STUDIO",
   );
@@ -1160,7 +1186,7 @@ function AddContentDialog({
     mode === "edit"
       ? t("Save changes", "Lưu thay đổi")
       : contentKind === "LESSON"
-        ? t("Add Lesson to milestone", "Thêm bài học vào mốc")
+        ? t("Add lesson to milestone", "Thêm bài học vào mốc")
         : contentKind === "DIAGRAM"
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
@@ -1230,10 +1256,17 @@ function AddContentDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => !saving && !createStudioLab.isPending && onOpenChange(next)}
+      onOpenChange={(next) => {
+        if (saving || createStudioLab.isPending) return;
+        if (next) {
+          onOpenChange(true);
+          return;
+        }
+        requestClose();
+      }}
     >
       <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden">
-        {!isFullBleedCanvas ? (
+        {!usesFullscreenEditor ? (
           <DialogClose
             aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
             className="absolute top-4 right-6 z-20 inline-flex h-10 items-center gap-2 rounded-lg border bg-card px-3 text-sm font-semibold text-foreground shadow-sm transition-colors hover:border-primary hover:bg-primary hover:text-primary-foreground focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
@@ -1245,16 +1278,12 @@ function AddContentDialog({
         <form noValidate className="flex min-h-0 flex-1 flex-col" onSubmit={onSubmit}>
           <div
             className={`${
-              isFullBleedCanvas
+              usesFullscreenEditor
                 ? "flex min-h-0 min-w-0 flex-1 overflow-hidden"
-                : `min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 ${
-                    contentKind === "LESSON"
-                      ? "flex flex-col overflow-hidden"
-                      : "space-y-5 overflow-x-hidden overflow-y-auto"
-                  }`
+                : "min-h-0 min-w-0 flex-1 px-6 pt-20 pb-5 space-y-5 overflow-x-hidden overflow-y-auto"
             }`}
           >
-            {!isFullBleedCanvas && loading && (
+            {isLessonComposer && loading && (
               <div
                 role="status"
                 className="rounded-lg border bg-muted/30 p-3 text-sm text-muted-foreground"
@@ -1262,7 +1291,7 @@ function AddContentDialog({
                 {t("Loading available content…", "Đang tải nội dung có sẵn…")}
               </div>
             )}
-            {!isFullBleedCanvas && loadError && (
+            {isLessonComposer && loadError && (
               <div
                 role="alert"
                 className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
@@ -1278,6 +1307,11 @@ function AddContentDialog({
                   workspaceId,
                   title: draft.title,
                   body: draft.body,
+                  context: {
+                    className: workspaceName || workspaceId,
+                    ...(moduleTitle ? { moduleTitle } : {}),
+                  },
+                  onCancel: requestClose,
                   onChange: ({ title, body, theoryAssetId }) =>
                     onChange({
                       title,
@@ -1668,13 +1702,17 @@ function AddContentDialog({
             )}
           </div>
 
-          {!isFullBleedCanvas ? (
-            <DialogFooter className="border-t px-6 py-4">
+          {!isFullBleedCanvas || isLessonComposer ? (
+            <DialogFooter
+              className={`border-t bg-white px-5 py-3 lg:px-8 ${
+                isLessonComposer ? "min-h-[68px]" : ""
+              }`}
+            >
               <Button
                 type="button"
                 variant="ghost"
                 disabled={saving || createStudioLab.isPending}
-                onClick={() => onOpenChange(false)}
+                onClick={requestClose}
               >
                 {t("Cancel", "Hủy")}
               </Button>
@@ -1688,6 +1726,16 @@ function AddContentDialog({
             </DialogFooter>
           ) : null}
         </form>
+        <ConfirmDialog
+          open={discardChangesOpen}
+          onOpenChange={setDiscardChangesOpen}
+          title="Discard changes?"
+          description="Your unsaved lesson content will be lost."
+          onConfirm={() => {
+            setDiscardChangesOpen(false);
+            onOpenChange(false);
+          }}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -3357,7 +3405,9 @@ export function CourseBuilder({
           }
         }}
         workspaceId={workspaceId}
+        {...(workspaceName ? { workspaceName } : {})}
         {...(addingItemModule ? { moduleId: addingItemModule.id } : {})}
+        {...(addingItemModule ? { moduleTitle: addingItemModule.title } : {})}
         draft={addingItemModule ? draftFor(addingItemModule.id) : emptyDraft()}
         onChange={(patch) => {
           if (addingItemModule) {

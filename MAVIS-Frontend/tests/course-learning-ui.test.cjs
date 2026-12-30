@@ -3073,3 +3073,22 @@ test("Course pause lifecycle keeps reading available but blocks student quiz, St
   assert.match(studio, /const courseIsPaused = !canManage && workspace\?\.status === "INACTIVE"/);
   assert.match(studio, /Studio Live actions are unavailable until the lecturer reopens the course/);
 });
+
+test("Lecturer Create Lesson uses the fullscreen composer with preview and unsaved-change protection", () => {
+  const builder = read("src/features/courses/course-builder.tsx");
+  const theory = read("src/features/workspaces/theory-library.tsx");
+
+  assert.match(builder, /const usesFullscreenEditor = isFullBleedCanvas \|\| isLessonComposer/);
+  assert.match(builder, /requestClose\(\)/);
+  assert.match(builder, /Discard changes\?/);
+  assert.match(builder, /Your unsaved lesson content will be lost\./);
+  assert.match(builder, /Add lesson to milestone/);
+  assert.match(theory, /Create lesson/);
+  assert.match(theory, /Curriculum Builder/);
+  assert.match(theory, /Markdown editor/);
+  assert.match(theory, /Student preview/);
+  assert.match(theory, /Smart Format/);
+  assert.match(theory, /composerPane/);
+  assert.match(theory, /Lesson Library/);
+  assert.match(theory, /Import lesson/);
+});

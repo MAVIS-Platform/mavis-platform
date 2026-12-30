@@ -3,7 +3,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileUp, Globe, Library, Pencil, Plus, Sparkles, Trash2 } from "lucide-react";
+import {
+  ArrowLeft,
+  Code2,
+  Eye,
+  FileUp,
+  Globe,
+  Library,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -103,6 +114,12 @@ type TheoryLibraryProps = {
     workspaceId: string;
     title: string;
     body: string;
+    context?: {
+      className?: string;
+      moduleTitle?: string;
+      milestoneTitle?: string;
+    };
+    onCancel?: () => void;
     onChange: (draft: { title: string; body: string; theoryAssetId: string }) => void;
   };
 };
@@ -128,6 +145,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const [importError, setImportError] = useState<unknown>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
   const [assetToDelete, setAssetToDelete] = useState<TheoryAsset | null>(null);
+  const [composerPane, setComposerPane] = useState<"editor" | "preview">("editor");
 
   const updateDraft = (next: Draft, theoryAssetId = "") => {
     setDraft(next);
@@ -326,15 +344,75 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
     );
   }
 
+  const embeddedComposer = embedded && Boolean(composer);
+  const composerContext = composer?.context;
+  const contextParts = [
+    composerContext?.className,
+    composerContext?.moduleTitle,
+    composerContext?.milestoneTitle,
+  ].filter((part): part is string => Boolean(part?.trim()));
   const content = (
-    <div className={embedded ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden" : "space-y-4"}>
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <h2 className="text-2xl font-bold">{t("Lessons", "Bài học")}</h2>
-        <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
-          <Library className="mr-1.5 size-4" aria-hidden="true" />
-          {t("Lesson Library", "Thư viện bài học")}
-        </Button>
-      </div>
+    <div
+      className={
+        embeddedComposer
+          ? "flex h-full min-h-0 flex-col overflow-hidden bg-[#EEF4FB]"
+          : embedded
+            ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden"
+            : "space-y-4"
+      }
+    >
+      {embeddedComposer ? (
+        <header className="flex min-h-[72px] shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-3 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => composer?.onCancel?.()}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
+              title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
+            >
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {t("Curriculum Builder", "Curriculum Builder")}
+              </span>
+            </button>
+            <span className="hidden h-8 w-px bg-slate-200 sm:block" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 className="truncate text-xl font-bold tracking-tight text-slate-950">
+                {t("Create lesson", "Tạo bài học")}
+              </h2>
+              <p
+                className="truncate text-xs text-slate-500"
+                title={contextParts.join(" / ") || undefined}
+              >
+                {contextParts.length > 0
+                  ? contextParts.join(" / ")
+                  : t("New lesson", "Bài học mới")}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button type="button" variant="outline" onClick={() => setCatalogOpen(true)}>
+              <Library className="mr-1.5 size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("Lesson Library", "Thư viện bài học")}</span>
+              <span className="sm:hidden">{t("Library", "Thư viện")}</span>
+            </Button>
+            <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+              <FileUp className="mr-1.5 size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("Import lesson", "Nhập bài học")}</span>
+              <span className="sm:hidden">{t("Import", "Nhập")}</span>
+            </Button>
+          </div>
+        </header>
+      ) : (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
+          <h2 className="text-2xl font-bold">{t("Lessons", "Bài học")}</h2>
+          <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
+            <Library className="mr-1.5 size-4" aria-hidden="true" />
+            {t("Lesson Library", "Thư viện bài học")}
+          </Button>
+        </div>
+      )}
 
       <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}>
         <DialogContent className="sm:max-w-2xl">
@@ -545,7 +623,128 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
         </DialogContent>
       </Dialog>
 
-      {editing && (
+      {embeddedComposer && editing && (
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 py-4 lg:px-8 lg:py-5">
+          <label className="block shrink-0 text-sm font-semibold text-slate-800">
+            <span>{t("Lesson title", "Tiêu đề bài học")}</span>
+            <Input
+              className="mt-1.5 h-11 border-slate-300 bg-white text-sm shadow-none"
+              maxLength={255}
+              placeholder={t(
+                "e.g. Service Discovery & API Gateway",
+                "VD: Service Discovery & API Gateway",
+              )}
+              value={draft.title}
+              onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
+            />
+          </label>
+
+          <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div
+              className="flex shrink-0 border-b border-slate-200 lg:hidden"
+              role="tablist"
+              aria-label={t("Lesson workspace", "Không gian soạn bài")}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={composerPane === "editor"}
+                className={`flex-1 px-4 py-2.5 text-sm font-semibold ${composerPane === "editor" ? "border-b-2 border-primary text-primary" : "text-slate-500"}`}
+                onClick={() => setComposerPane("editor")}
+              >
+                {t("Markdown editor", "Trình soạn Markdown")}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={composerPane === "preview"}
+                className={`flex-1 px-4 py-2.5 text-sm font-semibold ${composerPane === "preview" ? "border-b-2 border-primary text-primary" : "text-slate-500"}`}
+                onClick={() => setComposerPane("preview")}
+              >
+                {t("Student preview", "Xem trước như sinh viên")}
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1">
+              <div
+                className={`min-h-0 min-w-0 flex-1 flex-col border-b border-slate-200 lg:border-b-0 lg:border-r ${composerPane === "editor" ? "flex" : "hidden lg:flex"}`}
+              >
+                <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 px-4">
+                  <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                    <Code2 className="size-4 text-primary" aria-hidden="true" />
+                    {t("Markdown editor", "Trình soạn Markdown")}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={!draft.body.trim()}
+                    onClick={() =>
+                      updateDraft({ ...draft, body: smartFormatTheoryMarkdown(draft.body) })
+                    }
+                  >
+                    <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
+                    {t("Smart Format", "Định dạng thông minh")}
+                  </Button>
+                </div>
+                <label className="sr-only" htmlFor="lesson-markdown-editor">
+                  {t("Lesson body (Markdown)", "Nội dung bài học (Markdown)")}
+                </label>
+                <Textarea
+                  id="lesson-markdown-editor"
+                  maxLength={50000}
+                  placeholder={t(
+                    "Write or paste Markdown content…",
+                    "Nhập hoặc dán nội dung Markdown…",
+                  )}
+                  className="min-h-0 flex-1 resize-none rounded-none border-0 bg-white p-5 font-mono text-[15px] leading-7 shadow-none focus-visible:ring-0"
+                  value={draft.body}
+                  onChange={(event) => updateDraft({ ...draft, body: event.target.value })}
+                />
+              </div>
+              <div
+                className={`min-h-0 min-w-0 flex-1 flex-col ${composerPane === "preview" ? "flex" : "hidden lg:flex"}`}
+              >
+                <div className="flex h-12 shrink-0 items-center border-b border-slate-200 px-4 text-base font-semibold text-slate-900">
+                  <Eye className="mr-2 size-4 text-primary" aria-hidden="true" />
+                  {t("Student preview", "Xem trước như sinh viên")}
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto bg-white p-5 lg:p-6">
+                  {draft.body.trim() ? (
+                    <MarkdownPreview markdown={draft.body} theme={editTheme} />
+                  ) : (
+                    <p className="text-sm text-slate-500">
+                      {t(
+                        "Your lesson preview will appear here.",
+                        "Bản xem trước bài học sẽ hiển thị ở đây.",
+                      )}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {(importWarnings.length > 0 || Boolean(error)) && (
+            <div className="mt-3 shrink-0 text-xs">
+              {importWarnings.length > 0 && (
+                <p
+                  role="status"
+                  className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-800"
+                >
+                  {importWarnings.join(" ")}
+                </p>
+              )}
+              {Boolean(error) && (
+                <p role="alert" className="mt-2 text-destructive">
+                  {getLocalizedErrorMessage(error, locale)}
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {!embeddedComposer && editing && (
         <section
           className={`rounded-xl border bg-card p-5 ${
             embedded ? "flex min-h-0 flex-1 flex-col gap-4 overflow-hidden" : "space-y-4"
