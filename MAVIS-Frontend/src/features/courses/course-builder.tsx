@@ -1265,7 +1265,13 @@ function AddContentDialog({
         requestClose();
       }}
     >
-      <DialogContent className="flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden">
+      <DialogContent
+        className={`flex h-[100svh] w-screen max-w-none flex-col overflow-hidden rounded-none border-0 p-0 [&>button:last-child]:hidden ${
+          usesFullscreenEditor
+            ? "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 data-[state=open]:slide-in-from-bottom-2 data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:duration-[220ms] data-[state=closed]:duration-[150ms]"
+            : ""
+        }`}
+      >
         {!usesFullscreenEditor ? (
           <DialogClose
             aria-label={t("Exit editor", "Thoát khỏi trình soạn thảo")}
@@ -1706,22 +1712,30 @@ function AddContentDialog({
             <DialogFooter
               className={`border-t bg-white px-5 py-3 lg:px-8 ${
                 isLessonComposer ? "min-h-[68px]" : ""
-              }`}
+              } ${isLessonComposer ? "mavis-create-lesson-footer" : ""}`}
             >
               <Button
                 type="button"
                 variant="ghost"
+                className={isLessonComposer ? "mavis-create-lesson-cancel" : undefined}
                 disabled={saving || createStudioLab.isPending}
                 onClick={requestClose}
               >
                 {t("Cancel", "Hủy")}
               </Button>
-              <Button disabled={saving || loading || createStudioLab.isPending}>
-                {saving
-                  ? mode === "edit"
-                    ? t("Saving…", "Đang lưu…")
-                    : t("Adding…", "Đang thêm…")
-                  : submitLabel}
+              <Button
+                type="submit"
+                className={isLessonComposer ? "mavis-create-lesson-primary" : undefined}
+                disabled={saving || loading || createStudioLab.isPending}
+              >
+                {saving ? (
+                  <>
+                    <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+                    {mode === "edit" ? t("Saving…", "Đang lưu…") : t("Adding…", "Đang thêm…")}
+                  </>
+                ) : (
+                  submitLabel
+                )}
               </Button>
             </DialogFooter>
           ) : null}

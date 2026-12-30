@@ -389,3 +389,78 @@
 .text-\[14\.5px\], .text-\[15px\] { font-size: 1.0625rem; line-height: 1.55rem; }
 
 @media (prefers-reduced-motion: reduce) { :root { --motion-fast: 0ms; --motion-normal: 0ms; } *:not(.animate-spin):not(.mavis-indeterminate-bar), *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0ms !important; scroll-behavior: auto !important; } }
+
+/* Create Lesson editor: screen-scoped interaction tokens and surfaces. */
+.mavis-create-lesson-root {
+  --create-primary: #005FCC;
+  --create-primary-hover: #004EAD;
+  --create-primary-active: #003F8F;
+  --create-primary-soft: #EFF6FF;
+  --create-workspace: #EEF3F9;
+  --create-surface-subtle: #F8FAFC;
+  --create-panel-header: #F1F5F9;
+  --create-text-primary: #0F172A;
+  --create-text-body: #334155;
+  --create-divider: #CBD5E1;
+  --create-focus: #2563EB;
+  --create-code: #0F766E;
+  background-color: var(--create-workspace);
+  color: var(--create-text-primary);
+}
+.mavis-create-lesson-header,
+.mavis-create-lesson-footer { background: #FFFFFF; border-color: #DCE3ED; }
+.mavis-create-lesson-back { color: var(--create-primary); transition: background-color 150ms ease-out, color 150ms ease-out; }
+.mavis-create-lesson-back:hover { background: var(--create-primary-soft); color: var(--create-primary-hover); }
+.mavis-create-lesson-secondary {
+  background: var(--create-primary-soft) !important;
+  border-color: #BFDBFE !important;
+  color: #1D4ED8 !important;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+.mavis-create-lesson-secondary:hover { background: #DBEAFE !important; border-color: #93C5FD !important; color: #1E40AF !important; }
+.mavis-create-lesson-secondary:active { background: #BFDBFE !important; border-color: #60A5FA !important; color: #1E3A8A !important; }
+.mavis-create-lesson-primary {
+  background: var(--create-primary) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 2px 6px rgba(0, 95, 204, 0.18);
+  transition: background-color 150ms ease-out, box-shadow 150ms ease-out, transform 150ms ease-out;
+}
+.mavis-create-lesson-primary:hover:not(:disabled) { background: var(--create-primary-hover) !important; box-shadow: 0 5px 12px rgba(0, 78, 173, 0.22); transform: translateY(-1px); }
+.mavis-create-lesson-primary:active:not(:disabled) { background: var(--create-primary-active) !important; box-shadow: 0 2px 5px rgba(0, 63, 143, 0.2); transform: translateY(0) scale(0.98); }
+.mavis-create-lesson-primary:disabled { background: #CBD5E1 !important; color: #475569 !important; box-shadow: none; transform: none; }
+.mavis-create-lesson-cancel { color: #475569 !important; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.mavis-create-lesson-cancel:hover { background: #F1F5F9 !important; color: var(--create-text-primary) !important; }
+.mavis-create-lesson-cancel:active { background: #E2E8F0 !important; }
+.mavis-create-lesson-ai {
+  background: #FFFFFF !important;
+  border-color: #BFDBFE !important;
+  color: var(--create-primary) !important;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out, transform 150ms ease-out;
+}
+.mavis-create-lesson-ai:hover:not(:disabled) { background: var(--create-primary-soft) !important; border-color: #60A5FA !important; color: var(--create-primary-hover) !important; }
+.mavis-create-lesson-ai:active:not(:disabled) { background: #DBEAFE !important; border-color: #3B82F6 !important; color: var(--create-primary-active) !important; transform: scale(0.98); }
+.mavis-create-lesson-ai:disabled { background: #F1F5F9 !important; border-color: #E2E8F0 !important; color: #94A3B8 !important; }
+.mavis-create-lesson-input { background: #FFFFFF !important; border-color: #CBD5E1 !important; color: var(--create-text-primary) !important; transition: border-color 150ms ease-out, box-shadow 150ms ease-out; }
+.mavis-create-lesson-input:hover:not(:focus):not([aria-invalid="true"]) { border-color: #94A3B8 !important; }
+.mavis-create-lesson-input:focus { border-color: var(--create-focus) !important; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16) !important; }
+.mavis-create-lesson-input[aria-invalid="true"] { border-color: #DC2626 !important; }
+.mavis-create-lesson-input[aria-invalid="true"]:focus { box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14) !important; }
+.mavis-create-lesson-input:disabled { background: #F1F5F9 !important; border-color: #E2E8F0 !important; }
+.mavis-create-lesson-workspace { color: var(--create-text-body); }
+.mavis-create-lesson-editor-pane { border-color: var(--create-divider); background: #FFFFFF; }
+.mavis-create-lesson-editor-header,
+.mavis-create-lesson-preview-header { background: var(--create-panel-header); border-bottom: 1px solid var(--create-divider); transition: background-color 150ms ease-out, box-shadow 150ms ease-out; }
+.mavis-create-lesson-editor-pane:focus-within .mavis-create-lesson-editor-header { background: var(--create-primary-soft); box-shadow: inset 0 2px 0 var(--create-primary); }
+.mavis-create-lesson-editor-body { background: var(--create-surface-subtle) !important; color: var(--create-text-body) !important; }
+.mavis-create-lesson-preview-body { background: #FFFFFF; color: var(--create-text-body); }
+.mavis-create-lesson-preview-body a { color: #1D4ED8; }
+.mavis-create-lesson-preview-body a:hover { color: #1E40AF; text-decoration: underline; }
+.mavis-create-lesson-preview-body code { color: var(--create-code); }
+.mavis-create-lesson-scrollbar { scrollbar-width: thin; scrollbar-color: #CBD5E1 transparent; }
+.mavis-create-lesson-scrollbar::-webkit-scrollbar { width: 8px; height: 8px; }
+.mavis-create-lesson-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.mavis-create-lesson-scrollbar::-webkit-scrollbar-thumb { border-radius: 999px; background: #CBD5E1; }
+.mavis-create-lesson-scrollbar::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+.mavis-create-lesson-scrollbar::-webkit-scrollbar-thumb:active { background: #64748B; }
+.mavis-create-lesson-format-flash { animation: mavis-create-lesson-format-flash 800ms ease-out; }
+@keyframes mavis-create-lesson-format-flash { 0% { background-color: #DBEAFE !important; } 100% { background-color: var(--create-surface-subtle) !important; } }

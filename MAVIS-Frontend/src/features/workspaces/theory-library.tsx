@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -147,6 +147,8 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const [assetToDelete, setAssetToDelete] = useState<TheoryAsset | null>(null);
   const [composerPane, setComposerPane] = useState<"editor" | "preview">("editor");
   const [smartFormatNotice, setSmartFormatNotice] = useState("");
+  const [smartFormatFlash, setSmartFormatFlash] = useState(false);
+  const smartFormatFlashTimeout = useRef<number | null>(null);
 
   const updateDraft = (next: Draft, theoryAssetId = "") => {
     setDraft(next);
@@ -160,12 +162,29 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const handleSmartFormat = () => {
     const formatted = smartFormatTheoryMarkdown(smartFormatSource);
     updateDraft({ ...draft, body: formatted });
+    if (smartFormatFlashTimeout.current !== null) {
+      window.clearTimeout(smartFormatFlashTimeout.current);
+    }
+    setSmartFormatFlash(true);
+    smartFormatFlashTimeout.current = window.setTimeout(() => {
+      setSmartFormatFlash(false);
+      smartFormatFlashTimeout.current = null;
+    }, 800);
     setSmartFormatNotice(
       formatted === smartFormatSource
         ? t("Content is already formatted.", "Nội dung đã được định dạng.")
         : t("Content formatted.", "Đã định dạng nội dung."),
     );
   };
+
+  useEffect(
+    () => () => {
+      if (smartFormatFlashTimeout.current !== null) {
+        window.clearTimeout(smartFormatFlashTimeout.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (!isComposerMode) return;
@@ -366,23 +385,26 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
     <div
       className={
         embeddedComposer
-          ? "flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[#EEF4FB]"
+          ? "mavis-create-lesson-root flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden"
           : embedded
             ? "flex h-full min-h-0 flex-col gap-4 overflow-hidden"
             : "space-y-4"
       }
     >
       {embeddedComposer ? (
-        <header className="flex min-h-[72px] shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-5 py-3 lg:px-8">
+        <header className="mavis-create-lesson-header flex min-h-[72px] shrink-0 items-center justify-between gap-4 px-5 py-3 lg:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
               onClick={() => composer?.onCancel?.()}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="mavis-create-lesson-back group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium"
               aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
               title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >
-              <ArrowLeft className="size-4" aria-hidden="true" />
+              <ArrowLeft
+                className="size-4 transition-transform duration-150 group-hover:-translate-x-0.5 motion-reduce:transition-none"
+                aria-hidden="true"
+              />
               <span className="hidden sm:inline">
                 {t("Curriculum Builder", "Curriculum Builder")}
               </span>
@@ -403,12 +425,22 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
+            <Button
+              type="button"
+              variant="outline"
+              className="mavis-create-lesson-secondary"
+              onClick={() => setCatalogOpen(true)}
+            >
               <Library className="mr-1.5 size-4" aria-hidden="true" />
               <span className="hidden sm:inline">{t("Lesson Library", "Thư viện bài học")}</span>
               <span className="sm:hidden">{t("Library", "Thư viện")}</span>
             </Button>
-            <Button type="button" variant="default" onClick={() => setImportOpen(true)}>
+            <Button
+              type="button"
+              variant="outline"
+              className="mavis-create-lesson-secondary"
+              onClick={() => setImportOpen(true)}
+            >
               <FileUp className="mr-1.5 size-4" aria-hidden="true" />
               <span className="hidden sm:inline">{t("Import lesson", "Nhập bài học")}</span>
               <span className="sm:hidden">{t("Import", "Nhập")}</span>
@@ -635,11 +667,11 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
       </Dialog>
 
       {embeddedComposer && editing && (
-        <section className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 py-4 lg:px-8 lg:py-5">
+        <section className="mavis-create-lesson-workspace flex min-h-0 flex-1 flex-col overflow-hidden px-5 py-4 lg:px-8 lg:py-5">
           <label className="block shrink-0 text-sm font-semibold text-slate-800">
             <span>{t("Lesson title", "Tiêu đề bài học")}</span>
             <Input
-              className="mt-1.5 h-11 border-slate-300 bg-white text-sm shadow-none"
+              className="mavis-create-lesson-input mt-1.5 h-11 text-sm shadow-none"
               maxLength={255}
               placeholder={t(
                 "e.g. Service Discovery & API Gateway",
@@ -677,9 +709,9 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
             </div>
             <div className="flex min-h-0 flex-1">
               <div
-                className={`min-h-0 min-w-0 flex-1 flex-col border-b border-slate-200 lg:border-b-0 lg:border-r ${composerPane === "editor" ? "flex" : "hidden lg:flex"}`}
+                className={`mavis-create-lesson-editor-pane min-h-0 min-w-0 flex-1 flex-col border-b lg:border-b-0 lg:border-r ${composerPane === "editor" ? "flex" : "hidden lg:flex"}`}
               >
-                <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 px-4">
+                <div className="mavis-create-lesson-editor-header flex h-12 shrink-0 items-center justify-between px-4">
                   <div className="flex items-center gap-2 text-base font-semibold text-slate-900">
                     <Code2 className="size-4 text-primary" aria-hidden="true" />
                     {t("Markdown editor", "Trình soạn Markdown")}
@@ -688,10 +720,14 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                     type="button"
                     size="sm"
                     variant="outline"
+                    className="mavis-create-lesson-ai group"
                     disabled={!smartFormatSource.trim()}
                     onClick={handleSmartFormat}
                   >
-                    <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
+                    <Sparkles
+                      className="mr-1.5 size-3.5 transition-transform duration-250 group-hover:rotate-[8deg] motion-reduce:transition-none"
+                      aria-hidden="true"
+                    />
                     {t("Smart Format", "Định dạng thông minh")}
                   </Button>
                   <span className="sr-only" aria-live="polite">
@@ -708,7 +744,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                     "Write or paste Markdown content…",
                     "Nhập hoặc dán nội dung Markdown…",
                   )}
-                  className="min-h-0 flex-1 resize-none rounded-none border-0 bg-white p-5 font-mono text-[15px] leading-7 shadow-none focus-visible:ring-0"
+                  className={`mavis-create-lesson-editor-body mavis-create-lesson-scrollbar min-h-0 flex-1 resize-none rounded-none border-0 p-5 font-mono text-[15px] leading-7 shadow-none focus-visible:ring-0 ${smartFormatFlash ? "mavis-create-lesson-format-flash" : ""}`}
                   value={draft.body}
                   onChange={(event) => updateDraft({ ...draft, body: event.target.value })}
                 />
@@ -716,11 +752,11 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
               <div
                 className={`min-h-0 min-w-0 flex-1 flex-col ${composerPane === "preview" ? "flex" : "hidden lg:flex"}`}
               >
-                <div className="flex h-12 shrink-0 items-center border-b border-slate-200 px-4 text-base font-semibold text-slate-900">
+                <div className="mavis-create-lesson-preview-header flex h-12 shrink-0 items-center px-4 text-base font-semibold text-slate-900">
                   <Eye className="mr-2 size-4 text-primary" aria-hidden="true" />
                   {t("Student preview", "Xem trước như sinh viên")}
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto bg-white p-5 lg:p-6">
+                <div className="mavis-create-lesson-preview-body mavis-create-lesson-scrollbar min-h-0 flex-1 overflow-y-auto p-5 lg:p-6">
                   {draft.body.trim() ? (
                     <MarkdownPreview markdown={draft.body} theme={editTheme} />
                   ) : (
