@@ -1342,7 +1342,6 @@ export function ArchitectureSvgViewer({
               event.stopPropagation();
               const point = svgPointFromClient(event.clientX, event.clientY);
               setDraftWire({ start: point, end: point, sourceId: undefined, targetId: undefined, activeEndpoint: "end" });
-              event.currentTarget.setPointerCapture?.(event.pointerId);
             }
             return;
           }
@@ -1622,7 +1621,6 @@ export function ArchitectureSvgViewer({
                     event.preventDefault();
                     event.stopPropagation();
                     setDraftWire((current) => current ? { ...current, activeEndpoint: "start" } : current);
-                    event.currentTarget.setPointerCapture?.(event.pointerId);
                   }}
                 />
                 <circle
@@ -1637,7 +1635,6 @@ export function ArchitectureSvgViewer({
                     event.preventDefault();
                     event.stopPropagation();
                     setDraftWire((current) => current ? { ...current, activeEndpoint: "end" } : current);
-                    event.currentTarget.setPointerCapture?.(event.pointerId);
                   }}
                 />
               </g>
