@@ -85,6 +85,7 @@ type QuizLibraryProps = {
     description: string;
     passPercent: number;
     questions: QuizQuestion[];
+    validationRequested?: boolean;
     onCancel?: () => void;
     onChange: (draft: {
       quizAssetId: string;
@@ -490,6 +491,7 @@ export function QuizLibrary({
           onImportQuiz={() => setImportOpen(true)}
           fullscreen={isFullscreenComposer}
           hideToolbar={isFullscreenComposer}
+          validationRequested={Boolean(composer?.validationRequested)}
           openGenerationRequest={generateRequest}
           hideSaveActions={Boolean(composer)}
           onDraftChange={

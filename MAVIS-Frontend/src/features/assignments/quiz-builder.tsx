@@ -11,6 +11,7 @@ import {
   Copy,
   Eye,
   History,
+  Info,
   Library,
   ListChecks,
   Search,
@@ -18,11 +19,13 @@ import {
   Save,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import {
   Dialog,
   DialogContent,
@@ -123,6 +126,7 @@ export function QuizBuilder({
   hideSaveActions = false,
   fullscreen = false,
   hideToolbar = false,
+  validationRequested = false,
   openGenerationRequest = 0,
   currentModuleId,
   courseModules,
@@ -141,6 +145,7 @@ export function QuizBuilder({
   hideSaveActions?: boolean | undefined;
   fullscreen?: boolean | undefined;
   hideToolbar?: boolean | undefined;
+  validationRequested?: boolean | undefined;
   openGenerationRequest?: number | undefined;
   currentModuleId?: string | undefined;
   courseModules?: TheorySourceModule[] | undefined;
@@ -174,6 +179,7 @@ export function QuizBuilder({
   const [tab, setTab] = useState<Tab>("questions");
   const [message, setMessage] = useState<{ en: string; vi: string } | null>(null);
   const [showValidation, setShowValidation] = useState(false);
+  const [hasEditedQuestions, setHasEditedQuestions] = useState(false);
   const [sourceScope, setSourceScope] = useState<"current" | "course">("current");
   const [selectedTheoryIds, setSelectedTheoryIds] = useState<string[]>([]);
   const [sourceSearch, setSourceSearch] = useState("");
@@ -181,6 +187,7 @@ export function QuizBuilder({
   const [aiCountInput, setAiCountInput] = useState("5");
   const [generationOpen, setGenerationOpen] = useState(false);
   const [showAnswerKey, setShowAnswerKey] = useState(false);
+  const [previewAnswers, setPreviewAnswers] = useState<Record<string, number[]>>({});
   const hydrated = useRef(false);
   const draftChangeRef = useRef(onDraftChange);
   const theorySelectionMode = Boolean(currentModuleId);
@@ -318,6 +325,7 @@ export function QuizBuilder({
       setSelected(kept.length);
       setTab("questions");
       setShowValidation(false);
+      setHasEditedQuestions(false);
       setGenerationOpen(false);
       const diagramCount = result.sourceDiagramElements ?? 0;
       setMessage({
@@ -335,9 +343,31 @@ export function QuizBuilder({
   const errors = quizErrors({ lesson: effectiveLesson, passPercent, questions }, locale);
   const active = questions[selected];
   const activeErrors = active ? questionErrors(active, selected, locale) : [];
+  const shouldShowQuestionStatus = showValidation || validationRequested || hasEditedQuestions;
   const questionStatuses = questions.map((question, index) =>
     questionErrors(question, index, locale),
   );
+  const previewQuestionKey = (question: QuizQuestion, index: number) =>
+    question.id ?? `question-${index}`;
+  const togglePreviewAnswer = (
+    question: QuizQuestion,
+    questionIndex: number,
+    optionIndex: number,
+  ) => {
+    const key = previewQuestionKey(question, questionIndex);
+    setPreviewAnswers((current) => {
+      const selectedOptions = current[key] ?? [];
+      const nextOptions =
+        question.type === "MULTI_CHOICE"
+          ? selectedOptions.includes(optionIndex)
+            ? selectedOptions.filter((value) => value !== optionIndex)
+            : [...selectedOptions, optionIndex]
+          : selectedOptions.includes(optionIndex)
+            ? []
+            : [optionIndex];
+      return { ...current, [key]: nextOptions };
+    });
+  };
 
   const saveDraftNow = () => {
     setShowValidation(true);
@@ -365,6 +395,7 @@ export function QuizBuilder({
 
   const update = (index: number, patch: Partial<QuizQuestion>) => {
     setMessage(null);
+    setHasEditedQuestions(true);
     setQuestions((current) =>
       current.map((question, position) =>
         position === index ? { ...question, ...patch } : question,
@@ -373,16 +404,19 @@ export function QuizBuilder({
   };
   const add = (type: QuizQuestionType) => {
     setMessage(null);
+    setHasEditedQuestions(true);
     setQuestions((current) => [...current, emptyQuestion(type)]);
     setSelected(questions.length);
   };
   const remove = (index: number) => {
     setMessage(null);
+    setHasEditedQuestions(true);
     setQuestions((current) => current.filter((_, position) => position !== index));
     setSelected((current) => Math.max(0, Math.min(current, questions.length - 2)));
   };
   const duplicate = (index: number) => {
     setMessage(null);
+    setHasEditedQuestions(true);
     const copy = { ...questions[index]!, options: [...questions[index]!.options] };
     setQuestions((current) => [...current.slice(0, index + 1), copy, ...current.slice(index + 1)]);
     setSelected(index + 1);
@@ -391,6 +425,7 @@ export function QuizBuilder({
     const target = index + direction;
     if (target < 0 || target >= questions.length) return;
     setMessage(null);
+    setHasEditedQuestions(true);
     setQuestions((current) => {
       const copy = [...current];
       [copy[index], copy[target]] = [copy[target]!, copy[index]!];
@@ -774,24 +809,26 @@ export function QuizBuilder({
           </p>
         )}
 
-      <div className="mavis-create-quiz-title-field min-w-0">
-        <label className="block space-y-1 text-xs font-medium">
-          <span>{t("Quiz title", "Tiêu đề Quiz")}</span>
-          <Input
-            value={lesson}
-            onChange={(event) => {
-              setLesson(event.target.value);
-              setMessage(null);
-            }}
-          />
-        </label>
-      </div>
+      {tab !== "preview" && (
+        <div className="mavis-create-quiz-title-field min-w-0">
+          <label className="block space-y-1 text-xs font-medium">
+            <span>{t("Quiz title", "Tiêu đề Quiz")}</span>
+            <Input
+              value={lesson}
+              onChange={(event) => {
+                setLesson(event.target.value);
+                setMessage(null);
+              }}
+            />
+          </label>
+        </div>
+      )}
 
       <div className="mavis-create-quiz-tabs flex flex-wrap gap-1 border-b pb-2" role="tablist">
         {(
           [
-            ["questions", t("Questions", "Câu hỏi"), ListChecks],
-            ["preview", t("Preview", "Xem trước"), Eye],
+            ["questions", t("Quiz editor", "Trình soạn Quiz"), ListChecks],
+            ["preview", t("Student preview", "Xem trước như sinh viên"), Eye],
             ...(!assetMode ? [["versions", t("Versions", "Phiên bản"), History]] : []),
           ] as Array<[Tab, string, typeof ListChecks]>
         ).map(([id, label, Icon]) => (
@@ -830,9 +867,10 @@ export function QuizBuilder({
               <Plus className="mr-1 size-3.5" aria-hidden="true" />
               {t("Add question", "Thêm câu hỏi")}
             </Button>
-            <ol className="space-y-1">
+            <ol className="mavis-create-quiz-question-list-items space-y-1">
               {questions.map((question, index) => {
-                const hasQuestionError = questionStatuses[index]!.length > 0;
+                const hasQuestionError =
+                  shouldShowQuestionStatus && questionStatuses[index]!.length > 0;
                 return (
                   <li key={index}>
                     <button
@@ -1000,11 +1038,6 @@ export function QuizBuilder({
                         checked={correct}
                         onChange={(event) => setCorrect(optionIndex, event.target.checked)}
                       />
-                      {correct && (
-                        <span className="hidden shrink-0 text-xs font-semibold text-emerald-700 sm:inline">
-                          {t("Correct", "Đúng")}
-                        </span>
-                      )}
                       <Input
                         className="min-w-0 flex-1"
                         value={option}
@@ -1086,61 +1119,137 @@ export function QuizBuilder({
       )}
 
       {tab === "preview" && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Eye className="size-4 text-primary" aria-hidden="true" />
-              <h3 className="font-semibold">{t("Student preview", "Xem trước như sinh viên")}</h3>
-              <Badge variant="outline">{passPercent}%</Badge>
-            </div>
-            <label className="flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-              <input
-                type="checkbox"
-                checked={showAnswerKey}
-                onChange={(event) => setShowAnswerKey(event.target.checked)}
-              />
-              {t("Show answer key", "Hiện đáp án đúng")}
-            </label>
-          </div>
-          {lesson && (
-            <p className="whitespace-pre-wrap rounded-lg border bg-muted/20 p-3 text-sm">
-              {lesson}
-            </p>
-          )}
-          <ol className="space-y-3">
-            {questions.map((question, index) => (
-              <li key={index} className="space-y-2 rounded-lg border p-3">
-                <p className="text-sm font-medium">
-                  {index + 1}. {question.prompt}
+        <div className="mavis-create-quiz-preview min-h-0 flex-1 overflow-y-auto">
+          <div className="mavis-create-quiz-preview-container">
+            <header className="mavis-create-quiz-preview-info">
+              <div className="min-w-0">
+                <p className="mb-1 text-xs font-semibold uppercase tracking-[0.12em] text-blue-700">
+                  {t("Student preview", "Xem trước như sinh viên")}
                 </p>
-                <ul className="space-y-1 text-sm">
-                  {question.options.map((option, optionIndex) => {
-                    const correct =
-                      question.type === "MULTI_CHOICE"
-                        ? (question.correctOptions ?? []).includes(optionIndex)
-                        : question.correctOption === optionIndex;
-                    const reveal = showAnswerKey && correct;
-                    return (
-                      <li
-                        key={optionIndex}
-                        className={
-                          reveal ? "font-medium text-emerald-700 dark:text-emerald-300" : ""
-                        }
-                      >
-                        {reveal ? "✓ " : "○ "}
-                        {option}
-                      </li>
-                    );
-                  })}
-                </ul>
-                {showAnswerKey && question.explanation && (
-                  <p className="text-xs text-muted-foreground">
-                    {t("Explanation", "Giải thích")}: {question.explanation}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ol>
+                <h3 className="mavis-create-quiz-preview-title">
+                  {lesson.trim() || t("Untitled quiz", "Quiz chưa có tiêu đề")}
+                </h3>
+                <div
+                  className="mavis-create-quiz-preview-meta"
+                  aria-label={t("Quiz information", "Thông tin Quiz")}
+                >
+                  <span>
+                    {questions.length} {t("questions", "câu hỏi")}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {questions.reduce((sum, question) => sum + (question.points ?? 1), 0)}{" "}
+                    {t("points", "điểm")}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {t("Passing score", "Điểm đạt")}: {passPercent}%
+                  </span>
+                </div>
+              </div>
+              <label className="mavis-create-quiz-answer-key">
+                <span>{t("Show answer key", "Hiện đáp án đúng")}</span>
+                <Switch
+                  checked={showAnswerKey}
+                  onCheckedChange={setShowAnswerKey}
+                  aria-label={t("Show answer key", "Hiện đáp án đúng")}
+                />
+              </label>
+            </header>
+
+            <ol className="mavis-create-quiz-preview-questions">
+              {questions.map((question, index) => {
+                const questionKey = previewQuestionKey(question, index);
+                const selectedOptions = previewAnswers[questionKey] ?? [];
+                return (
+                  <li
+                    key={question.id ?? `preview-${index}`}
+                    className="mavis-create-quiz-preview-card"
+                  >
+                    <div className="mavis-create-quiz-preview-question-header">
+                      <span>
+                        {t("Question", "Câu hỏi")} {index + 1}
+                      </span>
+                      <span>
+                        {question.points ?? 1} {t("point", "điểm")}
+                      </span>
+                    </div>
+                    <h4 className="mavis-create-quiz-preview-prompt">
+                      {question.prompt || t("Untitled question", "Câu hỏi chưa có tiêu đề")}
+                    </h4>
+                    <div
+                      className="mavis-create-quiz-preview-options"
+                      role="group"
+                      aria-label={`${t("Question", "Câu hỏi")} ${index + 1}`}
+                    >
+                      {question.options.map((option, optionIndex) => {
+                        const correct =
+                          question.type === "MULTI_CHOICE"
+                            ? (question.correctOptions ?? []).includes(optionIndex)
+                            : question.correctOption === optionIndex;
+                        const selectedOption = selectedOptions.includes(optionIndex);
+                        const incorrectSelected = showAnswerKey && selectedOption && !correct;
+                        const stateClass =
+                          showAnswerKey && correct
+                            ? "mavis-create-quiz-preview-option-correct"
+                            : incorrectSelected
+                              ? "mavis-create-quiz-preview-option-incorrect"
+                              : selectedOption
+                                ? "mavis-create-quiz-preview-option-selected"
+                                : "";
+                        const OptionControl =
+                          question.type === "MULTI_CHOICE" ? "checkbox" : "radio";
+                        return (
+                          <label
+                            key={`${questionKey}-${optionIndex}`}
+                            className={`mavis-create-quiz-preview-option ${stateClass}`}
+                          >
+                            <input
+                              type={OptionControl}
+                              name={`preview-${questionKey}`}
+                              checked={selectedOption}
+                              onChange={() => togglePreviewAnswer(question, index, optionIndex)}
+                              aria-label={`${String.fromCharCode(65 + optionIndex)}. ${option || t("Empty option", "Lựa chọn trống")}`}
+                            />
+                            <span
+                              className="mavis-create-quiz-preview-option-letter"
+                              aria-hidden="true"
+                            >
+                              {String.fromCharCode(65 + optionIndex)}
+                            </span>
+                            <span className="min-w-0 flex-1 break-words">
+                              {option || t("Empty option", "Lựa chọn trống")}
+                            </span>
+                            {showAnswerKey && correct && (
+                              <CircleCheck
+                                className="size-4 shrink-0 text-emerald-700"
+                                aria-label={t("Correct", "Đúng")}
+                              />
+                            )}
+                            {incorrectSelected && (
+                              <X
+                                className="size-4 shrink-0 text-red-700"
+                                aria-label={t("Incorrect", "Sai")}
+                              />
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {showAnswerKey && question.explanation?.trim() && (
+                      <div className="mavis-create-quiz-preview-explanation">
+                        <Info className="mt-0.5 size-4 shrink-0 text-blue-700" aria-hidden="true" />
+                        <p>
+                          <span className="font-semibold">{t("Explanation", "Giải thích")}:</span>{" "}
+                          {question.explanation}
+                        </p>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
         </div>
       )}
 

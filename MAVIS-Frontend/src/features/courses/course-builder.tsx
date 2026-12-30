@@ -1537,6 +1537,7 @@ function AddContentDialog({
                   description: draft.description,
                   passPercent: draft.passPercent,
                   questions: draft.quizQuestions.map(toQuizQuestion),
+                  validationRequested: Boolean(submitError),
                   onCancel: requestClose,
                   onChange: ({ quizAssetId, title, description, passPercent, questions }) =>
                     onChange({
@@ -2013,6 +2014,7 @@ function AddContentDialog({
                     {t("points", "điểm")}
                   </span>
                   {(() => {
+                    if (!submitError) return null;
                     const incomplete = draft.quizQuestions.filter(
                       (question, index) =>
                         questionErrors(toQuizQuestion(question), index, activeLocale).length > 0,
@@ -2053,7 +2055,9 @@ function AddContentDialog({
                       ? "mavis-create-quiz-primary"
                       : undefined
                 }
-                disabled={saving || loading || createStudioLab.isPending}
+                disabled={
+                  saving || createStudioLab.isPending || (contentKind !== "QUIZ" && loading)
+                }
               >
                 {saving ? (
                   <>
