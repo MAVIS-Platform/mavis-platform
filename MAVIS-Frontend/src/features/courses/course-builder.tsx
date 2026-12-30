@@ -1638,15 +1638,12 @@ function AddContentDialog({
                       type="button"
                       disabled={saving || createStudioLab.isPending}
                       onClick={() => onOpenChange(false)}
-                      className="rounded-md p-2 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:opacity-50"
+                      className="group inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#EFF6FF] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] disabled:opacity-50"
                       aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
                     >
-                      <ArrowLeft className="size-4" />
+                      <ArrowLeft className="size-4 transition-transform group-hover:-translate-x-0.5" />
+                      <span>{t("Curriculum Builder", "Curriculum Builder")}</span>
                     </button>
-                    <div className="hidden items-center gap-2 text-sm text-slate-500 sm:flex">
-                      <span>{t("Course Builder", "Course Builder")}</span>
-                      <ChevronRight className="size-4 text-slate-300" aria-hidden="true" />
-                    </div>
                     <div className="min-w-0">
                       <h2
                         id="studio-lab-dialog-title"
@@ -1788,7 +1785,7 @@ function AddContentDialog({
                             <div className="grid gap-3 sm:grid-cols-2">
                               <Button
                                 type="button"
-                                className="h-14"
+                                className="h-14 border-[#005FCC] bg-[#005FCC] text-white shadow-sm hover:border-[#004EAD] hover:bg-[#004EAD] active:bg-[#003F8F]"
                                 onClick={() => openRepositoryPicker("github")}
                               >
                                 <FolderInput className="mr-2 size-5" aria-hidden="true" />
@@ -1797,7 +1794,7 @@ function AddContentDialog({
                               <Button
                                 type="button"
                                 variant="outline"
-                                className="h-14"
+                                className="h-14 border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8] hover:border-[#93C5FD] hover:bg-[#DBEAFE] hover:text-[#1E40AF] active:border-[#60A5FA] active:bg-[#BFDBFE] active:text-[#1E3A8A]"
                                 onClick={() => openRepositoryPicker("library")}
                               >
                                 <LibraryBig className="mr-2 size-5" aria-hidden="true" />
@@ -1821,7 +1818,7 @@ function AddContentDialog({
                             <Button
                               type="button"
                               variant="outline"
-                              className="h-14 w-full"
+                              className="h-14 w-full border-[#005FCC] bg-white text-[#005FCC] hover:bg-[#EFF6FF] hover:text-[#004EAD] active:bg-[#DBEAFE]"
                               onClick={() => setStudioLabLibraryOpen(true)}
                             >
                               <LibraryBig className="mr-2 size-5" aria-hidden="true" />
