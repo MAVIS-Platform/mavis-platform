@@ -23,7 +23,6 @@ import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
 import {
   ArrowLeft,
-  Bookmark,
   BookOpen,
   CheckCircle2,
   ChevronDown,
@@ -40,7 +39,6 @@ import {
   GripVertical,
   HelpCircle,
   LibraryBig,
-  Layers3,
   Loader2,
   Pencil,
   Play,
@@ -1138,6 +1136,84 @@ function StudioLabArchitecturePreview({
   );
 }
 
+function CreateLabIllustration() {
+  return (
+    <svg
+      viewBox="0 0 320 220"
+      className="h-52 w-full max-w-[320px]"
+      role="img"
+      aria-label="Repository connected to service nodes"
+    >
+      <path
+        d="M47 148 160 92l113 56-113 57Z"
+        fill="#F8FBFF"
+        stroke="#1670F5"
+        strokeDasharray="5 5"
+        strokeWidth="2"
+      />
+      <path d="M160 95v-33" stroke="#1670F5" strokeDasharray="4 5" strokeWidth="3" />
+      <g fill="#FFF" stroke="#1670F5" strokeWidth="3">
+        <path d="m76 113 34-18 34 18-34 18Z" />
+        <path d="m76 114v17l34 18 34-18v-18" fill="#EFF6FF" />
+        <path d="m76 130 34 18 34-18" fill="none" />
+        <path d="m145 113 34-18 34 18-34 18Z" />
+        <path d="m145 114v17l34 18 34-18v-18" fill="#EFF6FF" />
+        <path d="m145 130 34 18 34-18" fill="none" />
+        <path d="m111 157 34-18 34 18-34 18Z" />
+        <path d="m111 158v17l34 18 34-18v-18" fill="#EFF6FF" />
+        <path d="m111 174 34 18 34-18" fill="none" />
+      </g>
+      <g transform="translate(127 18)">
+        <path d="M8 14V6h25l7 8h25v34H8Z" fill="#D7F6F6" stroke="#0FA6B4" strokeWidth="3" />
+        <rect
+          x="1"
+          y="17"
+          width="52"
+          height="37"
+          rx="5"
+          fill="#FFF"
+          stroke="#1670F5"
+          strokeWidth="3"
+        />
+        <path d="m17 35 8-7-8-7M37 21l-8 14 8 0" fill="none" stroke="#1670F5" strokeWidth="3" />
+      </g>
+    </svg>
+  );
+}
+
+function ExistingLabIllustration() {
+  return (
+    <svg
+      viewBox="0 0 320 220"
+      className="h-52 w-full max-w-[320px]"
+      role="img"
+      aria-label="Saved Studio Lab cards"
+    >
+      <g opacity=".45" transform="translate(8 42) rotate(-10 58 58)">
+        <rect width="110" height="120" rx="18" fill="#EFF6FF" stroke="#4C91FA" strokeWidth="3" />
+        <path d="M18 86h72M18 101h56" stroke="#8DBAF8" strokeLinecap="round" strokeWidth="8" />
+      </g>
+      <g opacity=".45" transform="translate(202 42) rotate(10 58 58)">
+        <rect width="110" height="120" rx="18" fill="#EFF6FF" stroke="#4C91FA" strokeWidth="3" />
+        <path d="M18 86h72M18 101h56" stroke="#8DBAF8" strokeLinecap="round" strokeWidth="8" />
+      </g>
+      <g transform="translate(65 24)">
+        <rect width="190" height="150" rx="18" fill="#FFF" stroke="#1267E8" strokeWidth="3" />
+        <path d="M160 0v30l-11-7-11 7V0Z" fill="#3CC7C5" stroke="#079FA6" strokeWidth="2" />
+        <g fill="#EFF6FF" stroke="#1267E8" strokeWidth="3">
+          <path d="m72 42 27-15 27 15-27 15Z" />
+          <path d="m72 43v13l27 15 27-15V43" />
+          <path d="m52 82 27-15 27 15-27 15Z" />
+          <path d="m52 83v13l27 15 27-15V83" />
+          <path d="m102 82 27-15 27 15-27 15Z" />
+          <path d="m102 83v13l27 15 27-15V83" />
+        </g>
+        <path d="M32 125h126M32 139h94" stroke="#8DBAF8" strokeLinecap="round" strokeWidth="8" />
+      </g>
+    </svg>
+  );
+}
+
 function StudioLabReview({
   lab,
   savedFromStudio,
@@ -1698,11 +1774,7 @@ function AddContentDialog({
                           {/* Choose a repository first, then build the exercise in Studio Live. */}
                           <section className="flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <Layers3
-                                className="size-28 text-primary"
-                                strokeWidth={1.35}
-                                aria-hidden="true"
-                              />
+                              <CreateLabIllustration />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Create a new lab", "Tạo Lab mới")}
                               </h4>
@@ -1735,17 +1807,7 @@ function AddContentDialog({
                           </section>
                           <section className="flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <div className="relative flex size-28 items-center justify-center rounded-2xl border-2 border-blue-500 bg-blue-50 text-primary shadow-sm">
-                                <Layers3
-                                  className="size-16"
-                                  strokeWidth={1.35}
-                                  aria-hidden="true"
-                                />
-                                <Bookmark
-                                  className="absolute top-2 right-2 size-7 fill-teal-400 text-teal-600"
-                                  aria-hidden="true"
-                                />
-                              </div>
+                              <ExistingLabIllustration />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Use an existing lab", "Dùng Lab có sẵn")}
                               </h4>
