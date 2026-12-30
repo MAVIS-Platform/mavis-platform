@@ -3,7 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FileQuestion, Library, Pencil, Plus, Trash2, Upload } from "lucide-react";
+import {
+  ArrowLeft,
+  FileQuestion,
+  Library,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -74,6 +83,7 @@ type QuizLibraryProps = {
     description: string;
     passPercent: number;
     questions: QuizQuestion[];
+    onCancel?: () => void;
     onChange: (draft: {
       quizAssetId: string;
       title: string;
@@ -105,6 +115,7 @@ export function QuizLibrary({
   const [importErrors, setImportErrors] = useState<Array<{ en: string; vi: string } | unknown>>([]);
   const [error, setError] = useState<unknown>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizAsset | null>(null);
+  const [generateRequest, setGenerateRequest] = useState(0);
   const courseAuthoring = useCourseAuthoring(workspaceId, Boolean(currentModuleId));
 
   const hasComposer = Boolean(composer);
@@ -270,19 +281,105 @@ export function QuizLibrary({
     }
   };
 
+  const isFullscreenComposer = embedded && hasComposer;
   const content = (
-    <section className="space-y-5" aria-labelledby="quiz-library-title">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="quiz-library-title" className="text-2xl font-bold">
-          {t("Quizzes", "Danh sách Quiz")}
-        </h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
-            <Library className="mr-1.5 size-4" aria-hidden="true" />
-            {t("Quiz Library", "Thư viện Quiz")}
-          </Button>
+    <section
+      className={
+        isFullscreenComposer
+          ? "mavis-create-quiz-root flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden"
+          : "space-y-5"
+      }
+      aria-labelledby="quiz-library-title"
+    >
+      {isFullscreenComposer ? (
+        <header className="mavis-create-quiz-header flex min-h-[72px] shrink-0 items-center justify-between gap-4 px-5 py-3 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              className="mavis-create-quiz-back group inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                composer?.onCancel?.();
+              }}
+              aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
+              title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
+            >
+              <ArrowLeft
+                className="size-4 transition-transform duration-150 group-hover:-translate-x-0.5 motion-reduce:transition-none"
+                aria-hidden="true"
+              />
+              <span className="hidden sm:inline">
+                {t("Curriculum Builder", "Curriculum Builder")}
+              </span>
+            </button>
+            <span className="hidden h-8 w-px bg-slate-200 sm:block" aria-hidden="true" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h2
+                  id="quiz-library-title"
+                  className="truncate text-xl font-bold tracking-tight text-slate-950"
+                >
+                  {t("Create quiz", "Tạo Quiz")}
+                </h2>
+                <Badge variant="secondary">{t("Draft", "Bản nháp")}</Badge>
+              </div>
+              <p className="truncate text-xs text-slate-500">
+                {t(
+                  "Create and review a quiz for this milestone.",
+                  "Tạo và rà soát Quiz cho mốc này.",
+                )}
+              </p>
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              className="mavis-create-quiz-secondary"
+              onClick={() => setCatalogOpen(true)}
+            >
+              <Library className="mr-1.5 size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("Quiz Library", "Thư viện Quiz")}</span>
+              <span className="sm:hidden">{t("Library", "Thư viện")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="mavis-create-quiz-secondary"
+              onClick={() => setImportOpen(true)}
+            >
+              <Upload className="mr-1.5 size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">{t("Import quiz", "Nhập Quiz")}</span>
+              <span className="sm:hidden">{t("Import", "Nhập")}</span>
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="mavis-create-quiz-ai"
+              onClick={() => setGenerateRequest((current) => current + 1)}
+            >
+              <Sparkles className="mr-1.5 size-4" aria-hidden="true" />
+              <span className="hidden sm:inline">
+                {t("Generate from lessons", "Tạo từ bài học")}
+              </span>
+              <span className="sm:hidden">{t("Generate", "Tạo")}</span>
+            </Button>
+          </div>
+        </header>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id="quiz-library-title" className="text-2xl font-bold">
+            {t("Quizzes", "Danh sách Quiz")}
+          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="default" onClick={() => setCatalogOpen(true)}>
+              <Library className="mr-1.5 size-4" aria-hidden="true" />
+              {t("Quiz Library", "Thư viện Quiz")}
+            </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       <Dialog open={catalogOpen} onOpenChange={setCatalogOpen}>
         <DialogContent className="sm:max-w-2xl">
@@ -386,6 +483,9 @@ export function QuizLibrary({
           onSaveAsset={composer ? async () => undefined : saveAsset}
           onCancel={composer ? undefined : () => setEditing(null)}
           onImportQuiz={() => setImportOpen(true)}
+          fullscreen={isFullscreenComposer}
+          hideToolbar={isFullscreenComposer}
+          openGenerationRequest={generateRequest}
           hideSaveActions={Boolean(composer)}
           onDraftChange={
             composer

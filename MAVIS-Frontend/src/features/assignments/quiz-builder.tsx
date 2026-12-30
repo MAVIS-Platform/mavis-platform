@@ -118,6 +118,9 @@ export function QuizBuilder({
   onImportQuiz,
   onDraftChange,
   hideSaveActions = false,
+  fullscreen = false,
+  hideToolbar = false,
+  openGenerationRequest = 0,
   currentModuleId,
   courseModules,
   courseSourcesLoading = false,
@@ -133,6 +136,9 @@ export function QuizBuilder({
   onImportQuiz?: (() => void) | undefined;
   onDraftChange?: ((draft: QuizDraft) => void) | undefined;
   hideSaveActions?: boolean | undefined;
+  fullscreen?: boolean | undefined;
+  hideToolbar?: boolean | undefined;
+  openGenerationRequest?: number | undefined;
   currentModuleId?: string | undefined;
   courseModules?: TheorySourceModule[] | undefined;
   courseSourcesLoading?: boolean | undefined;
@@ -202,6 +208,10 @@ export function QuizBuilder({
   useEffect(() => {
     draftChangeRef.current = onDraftChange;
   }, [onDraftChange]);
+
+  useEffect(() => {
+    if (openGenerationRequest > 0) setGenerationOpen(true);
+  }, [openGenerationRequest]);
 
   useEffect(() => {
     hydrated.current = false;
@@ -438,37 +448,45 @@ export function QuizBuilder({
   }
 
   return (
-    <section className="min-w-0 space-y-4 overflow-x-hidden rounded-xl border bg-card p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Library className="size-4 text-primary" aria-hidden="true" />
-          <h2 className="text-base font-semibold">{t("Quiz", "Quiz")}</h2>
-          <Badge variant={!assetMode && versions.data?.length ? "success" : "secondary"}>
-            {!assetMode && versions.data?.length
-              ? `v${versions.data[0]!.version}`
-              : t("Draft", "Bản nháp")}
-          </Badge>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {onImportQuiz && (
-            <Button type="button" size="sm" variant="default" onClick={onImportQuiz}>
-              {t("Import Quiz", "Nhập Quiz")}
+    <section
+      className={
+        fullscreen
+          ? "mavis-create-quiz-editor min-h-0 min-w-0 flex-1 overflow-hidden rounded-none border-0 bg-transparent p-5 lg:p-6"
+          : "min-w-0 space-y-4 overflow-x-hidden rounded-xl border bg-card p-5"
+      }
+    >
+      {!hideToolbar && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Library className="size-4 text-primary" aria-hidden="true" />
+            <h2 className="text-base font-semibold">{t("Quiz", "Quiz")}</h2>
+            <Badge variant={!assetMode && versions.data?.length ? "success" : "secondary"}>
+              {!assetMode && versions.data?.length
+                ? `v${versions.data[0]!.version}`
+                : t("Draft", "Bản nháp")}
+            </Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onImportQuiz && (
+              <Button type="button" size="sm" variant="default" onClick={onImportQuiz}>
+                {t("Import Quiz", "Nhập Quiz")}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="default"
+              disabled={generateFromTheory.isPending}
+              onClick={() => setGenerationOpen(true)}
+            >
+              <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
+              {generateFromTheory.isPending
+                ? t("Generating…", "Đang tạo…")
+                : t("Generate from materials", "AI tạo từ học liệu")}
             </Button>
-          )}
-          <Button
-            type="button"
-            size="sm"
-            variant="default"
-            disabled={generateFromTheory.isPending}
-            onClick={() => setGenerationOpen(true)}
-          >
-            <Sparkles className="mr-1.5 size-3.5" aria-hidden="true" />
-            {generateFromTheory.isPending
-              ? t("Generating…", "Đang tạo…")
-              : t("Generate from materials", "AI tạo từ học liệu")}
-          </Button>
+          </div>
         </div>
-      </div>
+      )}
 
       <Dialog
         open={generationOpen}
@@ -746,7 +764,7 @@ export function QuizBuilder({
           </p>
         )}
 
-      <div className="min-w-0">
+      <div className="mavis-create-quiz-title-field min-w-0">
         <label className="block space-y-1 text-xs font-medium">
           <span>{t("Quiz title", "Tiêu đề Quiz")}</span>
           <Input
@@ -759,7 +777,7 @@ export function QuizBuilder({
         </label>
       </div>
 
-      <div className="flex flex-wrap gap-1 border-b pb-2">
+      <div className="mavis-create-quiz-tabs flex flex-wrap gap-1 border-b pb-2">
         {(
           [
             ["questions", t("Questions", "Câu hỏi")],
@@ -781,8 +799,8 @@ export function QuizBuilder({
       </div>
 
       {tab === "questions" && (
-        <div className="grid min-w-0 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
-          <div className="min-w-0 space-y-2">
+        <div className="mavis-create-quiz-question-workspace grid min-w-0 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
+          <div className="mavis-create-quiz-question-list min-w-0 space-y-2">
             <Button
               type="button"
               size="sm"
@@ -827,7 +845,7 @@ export function QuizBuilder({
 
           {active ? (
             <div
-              className={`min-w-0 space-y-3 rounded-lg border p-4 ${
+              className={`mavis-create-quiz-question-editor min-w-0 space-y-3 rounded-lg border p-4 ${
                 showValidation && activeErrors.length > 0 ? "border-destructive" : ""
               }`}
             >

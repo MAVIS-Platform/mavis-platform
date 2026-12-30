@@ -1368,6 +1368,7 @@ function AddContentDialog({
                   description: draft.description,
                   passPercent: draft.passPercent,
                   questions: draft.quizQuestions.map(toQuizQuestion),
+                  onCancel: requestClose,
                   onChange: ({ quizAssetId, title, description, passPercent, questions }) =>
                     onChange({
                       quizAssetId,
@@ -1712,12 +1713,18 @@ function AddContentDialog({
             <DialogFooter
               className={`border-t bg-white px-5 py-3 lg:px-8 ${
                 isLessonComposer ? "min-h-[68px]" : ""
-              } ${isLessonComposer ? "mavis-create-lesson-footer" : ""}`}
+              } ${isLessonComposer ? "mavis-create-lesson-footer" : ""} ${contentKind === "QUIZ" ? "mavis-create-quiz-footer" : ""}`}
             >
               <Button
                 type="button"
                 variant="ghost"
-                className={isLessonComposer ? "mavis-create-lesson-cancel" : undefined}
+                className={
+                  isLessonComposer
+                    ? "mavis-create-lesson-cancel"
+                    : contentKind === "QUIZ"
+                      ? "mavis-create-quiz-cancel"
+                      : undefined
+                }
                 disabled={saving || createStudioLab.isPending}
                 onClick={requestClose}
               >
@@ -1725,7 +1732,13 @@ function AddContentDialog({
               </Button>
               <Button
                 type="submit"
-                className={isLessonComposer ? "mavis-create-lesson-primary" : undefined}
+                className={
+                  isLessonComposer
+                    ? "mavis-create-lesson-primary"
+                    : contentKind === "QUIZ"
+                      ? "mavis-create-quiz-primary"
+                      : undefined
+                }
                 disabled={saving || loading || createStudioLab.isPending}
               >
                 {saving ? (

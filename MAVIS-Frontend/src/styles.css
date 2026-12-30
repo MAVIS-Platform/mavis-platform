@@ -464,3 +464,79 @@
 .mavis-create-lesson-scrollbar::-webkit-scrollbar-thumb:active { background: #64748B; }
 .mavis-create-lesson-format-flash { animation: mavis-create-lesson-format-flash 800ms ease-out; }
 @keyframes mavis-create-lesson-format-flash { 0% { background-color: #DBEAFE !important; } 100% { background-color: var(--create-surface-subtle) !important; } }
+
+/* Lecturer Create Quiz editor: follows the Create Lesson workspace hierarchy. */
+.mavis-create-quiz-root {
+  --create-quiz-primary: #005FCC;
+  --create-quiz-primary-hover: #004EAD;
+  --create-quiz-primary-active: #003F8F;
+  --create-quiz-soft: #EFF6FF;
+  --create-quiz-workspace: #EEF3F9;
+  --create-quiz-header: #F1F5F9;
+  --create-quiz-border: #DCE3ED;
+  --create-quiz-divider: #CBD5E1;
+  --create-quiz-text: #0F172A;
+  background: var(--create-quiz-workspace);
+  color: var(--create-quiz-text);
+}
+.mavis-create-quiz-header,
+.mavis-create-quiz-footer { background: #FFFFFF; border-color: var(--create-quiz-border); }
+.mavis-create-quiz-back { color: var(--create-quiz-primary); transition: background-color 150ms ease-out, color 150ms ease-out; }
+.mavis-create-quiz-back:hover { background: var(--create-quiz-soft); color: var(--create-quiz-primary-hover); }
+.mavis-create-quiz-secondary {
+  background: var(--create-quiz-soft) !important;
+  border-color: #BFDBFE !important;
+  color: #1D4ED8 !important;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+.mavis-create-quiz-secondary:hover { background: #DBEAFE !important; border-color: #93C5FD !important; color: #1E40AF !important; }
+.mavis-create-quiz-secondary:active { background: #BFDBFE !important; border-color: #60A5FA !important; color: #1E3A8A !important; }
+.mavis-create-quiz-ai {
+  background: #FFFFFF !important;
+  border-color: #2563EB !important;
+  color: var(--create-quiz-primary) !important;
+  transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out, transform 150ms ease-out;
+}
+.mavis-create-quiz-ai:hover { background: var(--create-quiz-soft) !important; border-color: #60A5FA !important; color: var(--create-quiz-primary-hover) !important; }
+.mavis-create-quiz-ai:active { background: #DBEAFE !important; border-color: #3B82F6 !important; color: var(--create-quiz-primary-active) !important; transform: scale(0.98); }
+.mavis-create-quiz-editor { display: flex; flex-direction: column; background: var(--create-quiz-workspace); }
+.mavis-create-quiz-editor .mavis-create-quiz-question-workspace { flex: 1 1 auto; min-height: 0; }
+.mavis-create-quiz-editor > .mavis-create-quiz-title-field { margin-bottom: 1rem; }
+.mavis-create-quiz-editor input,
+.mavis-create-quiz-editor textarea,
+.mavis-create-quiz-editor select { border-color: #CBD5E1; background: #FFFFFF; color: var(--create-quiz-text); transition: border-color 150ms ease-out, box-shadow 150ms ease-out; }
+.mavis-create-quiz-editor input:hover,
+.mavis-create-quiz-editor textarea:hover,
+.mavis-create-quiz-editor select:hover { border-color: #94A3B8; }
+.mavis-create-quiz-editor input:focus,
+.mavis-create-quiz-editor textarea:focus,
+.mavis-create-quiz-editor select:focus { border-color: #2563EB; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14); }
+.mavis-create-quiz-title-field > label > span { color: var(--create-quiz-text); font-size: 0.95rem; font-weight: 700; }
+.mavis-create-quiz-title-field input { height: 2.75rem; margin-top: 0.4rem; }
+.mavis-create-quiz-tabs { border-color: var(--create-quiz-divider); background: #FFFFFF; padding: 0.5rem 0.75rem 0; }
+.mavis-create-quiz-tabs button { border-radius: 0.5rem 0.5rem 0 0; padding: 0.65rem 1rem; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.mavis-create-quiz-tabs button:hover { background: var(--create-quiz-soft); color: var(--create-quiz-primary-hover); }
+.mavis-create-quiz-tabs button:first-child { color: var(--create-quiz-primary); font-weight: 700; }
+.mavis-create-quiz-question-workspace { min-height: 0; border: 1px solid var(--create-quiz-border); border-radius: 0.9rem; background: #FFFFFF; overflow: hidden; }
+.mavis-create-quiz-question-list { border-right: 1px solid var(--create-quiz-divider); background: #F8FAFC; padding: 1rem; }
+.mavis-create-quiz-question-list > button { border-color: #2563EB !important; color: var(--create-quiz-primary); background: #FFFFFF; }
+.mavis-create-quiz-question-list li button { transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out; }
+.mavis-create-quiz-question-list li button:hover { background: var(--create-quiz-soft); }
+.mavis-create-quiz-question-editor { min-height: 0; overflow-y: auto; border: 0; border-radius: 0; background: #FFFFFF; padding: 1.25rem; }
+.mavis-create-quiz-question-editor > div:first-child { border-bottom: 1px solid var(--create-quiz-divider); padding-bottom: 0.85rem; }
+.mavis-create-quiz-question-editor > div:first-child button:hover { background: var(--create-quiz-soft); color: var(--create-quiz-primary-hover); }
+.mavis-create-quiz-primary {
+  background: var(--create-quiz-primary) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 2px 6px rgba(0, 95, 204, 0.18);
+  transition: background-color 150ms ease-out, box-shadow 150ms ease-out, transform 150ms ease-out;
+}
+.mavis-create-quiz-primary:hover:not(:disabled) { background: var(--create-quiz-primary-hover) !important; box-shadow: 0 5px 12px rgba(0, 78, 173, 0.22); transform: translateY(-1px); }
+.mavis-create-quiz-primary:active:not(:disabled) { background: var(--create-quiz-primary-active) !important; transform: scale(0.98); }
+.mavis-create-quiz-primary:disabled { background: #CBD5E1 !important; color: #475569 !important; box-shadow: none; transform: none; }
+.mavis-create-quiz-cancel { color: #475569 !important; transition: background-color 150ms ease-out, color 150ms ease-out; }
+.mavis-create-quiz-cancel:hover { background: #F1F5F9 !important; color: var(--create-quiz-text) !important; }
+@media (max-width: 767px) {
+  .mavis-create-quiz-question-list { border-right: 0; border-bottom: 1px solid var(--create-quiz-divider); }
+  .mavis-create-quiz-question-workspace { overflow-y: auto; }
+}
