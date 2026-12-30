@@ -1153,7 +1153,7 @@ function IsometricServer({
 }) {
   return (
     <g transform={`translate(${x} ${y}) scale(${scale})`} opacity={opacity} className={className}>
-      <ellipse cx="0" cy="24" rx="36" ry="6" fill="rgba(37, 99, 235, 0.12)" />
+      <ellipse cx="0" cy="38" rx="36" ry="6" fill="rgba(37, 99, 235, 0.12)" />
       <path
         d="M-35 1 0 18 35 1v8L0 27-35 9Z"
         fill="#0066F5"
@@ -1175,6 +1175,26 @@ function IsometricServer({
         stroke="#075BE8"
         strokeWidth="1.8"
         strokeLinejoin="round"
+      />
+      <path
+        d="M-32 10 0 26 32 10v7L0 33-32 17Z"
+        fill="#3182F6"
+        stroke="#075BE8"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M-29 18 0 32 29 18v6L0 38-29 24Z"
+        fill="#0066F5"
+        stroke="#075BE8"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M-23 20 0 31 23 20M-20 28 0 37 20 28"
+        fill="none"
+        stroke="#9EC8FA"
+        strokeWidth=".9"
       />
       <path d="M-21 2 0 12 21 2" fill="none" stroke="#3182F6" strokeWidth=".9" />
       <circle cx="-22" cy="5" r="1.4" fill="#00A6AD" />
@@ -1259,7 +1279,7 @@ function CreateLabIllustration({ className }: IllustrationProps) {
             strokeWidth="2.2"
           />
           <path
-            d="m17 38 9-8-9-8M43 22l-9 16h9"
+            d="m16 30 8 8-8 8M46 30l-8 8 8 8M34 27l-8 22"
             fill="none"
             stroke="#075BE8"
             strokeWidth="2.6"
@@ -1340,15 +1360,14 @@ function ExistingLabIllustration({ className }: IllustrationProps) {
             className="mavis-studio-existing-diagram"
             fill="none"
             stroke="#075BE8"
-            strokeWidth="1.1"
-            strokeDasharray="2 3"
+            strokeWidth="1.3"
             strokeLinecap="round"
           >
-            <path d="M85 49v24M85 73 56 91M85 73l30 18" />
+            <path d="M85 26v24M85 50 48 69M85 50l38 19" />
           </g>
-          <IsometricServer x={85} y={61} scale={0.56} />
-          <IsometricServer x={56} y={99} scale={0.56} />
-          <IsometricServer x={115} y={99} scale={0.56} />
+          <IsometricServer x={85} y={26} scale={0.56} />
+          <IsometricServer x={48} y={69} scale={0.56} />
+          <IsometricServer x={123} y={69} scale={0.56} />
           <path d="M24 119h124M24 132h82" stroke="#9EC8FA" strokeWidth="7" strokeLinecap="round" />
         </g>
       </g>
@@ -1949,7 +1968,7 @@ function AddContentDialog({
                           </section>
                           <section className="mavis-studio-lab-choice-card mavis-studio-existing-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <ExistingLabIllustration />
+                              <ExistingLabIllustration className="mx-auto w-full max-w-[360px]" />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Use an existing lab", "Dùng Lab có sẵn")}
                               </h4>

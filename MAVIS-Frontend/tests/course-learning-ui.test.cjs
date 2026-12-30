@@ -3107,5 +3107,6 @@ test("Studio Lab start illustrations use native reusable SVG geometry and scoped
   assert.doesNotMatch(builder, /<image\b|data:image:|https?:\/\//i);
   assert.match(styles, /mavis-studio-create-card:hover \.mavis-studio-create-folder/);
   assert.match(styles, /mavis-studio-existing-card:hover \.mavis-studio-existing-main/);
+  assert.match(builder, /M85 26v24M85 50 48 69M85 50l38 19/);
   assert.match(styles, /prefers-reduced-motion: reduce/);
 });
