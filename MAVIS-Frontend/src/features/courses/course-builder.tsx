@@ -1916,7 +1916,7 @@ function AddContentDialog({
                           {/* Choose a repository first, then build the exercise in Studio Live. */}
                           <section className="mavis-studio-lab-choice-card mavis-studio-create-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <CreateLabIllustration />
+                              <CreateLabIllustration className="mx-auto w-full max-w-[320px]" />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Create a new lab", "Tạo Lab mới")}
                               </h4>
@@ -1949,7 +1949,7 @@ function AddContentDialog({
                           </section>
                           <section className="mavis-studio-lab-choice-card mavis-studio-existing-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <ExistingLabIllustration />
+                              <ExistingLabIllustration className="mx-auto w-full max-w-[320px]" />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Use an existing lab", "Dùng Lab có sẵn")}
                               </h4>
