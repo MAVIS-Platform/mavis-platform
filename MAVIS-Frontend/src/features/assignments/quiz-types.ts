@@ -21,44 +21,77 @@ export const DEFAULT_PASS_PERCENT = 70;
 
 export function emptyQuestion(type: QuizQuestionType = "SINGLE_CHOICE"): QuizQuestion {
   if (type === "TRUE_FALSE") {
-    return { prompt: "", type, options: ["True", "False"], correctOption: 0, explanation: "", points: 1 };
+    return {
+      prompt: "",
+      type,
+      options: ["True", "False"],
+      correctOption: 0,
+      explanation: "",
+      points: 1,
+    };
   }
   if (type === "MULTI_CHOICE") {
     return {
       prompt: "",
       type,
       options: ["", "", ""],
-      correctOptions: [0],
+      correctOptions: [],
       explanation: "",
       points: 1,
     };
   }
-  return { prompt: "", type, options: ["", ""], correctOption: 0, explanation: "", points: 1 };
+  return { prompt: "", type, options: ["", ""], correctOption: null, explanation: "", points: 1 };
 }
 
 export function questionErrors(question: QuizQuestion, index: number, locale: "en" | "vi" = "en") {
   const errors: string[] = [];
   const prefix = locale === "vi" ? `Câu ${index + 1}` : `Question ${index + 1}`;
   if (!question.prompt?.trim())
-    errors.push(locale === "vi" ? `${prefix}: thiếu nội dung câu hỏi` : `${prefix}: prompt is required`);
+    errors.push(
+      locale === "vi" ? `${prefix}: thiếu nội dung câu hỏi` : `${prefix}: prompt is required`,
+    );
   const options = question.options ?? [];
   if (options.length < 2 || options.length > 8)
-    errors.push(locale === "vi" ? `${prefix}: cần từ 2 đến 8 lựa chọn` : `${prefix}: needs 2–8 options`);
+    errors.push(
+      locale === "vi" ? `${prefix}: cần từ 2 đến 8 lựa chọn` : `${prefix}: needs 2–8 options`,
+    );
   if (options.some((option) => !option?.trim()))
-    errors.push(locale === "vi" ? `${prefix}: không được để trống lựa chọn` : `${prefix}: options cannot be empty`);
+    errors.push(
+      locale === "vi"
+        ? `${prefix}: không được để trống lựa chọn`
+        : `${prefix}: options cannot be empty`,
+    );
   const type = question.type ?? "SINGLE_CHOICE";
   if (!["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE"].includes(type))
-    errors.push(locale === "vi" ? `${prefix}: loại câu hỏi không hỗ trợ` : `${prefix}: unsupported type`);
+    errors.push(
+      locale === "vi" ? `${prefix}: loại câu hỏi không hỗ trợ` : `${prefix}: unsupported type`,
+    );
   if (type === "TRUE_FALSE" && options.length !== 2)
-    errors.push(locale === "vi" ? `${prefix}: Đúng/Sai cần đúng 2 lựa chọn` : `${prefix}: true/false needs exactly 2 options`);
+    errors.push(
+      locale === "vi"
+        ? `${prefix}: Đúng/Sai cần đúng 2 lựa chọn`
+        : `${prefix}: true/false needs exactly 2 options`,
+    );
   if (type === "MULTI_CHOICE") {
     const correct = question.correctOptions ?? [];
     if (!correct.length)
-      errors.push(locale === "vi" ? `${prefix}: chọn ít nhất một đáp án đúng` : `${prefix}: choose at least one correct option`);
+      errors.push(
+        locale === "vi"
+          ? `${prefix}: chọn ít nhất một đáp án đúng`
+          : `${prefix}: choose at least one correct option`,
+      );
     if (new Set(correct).size !== correct.length)
-      errors.push(locale === "vi" ? `${prefix}: đáp án đúng bị trùng lặp` : `${prefix}: correct options contain duplicates`);
+      errors.push(
+        locale === "vi"
+          ? `${prefix}: đáp án đúng bị trùng lặp`
+          : `${prefix}: correct options contain duplicates`,
+      );
     if (correct.some((value) => !Number.isInteger(value) || value < 0 || value >= options.length))
-      errors.push(locale === "vi" ? `${prefix}: đáp án đúng nằm ngoài phạm vi` : `${prefix}: correct option is out of range`);
+      errors.push(
+        locale === "vi"
+          ? `${prefix}: đáp án đúng nằm ngoài phạm vi`
+          : `${prefix}: correct option is out of range`,
+      );
   } else if (
     question.correctOption === null ||
     question.correctOption === undefined ||
@@ -66,11 +99,15 @@ export function questionErrors(question: QuizQuestion, index: number, locale: "e
     question.correctOption < 0 ||
     question.correctOption >= options.length
   ) {
-    errors.push(locale === "vi" ? `${prefix}: chọn một đáp án đúng` : `${prefix}: choose one correct option`);
+    errors.push(
+      locale === "vi" ? `${prefix}: chọn một đáp án đúng` : `${prefix}: choose one correct option`,
+    );
   }
   const points = question.points ?? 1;
   if (!Number.isInteger(points) || points < 1 || points > 100)
-    errors.push(locale === "vi" ? `${prefix}: điểm phải từ 1–100` : `${prefix}: points must be 1–100`);
+    errors.push(
+      locale === "vi" ? `${prefix}: điểm phải từ 1–100` : `${prefix}: points must be 1–100`,
+    );
   return errors;
 }
 
@@ -84,7 +121,9 @@ export function quizErrors(draft: QuizDraft, locale: "en" | "vi" = "en") {
     errors.push(locale === "vi" ? "Cần thêm ít nhất một câu hỏi" : "Add at least one question");
   if (draft.questions.length > 50)
     errors.push(locale === "vi" ? "Tối đa 50 câu hỏi" : "At most 50 questions");
-  draft.questions.forEach((question, index) => errors.push(...questionErrors(question, index, locale)));
+  draft.questions.forEach((question, index) =>
+    errors.push(...questionErrors(question, index, locale)),
+  );
   return errors;
 }
 
@@ -155,13 +194,21 @@ function normalizeJsonQuestion(
     : Array.isArray(value["correctAnswers"])
       ? value["correctAnswers"]
       : null;
-  const correctOptions = rawMulti?.map((answer) => optionIndex(answer, sourceOptions)).filter(
-    (answer): answer is number => answer !== undefined,
+  const correctOptions = rawMulti
+    ?.map((answer) => optionIndex(answer, sourceOptions))
+    .filter((answer): answer is number => answer !== undefined);
+  const correctOption = optionIndex(
+    value["correctOption"] ?? value["correctAnswer"],
+    sourceOptions,
   );
-  const correctOption = optionIndex(value["correctOption"] ?? value["correctAnswer"], sourceOptions);
   return {
     ...(typeof value["id"] === "string" ? { id: value["id"] } : {}),
-    prompt: typeof value["prompt"] === "string" ? value["prompt"] : typeof value["question"] === "string" ? value["question"] : "",
+    prompt:
+      typeof value["prompt"] === "string"
+        ? value["prompt"]
+        : typeof value["question"] === "string"
+          ? value["question"]
+          : "",
     type,
     options,
     ...(type === "MULTI_CHOICE" && correctOptions ? { correctOptions } : {}),
@@ -185,7 +232,12 @@ export function parseQuizJson(
     normalizeJsonQuestion(question, index, locale),
   );
   const draft: QuizDraft = {
-    lesson: typeof source["lesson"] === "string" ? source["lesson"] : typeof source["title"] === "string" ? source["title"] : "",
+    lesson:
+      typeof source["lesson"] === "string"
+        ? source["lesson"]
+        : typeof source["title"] === "string"
+          ? source["title"]
+          : "",
     passPercent:
       typeof source["passPercent"] === "number" ? source["passPercent"] : DEFAULT_PASS_PERCENT,
     questions,
@@ -255,9 +307,11 @@ export function parseQuizCsv(
   data.forEach((values, index) => {
     const record = Object.fromEntries(header.map((key, column) => [key, values[column] ?? ""]));
     const typeValue = (record["type"] || "SINGLE_CHOICE").trim().toUpperCase();
-    const type = (["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE"].includes(typeValue)
-      ? typeValue
-      : "SINGLE_CHOICE") as QuizQuestionType;
+    const type = (
+      ["SINGLE_CHOICE", "MULTI_CHOICE", "TRUE_FALSE"].includes(typeValue)
+        ? typeValue
+        : "SINGLE_CHOICE"
+    ) as QuizQuestionType;
     const options = (record["options"] ?? "").split("|").map((value) => value.trim());
     const correct = parseCorrect(record["correct"] ?? "");
     const question: QuizQuestion = {
@@ -307,7 +361,6 @@ export function quizToCsv(questions: QuizQuestion[]) {
   return lines.join("\n");
 }
 
-
 export function parseNotebookLmQuiz(
   text: string,
   locale: "en" | "vi" = "en",
@@ -348,7 +401,7 @@ export function parseNotebookLmQuiz(
               : [];
         const options: string[] = [];
         const correctIndexes: number[] = [];
-        let rationales: string[] = [];
+        const rationales: string[] = [];
         answerOptions.forEach((opt, idx) => {
           if (opt && typeof opt === "object") {
             const optRec = opt as Record<string, unknown>;
@@ -463,7 +516,10 @@ export function parseNotebookLmQuiz(
         let textVal = optMatch[2]!.trim();
         if (/\((?:đúng|correct)\)\s*$/i.test(textVal) || /^✓\s*/.test(textVal)) {
           checkedCorrect.push(options.length);
-          textVal = textVal.replace(/\((?:đúng|correct)\)\s*$/i, "").replace(/^✓\s*/, "").trim();
+          textVal = textVal
+            .replace(/\((?:đúng|correct)\)\s*$/i, "")
+            .replace(/^✓\s*/, "")
+            .trim();
         }
         options.push(textVal);
       } else if (ansMatch) {
@@ -478,7 +534,9 @@ export function parseNotebookLmQuiz(
       }
     }
     const finalCorrect = explicitCorrect.length > 0 ? explicitCorrect : checkedCorrect;
-    const uniqueCorrect = [...new Set(finalCorrect)].filter((idx) => idx >= 0 && idx < options.length);
+    const uniqueCorrect = [...new Set(finalCorrect)].filter(
+      (idx) => idx >= 0 && idx < options.length,
+    );
     const type: QuizQuestionType = uniqueCorrect.length > 1 ? "MULTI_CHOICE" : "SINGLE_CHOICE";
     questions.push({
       prompt: promptLine,

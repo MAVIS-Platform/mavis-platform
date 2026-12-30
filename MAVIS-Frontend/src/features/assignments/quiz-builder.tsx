@@ -6,10 +6,13 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  CircleAlert,
+  CircleCheck,
   Copy,
   Eye,
   History,
   Library,
+  ListChecks,
   Search,
   Plus,
   Save,
@@ -332,6 +335,9 @@ export function QuizBuilder({
   const errors = quizErrors({ lesson: effectiveLesson, passPercent, questions }, locale);
   const active = questions[selected];
   const activeErrors = active ? questionErrors(active, selected, locale) : [];
+  const questionStatuses = questions.map((question, index) =>
+    questionErrors(question, index, locale),
+  );
 
   const saveDraftNow = () => {
     setShowValidation(true);
@@ -409,11 +415,15 @@ export function QuizBuilder({
       const firstCorrect =
         active.correctOption != null && active.correctOption < existingOptions.length
           ? active.correctOption
-          : 0;
+          : null;
       update(selected, {
         type,
         options: existingOptions,
-        correctOptions: active.correctOptions?.length ? active.correctOptions : [firstCorrect],
+        correctOptions: active.correctOptions?.length
+          ? active.correctOptions
+          : firstCorrect == null
+            ? []
+            : [firstCorrect],
         correctOption: null,
       });
     } else {
@@ -421,7 +431,7 @@ export function QuizBuilder({
         active.correctOptions?.[0] ??
         (active.correctOption != null && active.correctOption < existingOptions.length
           ? active.correctOption
-          : 0);
+          : null);
       update(selected, {
         type,
         options: existingOptions,
@@ -777,22 +787,27 @@ export function QuizBuilder({
         </label>
       </div>
 
-      <div className="mavis-create-quiz-tabs flex flex-wrap gap-1 border-b pb-2">
+      <div className="mavis-create-quiz-tabs flex flex-wrap gap-1 border-b pb-2" role="tablist">
         {(
           [
-            ["questions", t("Questions", "Câu hỏi")],
-            ["preview", t("Preview", "Xem trước")],
-            ...(!assetMode ? [["versions", t("Versions", "Phiên bản")]] : []),
-          ] as Array<[Tab, string]>
-        ).map(([id, label]) => (
+            ["questions", t("Questions", "Câu hỏi"), ListChecks],
+            ["preview", t("Preview", "Xem trước"), Eye],
+            ...(!assetMode ? [["versions", t("Versions", "Phiên bản"), History]] : []),
+          ] as Array<[Tab, string, typeof ListChecks]>
+        ).map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"
+            role="tab"
+            aria-selected={tab === id}
             onClick={() => setTab(id)}
-            className={`rounded-md px-3 py-1.5 text-sm font-medium ${
-              tab === id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"
+            className={`relative inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium ${
+              tab === id
+                ? "bg-primary/10 text-primary after:absolute after:inset-x-2 after:-bottom-[0.55rem] after:h-0.5 after:rounded-full after:bg-primary"
+                : "text-muted-foreground hover:bg-muted"
             }`}
           >
+            <Icon className="size-4" aria-hidden="true" />
             {label}
           </button>
         ))}
@@ -801,6 +816,10 @@ export function QuizBuilder({
       {tab === "questions" && (
         <div className="mavis-create-quiz-question-workspace grid min-w-0 gap-4 lg:grid-cols-[15rem_minmax(0,1fr)]">
           <div className="mavis-create-quiz-question-list min-w-0 space-y-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <h3 className="text-base font-bold">{t("Questions", "Câu hỏi")}</h3>
+              <Badge variant="secondary">{questions.length}</Badge>
+            </div>
             <Button
               type="button"
               size="sm"
@@ -813,8 +832,7 @@ export function QuizBuilder({
             </Button>
             <ol className="space-y-1">
               {questions.map((question, index) => {
-                const hasQuestionError =
-                  showValidation && questionErrors(question, index, locale).length > 0;
+                const hasQuestionError = questionStatuses[index]!.length > 0;
                 return (
                   <li key={index}>
                     <button
@@ -822,19 +840,34 @@ export function QuizBuilder({
                       onClick={() => setSelected(index)}
                       className={`min-w-0 w-full rounded-md border px-2 py-2 text-left text-xs ${
                         hasQuestionError
-                          ? "border-destructive bg-destructive/5"
+                          ? "border-amber-300 bg-amber-50/60"
                           : selected === index
                             ? "border-primary bg-primary/5"
                             : "hover:bg-muted/50"
                       }`}
                     >
-                      <span className="block break-words font-semibold">
-                        {index + 1}.{" "}
-                        {question.prompt || t("Untitled question", "Câu hỏi chưa có tiêu đề")}
-                      </span>
-                      <span className="block text-muted-foreground">
-                        {t(TYPE_LABELS[question.type].en, TYPE_LABELS[question.type].vi)} ·{" "}
-                        {question.points ?? 1} {t("pt", "điểm")}
+                      <span className="flex items-start gap-2">
+                        <span className="min-w-0 flex-1">
+                          <span className="block break-words font-semibold">
+                            {index + 1}.{" "}
+                            {question.prompt || t("Untitled question", "Câu hỏi chưa có tiêu đề")}
+                          </span>
+                          <span className="block text-muted-foreground">
+                            {t(TYPE_LABELS[question.type].en, TYPE_LABELS[question.type].vi)} ·{" "}
+                            {question.points ?? 1} {t("pt", "điểm")}
+                          </span>
+                        </span>
+                        {hasQuestionError ? (
+                          <CircleAlert
+                            className="mt-0.5 size-4 shrink-0 text-amber-600"
+                            aria-label={t("Incomplete", "Chưa hoàn tất")}
+                          />
+                        ) : (
+                          <CircleCheck
+                            className="mt-0.5 size-4 shrink-0 text-emerald-600"
+                            aria-label={t("Complete", "Đã hoàn tất")}
+                          />
+                        )}
                       </span>
                     </button>
                   </li>
@@ -850,7 +883,9 @@ export function QuizBuilder({
               }`}
             >
               <div className="flex min-w-0 flex-wrap items-center gap-2">
-                <Badge variant="outline">#{selected + 1}</Badge>
+                <h3 className="text-lg font-bold text-slate-950">
+                  {t("Question", "Câu hỏi")} {selected + 1}
+                </h3>
                 <select
                   aria-label={t("Question type", "Loại câu hỏi")}
                   className="rounded-md border bg-background px-2 py-1 text-sm"
@@ -863,6 +898,25 @@ export function QuizBuilder({
                     </option>
                   ))}
                 </select>
+                <label className="inline-flex items-center gap-2 text-sm font-medium">
+                  <span>{t("Points", "Điểm")}</span>
+                  <Input
+                    className="h-9 w-20"
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={active.points ?? 1}
+                    aria-label={t("Question points", "Điểm câu hỏi")}
+                    onChange={(event) =>
+                      update(selected, {
+                        points: Math.min(
+                          100,
+                          Math.max(1, Math.round(Number(event.target.value) || 1)),
+                        ),
+                      })
+                    }
+                  />
+                </label>
                 <div className="ml-auto flex flex-wrap gap-1">
                   <Button
                     type="button"
@@ -930,7 +984,15 @@ export function QuizBuilder({
                       ? (active.correctOptions ?? []).includes(optionIndex)
                       : active.correctOption === optionIndex;
                   return (
-                    <div key={optionIndex} className="flex min-w-0 items-center gap-2">
+                    <div
+                      key={optionIndex}
+                      className={`flex min-w-0 items-center gap-2 rounded-lg border px-2 py-1.5 transition-colors ${
+                        correct ? "border-emerald-400 bg-emerald-50" : "border-transparent"
+                      }`}
+                    >
+                      <span className="grid size-7 shrink-0 place-items-center rounded-md bg-slate-100 text-sm font-bold text-slate-700">
+                        {String.fromCharCode(65 + optionIndex)}
+                      </span>
                       <input
                         type={active.type === "MULTI_CHOICE" ? "checkbox" : "radio"}
                         name={`correct-${selected}`}
@@ -938,6 +1000,11 @@ export function QuizBuilder({
                         checked={correct}
                         onChange={(event) => setCorrect(optionIndex, event.target.checked)}
                       />
+                      {correct && (
+                        <span className="hidden shrink-0 text-xs font-semibold text-emerald-700 sm:inline">
+                          {t("Correct", "Đúng")}
+                        </span>
+                      )}
                       <Input
                         className="min-w-0 flex-1"
                         value={option}
@@ -988,7 +1055,8 @@ export function QuizBuilder({
                   <Button
                     type="button"
                     size="sm"
-                    variant="outline"
+                    variant="ghost"
+                    className="text-primary hover:bg-primary/10 hover:text-primary"
                     onClick={() => update(selected, { options: [...active.options, ""] })}
                   >
                     <Plus className="mr-1 size-3.5" aria-hidden="true" />
@@ -997,30 +1065,14 @@ export function QuizBuilder({
                 )}
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_5.5rem]">
+              <div className="space-y-2">
                 <label className="space-y-1 text-xs font-medium">
                   <span>{t("Explanation (optional)", "Giải thích (tùy chọn)")}</span>
-                  <Input
+                  <Textarea
+                    rows={3}
                     placeholder={t("Why this answer is correct…", "Giải thích ngắn cho đáp án…")}
                     value={active.explanation ?? ""}
                     onChange={(event) => update(selected, { explanation: event.target.value })}
-                  />
-                </label>
-                <label className="space-y-1 text-xs font-medium">
-                  <span>{t("Points", "Điểm")}</span>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={active.points ?? 1}
-                    onChange={(event) =>
-                      update(selected, {
-                        points: Math.min(
-                          100,
-                          Math.max(1, Math.round(Number(event.target.value) || 1)),
-                        ),
-                      })
-                    }
                   />
                 </label>
               </div>

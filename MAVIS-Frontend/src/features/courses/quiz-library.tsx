@@ -76,6 +76,8 @@ const NEW_ASSET: QuizAsset = {
 type QuizLibraryProps = {
   workspaceId: string;
   embedded?: boolean;
+  className?: string;
+  moduleTitle?: string;
   currentModuleId?: string;
   composer?: {
     quizAssetId: string;
@@ -97,6 +99,8 @@ type QuizLibraryProps = {
 export function QuizLibrary({
   workspaceId,
   embedded = false,
+  className,
+  moduleTitle,
   currentModuleId,
   composer,
 }: QuizLibraryProps) {
@@ -325,10 +329,11 @@ export function QuizLibrary({
                 <Badge variant="secondary">{t("Draft", "Bản nháp")}</Badge>
               </div>
               <p className="truncate text-xs text-slate-500">
-                {t(
-                  "Create and review a quiz for this milestone.",
-                  "Tạo và rà soát Quiz cho mốc này.",
-                )}
+                {[className, moduleTitle].filter(Boolean).join(" / ") ||
+                  t(
+                    "Create and review a quiz for this milestone.",
+                    "Tạo và rà soát Quiz cho mốc này.",
+                  )}
               </p>
             </div>
           </div>

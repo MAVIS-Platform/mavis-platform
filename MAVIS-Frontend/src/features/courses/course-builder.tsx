@@ -88,6 +88,7 @@ import { TheoryLibrary } from "@/features/workspaces/theory-library";
 import { QuizLibrary } from "@/features/courses/quiz-library";
 import { buildStudioLiveHref } from "@/features/runtime/standalone-studio-live";
 import {
+  questionErrors,
   quizErrors,
   type QuizQuestion,
   type QuizQuestionType,
@@ -338,7 +339,7 @@ type AssignmentRow = {
 type InlineQuizQuestion = {
   prompt: string;
   options: string[];
-  correctOption: number;
+  correctOption: number | null;
   correctOptions?: number[];
   type?: QuizQuestionType;
   explanation: string;
@@ -363,7 +364,7 @@ function toInlineQuizQuestion(question: QuizQuestion): InlineQuizQuestion {
   return {
     prompt: question.prompt,
     options: question.options,
-    correctOption: question.correctOption ?? 0,
+    correctOption: question.correctOption ?? null,
     ...(question.correctOptions ? { correctOptions: question.correctOptions } : {}),
     type: question.type,
     explanation: question.explanation ?? "",
@@ -600,6 +601,7 @@ function draftValid(draft: ItemDraft) {
               idx < question.options.length,
           );
         const validSingle =
+          question.correctOption != null &&
           Number.isInteger(question.correctOption) &&
           question.correctOption >= 0 &&
           question.correctOption < question.options.length;
@@ -995,7 +997,7 @@ function ItemFields({
                   <span>{t("Correct option", "Đáp án đúng")}</span>
                   <select
                     className="h-9 w-full rounded-md border bg-background px-2 text-sm"
-                    value={question.correctOption}
+                    value={question.correctOption ?? ""}
                     onChange={(event) =>
                       onChange({
                         quizQuestions: draft.quizQuestions.map((entry, index) =>
@@ -1326,7 +1328,7 @@ function AddContentDialog({
   const isPractice = contentKind === "PRACTICE";
   const isLessonComposer = contentKind === "LESSON";
   const isFullBleedCanvas = isDiagram || isPractice;
-  const usesFullscreenEditor = isFullBleedCanvas || isLessonComposer;
+  const usesFullscreenEditor = isFullBleedCanvas || isLessonComposer || contentKind === "QUIZ";
   const lessonDraftDirty =
     isLessonComposer &&
     (draft.title !== initialLessonDraftRef.current.title ||
@@ -1526,6 +1528,8 @@ function AddContentDialog({
               <QuizLibrary
                 embedded
                 workspaceId={workspaceId}
+                {...(workspaceName ? { className: workspaceName } : {})}
+                {...(moduleTitle ? { moduleTitle } : {})}
                 {...(moduleId ? { currentModuleId: moduleId } : {})}
                 composer={{
                   quizAssetId: draft.quizAssetId,
@@ -1999,6 +2003,32 @@ function AddContentDialog({
                 isLessonComposer ? "min-h-[68px]" : ""
               } ${isLessonComposer ? "mavis-create-lesson-footer" : ""} ${contentKind === "QUIZ" ? "mavis-create-quiz-footer" : ""}`}
             >
+              {contentKind === "QUIZ" && (
+                <div className="mr-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+                  <span>
+                    {draft.quizQuestions.length} {t("questions", "câu hỏi")}
+                  </span>
+                  <span>
+                    {draft.quizQuestions.reduce((sum, question) => sum + (question.points ?? 1), 0)}{" "}
+                    {t("points", "điểm")}
+                  </span>
+                  {(() => {
+                    const incomplete = draft.quizQuestions.filter(
+                      (question, index) =>
+                        questionErrors(toQuizQuestion(question), index, activeLocale).length > 0,
+                    ).length;
+                    return incomplete > 0 ? (
+                      <span
+                        className="inline-flex items-center gap-1.5 font-medium text-amber-700"
+                        role="status"
+                      >
+                        <TriangleAlert className="size-4" aria-hidden="true" />
+                        {incomplete} {t("incomplete", "chưa hoàn tất")}
+                      </span>
+                    ) : null;
+                  })()}
+                </div>
+              )}
               <Button
                 type="button"
                 variant="ghost"
