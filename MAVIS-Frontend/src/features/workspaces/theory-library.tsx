@@ -396,8 +396,12 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
-              onClick={() => composer?.onCancel?.()}
-              className="mavis-create-lesson-back group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium"
+              onClick={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                composer?.onCancel?.();
+              }}
+              className="mavis-create-lesson-back group z-10 inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-medium"
               aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
               title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >
