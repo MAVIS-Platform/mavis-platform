@@ -4,7 +4,17 @@ import Link from "next/link";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Clock3, Lock, RefreshCw, X } from "lucide-react";
+import {
+  Activity,
+  ArrowLeft,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Lock,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,12 +74,7 @@ import {
   type StudioTopology,
 } from "@/lib/runtime/studio-links";
 
-export {
-  buildStudioLiveHref,
-  parseStudioTopology,
-  type StudioExerciseView,
-  type StudioTopology,
-};
+export { buildStudioLiveHref, parseStudioTopology, type StudioExerciseView, type StudioTopology };
 
 function safeRelativeHref(raw: string | null, fallback: string) {
   return raw && raw.startsWith("/") && !raw.startsWith("//") ? raw : fallback;
@@ -127,6 +132,9 @@ function StandaloneStudioContent() {
   const workspaceId = params?.get("workspace") ?? "";
   const assignmentId = params?.get("assignment") ?? "";
   const requestedMode = params?.get("mode");
+  const studioFlow = params?.get("studioFlow") ?? "";
+  const milestoneName = params?.get("milestone") ?? "this milestone";
+  const isCurriculumStudioFlow = studioFlow === "curriculum";
   const isFreshPlaytest = Boolean(params?.get("playtest") === "fresh");
   const initialSessionParam = params?.get("session") ?? "";
 
@@ -174,8 +182,9 @@ function StandaloneStudioContent() {
         ? safeRelativeHref(requestedReturnTo, defaultReturnTo)
         : defaultReturnTo;
   const returnHref = safeRelativeHref(requestedReturnTo, defaultReturnTo);
-  const publishHref =
-    workspaceId && assignmentId
+  const publishHref = isCurriculumStudioFlow
+    ? returnHref
+    : workspaceId && assignmentId
       ? `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&view=course-authoring&flowStep=arrange`
       : returnHref;
   const submitHref =
@@ -281,7 +290,11 @@ function StandaloneStudioContent() {
       const url = new URL(window.location.href);
       if (url.searchParams.get("session") !== nextId) {
         url.searchParams.set("session", nextId);
-        window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `${url.pathname}${url.search}${url.hash}`,
+        );
       }
     }
   };
@@ -306,13 +319,21 @@ function StandaloneStudioContent() {
       typeof details?.["activeSessionId"] === "string" && details["activeSessionId"]
         ? details["activeSessionId"]
         : null;
-    if (normalizedCode === "USER_ACTIVE_SESSION_LIMIT" || /another lab|USER_ACTIVE_SESSION_LIMIT|already have an active Studio Live session/i.test(rawMessage)) {
+    if (
+      normalizedCode === "USER_ACTIVE_SESSION_LIMIT" ||
+      /another lab|USER_ACTIVE_SESSION_LIMIT|already have an active Studio Live session/i.test(
+        rawMessage,
+      )
+    ) {
       startStudio.reset();
       setConflictActiveSessionId(activeId);
       setVisualError(cause);
       return;
     }
-    if (normalizedCode === "RUN_COOLDOWN_ACTIVE" || /RUN_COOLDOWN_ACTIVE|cooldown/i.test(rawMessage)) {
+    if (
+      normalizedCode === "RUN_COOLDOWN_ACTIVE" ||
+      /RUN_COOLDOWN_ACTIVE|cooldown/i.test(rawMessage)
+    ) {
       startStudio.reset();
       const rawRetry =
         cause instanceof ApiError && typeof cause.retryAfter === "number"
@@ -337,8 +358,12 @@ function StandaloneStudioContent() {
       "WORKSPACE_ARCHIVED",
       "PREREQUISITE_LOCKED",
     ]);
-    if ((normalizedCode && explicitNonSwallowedCodes.has(normalizedCode))
-      || /Studio Live queue is full|STUDIO_CAPACITY_FULL|all .*Studio.*slots are busy/i.test(rawMessage)) {
+    if (
+      (normalizedCode && explicitNonSwallowedCodes.has(normalizedCode)) ||
+      /Studio Live queue is full|STUDIO_CAPACITY_FULL|all .*Studio.*slots are busy/i.test(
+        rawMessage,
+      )
+    ) {
       startStudio.reset();
       setVisualError(cause);
       return;
@@ -395,11 +420,7 @@ function StandaloneStudioContent() {
     const raw = runtimeConfig.data?.profile?.["infrastructureServices"];
     if (!Array.isArray(raw)) return [] as string[];
     return Array.from(
-      new Set(
-        raw
-          .map((item) => (typeof item === "string" ? item.trim() : ""))
-          .filter(Boolean),
-      ),
+      new Set(raw.map((item) => (typeof item === "string" ? item.trim() : "")).filter(Boolean)),
     );
   }, [runtimeConfig.data?.profile]);
 
@@ -508,8 +529,7 @@ function StandaloneStudioContent() {
     () =>
       sessionList.find(
         (item) =>
-          item.executionStatus &&
-          activeSessionStatuses.has(item.executionStatus.toUpperCase()),
+          item.executionStatus && activeSessionStatuses.has(item.executionStatus.toUpperCase()),
       ),
     [sessionList, activeSessionStatuses],
   );
@@ -556,7 +576,9 @@ function StandaloneStudioContent() {
       ),
     );
     if (!ownerMod) return undefined;
-    const sortedModItems = [...ownerMod.items].sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+    const sortedModItems = [...ownerMod.items].sort(
+      (a, b) => (a.position ?? 0) - (b.position ?? 0),
+    );
     const targetLabIdx = sortedModItems.findIndex(
       (item) =>
         item.assignmentId === assignmentId &&
@@ -564,7 +586,10 @@ function StandaloneStudioContent() {
     );
     const labCountInMod = new Set(
       sortedModItems
-        .filter((item) => item.assignmentId && ["RUNTIME_LAB", "STATIC_LAB", "IMPACT_LAB"].includes(item.type))
+        .filter(
+          (item) =>
+            item.assignmentId && ["RUNTIME_LAB", "STATIC_LAB", "IMPACT_LAB"].includes(item.type),
+        )
         .map((item) => item.assignmentId),
     ).size;
     // Only require standalone module quizzes positioned BEFORE this lab (or the sole lab in a single-lab module).
@@ -580,12 +605,13 @@ function StandaloneStudioContent() {
       /^Quiz Gate\s*·\s*/i,
       `${t("Quiz", "Bài kiểm tra")} · `,
     );
-    const passed = client.mode === "backend"
-      ? publishedCourse.data?.passedInlineQuizItemIds?.includes(inlineQuiz.id) === true
-      : hasPassedInlineQuiz(session.data?.user?.id, workspaceId, inlineQuiz.id, [
-          normalizedTitle,
-          inlineQuiz.title,
-        ]);
+    const passed =
+      client.mode === "backend"
+        ? publishedCourse.data?.passedInlineQuizItemIds?.includes(inlineQuiz.id) === true
+        : hasPassedInlineQuiz(session.data?.user?.id, workspaceId, inlineQuiz.id, [
+            normalizedTitle,
+            inlineQuiz.title,
+          ]);
     return passed ? undefined : inlineQuiz;
   }, [
     isAuthorMode,
@@ -661,7 +687,10 @@ function StandaloneStudioContent() {
     }
     const isFrozenActiveLab = setup.data?.status === "ACTIVE" && published;
     const needsTopology = !previewTopology;
-    const missingLink = !isFrozenActiveLab && !exercise.data?.runtimeProjectId && (!assignment?.referenceSource?.projectId || !exercise.data);
+    const missingLink =
+      !isFrozenActiveLab &&
+      !exercise.data?.runtimeProjectId &&
+      (!assignment?.referenceSource?.projectId || !exercise.data);
     if (!needsTopology && !missingLink) return;
     autoLinkedLabRef.current = assignmentId;
     autoStudio.mutate(undefined, {
@@ -710,7 +739,11 @@ function StandaloneStudioContent() {
       const url = new URL(window.location.href);
       if (!url.searchParams.has("playtest")) return;
       url.searchParams.delete("playtest");
-      window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+      window.history.replaceState(
+        window.history.state,
+        "",
+        `${url.pathname}${url.search}${url.hash}`,
+      );
     };
     if (activeLabLiveOrBooting) {
       selectSession(activeLabLiveOrBooting.id);
@@ -759,7 +792,7 @@ function StandaloneStudioContent() {
     Boolean(verifiedSession) ||
     Boolean(
       studioStateQuery.data?.executionStatus === "COMPLETED" &&
-        studioStateQuery.data?.receiptDigest,
+      studioStateQuery.data?.receiptDigest,
     );
 
   // Trace coverage is shown from Runner/API-reported traceStatus when available; without it we only
@@ -796,24 +829,20 @@ function StandaloneStudioContent() {
   );
   const showCapacitySnapshot = Boolean(
     liveCapacitySnapshot &&
-      capacitySnapshotCopy &&
-      (liveCapacitySnapshot.atCapacity ||
-        liveCapacitySnapshot.queueFull ||
-        (liveCapacitySnapshot.queuedSessions ?? 0) > 0 ||
-        (liveCapacitySnapshot.queuePosition ?? 0) > 0),
+    capacitySnapshotCopy &&
+    (liveCapacitySnapshot.atCapacity ||
+      liveCapacitySnapshot.queueFull ||
+      (liveCapacitySnapshot.queuedSessions ?? 0) > 0 ||
+      (liveCapacitySnapshot.queuePosition ?? 0) > 0),
   );
   const capacityNotice =
     classifyStudioCapacityError(visualError) ??
     (!visualError ? classifyStudioCapacityError(startStudio.error) : null);
-  const capacityCopy = getStudioCapacityCopy(
-    capacityNotice,
-    locale === "vi" ? "vi" : "en",
-    {
-      cooldownRemainingSec,
-      isRetrying: startStudio.isPending,
-      snapshot: liveCapacitySnapshot,
-    },
-  );
+  const capacityCopy = getStudioCapacityCopy(capacityNotice, locale === "vi" ? "vi" : "en", {
+    cooldownRemainingSec,
+    isRetrying: startStudio.isPending,
+    snapshot: liveCapacitySnapshot,
+  });
   const otherActiveSession = (projectSessions.data ?? []).find(
     (item) =>
       item.assignmentId !== assignmentId &&
@@ -879,12 +908,7 @@ function StandaloneStudioContent() {
       add(m.from, m.to);
     }
     return edges;
-  }, [
-    previewTopology,
-    authorReferenceModel.data,
-    previewServiceMappings,
-    composePoolServices,
-  ]);
+  }, [previewTopology, authorReferenceModel.data, previewServiceMappings, composePoolServices]);
   const pickSmartPath = (targetService?: string | null) =>
     smartPickBaselineEndpoint({
       endpointOptions,
@@ -985,7 +1009,8 @@ function StandaloneStudioContent() {
             ? cur.baselineRequests
             : [{ method: "GET" as const, path: defaultBaselinePath, expectedStatus: 200 }];
     const nextCpuLimits = (() => {
-      const raw = "cpuLimits" in input ? (input.cpuLimits ?? {}) : (cur?.initialState?.cpuLimits ?? {});
+      const raw =
+        "cpuLimits" in input ? (input.cpuLimits ?? {}) : (cur?.initialState?.cpuLimits ?? {});
       const clean: Record<string, number> = {};
       for (const [svc, pct] of Object.entries(raw)) {
         if (svc && Number.isFinite(pct) && pct >= 10 && pct < 100) {
@@ -996,14 +1021,14 @@ function StandaloneStudioContent() {
     })();
     const nextInitialLoadRps =
       "initialLoadRps" in input
-        ? input.initialLoadRps != null && Number.isFinite(input.initialLoadRps) && input.initialLoadRps >= 1
+        ? input.initialLoadRps != null &&
+          Number.isFinite(input.initialLoadRps) &&
+          input.initialLoadRps >= 1
           ? Math.max(1, Math.min(50, Math.round(input.initialLoadRps)))
           : null
         : (cur?.initialState?.initialLoadRps ?? null);
     const nextExerciseType =
-      "exerciseType" in input
-        ? input.exerciseType
-        : (cur?.successCriteria?.exerciseType ?? null);
+      "exerciseType" in input ? input.exerciseType : (cur?.successCriteria?.exerciseType ?? null);
     const nextMaxErr =
       input.maxErrorRatePercent !== undefined
         ? input.maxErrorRatePercent.trim()
@@ -1032,7 +1057,7 @@ function StandaloneStudioContent() {
         : (cur?.successCriteria?.predictionRequired ?? false);
     const nextPredictionMode =
       "predictionMode" in input
-        ? input.predictionMode ?? "BLAST_RADIUS"
+        ? (input.predictionMode ?? "BLAST_RADIUS")
         : (cur?.successCriteria?.predictionMode ?? "BLAST_RADIUS");
     const nextBlindMode =
       "blindMode" in input ? Boolean(input.blindMode) : Boolean(cur?.successCriteria?.blindMode);
@@ -1044,12 +1069,13 @@ function StandaloneStudioContent() {
         : (cur?.successCriteria?.maxActions ?? null);
     const nextMaxExtraReplicas =
       "maxExtraReplicas" in input
-        ? input.maxExtraReplicas != null && Number.isFinite(input.maxExtraReplicas) && input.maxExtraReplicas >= 0
+        ? input.maxExtraReplicas != null &&
+          Number.isFinite(input.maxExtraReplicas) &&
+          input.maxExtraReplicas >= 0
           ? Math.max(0, Math.min(16, Math.round(input.maxExtraReplicas)))
           : null
         : (cur?.successCriteria?.maxExtraReplicas ?? null);
-    const nextRules =
-      "rules" in input ? (input.rules ?? []) : (cur?.successCriteria?.rules ?? []);
+    const nextRules = "rules" in input ? (input.rules ?? []) : (cur?.successCriteria?.rules ?? []);
     const nextTargetActions =
       "targetChangeActions" in input
         ? (input.targetChangeActions ?? []).filter((a) => Boolean(a?.service && a?.action))
@@ -1134,8 +1160,7 @@ function StandaloneStudioContent() {
       initialState: {
         ...cur?.initialState,
         stoppedServices: nextStoppedServices,
-        stoppedControllers:
-          input.stoppedControllers ?? cur?.initialState?.stoppedControllers ?? [],
+        stoppedControllers: input.stoppedControllers ?? cur?.initialState?.stoppedControllers ?? [],
         cpuLimits: nextCpuLimits,
         initialLoadRps: nextInitialLoadRps,
       },
@@ -1168,9 +1193,7 @@ function StandaloneStudioContent() {
       setVisualError(null);
       setVisualSaved(false);
       const exKey = ["api", "studio-exercise", workspaceId, assignmentId] as const;
-      const cfgKey = projectId
-        ? (["api", "runtimeConfiguration", { projectId }] as const)
-        : null;
+      const cfgKey = projectId ? (["api", "runtimeConfiguration", { projectId }] as const) : null;
       const prevExercise = cache.getQueryData<StudioExerciseView>(exKey);
       const prevConfig = cfgKey
         ? cache.getQueryData<Response<"runtimeConfiguration">>(cfgKey)
@@ -1222,11 +1245,11 @@ function StandaloneStudioContent() {
           assignmentId,
         ]);
         const latestCachedCfg = projectId
-          ? cache.getQueryData<Response<"runtimeConfiguration">>([
+          ? (cache.getQueryData<Response<"runtimeConfiguration">>([
               "api",
               "runtimeConfiguration",
               { projectId },
-            ]) ?? runtimeConfig.data
+            ]) ?? runtimeConfig.data)
           : runtimeConfig.data;
         const runtimeProjectId = ref?.projectId ?? curEx?.runtimeProjectId ?? projectId;
         const runtimeModelId =
@@ -1245,9 +1268,7 @@ function StandaloneStudioContent() {
           // Skip redundant runtime-configuration PUT when topology blocks/connections did not change.
           if (nextTopoJson !== lastSavedTopologyJsonRef.current) {
             const cfg =
-              latestCachedCfg?.configured &&
-              latestCachedCfg.modelId &&
-              latestCachedCfg.snapshotId
+              latestCachedCfg?.configured && latestCachedCfg.modelId && latestCachedCfg.snapshotId
                 ? latestCachedCfg
                 : ((await runtimeConfig.refetch()).data ?? latestCachedCfg);
             const saveTopologyOnce = async (latestCfg: typeof cfg) => {
@@ -1285,7 +1306,10 @@ function StandaloneStudioContent() {
         }
 
         if (runtimeProjectId && runtimeModelId && runtimeSnapshotId) {
-          const putExerciseOnce = (baseExercise: StudioExerciseView | undefined, applyToActiveCourse = false) => {
+          const putExerciseOnce = (
+            baseExercise: StudioExerciseView | undefined,
+            applyToActiveCourse = false,
+          ) => {
             const payload = buildNextExercisePayload(baseExercise, input, {
               runtimeProjectId,
               runtimeModelId,
@@ -1447,12 +1471,11 @@ function StandaloneStudioContent() {
               ? String(exercise.data.successCriteria.maxP95Ms)
               : "",
           targetChangeAction: currentTargetAction,
-          targetChangeActions:
-            exercise.data?.successCriteria?.targetChangeActions?.length
-              ? exercise.data.successCriteria.targetChangeActions
-              : currentTargetAction
-                ? [currentTargetAction]
-                : [],
+          targetChangeActions: exercise.data?.successCriteria?.targetChangeActions?.length
+            ? exercise.data.successCriteria.targetChangeActions
+            : currentTargetAction
+              ? [currentTargetAction]
+              : [],
           requiredTraceEdge: currentRequiredTraceEdge,
           allowedActions: currentAllowedActions,
           endpointOptions,
@@ -1572,9 +1595,13 @@ function StandaloneStudioContent() {
           onApplyExamPreset: () => {
             const currentBlocks = previewTopology?.blocks ?? [];
             const serviceNames =
-              currentBlocks.length > 0 ? currentBlocks.map((b) => b.service) : availableApplications;
+              currentBlocks.length > 0
+                ? currentBlocks.map((b) => b.service)
+                : availableApplications;
             if (serviceNames.length === 0) return;
-            const primaryEntrySvc = endpointOptions.find((ep) => ep.verified && ep.service)?.service;
+            const primaryEntrySvc = endpointOptions.find(
+              (ep) => ep.verified && ep.service,
+            )?.service;
             const verifiedPaths = endpointOptions
               .filter(
                 (ep) =>
@@ -1584,8 +1611,7 @@ function StandaloneStudioContent() {
               )
               .map((ep) => ep.path)
               .slice(0, 3);
-            const examPaths =
-              verifiedPaths.length > 0 ? verifiedPaths : [pickSmartPath(null)];
+            const examPaths = verifiedPaths.length > 0 ? verifiedPaths : [pickSmartPath(null)];
             const nextTopology = previewTopology
               ? {
                   ...previewTopology,
@@ -1618,7 +1644,15 @@ function StandaloneStudioContent() {
               maxP95Ms: "500",
               baselinePath: examPaths[0] ?? defaultBaselinePath,
               baselinePaths: examPaths,
-              allowedActions: ["START", "STOP", "SCALE", "PAUSE", "RESUME", "THROTTLE_CPU", "SET_LOAD"],
+              allowedActions: [
+                "START",
+                "STOP",
+                "SCALE",
+                "PAUSE",
+                "RESUME",
+                "THROTTLE_CPU",
+                "SET_LOAD",
+              ],
               instructions: buildStudentExerciseInstructions({
                 exerciseType: "CUSTOM",
                 blindMode: false,
@@ -1640,7 +1674,11 @@ function StandaloneStudioContent() {
           },
           onToggleInitialStopped: (service, isController) => {
             // Entry gateway must stay up so probe traffic can enter the cluster and emit logs/traces.
-            if (!isController && !initialStoppedServices.includes(service) && /(?:^|-)gateway|edge|proxy/i.test(service)) {
+            if (
+              !isController &&
+              !initialStoppedServices.includes(service) &&
+              /(?:^|-)gateway|edge|proxy/i.test(service)
+            ) {
               return;
             }
             const nextStoppedServices = isController
@@ -1728,7 +1766,8 @@ function StandaloneStudioContent() {
                         blindMode: true,
                         maxActions: exercise.data?.successCriteria?.maxActions ?? null,
                         maxExtraReplicas: exercise.data?.successCriteria?.maxExtraReplicas ?? null,
-                        maxErrorRatePercent: exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
+                        maxErrorRatePercent:
+                          exercise.data?.successCriteria?.maxErrorRatePercent ?? 0,
                         locale,
                       }),
                     };
@@ -1842,7 +1881,12 @@ function StandaloneStudioContent() {
                 : availableApplications;
             if (serviceNames.length === 0) return;
 
-            const baseTopology = (patchBlock: (svc: string, cur: StudioTopology["blocks"][number]) => StudioTopology["blocks"][number]) =>
+            const baseTopology = (
+              patchBlock: (
+                svc: string,
+                cur: StudioTopology["blocks"][number],
+              ) => StudioTopology["blocks"][number],
+            ) =>
               previewTopology
                 ? {
                     ...previewTopology,
@@ -2065,7 +2109,9 @@ function StandaloneStudioContent() {
                       targetChangeAction: null,
                       blindMode: hasDownAfter,
                       predictionRequired: false,
-                      predictionMode: hasDownAfter ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                      predictionMode: hasDownAfter
+                        ? ("ROOT_CAUSE" as const)
+                        : ("BLAST_RADIUS" as const),
                       minImpactF1: "",
                     }),
                 ...(nextTopology ? { nextTopology } : {}),
@@ -2074,15 +2120,15 @@ function StandaloneStudioContent() {
             }
 
             if (chipId === "author-impact-target") {
-              const existingTargets =
-                exercise.data?.successCriteria?.targetChangeActions?.length
-                  ? exercise.data.successCriteria.targetChangeActions.filter(
-                      (item) => item?.service && (item.action === "PAUSE" || item.action === "STOP"),
-                    )
-                  : currentTargetAction?.service &&
-                      (currentTargetAction.action === "PAUSE" || currentTargetAction.action === "STOP")
-                    ? [currentTargetAction]
-                    : [];
+              const existingTargets = exercise.data?.successCriteria?.targetChangeActions?.length
+                ? exercise.data.successCriteria.targetChangeActions.filter(
+                    (item) => item?.service && (item.action === "PAUSE" || item.action === "STOP"),
+                  )
+                : currentTargetAction?.service &&
+                    (currentTargetAction.action === "PAUSE" ||
+                      currentTargetAction.action === "STOP")
+                  ? [currentTargetAction]
+                  : [];
               const alreadyTargeted = existingTargets.some((item) => item.service === service);
               const defaultAct: "PAUSE" | "STOP" =
                 currentTargetAction?.action === "STOP" ? "STOP" : "PAUSE";
@@ -2097,7 +2143,9 @@ function StandaloneStudioContent() {
                 exerciseType: "CHANGE_IMPACT",
                 predictionRequired: keepPredReq,
                 predictionMode: "BLAST_RADIUS",
-                minImpactF1: keepPredReq ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : "",
+                minImpactF1: keepPredReq
+                  ? String(exercise.data?.successCriteria?.minImpactF1 ?? 0.7)
+                  : "",
                 targetChangeActions: nextTargets,
                 targetChangeAction: nextTargets[0] ?? null,
                 stoppedServices: [],
@@ -2112,7 +2160,9 @@ function StandaloneStudioContent() {
                   targetAction: nextTargets[0] ?? null,
                   targetActions: nextTargets,
                   predictionRequired: keepPredReq,
-                  minImpactF1: keepPredReq ? Number(exercise.data?.successCriteria?.minImpactF1 ?? 0.7) : 0.7,
+                  minImpactF1: keepPredReq
+                    ? Number(exercise.data?.successCriteria?.minImpactF1 ?? 0.7)
+                    : 0.7,
                   locale,
                 }),
               });
@@ -2120,9 +2170,9 @@ function StandaloneStudioContent() {
             }
 
             if (chipId === "author-scale-2x") {
-              const existingMinReplicas = (exercise.data?.successCriteria?.minReplicas ?? []).filter(
-                (item) => Boolean(item.service) && item.count >= 2,
-              );
+              const existingMinReplicas = (
+                exercise.data?.successCriteria?.minReplicas ?? []
+              ).filter((item) => Boolean(item.service) && item.count >= 2);
               const alreadyScaled = existingMinReplicas.some((item) => item.service === service);
               const nextMinReplicas = alreadyScaled
                 ? existingMinReplicas.filter((item) => item.service !== service)
@@ -2165,7 +2215,8 @@ function StandaloneStudioContent() {
             if (chipId === "author-cpu-target") {
               const curPct = initialCpuLimits[service];
               const isSameCpu = curPct != null && curPct < 100;
-              const existingPct = Object.values(initialCpuLimits).find((p) => p > 0 && p < 100) ?? 10;
+              const existingPct =
+                Object.values(initialCpuLimits).find((p) => p > 0 && p < 100) ?? 10;
               const nextCpuLimits: Record<string, number> = isSameCpu
                 ? Object.fromEntries(
                     Object.entries(initialCpuLimits).filter(([k]) => k !== service),
@@ -2238,7 +2289,9 @@ function StandaloneStudioContent() {
               targetChangeAction: derived.targetChangeAction,
               stoppedServices: derived.stoppedServices,
               ...(derived.initialCpuLimits ? { cpuLimits: derived.initialCpuLimits } : {}),
-              ...(derived.initialLoadRps !== undefined ? { initialLoadRps: derived.initialLoadRps } : {}),
+              ...(derived.initialLoadRps !== undefined
+                ? { initialLoadRps: derived.initialLoadRps }
+                : {}),
               minReplicas: derived.minReplicas,
               allowedActions: derived.allowedActions,
               maxErrorRatePercent: derived.maxErrorRatePercent,
@@ -2277,19 +2330,27 @@ function StandaloneStudioContent() {
                 await saveVisualExercise.mutateAsync({
                   instructions: patch.instructions,
                   baselinePath: patch.baselinePath,
-                  ...(patch.baselinePaths !== undefined ? { baselinePaths: patch.baselinePaths } : {}),
-                  ...(patch.initialLoadRps !== undefined ? { initialLoadRps: patch.initialLoadRps } : {}),
+                  ...(patch.baselinePaths !== undefined
+                    ? { baselinePaths: patch.baselinePaths }
+                    : {}),
+                  ...(patch.initialLoadRps !== undefined
+                    ? { initialLoadRps: patch.initialLoadRps }
+                    : {}),
                   maxErrorRatePercent: patch.maxErrorRatePercent,
                   ...(patch.maxP95Ms !== undefined ? { maxP95Ms: patch.maxP95Ms } : {}),
                   ...(isCustomMode
                     ? {
                         blindMode: hasCustomFault,
                         predictionRequired: hasCustomFault,
-                        predictionMode: hasCustomFault ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                        predictionMode: hasCustomFault
+                          ? ("ROOT_CAUSE" as const)
+                          : ("BLAST_RADIUS" as const),
                         minImpactF1: hasCustomFault ? "0.7" : "",
                       }
                     : {
-                        ...(patch.minImpactF1 !== undefined ? { minImpactF1: patch.minImpactF1 } : {}),
+                        ...(patch.minImpactF1 !== undefined
+                          ? { minImpactF1: patch.minImpactF1 }
+                          : {}),
                         ...(patch.predictionRequired !== undefined
                           ? { predictionRequired: patch.predictionRequired }
                           : {}),
@@ -2371,7 +2432,9 @@ function StandaloneStudioContent() {
                 ? {
                     blindMode: hasCustomFault,
                     predictionRequired: hasCustomFault,
-                    predictionMode: hasCustomFault ? ("ROOT_CAUSE" as const) : ("BLAST_RADIUS" as const),
+                    predictionMode: hasCustomFault
+                      ? ("ROOT_CAUSE" as const)
+                      : ("BLAST_RADIUS" as const),
                     minImpactF1: hasCustomFault ? "0.7" : "",
                   }
                 : {
@@ -2435,21 +2498,20 @@ function StandaloneStudioContent() {
   const studentExercise = !isAuthorMode ? studentContext.data?.studioExercise : null;
   const isAuthorPreparing = Boolean(
     isAuthorMode &&
-      projectId &&
-      !previewTopology &&
-      !isRuntimeReady &&
-      sessionList.length === 0 &&
-      (autoStudio.isPending ||
-        (!autoStudio.error &&
-          (autoLinkedLabRef.current !== assignmentId && setup.data?.status !== "ARCHIVED" ||
-            runtimeConfig.isFetching ||
-            readiness.isFetching ||
-            exercise.isFetching ||
-            setup.isFetching ||
-            assignments.isFetching))),
+    projectId &&
+    !previewTopology &&
+    !isRuntimeReady &&
+    sessionList.length === 0 &&
+    (autoStudio.isPending ||
+      (!autoStudio.error &&
+        ((autoLinkedLabRef.current !== assignmentId && setup.data?.status !== "ARCHIVED") ||
+          runtimeConfig.isFetching ||
+          readiness.isFetching ||
+          exercise.isFetching ||
+          setup.isFetching ||
+          assignments.isFetching))),
   );
-  const showAuthorCanvas =
-    isRuntimeReady || Boolean(previewTopology) || sessionList.length > 0;
+  const showAuthorCanvas = isRuntimeReady || Boolean(previewTopology) || sessionList.length > 0;
   const isInitialLoading =
     workspaces.isPending ||
     (isAuthorMode
@@ -2481,25 +2543,36 @@ function StandaloneStudioContent() {
     if (isAuthorMode || !workspaceId || !assignmentId) {
       return {
         prev: null as { title: string; href: string } | null,
-        next: workspaceId && assignmentId
-          ? { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref }
-          : null,
+        next:
+          workspaceId && assignmentId
+            ? {
+                title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"),
+                href: submitHref,
+              }
+            : null,
       };
     }
     const rawModules = publishedCourse.data?.snapshot?.modules;
     if (!Array.isArray(rawModules)) {
       return {
         prev: null as { title: string; href: string } | null,
-        next: { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref },
+        next: {
+          title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"),
+          href: submitHref,
+        },
       };
     }
-    const owningModule = rawModules.find((mod) =>
-      Array.isArray(mod.items) && mod.items.some((item) => item.assignmentId === assignmentId),
+    const owningModule = rawModules.find(
+      (mod) =>
+        Array.isArray(mod.items) && mod.items.some((item) => item.assignmentId === assignmentId),
     );
     if (!owningModule) {
       return {
         prev: null as { title: string; href: string } | null,
-        next: { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref },
+        next: {
+          title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"),
+          href: submitHref,
+        },
       };
     }
     const mappedItems: OutlineItemData[] = (owningModule.items ?? [])
@@ -2520,8 +2593,7 @@ function StandaloneStudioContent() {
     });
     const activeIdx = expanded.findIndex(
       (item) =>
-        item.assignmentId === assignmentId &&
-        resolveModuleFlowKind(item) === "STUDIO_RUNTIME",
+        item.assignmentId === assignmentId && resolveModuleFlowKind(item) === "STUDIO_RUNTIME",
     );
     const prevItem = activeIdx > 0 ? expanded[activeIdx - 1] : undefined;
     const nextItem =
@@ -2549,7 +2621,10 @@ function StandaloneStudioContent() {
       next:
         nextItem && !nextItem.id.startsWith("module-submit:")
           ? { title: nextItem.title, href: hrefForNeighbor(nextItem) }
-          : { title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"), href: submitHref },
+          : {
+              title: t("Written assignment & submit", "Bài tập tự luận & Nộp bài"),
+              href: submitHref,
+            },
     };
   }, [
     isAuthorMode,
@@ -2639,7 +2714,11 @@ function StandaloneStudioContent() {
               setExportModalOpen(true);
             }}
           >
-            <span className="hidden xl:inline">{t("Done · Course Builder", "Xong · Khung khóa học")}</span>
+            <span className="hidden xl:inline">
+              {isCurriculumStudioFlow
+                ? t("Review & Save", "Review & Lưu")
+                : t("Done · Course Builder", "Xong · Khung khóa học")}
+            </span>
             <span className="xl:hidden">{t("Done", "Xong")}</span>
             <ArrowRight className="ml-1 size-3" aria-hidden="true" />
           </Button>
@@ -2661,7 +2740,11 @@ function StandaloneStudioContent() {
                 <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden xl:inline">{capacitySnapshotCopy.label}</span>
                 <span className="xl:hidden">
-                  {liveCapacitySnapshot.queuePosition ? `#${liveCapacitySnapshot.queuePosition}` : liveCapacitySnapshot.atCapacity ? t("Full", "Đầy") : liveCapacitySnapshot.queuedSessions ?? t("Slots", "Slot")}
+                  {liveCapacitySnapshot.queuePosition
+                    ? `#${liveCapacitySnapshot.queuePosition}`
+                    : liveCapacitySnapshot.atCapacity
+                      ? t("Full", "Đầy")
+                      : (liveCapacitySnapshot.queuedSessions ?? t("Slots", "Slot"))}
                 </span>
               </summary>
               <div
@@ -2688,7 +2771,11 @@ function StandaloneStudioContent() {
               >
                 <Activity className="size-3.5 shrink-0" aria-hidden="true" />
                 <span className="hidden lg:inline">{traceCoverageCopy.shortLabel}</span>
-                <span className="lg:hidden">{traceCoverage.telemetryDerived ? traceCoverageCopy.shortLabel : traceCoverage.status}</span>
+                <span className="lg:hidden">
+                  {traceCoverage.telemetryDerived
+                    ? traceCoverageCopy.shortLabel
+                    : traceCoverage.status}
+                </span>
               </summary>
               <div
                 role="status"
@@ -2696,13 +2783,19 @@ function StandaloneStudioContent() {
                 className="absolute right-0 top-9 z-50 w-80 max-w-[85vw] space-y-1.5 rounded-lg border border-border bg-card p-3 text-left text-xs text-foreground shadow-lg"
               >
                 <p className="font-semibold">{traceCoverageCopy.label}</p>
-                <p className="leading-relaxed text-muted-foreground">{traceCoverageCopy.explanation}</p>
+                <p className="leading-relaxed text-muted-foreground">
+                  {traceCoverageCopy.explanation}
+                </p>
                 {traceCoverageCopy.countsText && (
-                  <p className="font-mono text-[11px] text-foreground">{traceCoverageCopy.countsText}</p>
+                  <p className="font-mono text-[11px] text-foreground">
+                    {traceCoverageCopy.countsText}
+                  </p>
                 )}
                 <p className="font-mono text-[10px] text-muted-foreground">
                   traceStatus: {traceCoverage.rawStatus ?? t("not reported", "chưa báo cáo")}
-                  {traceCoverage.evidenceStatus ? ` · evidenceStatus: ${traceCoverage.evidenceStatus}` : ""}
+                  {traceCoverage.evidenceStatus
+                    ? ` · evidenceStatus: ${traceCoverage.evidenceStatus}`
+                    : ""}
                   {traceCoverage.traceQuality ? ` · ${traceCoverage.traceQuality}` : ""}
                 </p>
                 {traceCoverage.warnings.length > 0 && (
@@ -2734,7 +2827,10 @@ function StandaloneStudioContent() {
                 size="sm"
                 variant="outline"
                 disabled={returningToAuthor}
-                title={t("Stop playtest Docker & return to 3D Author Mode", "Dừng phiên chạy thử & quay lại soạn bài 3D (Docker tắt)")}
+                title={t(
+                  "Stop playtest Docker & return to 3D Author Mode",
+                  "Dừng phiên chạy thử & quay lại soạn bài 3D (Docker tắt)",
+                )}
                 className="h-8 shrink-0 whitespace-nowrap px-2 text-xs"
                 onClick={() => {
                   void (async () => {
@@ -2765,7 +2861,9 @@ function StandaloneStudioContent() {
                   t("Stopping…", "Đang dừng…")
                 ) : (
                   <>
-                    <span className="hidden 2xl:inline">{t("Back to Author", "Quay lại soạn bài")}</span>
+                    <span className="hidden 2xl:inline">
+                      {t("Back to Author", "Quay lại soạn bài")}
+                    </span>
                     <span className="2xl:hidden">{t("Author", "Soạn bài")}</span>
                   </>
                 )}
@@ -2774,7 +2872,10 @@ function StandaloneStudioContent() {
                 type="button"
                 size="sm"
                 disabled={returningToAuthor}
-                title={t("Stop playtest Docker, save Lab & go to Course Builder", "Dừng phiên chạy thử, lưu bài Lab & sang Khung khóa học")}
+                title={t(
+                  "Stop playtest Docker, save Lab & review it",
+                  "Dừng phiên chạy thử, lưu Lab & review",
+                )}
                 className="h-8 shrink-0 whitespace-nowrap bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-500"
                 onClick={() => {
                   void (async () => {
@@ -2802,7 +2903,11 @@ function StandaloneStudioContent() {
                   })();
                 }}
               >
-                <span className="hidden xl:inline">{t("Done · Course Builder", "Xong · Khung khóa học")}</span>
+                <span className="hidden xl:inline">
+                  {isCurriculumStudioFlow
+                    ? t("Review & Save", "Review & Lưu")
+                    : t("Done · Course Builder", "Xong · Khung khóa học")}
+                </span>
                 <span className="xl:hidden">{t("Done", "Xong")}</span>
                 <ArrowRight className="ml-1 size-3" aria-hidden="true" />
               </Button>
@@ -2841,7 +2946,9 @@ function StandaloneStudioContent() {
       const sc = (studentExercise.successCriteria ?? {}) as Record<string, unknown>;
       const init = studentExercise.initialState;
       const basePaths =
-        studentExercise.baselineRequests?.map((r) => r.path).filter((p): p is string => Boolean(p)) ?? [];
+        studentExercise.baselineRequests
+          ?.map((r) => r.path)
+          .filter((p): p is string => Boolean(p)) ?? [];
       const minReplicas = (studentExercise.successCriteria?.minReplicas ?? []).filter(
         (item): item is { service: string; count: number } =>
           Boolean(item.service && typeof item.count === "number"),
@@ -2858,7 +2965,8 @@ function StandaloneStudioContent() {
             ? sc["exerciseType"]
             : targetActions.length > 0 || targetAction?.service
               ? "CHANGE_IMPACT"
-              : (init?.stoppedServices?.length ?? 0) > 0 && Object.keys(init?.cpuLimits ?? {}).length > 0
+              : (init?.stoppedServices?.length ?? 0) > 0 &&
+                  Object.keys(init?.cpuLimits ?? {}).length > 0
                 ? "CUSTOM"
                 : (init?.stoppedServices?.length ?? 0) > 0
                   ? "CIRCUIT_BREAKER"
@@ -2933,10 +3041,15 @@ function StandaloneStudioContent() {
         >
           <div className="mx-auto flex max-w-5xl flex-wrap items-start justify-between gap-3">
             <div className="flex min-w-0 items-start gap-2.5">
-              <Clock3 className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+              <Clock3
+                className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-300"
+                aria-hidden="true"
+              />
               <div className="min-w-0 space-y-1">
                 <h2 className="text-[13px] font-semibold leading-snug">{capacityCopy.title}</h2>
-                <p className="text-xs leading-relaxed text-amber-950/85 dark:text-amber-100/85">{capacityCopy.body}</p>
+                <p className="text-xs leading-relaxed text-amber-950/85 dark:text-amber-100/85">
+                  {capacityCopy.body}
+                </p>
                 {capacityCopy.metrics.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                     {capacityCopy.metrics.map((metric) => (
@@ -2951,25 +3064,29 @@ function StandaloneStudioContent() {
                   </div>
                 )}
                 {capacityCopy.hint && (
-                  <p className="text-[11px] leading-relaxed text-amber-900/75 dark:text-amber-100/70">{capacityCopy.hint}</p>
+                  <p className="text-[11px] leading-relaxed text-amber-900/75 dark:text-amber-100/70">
+                    {capacityCopy.hint}
+                  </p>
                 )}
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-              {capacityNotice.kind === "USER_ACTIVE" && conflictTargetSessionId && capacityCopy.stopOldLabel && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-8 px-2.5 text-xs"
-                  disabled={stopRuntime.isPending}
-                  onClick={() => stopOldStudioSession(conflictTargetSessionId)}
-                >
-                  {stopRuntime.isPending
-                    ? t("Stopping old session…", "Đang hủy phiên cũ…")
-                    : capacityCopy.stopOldLabel}
-                </Button>
-              )}
+              {capacityNotice.kind === "USER_ACTIVE" &&
+                conflictTargetSessionId &&
+                capacityCopy.stopOldLabel && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-8 px-2.5 text-xs"
+                    disabled={stopRuntime.isPending}
+                    onClick={() => stopOldStudioSession(conflictTargetSessionId)}
+                  >
+                    {stopRuntime.isPending
+                      ? t("Stopping old session…", "Đang hủy phiên cũ…")
+                      : capacityCopy.stopOldLabel}
+                  </Button>
+                )}
               <Button
                 type="button"
                 size="sm"
@@ -3003,57 +3120,58 @@ function StandaloneStudioContent() {
         (autoStudio.error ||
           (!isAuthorMode && Boolean(visualError)) ||
           (startStudio.error && !activeSessionId && !initialLoadError)) && (
-        <div
-          role="alert"
-          className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
-        >
-          {autoStudio.error && (
-            <p className="text-xs font-medium text-destructive">
-              {studioPreparationErrorCopy(autoStudio.error, locale, t)}
-            </p>
-          )}
-          {!isAuthorMode && Boolean(visualError) && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
-              <span>{getLocalizedErrorMessage(visualError, locale)}</span>
-              <div className="flex items-center gap-2">
-                {conflictTargetSessionId && (
+          <div
+            role="alert"
+            className="shrink-0 space-y-1 border-b border-destructive/30 bg-destructive/10 px-4 py-2"
+          >
+            {autoStudio.error && (
+              <p className="text-xs font-medium text-destructive">
+                {studioPreparationErrorCopy(autoStudio.error, locale, t)}
+              </p>
+            )}
+            {!isAuthorMode && Boolean(visualError) && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-destructive">
+                <span>{getLocalizedErrorMessage(visualError, locale)}</span>
+                <div className="flex items-center gap-2">
+                  {conflictTargetSessionId && (
+                    <button
+                      type="button"
+                      disabled={stopRuntime.isPending}
+                      onClick={() => stopOldStudioSession(conflictTargetSessionId)}
+                      className="rounded border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-destructive/25 disabled:opacity-50"
+                    >
+                      {stopRuntime.isPending
+                        ? t("Stopping old session…", "Đang hủy phiên cũ…")
+                        : t("Stop old session", "Hủy phiên cũ")}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    disabled={stopRuntime.isPending}
-                    onClick={() => stopOldStudioSession(conflictTargetSessionId)}
-                    className="rounded border border-destructive/40 bg-destructive/15 px-2 py-0.5 text-[11px] font-semibold hover:bg-destructive/25 disabled:opacity-50"
+                    onClick={() => {
+                      setVisualError(null);
+                      setConflictActiveSessionId(null);
+                      startStudio.reset();
+                    }}
+                    className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
+                    aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
                   >
-                    {stopRuntime.isPending
-                      ? t("Stopping old session…", "Đang hủy phiên cũ…")
-                      : t("Stop old session", "Hủy phiên cũ")}
+                    ×
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVisualError(null);
-                    setConflictActiveSessionId(null);
-                    startStudio.reset();
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] hover:bg-destructive/15"
-                  aria-label={t("Dismiss error", "Đóng thông báo lỗi")}
-                >
-                  ×
-                </button>
+                </div>
               </div>
-            </div>
-          )}
-          {!visualError && startStudio.error && !activeSessionId && !initialLoadError && (
-            <ErrorState error={startStudio.error} />
-          )}
-        </div>
-      )}
+            )}
+            {!visualError && startStudio.error && !activeSessionId && !initialLoadError && (
+              <ErrorState error={startStudio.error} />
+            )}
+          </div>
+        )}
 
       {/* Main Full-Viewport Studio Live Surface */}
       <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {!workspaceId ||
         !assignmentId ||
-        (client.mode === "backend" && (!isUuidSegment(workspaceId) || !isUuidSegment(assignmentId))) ? (
+        (client.mode === "backend" &&
+          (!isUuidSegment(workspaceId) || !isUuidSegment(assignmentId))) ? (
           <div
             role="alert"
             className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm"
@@ -3108,7 +3226,13 @@ function StandaloneStudioContent() {
                   }}
                 />
                 <Button asChild size="sm" variant="outline">
-                  <Link href={workspaceId ? `/roadmap?workspace=${encodeURIComponent(workspaceId)}` : returnHref}>
+                  <Link
+                    href={
+                      workspaceId
+                        ? `/roadmap?workspace=${encodeURIComponent(workspaceId)}`
+                        : returnHref
+                    }
+                  >
                     {t("Return to MAVIS", "Quay lại MAVIS")}
                   </Link>
                 </Button>
@@ -3121,7 +3245,10 @@ function StandaloneStudioContent() {
           </div>
         ) : courseIsPaused ? (
           <div className="m-auto max-w-md space-y-3 rounded-2xl border border-amber-400/50 bg-amber-50 p-6 text-center shadow-sm dark:bg-amber-500/10">
-            <Lock className="mx-auto size-7 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <Lock
+              className="mx-auto size-7 text-amber-600 dark:text-amber-400"
+              aria-hidden="true"
+            />
             <h1 className="text-base font-semibold text-foreground">
               {t("This course is temporarily paused", "Khóa học này đang tạm ngưng")}
             </h1>
@@ -3180,7 +3307,9 @@ function StandaloneStudioContent() {
                     : returnHref
                 }
               >
-                {quizGateTarget ? t("Take Module Quiz", "Làm bài Quiz ngay") : t("Return to Lab", "Quay lại Lab")}
+                {quizGateTarget
+                  ? t("Take Module Quiz", "Làm bài Quiz ngay")
+                  : t("Return to Lab", "Quay lại Lab")}
               </Link>
             </Button>
           </div>
@@ -3204,24 +3333,22 @@ function StandaloneStudioContent() {
         ) : isAuthorMode && !showAuthorCanvas ? (
           isAuthorPreparing ? (
             <div className="m-auto p-6">
-              <LoadingState
-                label={t("Preparing Visual Studio 3D…", "Đang chuẩn bị Studio 3D…")}
-              />
+              <LoadingState label={t("Preparing Visual Studio 3D…", "Đang chuẩn bị Studio 3D…")} />
             </div>
           ) : (
             <div className="m-auto max-w-md space-y-3 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
               <h1 className="text-base font-semibold text-foreground">
                 {t("Unable to load 3D Studio topology", "Không thể tải sơ đồ Studio 3D")}
               </h1>
-               {autoStudio.error && (
-                 <p
-                   role="alert"
-                   className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-xs leading-5 text-destructive"
-                   >
-                   {studioPreparationErrorCopy(autoStudio.error, locale, t)}
-                 </p>
-               )}
-               {readinessBlockers.length > 0 ? (
+              {autoStudio.error && (
+                <p
+                  role="alert"
+                  className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-left text-xs leading-5 text-destructive"
+                >
+                  {studioPreparationErrorCopy(autoStudio.error, locale, t)}
+                </p>
+              )}
+              {readinessBlockers.length > 0 ? (
                 <ul className="list-disc space-y-1 rounded-lg border border-amber-400/40 bg-amber-50/80 px-4 py-2.5 text-left text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-300">
                   {readinessBlockers.slice(0, 4).map((issue) => (
                     <li key={issue}>{issue}</li>
@@ -3236,13 +3363,16 @@ function StandaloneStudioContent() {
                 </p>
               ) : null}
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-                <Button type="button" size="sm" disabled={autoStudio.isPending} onClick={runPrepareRuntime}>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={autoStudio.isPending}
+                  onClick={runPrepareRuntime}
+                >
                   {t("Retry", "Thử lại")}
                 </Button>
                 <Button asChild size="sm" variant="outline">
-                  <Link href={returnHref}>
-                    {t("Back to Lab Setup", "Về thiết lập Lab")}
-                  </Link>
+                  <Link href={returnHref}>{t("Back to Lab Setup", "Về thiết lập Lab")}</Link>
                 </Button>
               </div>
             </div>
@@ -3256,10 +3386,20 @@ function StandaloneStudioContent() {
             projectId={projectId ?? undefined}
             projectName={!isAuthorMode ? labTitle || undefined : undefined}
             onSelectSession={selectSession}
-            onStartSession={isAuthorMode ? undefined : () => {
-              retryStudioStart();
-            }}
-            starting={isAuthorMode ? false : startStudio.isPending || (isFreshPlaytest && canManage && !activeSessionId) || cooldownRemainingSec > 0}
+            onStartSession={
+              isAuthorMode
+                ? undefined
+                : () => {
+                    retryStudioStart();
+                  }
+            }
+            starting={
+              isAuthorMode
+                ? false
+                : startStudio.isPending ||
+                  (isFreshPlaytest && canManage && !activeSessionId) ||
+                  cooldownRemainingSec > 0
+            }
             hideSwitchToSandbox
             previewTopology={displayTopology}
             previewModelId={previewModelId}
@@ -3273,7 +3413,7 @@ function StandaloneStudioContent() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label={t("Save Lab", "Lưu bài Lab")}
+          aria-label={t("Save Studio Lab", "Lưu Studio Lab")}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
           onClick={() => {
             if (!updateAssignment.isPending) {
@@ -3298,7 +3438,7 @@ function StandaloneStudioContent() {
                 preservedTier === "THEORY_ONLY" ? "THEORY_QUIZ" : preservedTier;
               const referenceModelId =
                 assignment.labOrder != null
-                  ? assignment.referenceSource?.modelId ?? undefined
+                  ? (assignment.referenceSource?.modelId ?? undefined)
                   : (assignment.referenceSource?.modelId ?? previewModelId ?? undefined);
               const payload: Record<string, unknown> = {
                 workspaceId,
@@ -3306,9 +3446,7 @@ function StandaloneStudioContent() {
                 title: cleanTitle,
                 description: exportDescription,
                 dueAt:
-                  assignment.dueAt && assignment.dueAt !== "No deadline"
-                    ? assignment.dueAt
-                    : null,
+                  assignment.dueAt && assignment.dueAt !== "No deadline" ? assignment.dueAt : null,
                 requireRuntimeTrace: preservedTier === "THEORY_QUIZ_STUDIO",
                 labMode: persistedLabMode,
                 aiPolicy: {
@@ -3320,22 +3458,27 @@ function StandaloneStudioContent() {
                 clearReferenceSource: false,
                 ...(referenceModelId ? { referenceModelId } : {}),
               };
-              updateAssignment.mutate(
-                payload as Parameters<typeof updateAssignment.mutate>[0],
-                {
-                  onSuccess: () => {
-                    void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
-                    void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
-                    toast.success(t("Lab saved.", "Đã lưu bài Lab."));
-                    setExportModalOpen(false);
-                    router.push(publishHref);
-                  },
+              updateAssignment.mutate(payload as Parameters<typeof updateAssignment.mutate>[0], {
+                onSuccess: () => {
+                  void cache.invalidateQueries({ queryKey: ["api", "assignments"] });
+                  void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
+                  toast.success(t("Lab saved.", "Đã lưu bài Lab."));
+                  setExportModalOpen(false);
+                  router.push(publishHref);
                 },
-              );
+              });
             }}
           >
             <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold">{t("Save Lab", "Lưu bài Lab")}</h2>
+              <div>
+                <h2 className="text-xl font-semibold">{t("Save Studio Lab", "Lưu Studio Lab")}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {t(
+                    `Save to your library, then review the lab for ${milestoneName}.`,
+                    `Lưu vào thư viện, sau đó review Lab cho ${milestoneName}.`,
+                  )}
+                </p>
+              </div>
               <button
                 type="button"
                 className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -3389,7 +3532,9 @@ function StandaloneStudioContent() {
               >
                 {updateAssignment.isPending
                   ? t("Saving…", "Đang lưu…")
-                  : t("Save & Finish", "Lưu & Hoàn tất")}
+                  : isCurriculumStudioFlow
+                    ? t("Save & Continue", "Lưu & Tiếp tục")
+                    : t("Save & Finish", "Lưu & Hoàn tất")}
                 <ArrowRight className="ml-1.5 size-3.5" aria-hidden="true" />
               </Button>
             </div>

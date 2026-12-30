@@ -23,7 +23,9 @@ import { CSS } from "@dnd-kit/utilities";
 import { toast } from "sonner";
 import {
   ArrowLeft,
+  Bookmark,
   BookOpen,
+  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -38,6 +40,7 @@ import {
   GripVertical,
   HelpCircle,
   LibraryBig,
+  Layers3,
   Loader2,
   Pencil,
   Play,
@@ -322,6 +325,9 @@ type AssignmentRow = {
   aiPolicy?: unknown;
   referenceSource?:
     | {
+        projectId?: string | null | undefined;
+        projectName?: string | null | undefined;
+        revision?: number | null | undefined;
         modelId?: string | null | undefined;
         snapshotId?: string | null | undefined;
       }
@@ -1078,6 +1084,155 @@ function ComposerTitleInput({
   );
 }
 
+function StudioLabArchitecturePreview({
+  modelId,
+  t,
+}: {
+  modelId?: string | null | undefined;
+  t: (en: string, vi: string) => string;
+}) {
+  const modelQuery = useApiQuery(
+    "model",
+    { modelId: modelId ?? "" },
+    { enabled: Boolean(modelId) },
+  );
+
+  if (!modelId) {
+    return (
+      <div className="flex min-h-64 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
+        {t(
+          "No architecture preview is available for this Lab.",
+          "Lab này chưa có bản xem trước kiến trúc.",
+        )}
+      </div>
+    );
+  }
+  if (modelQuery.isPending) {
+    return (
+      <div className="flex min-h-64 items-center justify-center rounded-xl border bg-slate-50 text-sm text-slate-500">
+        {t("Loading architecture preview…", "Đang tải bản xem trước kiến trúc…")}
+      </div>
+    );
+  }
+  if (modelQuery.isError || !modelQuery.data) {
+    return (
+      <div className="flex min-h-64 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
+        {t("The architecture preview is unavailable.", "Không thể tải bản xem trước kiến trúc.")}
+      </div>
+    );
+  }
+  return (
+    <div className="h-64 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+      <ArchitecturePresentationWithLecturerOverrides
+        model={modelQuery.data}
+        selectedId={null}
+        onSelect={() => undefined}
+        mode="diagram"
+        guidedStatic
+        hideKindSelector
+        systemName={modelQuery.data.systemName ?? modelQuery.data.label}
+      />
+    </div>
+  );
+}
+
+function StudioLabReview({
+  lab,
+  savedFromStudio,
+  onEdit,
+  onChooseAnother,
+  t,
+}: {
+  lab: AssignmentRow;
+  savedFromStudio: boolean;
+  onEdit: () => void;
+  onChooseAnother: () => void;
+  t: (en: string, vi: string) => string;
+}) {
+  const reference = lab.referenceSource;
+  const description = lab.instructions?.split("\n")[0]?.replace(/^#+\s*/, "") ?? "";
+  return (
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 sm:px-6 lg:px-10">
+      {savedFromStudio && (
+        <div
+          className="flex items-center gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-5 py-4 font-semibold text-emerald-800"
+          role="status"
+        >
+          <CheckCircle2 className="size-6 shrink-0" aria-hidden="true" />
+          {t(
+            "Saved to Studio Lab Library. This lab is selected for this milestone.",
+            "Đã lưu vào Thư viện Studio Lab. Lab này đang được chọn cho milestone này.",
+          )}
+        </div>
+      )}
+      <section className="rounded-2xl border border-blue-200 bg-white p-5 shadow-sm sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5">
+          <div className="min-w-0">
+            <div className="mb-2 flex flex-wrap items-center gap-3">
+              <h3 className="truncate text-3xl font-bold tracking-tight text-slate-950">
+                {lab.title}
+              </h3>
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-3 py-1 text-sm font-semibold text-emerald-700">
+                <CheckCircle2 className="size-4" aria-hidden="true" />
+                {t("Ready", "Sẵn sàng")}
+              </span>
+            </div>
+            <p className="max-w-3xl text-base text-slate-600">
+              {description || t("No description provided.", "Chưa có mô tả.")}
+            </p>
+          </div>
+        </div>
+        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(19rem,0.9fr)]">
+          <StudioLabArchitecturePreview modelId={reference?.modelId} t={t} />
+          <dl className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50 px-4">
+            {[
+              [
+                t("Repository", "Repository"),
+                reference?.projectName || t("Not available", "Chưa có"),
+              ],
+              [
+                t("Revision", "Revision"),
+                reference?.revision ? `rev ${reference.revision}` : t("Not available", "Chưa có"),
+              ],
+              [
+                t("Exercise goal", "Mục tiêu bài tập"),
+                description || t("Not specified", "Chưa xác định"),
+              ],
+              [
+                t("Target service", "Service mục tiêu"),
+                t("Configured in Studio Live", "Được cấu hình trong Studio Live"),
+              ],
+              [
+                t("Scenario", "Kịch bản"),
+                t("Configured in Studio Live", "Được cấu hình trong Studio Live"),
+              ],
+            ].map(([label, value]) => (
+              <div
+                key={label}
+                className="grid grid-cols-[minmax(7rem,0.8fr)_minmax(0,1.2fr)] gap-4 py-3 text-sm"
+              >
+                <dt className="font-semibold text-slate-800">{label}</dt>
+                <dd className="min-w-0 truncate text-slate-600" title={value}>
+                  {value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <div className="mt-6 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5">
+          <Button type="button" variant="outline" onClick={onEdit}>
+            <Pencil className="mr-1.5 size-4" aria-hidden="true" />
+            {t("Edit in Studio Live", "Chỉnh sửa trong Studio Live")}
+          </Button>
+          <Button type="button" variant="ghost" onClick={onChooseAnother}>
+            {t("Choose another lab", "Chọn Lab khác")}
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function AddContentDialog({
   mode = "create",
   open,
@@ -1086,6 +1241,9 @@ function AddContentDialog({
   workspaceName,
   moduleId,
   moduleTitle,
+  studioLabReview = false,
+  onStudioLabReviewChange,
+  studioLabSaved = false,
   draft,
   onChange,
   assignments,
@@ -1103,6 +1261,9 @@ function AddContentDialog({
   workspaceName?: string;
   moduleId?: string;
   moduleTitle?: string;
+  studioLabReview?: boolean;
+  onStudioLabReviewChange?: (review: boolean) => void;
+  studioLabSaved?: boolean;
   draft: ItemDraft;
   onChange: (patch: Partial<ItemDraft>) => void;
   assignments: AssignmentRow[];
@@ -1133,6 +1294,7 @@ function AddContentDialog({
     "library",
   );
   const [repositorySetupError, setRepositorySetupError] = useState<string | null>(null);
+  const [studioLabLibraryOpen, setStudioLabLibraryOpen] = useState(false);
   const [discardChangesOpen, setDiscardChangesOpen] = useState(false);
   const initialLessonDraftRef = useRef({ title: draft.title, body: draft.body });
   const previousOpenRef = useRef(false);
@@ -1191,11 +1353,11 @@ function AddContentDialog({
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
-            : t("Add Practice to milestone", "Thêm bài thực hành vào mốc");
-  const openStudioLive = (assignmentId: string) => {
-    const returnTo = `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&intent=studio-lab&assignment=${encodeURIComponent(assignmentId)}${moduleId ? `&module=${encodeURIComponent(moduleId)}` : ""}`;
+            : t("Add lab to milestone", "Thêm Lab vào milestone");
+  const openStudioLive = (assignmentId: string, savedFromStudio = false) => {
+    const returnTo = `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&intent=studio-lab-review&assignment=${encodeURIComponent(assignmentId)}${moduleId ? `&module=${encodeURIComponent(moduleId)}` : ""}${savedFromStudio ? "&saved=1" : ""}`;
     window.location.assign(
-      buildStudioLiveHref({ workspaceId, assignmentId, mode: "author", returnTo }),
+      `${buildStudioLiveHref({ workspaceId, assignmentId, mode: "author", returnTo })}&studioFlow=curriculum&milestone=${encodeURIComponent(moduleTitle ?? "")}`,
     );
   };
   const attachStudioLabToRepository = (modelId: string) => {
@@ -1220,7 +1382,7 @@ function AddContentDialog({
       });
       setRepositorySetupError(null);
       studioLabCreationForModel.current = modelId;
-      openStudioLive(existingLab.id);
+      openStudioLive(existingLab.id, false);
       return;
     }
 
@@ -1243,7 +1405,7 @@ function AddContentDialog({
       {
         onSuccess: (lab) => {
           onChange({ referenceModelId: modelId, assignmentId: lab.id, title: lab.title });
-          openStudioLive(lab.id);
+          openStudioLive(lab.id, true);
         },
         onError: (error) => {
           studioLabCreationForModel.current = null;
@@ -1252,6 +1414,9 @@ function AddContentDialog({
       },
     );
   };
+
+  const showStudioReview = contentKind === "PRACTICE" && studioLabReview && Boolean(selectedLab);
+  const reviewLab = selectedLab;
 
   return (
     <Dialog
@@ -1406,7 +1571,11 @@ function AddContentDialog({
                         id="studio-lab-dialog-title"
                         className="truncate text-sm font-semibold text-slate-900"
                       >
-                        {t("Studio Lab", "Studio Lab")}
+                        {isPractice
+                          ? showStudioReview
+                            ? t("Review Studio Lab", "Review Studio Lab")
+                            : t("Add Studio Lab", "Add Studio Lab")
+                          : t("Studio Lab", "Studio Lab")}
                       </h2>
                       {selectedLab ? (
                         <p className="truncate text-xs text-slate-500" title={selectedLab.title}>
@@ -1424,18 +1593,20 @@ function AddContentDialog({
                     >
                       {t("Cancel", "Hủy")}
                     </Button>
-                    <Button
-                      type="submit"
-                      disabled={
-                        saving || loading || createStudioLab.isPending || !draftValid(draft)
-                      }
-                    >
-                      {saving
-                        ? mode === "edit"
-                          ? t("Saving…", "Đang lưu…")
-                          : t("Adding…", "Đang thêm…")
-                        : submitLabel}
-                    </Button>
+                    {(!isPractice || showStudioReview) && (
+                      <Button
+                        type="submit"
+                        disabled={
+                          saving || loading || createStudioLab.isPending || !draftValid(draft)
+                        }
+                      >
+                        {saving
+                          ? mode === "edit"
+                            ? t("Saving…", "Đang lưu…")
+                            : t("Adding…", "Đang thêm…")
+                          : submitLabel}
+                      </Button>
+                    )}
                   </div>
                 </header>
 
@@ -1495,69 +1666,102 @@ function AddContentDialog({
                         </p>
                       </div>
                     </div>
+                  ) : showStudioReview && reviewLab ? (
+                    <StudioLabReview
+                      lab={reviewLab}
+                      savedFromStudio={studioLabSaved}
+                      onEdit={() => openStudioLive(reviewLab.id)}
+                      onChooseAnother={() => {
+                        onStudioLabReviewChange?.(false);
+                        setStudioLabLibraryOpen(true);
+                      }}
+                      t={t}
+                    />
                   ) : !selectedLab ? (
                     <div className="flex min-h-full items-center justify-center px-6 py-12">
-                      <div className="flex w-full max-w-[460px] flex-col items-center text-center">
-                        <ArchitectureIllustration />
-                        <h3 className="mt-6 text-2xl font-semibold tracking-tight text-slate-900">
-                          {t("Create a Studio Lab", "Tạo Studio Lab")}
+                      <div className="w-full max-w-6xl py-6 text-center">
+                        <h3 className="text-4xl font-bold tracking-tight text-slate-950">
+                          {t("How would you like to start?", "Bạn muốn bắt đầu như thế nào?")}
                         </h3>
-                        <p className="mt-2 text-[15px] leading-[22px] text-slate-500">
+                        <p className="mt-3 text-lg text-slate-500">
                           {t(
-                            "Choose a repository first, then configure and attach a ready Studio Live Lab.",
-                            "Chọn repository trước, sau đó cấu hình và gắn một Studio Live Lab đã sẵn sàng.",
+                            "Create a lab from a repository or reuse one from your library.",
+                            "Tạo Lab từ repository hoặc dùng lại Lab trong thư viện.",
                           )}
                         </p>
-                        <div className="mt-6 flex flex-col items-center gap-3 sm:flex-row">
-                          <Button type="button" onClick={() => openRepositoryPicker("github")}>
-                            <FolderInput className="mr-1.5 size-4" aria-hidden="true" />
-                            {t("Import Repository", "Nhập Repository")}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            onClick={() => openRepositoryPicker("library")}
-                          >
-                            <LibraryBig className="mr-1.5 size-4" aria-hidden="true" />
-                            {t("Choose Existing Repository", "Chọn Repository có sẵn")}
-                          </Button>
-                        </div>
-                        {studioLabs.length > 0 && (
-                          <div className="mt-8 w-full max-w-md rounded-xl border border-slate-200 bg-white/95 p-4 text-left shadow-sm">
-                            <label className="block space-y-1.5 text-sm font-medium text-slate-900">
-                              <span>{t("Studio Lab Library", "Thư viện Studio Lab")}</span>
-                              <select
-                                className="w-full rounded-md border bg-background px-3 py-2.5 text-sm"
-                                value={draft.assignmentId}
-                                onChange={(event) => {
-                                  const lab = studioLabs.find(
-                                    (entry) => entry.id === event.target.value,
-                                  );
-                                  onChange({
-                                    assignmentId: event.target.value,
-                                    title: lab?.title ?? "",
-                                    referenceModelId:
-                                      lab?.referenceSource?.modelId ?? draft.referenceModelId,
-                                    description:
-                                      lab?.instructions
-                                        ?.split("\n")[0]
-                                        ?.replace(/^#+\s*/, "")
-                                        .slice(0, 160) ?? "",
-                                  });
-                                }}
+                        <div className="mt-10 grid gap-6 text-left lg:grid-cols-2">
+                          {/* Choose a repository first, then build the exercise in Studio Live. */}
+                          <section className="flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
+                            <div className="flex flex-1 flex-col items-center justify-center text-center">
+                              <Layers3
+                                className="size-28 text-primary"
+                                strokeWidth={1.35}
+                                aria-hidden="true"
+                              />
+                              <h4 className="mt-7 text-3xl font-bold text-slate-950">
+                                {t("Create a new lab", "Tạo Lab mới")}
+                              </h4>
+                              <p className="mt-3 max-w-md text-lg leading-7 text-slate-500">
+                                {t(
+                                  "Choose a repository, then build your exercise in Studio Live.",
+                                  "Chọn repository, sau đó xây dựng bài tập trong Studio Live.",
+                                )}
+                              </p>
+                            </div>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <Button
+                                type="button"
+                                className="h-14"
+                                onClick={() => openRepositoryPicker("github")}
                               >
-                                <option value="">
-                                  {t("Choose a Runtime/Studio Lab…", "Chọn Lab có Runtime/Studio…")}
-                                </option>
-                                {studioLabs.map((lab) => (
-                                  <option key={lab.id} value={lab.id}>
-                                    {lab.title}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                          </div>
-                        )}
+                                <FolderInput className="mr-2 size-5" aria-hidden="true" />
+                                {t("Import repository", "Import repository")}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="h-14"
+                                onClick={() => openRepositoryPicker("library")}
+                              >
+                                <LibraryBig className="mr-2 size-5" aria-hidden="true" />
+                                {t("Repository Library", "Repository Library")}
+                              </Button>
+                            </div>
+                          </section>
+                          <section className="flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
+                            <div className="flex flex-1 flex-col items-center justify-center text-center">
+                              <div className="relative flex size-28 items-center justify-center rounded-2xl border-2 border-blue-500 bg-blue-50 text-primary shadow-sm">
+                                <Layers3
+                                  className="size-16"
+                                  strokeWidth={1.35}
+                                  aria-hidden="true"
+                                />
+                                <Bookmark
+                                  className="absolute top-2 right-2 size-7 fill-teal-400 text-teal-600"
+                                  aria-hidden="true"
+                                />
+                              </div>
+                              <h4 className="mt-7 text-3xl font-bold text-slate-950">
+                                {t("Use an existing lab", "Dùng Lab có sẵn")}
+                              </h4>
+                              <p className="mt-3 max-w-md text-lg leading-7 text-slate-500">
+                                {t(
+                                  "Select a saved lab and go straight to review.",
+                                  "Chọn Lab đã lưu và đi thẳng đến bước review.",
+                                )}
+                              </p>
+                            </div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-14 w-full"
+                              onClick={() => setStudioLabLibraryOpen(true)}
+                            >
+                              <LibraryBig className="mr-2 size-5" aria-hidden="true" />
+                              {t("Studio Lab Library", "Studio Lab Library")}
+                            </Button>
+                          </section>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -1642,6 +1846,24 @@ function AddContentDialog({
                   )}
                 </main>
 
+                {isPractice && showStudioReview && (
+                  <footer className="flex min-h-[76px] items-center justify-end gap-3 border-t border-slate-200 bg-white px-5 py-4 lg:px-10">
+                    <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+                      {t("Cancel", "Hủy")}
+                    </Button>
+                    <Button type="submit" disabled={saving || loading || !draftValid(draft)}>
+                      {saving ? (
+                        <>
+                          <Loader2 className="mr-2 size-4 animate-spin" aria-hidden="true" />
+                          {t("Adding…", "Đang thêm…")}
+                        </>
+                      ) : (
+                        submitLabel
+                      )}
+                    </Button>
+                  </footer>
+                )}
+
                 <Dialog open={repositoryDialogOpen} onOpenChange={setRepositoryDialogOpen}>
                   <DialogContent
                     className="flex max-h-[90svh] max-w-3xl flex-col gap-4 overflow-hidden"
@@ -1694,6 +1916,68 @@ function AddContentDialog({
                         attachStudioLabToRepository(version.modelId);
                       }}
                     />
+                  </DialogContent>
+                </Dialog>
+                <Dialog open={studioLabLibraryOpen} onOpenChange={setStudioLabLibraryOpen}>
+                  <DialogContent className="max-w-2xl">
+                    <DialogHeader>
+                      <DialogTitle>{t("Studio Lab Library", "Thư viện Studio Lab")}</DialogTitle>
+                      <DialogDescription>
+                        {t(
+                          "Choose a saved Lab to review before adding it to this milestone.",
+                          "Chọn Lab đã lưu để review trước khi thêm vào milestone này.",
+                        )}
+                      </DialogDescription>
+                    </DialogHeader>
+                    {loading ? (
+                      <p className="py-8 text-center text-sm text-slate-500">
+                        {t("Loading Labs…", "Đang tải Lab…")}
+                      </p>
+                    ) : studioLabs.length === 0 ? (
+                      <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">
+                        {t(
+                          "No saved Studio Labs are available yet.",
+                          "Chưa có Studio Lab nào được lưu.",
+                        )}
+                      </div>
+                    ) : (
+                      <div className="max-h-[55vh] space-y-2 overflow-y-auto">
+                        {studioLabs.map((lab) => (
+                          <button
+                            key={lab.id}
+                            type="button"
+                            className="flex w-full items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-400 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                            onClick={() => {
+                              onChange({
+                                assignmentId: lab.id,
+                                title: lab.title,
+                                referenceModelId: lab.referenceSource?.modelId ?? "",
+                                description:
+                                  lab.instructions
+                                    ?.split("\n")[0]
+                                    ?.replace(/^#+\s*/, "")
+                                    .slice(0, 160) ?? "",
+                              });
+                              onStudioLabReviewChange?.(true);
+                              setStudioLabLibraryOpen(false);
+                            }}
+                          >
+                            <span className="min-w-0">
+                              <span className="block truncate font-semibold text-slate-950">
+                                {lab.title}
+                              </span>
+                              <span className="mt-1 block text-xs text-slate-500">
+                                {lab.referenceSource?.projectName ??
+                                  t("Repository unavailable", "Chưa có Repository")}
+                              </span>
+                            </span>
+                            <span className="shrink-0 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
+                              {t("Ready", "Sẵn sàng")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </DialogContent>
                 </Dialog>
               </section>
@@ -1784,6 +2068,7 @@ export function CourseBuilder({
   const intent = params?.get("intent") ?? null;
   const intentAssignmentId = params?.get("assignment") ?? "";
   const intentModuleId = params?.get("module") ?? "";
+  const intentSaved = params?.get("saved") === "1";
   const course = useCourseAuthoring(workspaceId);
   const activateCourse = useApiMutation("updateWorkspace", { suppressToast: true });
   const assignments = useApiQuery(
@@ -1804,6 +2089,8 @@ export function CourseBuilder({
 
   const [contentMenuModuleId, setContentMenuModuleId] = useState<string | null>(null);
   const [addingItemModuleId, setAddingItemModuleId] = useState<string | null>(null);
+  const [studioLabReview, setStudioLabReview] = useState(false);
+  const [studioLabSaved, setStudioLabSaved] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
   const [addContentError, setAddContentError] = useState<unknown>(null);
   const [editContentError, setEditContentError] = useState<unknown>(null);
@@ -1958,12 +2245,40 @@ export function CourseBuilder({
       setDrawerOpen(true);
       intentHandledRef.current = true;
     }
+    if (intent === "studio-lab-review") {
+      if (assignments.isPending) return;
+      const studioLab = assignmentRows.find((assignment) => assignment.id === intentAssignmentId);
+      if (!studioLab) return;
+      const moduleId = modules.find((module) => module.id === intentModuleId)?.id ?? modules[0]!.id;
+      setDrafts((current) => ({
+        ...current,
+        [moduleId]: {
+          ...emptyDraft(),
+          type: "RUNTIME_LAB",
+          title: studioLab.title,
+          description:
+            studioLab.instructions
+              ?.split("\n")[0]
+              ?.replace(/^#+\s*/, "")
+              .slice(0, 160) ?? "",
+          assignmentId: studioLab.id,
+          referenceModelId: studioLab.referenceSource?.modelId ?? "",
+        },
+      }));
+      setAddingItemModuleId(moduleId);
+      setStudioLabReview(true);
+      setStudioLabSaved(intentSaved);
+      setCollapsedModules((current) => ({ ...current, [moduleId]: false }));
+      setDrawerOpen(true);
+      intentHandledRef.current = true;
+    }
   }, [
     assignmentRows,
     assignments.isPending,
     intent,
     intentAssignmentId,
     intentModuleId,
+    intentSaved,
     isDraft,
     modules,
     t,
@@ -2082,6 +2397,8 @@ export function CourseBuilder({
     setContentMenuModuleId(null);
     setAddingItemModuleId(null);
     setEditingItem(null);
+    setStudioLabReview(false);
+    setStudioLabSaved(false);
   };
 
   const closeDrawer = () => {
@@ -2116,6 +2433,8 @@ export function CourseBuilder({
     setAddContentError(null);
     course.addItem.reset();
     setAddingItemModuleId(moduleId);
+    setStudioLabReview(false);
+    setStudioLabSaved(false);
     setCollapsedModules((prev) => ({ ...prev, [moduleId]: false }));
     setDrawerOpen(false);
   };
@@ -3427,6 +3746,8 @@ export function CourseBuilder({
         onOpenChange={(open) => {
           if (!open) {
             setAddingItemModuleId(null);
+            setStudioLabReview(false);
+            setStudioLabSaved(false);
             setAddContentError(null);
             course.addItem.reset();
           }
@@ -3435,6 +3756,12 @@ export function CourseBuilder({
         {...(workspaceName ? { workspaceName } : {})}
         {...(addingItemModule ? { moduleId: addingItemModule.id } : {})}
         {...(addingItemModule ? { moduleTitle: addingItemModule.title } : {})}
+        studioLabReview={studioLabReview}
+        studioLabSaved={studioLabSaved}
+        onStudioLabReviewChange={(review) => {
+          setStudioLabReview(review);
+          if (!review) setStudioLabSaved(false);
+        }}
         draft={addingItemModule ? draftFor(addingItemModule.id) : emptyDraft()}
         onChange={(patch) => {
           if (addingItemModule) {
