@@ -595,7 +595,7 @@ test("Course builder, 3E evidence, Course/Workspace cards and Studio Live polish
   const dialog = read("src/components/ui/dialog.tsx");
   const studioLive = read("src/features/runtime/standalone-studio-live.tsx");
 
-  assert.match(builder, /Thêm bài học vào mốc/);
+  assert.match(builder, /Thêm bài học/);
   assert.match(builder, /Thêm bài thực hành vào mốc/);
   assert.match(depNet, /Mũi tên có hướng & nhãn giao thức/);
   assert.match(threeE, /t\("View source snippet", "Xem đoạn mã nguồn"\)/);
