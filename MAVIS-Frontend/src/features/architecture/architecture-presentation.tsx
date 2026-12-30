@@ -60,7 +60,7 @@ export type ArchitecturePresentationProps = {
   onScenarioSaveState?: ((state: "idle" | "saving" | "saved" | "error") => void) | undefined;
   editable?: boolean | undefined;
   onRegisterDraftSave?: ((save: () => Promise<void>) => void) | undefined;
-  onRelationshipCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onRelationshipCreate?: ((fromId: string, toId: string) => string | void) | undefined;
   onRelationshipDelete?: ((id: string) => void) | undefined;
   onRelationshipReverse?: ((id: string) => void) | undefined;
   onRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
@@ -142,6 +142,11 @@ export function ArchitecturePresentation({
   } | null>(null);
   const [drilledSourceEdgeId, setDrilledSourceEdgeId] = useState<string | null>(null);
   const [sequenceContext, setSequenceContext] = useState<SequenceSelectionContext | null>(null);
+  const [editorSelectedId, setEditorSelectedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditorSelectedId(null);
+  }, [editable, model.id, mode]);
 
   // Unified projection shared between DependencyNetwork (canvas) and SelectionThreeE (panel)
   const baseProjection = useMemo(
@@ -198,6 +203,10 @@ export function ArchitecturePresentation({
   const handleSelect = (id: string | null) => {
     setHighlight(null);
     setSequenceContext(null);
+    if (editable) {
+      setEditorSelectedId(id);
+      return;
+    }
     if (!id) {
       setDrilledSourceEdgeId(null);
       onSelect(null);
@@ -240,7 +249,8 @@ export function ArchitecturePresentation({
 
   const activeSequenceContext = mode === "diagram" ? sequenceContext : null;
   const workspace = useRef<HTMLDivElement>(null);
-  const dockOpen = Boolean(selectedId || connection);
+  const canvasSelectedId = editable ? editorSelectedId : selectedId;
+  const dockOpen = !editable && Boolean(selectedId || connection);
   const [workspaceHeight, setWorkspaceHeight] = useState(700);
   useEffect(() => {
     if (!dockOpen) return;
@@ -366,13 +376,19 @@ export function ArchitecturePresentation({
             <ArchitectureDiagrams
               key={displayModel.id}
               model={displayModel}
-              selectedId={selectedId}
+              selectedId={canvasSelectedId}
               systemName={systemName}
               guidedStatic={guidedStatic}
               controlledKind={controlledKind}
               controlledService={controlledService}
-              onServiceChange={onServiceChange}
-              onKindChange={onKindChange}
+              onServiceChange={(serviceId) => {
+                if (editable) setEditorSelectedId(null);
+                onServiceChange?.(serviceId);
+              }}
+              onKindChange={(kind, targetServiceId) => {
+                if (editable) setEditorSelectedId(null);
+                onKindChange?.(kind, targetServiceId);
+              }}
               hideKindSelector={hideKindSelector}
               impactHighlight={impactHighlight}
               onSelect={handleSelect}
@@ -401,7 +417,7 @@ export function ArchitecturePresentation({
             />
           )}
         </div>
-        <InspectorPanelWrapper
+        {!editable && <InspectorPanelWrapper
           docked={dockOpen}
           onClose={closeInspector}
           label={connection && !selectedId ? "Connection details" : "Architecture Inspector · 3E"}
@@ -499,7 +515,7 @@ export function ArchitecturePresentation({
                 : {})}
             />
           )}
-        </InspectorPanelWrapper>
+        </InspectorPanelWrapper>}
       </div>
     </div>
   );
@@ -643,12 +659,13 @@ export function ArchitecturePresentationWithLecturerOverrides(
       onRegisterDraftSave={props.onRegisterDraftSave}
       onRelationshipCreate={(from, to) => {
         if (from === to || lecturerOverrides.createdRelationships?.some((edge) => edge.from === from && edge.to === to)) return;
+        const id = `lecturer:${crypto.randomUUID()}`;
         updateOverrides((current) => ({
           ...current,
           createdRelationships: [
             ...(current.createdRelationships ?? []),
             {
-              id: `lecturer:${crypto.randomUUID()}`,
+              id,
               from,
               to,
               protocol: "LECTURER_RELATIONSHIP",
@@ -658,6 +675,7 @@ export function ArchitecturePresentationWithLecturerOverrides(
             },
           ],
         }));
+        return id;
       }}
       onRelationshipDelete={(id) => updateOverrides((current) => ({
         ...current,

@@ -885,7 +885,7 @@ export function ArchitectureSvgViewer({
   scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
   onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
   editable?: boolean;
-  onRelationshipCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onRelationshipCreate?: ((fromId: string, toId: string) => string | void) | undefined;
   onRelationshipDelete?: ((id: string) => void) | undefined;
   onRelationshipReverse?: ((id: string) => void) | undefined;
   onRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
@@ -935,7 +935,9 @@ export function ArchitectureSvgViewer({
   const [scenarioHoverId, setScenarioHoverId] = useState<string | null>(null);
   const [editTool, setEditTool] = useState<"select" | "pan" | "connect" | "label">("select");
   const [editConnect, setEditConnect] = useState<string | null>(null);
+  const [editConnectPoint, setEditConnectPoint] = useState<{ x: number; y: number } | null>(null);
   const [labelEditor, setLabelEditor] = useState<{ id: string; value: string; x: number; y: number } | null>(null);
+  const labelCancelRef = useRef(false);
   const [draftRoutes, setDraftRoutes] = useState<Record<string, Array<{ x: number; y: number }>>>({});
   const [routeDrag, setRouteDrag] = useState<{ id: string; index: number; pointerId: number } | null>(null);
   const [reconnectDrag, setReconnectDrag] = useState<{ id: string; endpoint: "from" | "to" } | null>(null);
@@ -1087,6 +1089,27 @@ export function ArchitectureSvgViewer({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [editable, labelEditor, onRelationshipDelete, parsed, selectedId]);
+
+  useEffect(() => {
+    if (!editable || typeof window === "undefined") return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (labelEditor) {
+        labelCancelRef.current = true;
+        setLabelEditor(null);
+        return;
+      }
+      if (editConnect || reconnectDrag || routeDrag) {
+        event.preventDefault();
+        setEditConnect(null);
+        setEditConnectPoint(null);
+        setReconnectDrag(null);
+        setRouteDrag(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [editable, editConnect, labelEditor, reconnectDrag, routeDrag]);
   useEffect(() => setDraftRoutes({}), [xml]);
 
   useEffect(() => {
@@ -1113,6 +1136,10 @@ export function ArchitectureSvgViewer({
       x: (clientX - rect.left - current.pan.x) / current.zoom,
       y: (clientY - rect.top - current.pan.y) / current.zoom,
     };
+  }, []);
+  const beginLabelEdit = useCallback((id: string, value: string, x: number, y: number) => {
+    labelCancelRef.current = false;
+    setLabelEditor({ id, value, x, y });
   }, []);
   const resolveScenarioNode = useCallback(
     (id: string) =>
@@ -1202,6 +1229,8 @@ export function ArchitectureSvgViewer({
   const edgeStrokeSelected = isDark ? "#38bdf8" : "#2563eb";
   const dotColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(100, 116, 139, 0.28)";
   const cleanScopeMeta = parsed.scopeMeta ? formatLocalizedScopeMeta(parsed.scopeMeta, t) : "";
+  const connectSourceNode = editConnect ? resolveScenarioNode(editConnect) : undefined;
+  const connectSourcePosition = connectSourceNode ? effectivePosition(connectSourceNode) : undefined;
 
   return (
     <div
@@ -1256,6 +1285,11 @@ export function ArchitectureSvgViewer({
           }
           dragRef.current.active = false;
           setIsDragging(false);
+          if (editConnect) {
+            setEditConnect(null);
+            setEditConnectPoint(null);
+          }
+          if (reconnectDrag) setReconnectDrag(null);
         }}
         onPointerCancel={(event) => {
           if (dragRef.current.pointerId === event.pointerId && event.currentTarget.hasPointerCapture?.(event.pointerId)) {
@@ -1270,6 +1304,12 @@ export function ArchitectureSvgViewer({
             suppressClickRef.current = false;
             event.stopPropagation();
           }
+        }}
+        onClick={(event) => {
+          if (!editable) return;
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest("button, input, [data-svg-node], [data-svg-edge]")) return;
+          onSelect?.("");
         }}
         className={`relative min-h-[360px] w-full flex-1 overflow-hidden ${isDragging ? "cursor-grabbing" : editable && editTool !== "pan" ? "cursor-default" : "cursor-grab"}`}
         style={{
@@ -1305,7 +1345,7 @@ export function ArchitectureSvgViewer({
             <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => selectedParsedEdge && onRelationshipReverse?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId)}>
               <RotateCcw className="size-3.5" aria-hidden="true" /> Reverse
             </button>
-            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => selectedParsedEdge && onRelationshipDelete?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId)}>
+            <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!selectedParsedEdge} onClick={() => { if (!selectedParsedEdge) return; onRelationshipDelete?.(selectedParsedEdge.canonicalId || selectedParsedEdge.mavisId); onSelect?.(""); }}>
               <Trash2 className="size-3.5" aria-hidden="true" /> Delete
             </button>
             <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium hover:bg-muted disabled:cursor-not-allowed disabled:opacity-40" disabled={!canRelationshipUndo} onClick={onRelationshipUndo} aria-label="Undo">
@@ -1344,7 +1384,12 @@ export function ArchitectureSvgViewer({
           role="img"
           aria-label="Architecture diagram SVG preview"
           data-no-translate="true"
-        onPointerMove={(event) => {
+          onPointerMove={(event) => {
+            if (editConnect) {
+              event.stopPropagation();
+              setEditConnectPoint(svgPointFromClient(event.clientX, event.clientY));
+              return;
+            }
             if (routeDrag) {
               event.stopPropagation();
               const point = svgPointFromClient(event.clientX, event.clientY);
@@ -1380,6 +1425,17 @@ export function ArchitectureSvgViewer({
             const route = draftRoutes[routeDrag.id];
             if (route) onRelationshipRouteChange?.(routeDrag.id, route);
             setRouteDrag(null);
+            return;
+          }
+          if (editConnect) {
+            event.stopPropagation();
+            setEditConnect(null);
+            setEditConnectPoint(null);
+            return;
+          }
+          if (reconnectDrag) {
+            event.stopPropagation();
+            setReconnectDrag(null);
             return;
           }
           if (scenarioNodeDrag) {
@@ -1441,6 +1497,18 @@ export function ArchitectureSvgViewer({
                 <feDropShadow dx="0" dy="0" stdDeviation="4" floodColor="#dc2626" floodOpacity="0.35" />
               </filter>
             </defs>
+
+            {editable && editConnectPoint && connectSourceNode && connectSourcePosition && (
+              <path
+                d={`M ${connectSourcePosition.x + connectSourceNode.width / 2} ${connectSourcePosition.y + connectSourceNode.height / 2} L ${editConnectPoint.x} ${editConnectPoint.y}`}
+                fill="none"
+                stroke={edgeStrokeSelected}
+                strokeWidth={2}
+                strokeDasharray="6 4"
+                markerEnd={`url(#${arrowActiveId})`}
+                pointerEvents="none"
+              />
+            )}
 
             {/* Layer 1: Boundaries / Swimlanes */}
             {parsed.nodes
@@ -1541,18 +1609,18 @@ export function ArchitectureSvgViewer({
                     if (!selectTarget) return;
                     onSelect?.(selectTarget);
                     if (editable && editTool === "label") {
-                      setLabelEditor({ id: selectTarget, value: edge.label ?? "", x: mid.x, y: mid.y - 6 });
+                      beginLabelEdit(selectTarget, edge.label ?? "", mid.x, mid.y - 6);
                     }
                   }}
                   onDoubleClick={(event) => {
                     if (!editable || !selectTarget) return;
                     event.stopPropagation();
                     onSelect?.(selectTarget);
-                    setLabelEditor({ id: selectTarget, value: edge.label ?? "", x: mid.x, y: mid.y - 6 });
+                      beginLabelEdit(selectTarget, edge.label ?? "", mid.x, mid.y - 6);
                   }}
                   className={onSelect && selectTarget ? "cursor-pointer" : undefined}
                 >
-                  <path d={pathD} fill="none" stroke="transparent" strokeWidth={12} />
+                  <path d={pathD} fill="none" stroke="transparent" strokeWidth={14} pointerEvents="stroke" />
                   <path
                     d={pathD}
                     fill="none"
@@ -1580,6 +1648,7 @@ export function ArchitectureSvgViewer({
                         event.preventDefault();
                         event.stopPropagation();
                         setDraftRoutes((current) => ({ ...current, [selectTarget]: routePoints }));
+                        event.currentTarget.setPointerCapture?.(event.pointerId);
                         setRouteDrag({ id: selectTarget, index: Math.floor(routePoints.length / 2), pointerId: event.pointerId });
                       }}
                     />
@@ -1597,6 +1666,7 @@ export function ArchitectureSvgViewer({
                         onPointerDown={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
+                          event.currentTarget.setPointerCapture?.(event.pointerId);
                           setReconnectDrag({ id: selectTarget, endpoint: "from" });
                         }}
                       />
@@ -1611,13 +1681,29 @@ export function ArchitectureSvgViewer({
                         onPointerDown={(event) => {
                           event.preventDefault();
                           event.stopPropagation();
+                          event.currentTarget.setPointerCapture?.(event.pointerId);
                           setReconnectDrag({ id: selectTarget, endpoint: "to" });
                         }}
                       />
                     </>
                   )}
                   {edge.label && (
-                    <g transform={`translate(${mid.x}, ${mid.y - 6})`}>
+                    <g
+                      transform={`translate(${mid.x}, ${mid.y - 6})`}
+                      onClick={(event) => {
+                        if (!editable || editTool !== "label" || !selectTarget) return;
+                        event.stopPropagation();
+                        onSelect?.(selectTarget);
+                        beginLabelEdit(selectTarget, edge.label ?? "", mid.x, mid.y - 6);
+                      }}
+                      onDoubleClick={(event) => {
+                        if (!editable || !selectTarget) return;
+                        event.stopPropagation();
+                        onSelect?.(selectTarget);
+                    beginLabelEdit(selectTarget, edge.label ?? "", mid.x, mid.y - 6);
+                      }}
+                      className={editable && selectTarget ? "cursor-text" : undefined}
+                    >
                       <rect
                         x={-Math.min(110, edge.label.length * 3.4 + 10)}
                         y={-11}
@@ -1800,10 +1886,10 @@ export function ArchitectureSvgViewer({
                     transform={`translate(${effectivePosition(node).x}, ${effectivePosition(node).y})`}
                     filter={impactTier === "target" ? `url(#${impactGlowId})` : `url(#${shadowId})`}
                     onClick={
-                      onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
+                      !editable && onSelect && selectTarget ? () => onSelect(selectTarget) : undefined
                     }
                     onDoubleClick={
-                      onDoubleClickNode && selectTarget
+                      !editable && onDoubleClickNode && selectTarget
                         ? (event) => {
                             event.stopPropagation();
                             onDoubleClickNode(selectTarget);
@@ -1815,6 +1901,8 @@ export function ArchitectureSvgViewer({
                         event.preventDefault();
                         event.stopPropagation();
                         setEditConnect(selectTarget);
+                        setEditConnectPoint(svgPointFromClient(event.clientX, event.clientY));
+                        event.currentTarget.setPointerCapture?.(event.pointerId);
                         return;
                       }
                       if (!scenarioEditing || event.button !== 0 || !selectTarget) return;
@@ -1853,8 +1941,10 @@ export function ArchitectureSvgViewer({
                       if (editable && editConnect && selectTarget && editConnect !== selectTarget) {
                         event.preventDefault();
                         event.stopPropagation();
-                        onRelationshipCreate?.(editConnect, selectTarget);
+                        const createdId = onRelationshipCreate?.(editConnect, selectTarget);
+                        if (createdId) onSelect?.(createdId);
                         setEditConnect(null);
+                        setEditConnectPoint(null);
                         return;
                       }
                       if (!scenarioDrag || !selectTarget || scenarioDrag.sourceId === selectTarget) return;
@@ -1863,7 +1953,7 @@ export function ArchitectureSvgViewer({
                       setScenarioDrag(null);
                       setScenarioHoverId(null);
                     }}
-                    className={onSelect && selectTarget ? "cursor-pointer" : undefined}
+                    className={!editable && onSelect && selectTarget ? "cursor-pointer" : undefined}
                   >
                     {(impactTier === "target" || isSelected || showFocusHalo) && (
                       <rect
@@ -2095,16 +2185,20 @@ export function ArchitectureSvgViewer({
             value={labelEditor.value}
             onChange={(event) => setLabelEditor((current) => (current ? { ...current, value: event.target.value } : current))}
             onBlur={() => {
-              onRelationshipLabelChange?.(labelEditor.id, labelEditor.value);
+              if (!labelCancelRef.current) onRelationshipLabelChange?.(labelEditor.id, labelEditor.value);
               setLabelEditor(null);
             }}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
+                labelCancelRef.current = false;
                 onRelationshipLabelChange?.(labelEditor.id, labelEditor.value);
                 setLabelEditor(null);
               }
-              if (event.key === "Escape") setLabelEditor(null);
+              if (event.key === "Escape") {
+                labelCancelRef.current = true;
+                setLabelEditor(null);
+              }
             }}
             className="absolute z-30 h-8 min-w-32 -translate-x-1/2 -translate-y-1/2 rounded-md border border-primary bg-background px-2 text-xs shadow-lg outline-none"
             style={{ left: view.pan.x + labelEditor.x * view.zoom, top: view.pan.y + labelEditor.y * view.zoom }}

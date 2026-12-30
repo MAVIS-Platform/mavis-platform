@@ -117,7 +117,7 @@ export function ArchitectureDiagrams({
   scenarioLayout?: Readonly<Record<string, { x: number; y: number }>> | undefined;
   onScenarioNodeMove?: ((nodeId: string, position: { x: number; y: number }) => void) | undefined;
   editable?: boolean;
-  onRelationshipCreate?: ((fromId: string, toId: string) => void) | undefined;
+  onRelationshipCreate?: ((fromId: string, toId: string) => string | void) | undefined;
   onRelationshipDelete?: ((id: string) => void) | undefined;
   onRelationshipReverse?: ((id: string) => void) | undefined;
   onRelationshipLabelChange?: ((id: string, label: string) => void) | undefined;
@@ -537,7 +537,7 @@ export function ArchitectureDiagrams({
       ) : (
         <div className={guidedStatic ? "flex min-h-0 min-w-0 flex-1" : "space-y-2.5"}>
           {/* C4 Top 3E Element & Relationship Inspector Bar (omitted in student guidedStatic mode) */}
-          {!guidedStatic && c4DocNodes.length > 0 && (
+          {!guidedStatic && !editable && c4DocNodes.length > 0 && (
             <div
               className="rounded-xl border bg-card p-3"
               data-testid={`c4-${kind.toLowerCase()}-top-inspector-card`}
