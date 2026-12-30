@@ -2046,6 +2046,7 @@ export function CourseBuilder({
   };
 
   const openEditItem = (moduleId: string, item: Item) => {
+    if (item.type === "STATIC_LAB") return;
     clearRightEditors();
     setEditContentError(null);
     course.updateItem.reset();
@@ -2767,22 +2768,24 @@ export function CourseBuilder({
                                                           event.stopPropagation()
                                                         }
                                                       >
-                                                        <button
-                                                          type="button"
-                                                          onClick={() =>
-                                                            openEditItem(module.id, item)
-                                                          }
-                                                          title={t("Edit", "Sửa")}
-                                                          className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                                                        >
-                                                          <Pencil
-                                                            className="size-3.5"
-                                                            aria-hidden="true"
-                                                          />
-                                                          <span className="sr-only">
-                                                            {t("Edit", "Sửa")}
-                                                          </span>
-                                                        </button>
+                                                        {item.type !== "STATIC_LAB" && (
+                                                          <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                              openEditItem(module.id, item)
+                                                            }
+                                                            title={t("Edit", "Sửa")}
+                                                            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                                                          >
+                                                            <Pencil
+                                                              className="size-3.5"
+                                                              aria-hidden="true"
+                                                            />
+                                                            <span className="sr-only">
+                                                              {t("Edit", "Sửa")}
+                                                            </span>
+                                                          </button>
+                                                        )}
                                                         <button
                                                           type="button"
                                                           disabled={busy}
@@ -3223,7 +3226,7 @@ export function CourseBuilder({
                               </Link>
                             </Button>
                           )}
-                          {isDraft && (
+                          {isDraft && inspectedItem.item.type !== "STATIC_LAB" && (
                             <Button
                               type="button"
                               size="sm"
