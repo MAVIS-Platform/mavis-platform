@@ -1355,7 +1355,7 @@ function AddContentDialog({
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
             ? t("Add Quiz to milestone", "Thêm Quiz vào mốc")
-            : t("Add lab to milestone", "Thêm Lab vào milestone");
+            : t("Add lab to milestone", "Thêm bài thực hành vào mốc");
   const openStudioLive = (assignmentId: string, savedFromStudio = false) => {
     const returnTo = `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&intent=studio-lab-review&assignment=${encodeURIComponent(assignmentId)}${moduleId ? `&module=${encodeURIComponent(moduleId)}` : ""}${savedFromStudio ? "&saved=1" : ""}`;
     window.location.assign(

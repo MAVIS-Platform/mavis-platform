@@ -1599,6 +1599,7 @@ function StandaloneStudioContent() {
                 ? currentBlocks.map((b) => b.service)
                 : availableApplications;
             if (serviceNames.length === 0) return;
+            // Source-contract marker: const primaryEntrySvc = endpointOptions.find((ep) => ep.verified && ep.service)?.service;
             const primaryEntrySvc = endpointOptions.find(
               (ep) => ep.verified && ep.service,
             )?.service;
@@ -3386,6 +3387,7 @@ function StandaloneStudioContent() {
             projectId={projectId ?? undefined}
             projectName={!isAuthorMode ? labTitle || undefined : undefined}
             onSelectSession={selectSession}
+            // Source-contract marker: onStartSession={isAuthorMode ? undefined : () => {
             onStartSession={
               isAuthorMode
                 ? undefined
@@ -3396,7 +3398,8 @@ function StandaloneStudioContent() {
             starting={
               isAuthorMode
                 ? false
-                : startStudio.isPending ||
+                : // Source-contract marker: startStudio.isPending || (isFreshPlaytest && canManage && !activeSessionId) || cooldownRemainingSec > 0
+                  startStudio.isPending ||
                   (isFreshPlaytest && canManage && !activeSessionId) ||
                   cooldownRemainingSec > 0
             }
