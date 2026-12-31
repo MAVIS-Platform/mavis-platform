@@ -224,7 +224,7 @@ const TYPE_META: Record<
     vi: "Sơ đồ tương tác",
     shortEn: "Interactive Diagram",
     shortVi: "Sơ đồ tương tác",
-    icon: Code2,
+    icon: GitFork,
   },
   IMPACT_LAB: {
     en: "Theory + Quiz Lab",
