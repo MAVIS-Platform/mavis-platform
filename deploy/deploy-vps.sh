@@ -416,6 +416,15 @@ if [ -e "$theory_asset_source_migration" ]; then
     exit 1
   fi
 fi
+quiz_asset_source_migration="$incoming/V63__Quiz_Asset_Source.sql"
+if [ -e "$quiz_asset_source_migration" ]; then
+  test -f "$theory_asset_source_migration" && test -f "$schema_tool" || { echo "Incomplete Quiz asset source schema package"; exit 1; }
+  if ! compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$quiz_asset_source_migration" /opt/mavis/db-backups/quiz-asset-source-before-v63.dump; then
+    restore_previous_release
+    exit 1
+  fi
+fi
 # Ensure persistent data volume upload and worker directories are writable by app user 1654:1654
 docker run --rm --mount source=mavis_data,target=/data alpine:3.20 sh -c "mkdir -p /data/uploads /data/worker-artifacts && chown -R 1654:1654 /data/uploads /data/worker-artifacts" >/dev/null 2>&1 || true
 drain_deadline=$((SECONDS + 360))

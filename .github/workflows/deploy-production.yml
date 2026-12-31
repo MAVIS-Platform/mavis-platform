@@ -337,7 +337,8 @@ jobs:
             MAVIS-Platform/mavis-be/mavis-bootstrap/src/main/resources/db/migration/V59__Performance_Indexes_And_Trigger_Fix.sql \
             MAVIS-Platform/mavis-be/mavis-bootstrap/src/main/resources/db/migration/V60__Runner_Ownership_Fencing.sql \
             MAVIS-Platform/mavis-be/mavis-bootstrap/src/main/resources/db/migration/V61__Refresh_Session_Families.sql \
-            MAVIS-Platform/mavis-be/mavis-bootstrap/src/main/resources/db/migration/V62__Theory_Asset_Source.sql "$target:$incoming/"
+            MAVIS-Platform/mavis-be/mavis-bootstrap/src/main/resources/db/migration/V62__Theory_Asset_Source.sql \
+            MAVIS-Platform/mavis-be/mavis-bootstrap/src/main/resources/db/migration/V63__Quiz_Asset_Source.sql "$target:$incoming/"
           prefix="ghcr.io/${REPOSITORY,,}"
           printf '%s\n%s\n' "$GH_TOKEN" "${MAVIS_AI_API_KEY:-}" | retry_ssh "bash '$incoming/deploy-vps.sh' '$COMMIT' '$prefix' '$GH_USER'" "run remote deployment"
       - name: Deploy remote Runner Worker (optional)
