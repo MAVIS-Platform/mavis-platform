@@ -420,7 +420,8 @@ quiz_asset_source_migration="$incoming/V63__Quiz_Asset_Source.sql"
 if [ -e "$quiz_asset_source_migration" ]; then
   test -f "$theory_asset_source_migration" && test -f "$schema_tool" || { echo "Incomplete Quiz asset source schema package"; exit 1; }
   if ! compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
-    python3 "$schema_tool" "$quiz_asset_source_migration" /opt/mavis/db-backups/quiz-asset-source-before-v63.dump; then
+    MAVIS_SHARED_DEPLOY_BACKUP="/opt/mavis/db-backups/theory-asset-source-before-v62.dump" \
+      python3 "$schema_tool" "$quiz_asset_source_migration" /opt/mavis/db-backups/quiz-asset-source-before-v63.dump; then
     restore_previous_release
     exit 1
   fi
