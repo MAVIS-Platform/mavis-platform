@@ -997,7 +997,7 @@ test("MarkdownPreview renders safe headings, emphasis and links without raw HTML
   assert.doesNotMatch(html, /<script>/);
 });
 
-test("Quiz builder supports manual types, theory-lesson generation scopes, versions and a 70 percent default", () => {
+test("Quiz builder supports manual types, hierarchical theory-lesson selection, versions and a 70 percent default", () => {
   const builder = read("src/features/assignments/quiz-builder.tsx");
   const quiz = read("src/features/courses/course-quiz.tsx");
   const types = read("src/features/assignments/quiz-types.ts");
@@ -1007,9 +1007,10 @@ test("Quiz builder supports manual types, theory-lesson generation scopes, versi
     "Preview",
     "Versions",
     "Generate from materials",
-    "Current chapter",
-    "Entire course",
-    "Select all",
+    "Select all chapters",
+    "lessons selected",
+    "Collapse chapter",
+    "Expand chapter",
     "theoryItemIds",
   ])
     assert.ok(builder.includes(label), label);
