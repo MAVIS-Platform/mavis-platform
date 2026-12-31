@@ -284,6 +284,32 @@ SELECT CASE
     THEN 'missing'
     ELSE 'partial' END;
 """),
+    "V62__Theory_Asset_Source.sql": (62, """
+SELECT CASE
+    WHEN to_regclass('theory_assets') IS NULL THEN 'partial'
+    WHEN EXISTS (
+        SELECT FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'theory_assets'
+          AND column_name = 'source_asset_id'
+          AND data_type = 'uuid'
+          AND is_nullable = 'YES'
+    )
+    AND to_regclass('ix_theory_assets_source_asset') IS NOT NULL
+    AND EXISTS (
+        SELECT FROM pg_constraint
+        WHERE conrelid = to_regclass('theory_assets')
+          AND pg_get_constraintdef(oid) LIKE '%REFERENCES theory_assets(id)%'
+    ) THEN 'ready'
+    WHEN NOT EXISTS (
+        SELECT FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'theory_assets'
+          AND column_name = 'source_asset_id'
+    )
+    AND to_regclass('ix_theory_assets_source_asset') IS NULL THEN 'missing'
+    ELSE 'partial' END;
+"""),
     "V48__Allow_Inactive_Workspace_Status.sql": (48, """
 SELECT CASE
     WHEN to_regclass('workspaces') IS NULL THEN 'partial'
