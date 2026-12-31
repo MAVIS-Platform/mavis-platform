@@ -1171,15 +1171,7 @@ function IsometricServer({
       strokeWidth="1.5"
       strokeLinejoin="round"
     >
-      <ellipse
-        cx="0"
-        cy="11"
-        rx="28"
-        ry="6"
-        fill="#3182F6"
-        opacity="0.13"
-        stroke="none"
-      />
+      <ellipse cx="0" cy="11" rx="28" ry="6" fill="#3182F6" opacity="0.13" stroke="none" />
       {[0, -12, -24].map((offsetY) => (
         <g key={offsetY} transform={`translate(0 ${offsetY})`}>
           <path d="M-24 -8L0 3 24 -8 24 2 0 13 -24 2Z" fill="#fff" />
@@ -1192,7 +1184,6 @@ function IsometricServer({
     </g>
   );
 }
-
 
 function CreateLabIllustration({ className }: IllustrationProps) {
   const id = useId().replace(/:/g, "");
@@ -1615,7 +1606,7 @@ function AddContentDialog({
           ? t("Add Interactive Diagram", "Thêm Sơ đồ tương tác")
           : contentKind === "QUIZ"
             ? t("Add Quiz", "Thêm Quiz")
-            : t("Add lab to milestone", "Thêm bài thực hành vào mốc");
+            : t("Add Studio Lab", "Thêm Studio Lab");
   const openStudioLive = (assignmentId: string, savedFromStudio = false) => {
     const returnTo = `/workspace-overview?workspace=${encodeURIComponent(workspaceId)}&intent=studio-lab-review&assignment=${encodeURIComponent(assignmentId)}${moduleId ? `&module=${encodeURIComponent(moduleId)}` : ""}${savedFromStudio ? "&saved=1" : ""}`;
     window.location.assign(
@@ -1833,6 +1824,7 @@ function AddContentDialog({
                       />
                       <span>{t("Curriculum Builder", "Curriculum Builder")}</span>
                     </button>
+                    <span className="hidden h-8 w-px bg-slate-200 sm:block" aria-hidden="true" />
                     <div className="min-w-0">
                       <h2
                         id="studio-lab-dialog-title"
@@ -1841,7 +1833,7 @@ function AddContentDialog({
                         {isPractice
                           ? showStudioReview
                             ? t("Review Studio Lab", "Review Studio Lab")
-                            : t("Add Studio Lab", "Add Studio Lab")
+                            : t("Create Studio Lab", "Create Studio Lab")
                           : t("Studio Lab", "Studio Lab")}
                       </h2>
                       {selectedLab ? (
@@ -1946,30 +1938,15 @@ function AddContentDialog({
                     />
                   ) : !selectedLab ? (
                     <div className="flex min-h-full items-center justify-center px-6 py-12">
-                      <div className="w-full max-w-6xl py-6 text-center">
-                        <h3 className="text-4xl font-bold tracking-tight text-slate-950">
-                          {t("How would you like to start?", "Bạn muốn bắt đầu như thế nào?")}
-                        </h3>
-                        <p className="mt-3 text-lg text-slate-500">
-                          {t(
-                            "Create a lab from a repository or reuse one from your library.",
-                            "Tạo Lab từ repository hoặc dùng lại Lab trong thư viện.",
-                          )}
-                        </p>
+                      <div className="w-full max-w-7xl py-6 text-center">
                         <div className="mt-10 grid gap-6 text-left lg:grid-cols-2">
                           {/* Choose a repository first, then build the exercise in Studio Live. */}
-                          <section className="mavis-studio-lab-choice-card mavis-studio-create-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
+                          <section className="mavis-studio-lab-choice-card mavis-studio-create-card flex min-h-[32rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-8 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <CreateLabIllustration />
+                              <CreateLabIllustration className="mx-auto max-w-[440px]" />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Create a new lab", "Tạo Lab mới")}
                               </h4>
-                              <p className="mt-3 max-w-md text-lg leading-7 text-slate-500">
-                                {t(
-                                  "Choose a repository, then build your exercise in Studio Live.",
-                                  "Chọn repository, sau đó xây dựng bài tập trong Studio Live.",
-                                )}
-                              </p>
                             </div>
                             <div className="grid gap-3 sm:grid-cols-2">
                               <Button
@@ -1991,18 +1968,12 @@ function AddContentDialog({
                               </Button>
                             </div>
                           </section>
-                          <section className="mavis-studio-lab-choice-card mavis-studio-existing-card flex min-h-[28rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-7 shadow-sm">
+                          <section className="mavis-studio-lab-choice-card mavis-studio-existing-card flex min-h-[32rem] flex-col rounded-2xl border-2 border-blue-200 bg-white p-8 shadow-sm">
                             <div className="flex flex-1 flex-col items-center justify-center text-center">
-                              <ExistingLabIllustration className="mx-auto w-full max-w-[360px]" />
+                              <ExistingLabIllustration className="mx-auto w-full max-w-[440px]" />
                               <h4 className="mt-7 text-3xl font-bold text-slate-950">
                                 {t("Use an existing lab", "Dùng Lab có sẵn")}
                               </h4>
-                              <p className="mt-3 max-w-md text-lg leading-7 text-slate-500">
-                                {t(
-                                  "Select a saved lab and go straight to review.",
-                                  "Chọn Lab đã lưu và đi thẳng đến bước review.",
-                                )}
-                              </p>
                             </div>
                             <Button
                               type="button"
@@ -2317,7 +2288,7 @@ function AddContentDialog({
             )}
           </div>
 
-          {!isFullBleedCanvas || isLessonComposer ? (
+          {!isPractice && (!isFullBleedCanvas || isLessonComposer) ? (
             <DialogFooter
               className={`border-t bg-white px-5 py-3 lg:px-8 ${
                 isLessonComposer ? "min-h-[68px]" : ""

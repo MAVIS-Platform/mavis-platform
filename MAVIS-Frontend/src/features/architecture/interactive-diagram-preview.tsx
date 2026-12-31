@@ -36,7 +36,7 @@ export function ArchitectureIllustration() {
     <svg
       aria-hidden="true"
       viewBox="0 0 240 148"
-      className="h-auto w-[320px] max-w-[70vw] text-primary"
+      className="h-auto w-[440px] max-w-[80vw] text-primary"
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
@@ -90,7 +90,7 @@ function WorkspaceMessage({
   action,
 }: {
   title: string;
-  description: string;
+  description?: string;
   illustration?: boolean;
   icon?: "loading" | "error";
   action?: React.ReactNode;
@@ -114,7 +114,9 @@ function WorkspaceMessage({
           </div>
         ) : null}
         <h3 className="mt-6 text-2xl font-semibold tracking-tight text-slate-900">{title}</h3>
-        <p className="mt-2 text-[15px] leading-[22px] text-slate-500">{description}</p>
+        {description ? (
+          <p className="mt-2 text-[15px] leading-[22px] text-slate-500">{description}</p>
+        ) : null}
         {action ? <div className="mt-6">{action}</div> : null}
       </div>
     </div>
@@ -355,11 +357,14 @@ export function InteractiveDiagramPreview({
                 }
                 window.history.back();
               }}
-              className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className="mavis-create-lesson-back group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold"
               aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
               title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >
-              <ArrowLeft className="size-4" />
+              <ArrowLeft
+                className="size-4 transition-transform duration-150 group-hover:-translate-x-0.5 motion-reduce:transition-none"
+                aria-hidden="true"
+              />
               <span>{t("Curriculum Builder", "Curriculum Builder")}</span>
             </button>
           ) : null}
@@ -368,7 +373,7 @@ export function InteractiveDiagramPreview({
               id="interactive-diagram-title"
               className="truncate text-sm font-semibold text-slate-900"
             >
-              {t("Interactive Diagram", "Sơ đồ tương tác")}
+              {t("Create Interactive Diagram", "Tạo Sơ đồ tương tác")}
             </h2>
             {selectedProject && selectedVersion ? (
               <p className="truncate text-xs text-slate-500" title={repositoryLabel}>
@@ -433,10 +438,6 @@ export function InteractiveDiagramPreview({
         ) : !projectId ? (
           <WorkspaceMessage
             title={t("Create an interactive diagram", "Tạo sơ đồ tương tác")}
-            description={t(
-              "Select a repository to explore its architecture and customize your interactive lesson.",
-              "Chọn repository để khám phá kiến trúc và tùy chỉnh bài học tương tác.",
-            )}
             illustration
             action={
               <div className="flex flex-col items-center gap-3 sm:flex-row">

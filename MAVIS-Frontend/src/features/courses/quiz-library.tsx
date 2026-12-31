@@ -328,7 +328,6 @@ export function QuizLibrary({
                 >
                   {t("Create quiz", "Tạo Quiz")}
                 </h2>
-                <Badge variant="secondary">{t("Draft", "Bản nháp")}</Badge>
               </div>
               <p className="truncate text-xs text-slate-500">
                 {[className, moduleTitle].filter(Boolean).join(" / ") ||
