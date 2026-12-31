@@ -357,7 +357,7 @@ export function InteractiveDiagramPreview({
                 }
                 window.history.back();
               }}
-              className="mavis-create-lesson-back group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold"
+              className="mavis-create-lesson-back group inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#EFF6FF] px-1.5 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#DBEAFE] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
               title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >

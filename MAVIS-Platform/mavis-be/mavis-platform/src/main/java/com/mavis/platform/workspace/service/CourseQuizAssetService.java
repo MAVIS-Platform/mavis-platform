@@ -25,8 +25,14 @@ public class CourseQuizAssetService {
     private final ObjectMapper json;
     private final CourseCurriculum curriculum;
 
-    public record Upsert(String title, String description, Integer passPercent, List<CourseQuizService.Question> questions) {}
-    public record View(UUID id, String title, String description, int passPercent, JsonNode questions,
+    public record Upsert(String title, String description, Integer passPercent,
+                         List<CourseQuizService.Question> questions, UUID sourceAssetId) {
+        public Upsert(String title, String description, Integer passPercent,
+                      List<CourseQuizService.Question> questions) {
+            this(title, description, passPercent, questions, null);
+        }
+    }
+    public record View(UUID id, UUID sourceAssetId, String title, String description, int passPercent, JsonNode questions,
                        OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
     public record CurriculumQuiz(String chapterId, String track, String phase, String title,
                                  int passPercent, List<CourseQuizService.Question> questions) {}
@@ -39,11 +45,11 @@ public class CourseQuizAssetService {
     public List<View> list(UUID workspaceId) {
         access.requireWorkspaceLecturer(workspaceId);
         return jdbc.query("""
-                SELECT id, title, description, pass_percent, questions::text, created_at, updated_at
+                SELECT id, source_asset_id, title, description, pass_percent, questions::text, created_at, updated_at
                 FROM course_quiz_assets WHERE workspace_id = ? ORDER BY updated_at DESC
-                """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getInt(4), rs.getString(5), rs.getObject(6, OffsetDateTime.class),
-                rs.getObject(7, OffsetDateTime.class)), workspaceId);
+                """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getString(3), rs.getString(4), rs.getInt(5), rs.getString(6),
+                rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class)), workspaceId);
     }
 
     @Transactional(readOnly = true)
@@ -97,31 +103,33 @@ public class CourseQuizAssetService {
     public View create(UUID workspaceId, Upsert request) {
         access.requireWorkspaceLecturer(workspaceId);
         requireEditable(workspaceId);
-        Validated value = validate(request);
+        Validated value = validate(workspaceId, request);
         UUID actorId = access.requireCurrentActiveUser().getId();
         return jdbc.queryForObject("""
-                INSERT INTO course_quiz_assets(workspace_id, title, description, pass_percent, questions, created_by)
-                VALUES (?, ?, ?, ?, CAST(? AS jsonb), ?)
-                RETURNING id, title, description, pass_percent, questions::text, created_at, updated_at
-                """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getInt(4), rs.getString(5), rs.getObject(6, OffsetDateTime.class),
-                rs.getObject(7, OffsetDateTime.class)), workspaceId, value.title(), value.description(),
-                value.passPercent(), encode(value.questions()), actorId);
+                INSERT INTO course_quiz_assets(workspace_id, title, description, pass_percent, questions, created_by, source_asset_id)
+                VALUES (?, ?, ?, ?, CAST(? AS jsonb), ?, ?)
+                RETURNING id, source_asset_id, title, description, pass_percent, questions::text, created_at, updated_at
+                """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getString(3), rs.getString(4), rs.getInt(5), rs.getString(6),
+                rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class)), workspaceId,
+                value.title(), value.description(), value.passPercent(), encode(value.questions()), actorId,
+                value.sourceAssetId());
     }
 
     public View update(UUID workspaceId, UUID assetId, Upsert request) {
         access.requireWorkspaceLecturer(workspaceId);
         requireEditable(workspaceId);
-        Validated value = validate(request);
+        Validated value = validate(workspaceId, request);
         return jdbc.query("""
                 UPDATE course_quiz_assets
-                SET title = ?, description = ?, pass_percent = ?, questions = CAST(? AS jsonb), updated_at = now()
+                SET title = ?, description = ?, pass_percent = ?, questions = CAST(? AS jsonb), source_asset_id = ?, updated_at = now()
                 WHERE id = ? AND workspace_id = ?
-                RETURNING id, title, description, pass_percent, questions::text, created_at, updated_at
-                """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3),
-                rs.getInt(4), rs.getString(5), rs.getObject(6, OffsetDateTime.class),
-                rs.getObject(7, OffsetDateTime.class)), value.title(), value.description(),
-                value.passPercent(), encode(value.questions()), assetId, workspaceId).stream().findFirst()
+                RETURNING id, source_asset_id, title, description, pass_percent, questions::text, created_at, updated_at
+                """, (rs, row) -> view(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getString(3), rs.getString(4), rs.getInt(5), rs.getString(6),
+                rs.getObject(7, OffsetDateTime.class), rs.getObject(8, OffsetDateTime.class)), value.title(),
+                value.description(), value.passPercent(), encode(value.questions()), value.sourceAssetId(), assetId,
+                workspaceId).stream().findFirst()
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "QUIZ_ASSET_NOT_FOUND",
                         "Quiz asset not found in this workspace"));
     }
@@ -137,7 +145,7 @@ public class CourseQuizAssetService {
         }
     }
 
-    private Validated validate(Upsert request) {
+    private Validated validate(UUID workspaceId, Upsert request) {
         if (request == null || request.title() == null || request.title().isBlank()
                 || request.title().trim().length() > 255 || request.questions() == null
                 || request.questions().isEmpty()) {
@@ -149,7 +157,19 @@ public class CourseQuizAssetService {
                 .range(0, request.questions().size())
                 .mapToObj(index -> CourseQuizService.normalizeQuestion(request.questions().get(index), index))
                 .toList();
-        return new Validated(request.title().trim(), blankToNull(request.description()), passPercent, questions);
+        UUID sourceAssetId = request.sourceAssetId();
+        if (sourceAssetId != null) {
+            UUID sourceWorkspaceId = jdbc.query("SELECT workspace_id FROM course_quiz_assets WHERE id = ?",
+                    (rs, row) -> rs.getObject(1, UUID.class), sourceAssetId).stream().findFirst()
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "QUIZ_SOURCE_ASSET_NOT_FOUND",
+                            "Source quiz asset not found"));
+            if (workspaceId.equals(sourceWorkspaceId)) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "QUIZ_SOURCE_ASSET_INVALID",
+                        "Source quiz asset must belong to another workspace");
+            }
+        }
+        return new Validated(request.title().trim(), blankToNull(request.description()), passPercent, questions,
+                sourceAssetId);
     }
 
     private void requireEditable(UUID workspaceId) {
@@ -162,10 +182,10 @@ public class CourseQuizAssetService {
         }
     }
 
-    private View view(UUID id, String title, String description, int passPercent, String questions,
+    private View view(UUID id, UUID sourceAssetId, String title, String description, int passPercent, String questions,
                       OffsetDateTime createdAt, OffsetDateTime updatedAt) {
         try {
-            return new View(id, title, description, passPercent, json.readTree(questions), createdAt, updatedAt);
+            return new View(id, sourceAssetId, title, description, passPercent, json.readTree(questions), createdAt, updatedAt);
         } catch (JsonProcessingException exception) {
             throw new IllegalStateException("Could not read Quiz asset", exception);
         }
@@ -200,5 +220,5 @@ public class CourseQuizAssetService {
     }
 
     private record Validated(String title, String description, int passPercent,
-                             List<CourseQuizService.Question> questions) {}
+                             List<CourseQuizService.Question> questions, UUID sourceAssetId) {}
 }

@@ -44,6 +44,7 @@ import { useCourseAuthoring } from "@/features/workspaces/course-access";
 
 type QuizAsset = {
   id: string;
+  sourceAssetId?: string | null;
   title: string;
   description: string | null;
   passPercent: number;
@@ -173,7 +174,7 @@ export function QuizLibrary({
     retry: false,
   });
   const existingTitles = useMemo(
-    () => new Set((assets.data ?? []).map((item) => item.title.trim().toLowerCase())),
+    () => new Set((assets.data ?? []).map((item) => item.sourceAssetId).filter(Boolean)),
     [assets.data],
   );
   const invalidate = async () =>
@@ -219,6 +220,7 @@ export function QuizLibrary({
           description: editing?.description ?? "",
           passPercent: draft.passPercent,
           questions: draft.questions,
+          sourceAssetId: editing?.sourceAssetId ?? null,
         }),
       },
     );
@@ -480,7 +482,7 @@ export function QuizLibrary({
                   );
                 })
                 .map((item) => {
-                  const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
+                  const alreadyAdded = existingTitles.has(item.id);
                   return (
                     <div
                       key={item.id}
@@ -504,6 +506,7 @@ export function QuizLibrary({
                         disabled={importPreset.isPending || alreadyAdded}
                         onClick={() =>
                           importPreset.mutate({
+                            sourceAssetId: item.id,
                             title: item.title,
                             description: item.description,
                             passPercent: item.passPercent,
