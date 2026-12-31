@@ -1526,12 +1526,14 @@ function AddContentDialog({
   const [importingStudioLabId, setImportingStudioLabId] = useState<string | null>(null);
   const [discardChangesOpen, setDiscardChangesOpen] = useState(false);
   const initialLessonDraftRef = useRef({ title: draft.title, body: draft.body });
+  const lessonDraftDirtyRef = useRef(false);
   const previousOpenRef = useRef(false);
   const studioLabCreationForModel = useRef<string | null>(null);
   const createStudioLab = useApiMutation("createAssignment");
   useEffect(() => {
     if (open && !previousOpenRef.current) {
       initialLessonDraftRef.current = { title: draft.title, body: draft.body };
+      lessonDraftDirtyRef.current = false;
     }
     previousOpenRef.current = open;
   }, [draft.body, draft.title, open]);
@@ -1556,12 +1558,8 @@ function AddContentDialog({
   const isLessonComposer = contentKind === "LESSON";
   const isFullBleedCanvas = isDiagram || isPractice;
   const usesFullscreenEditor = isFullBleedCanvas || isLessonComposer || contentKind === "QUIZ";
-  const lessonDraftDirty =
-    isLessonComposer &&
-    (draft.title !== initialLessonDraftRef.current.title ||
-      draft.body !== initialLessonDraftRef.current.body);
   const requestClose = () => {
-    if (lessonDraftDirty) {
+    if (isLessonComposer && lessonDraftDirtyRef.current) {
       setDiscardChangesOpen(true);
       return;
     }
@@ -1744,7 +1742,10 @@ function AddContentDialog({
                     ...(moduleTitle ? { moduleTitle } : {}),
                   },
                   onCancel: requestClose,
-                  onChange: ({ title, body, theoryAssetId, saveToLibrary, sourceAssetId }) =>
+                  onChange: ({ title, body, theoryAssetId, saveToLibrary, sourceAssetId }) => {
+                    lessonDraftDirtyRef.current =
+                      title !== initialLessonDraftRef.current.title ||
+                      body !== initialLessonDraftRef.current.body;
                     onChange({
                       title,
                       body,
@@ -1758,7 +1759,8 @@ function AddContentDialog({
                         .replace(/[#*_`>\n]/g, " ")
                         .trim()
                         .slice(0, 160),
-                    }),
+                    });
+                  },
                 }}
               />
             )}
