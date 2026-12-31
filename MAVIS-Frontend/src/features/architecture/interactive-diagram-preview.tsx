@@ -31,12 +31,12 @@ function repositoryName(project: { name: string; repository: string }) {
   return match?.[1]?.replace(/\.git$/i, "") || project.name;
 }
 
-export function ArchitectureIllustration() {
+export function ArchitectureIllustration({ className = "" }: { className?: string }) {
   return (
     <svg
       aria-hidden="true"
       viewBox="0 0 240 148"
-      className="h-auto w-[440px] max-w-[80vw] text-primary"
+      className={`h-auto w-[440px] max-w-[80vw] text-primary ${className}`}
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
@@ -86,19 +86,29 @@ function WorkspaceMessage({
   title,
   description,
   illustration = false,
+  card = false,
   icon,
   action,
 }: {
   title: string;
   description?: string;
   illustration?: boolean;
+  card?: boolean;
   icon?: "loading" | "error";
   action?: React.ReactNode;
 }) {
   return (
     <div className="absolute inset-0 flex items-center justify-center px-6 py-12">
-      <div className="flex max-w-[440px] flex-col items-center text-center">
-        {illustration ? <ArchitectureIllustration /> : null}
+      <div
+        className={
+          card
+            ? "mavis-interactive-choice-card flex w-full max-w-[628px] flex-col items-center rounded-2xl border-2 border-blue-200 bg-white p-8 text-center shadow-sm"
+            : "flex max-w-[440px] flex-col items-center text-center"
+        }
+      >
+        {illustration ? (
+          <ArchitectureIllustration className="mavis-interactive-choice-illustration" />
+        ) : null}
         {icon === "loading" ? (
           <div
             className="mb-4 rounded-full border-2 border-primary/20 border-t-primary p-3 animate-spin"
@@ -357,7 +367,7 @@ export function InteractiveDiagramPreview({
                 }
                 window.history.back();
               }}
-              className="mavis-create-lesson-back group inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#EFF6FF] px-1.5 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#DBEAFE] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
+              className="group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#EFF6FF] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]"
               aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
               title={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
             >
@@ -439,6 +449,7 @@ export function InteractiveDiagramPreview({
           <WorkspaceMessage
             title={t("Create an interactive diagram", "Tạo sơ đồ tương tác")}
             illustration
+            card
             action={
               <div className="flex flex-col items-center gap-3 sm:flex-row">
                 <Button type="button" onClick={() => openRepositoryPicker("github")}>
@@ -451,7 +462,7 @@ export function InteractiveDiagramPreview({
                   onClick={() => openRepositoryPicker("library")}
                 >
                   <LibraryBig className="mr-1.5 size-4" />
-                  Choose Existing Repository
+                  Repository Library
                 </Button>
               </div>
             }

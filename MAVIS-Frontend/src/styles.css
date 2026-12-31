@@ -601,6 +601,33 @@
   background: var(--create-primary-soft);
   color: var(--create-primary-hover);
 }
+@keyframes mavis-interactive-choice-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes mavis-interactive-choice-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-8px);
+  }
+}
+.mavis-interactive-choice-card {
+  animation: mavis-interactive-choice-card-in 300ms ease-out both;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mavis-interactive-choice-illustration {
+    animation: mavis-interactive-choice-float 5s ease-in-out infinite;
+  }
+}
 .mavis-create-lesson-secondary {
   background: var(--create-primary-soft) !important;
   border-color: #bfdbfe !important;
