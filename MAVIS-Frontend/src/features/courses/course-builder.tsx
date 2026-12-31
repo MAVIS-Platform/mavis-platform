@@ -1163,43 +1163,36 @@ function IsometricServer({
   className?: string;
 }) {
   return (
-    <g transform={`translate(${x} ${y}) scale(${scale})`} opacity={opacity} className={className}>
-      <ellipse cx="0" cy="38" rx="36" ry="6" fill="rgba(37, 99, 235, 0.12)" />
-      <path
-        d="M-27 16 0 29 27 16v7L0 36-27 23Z"
-        fill="#0066F5"
-        stroke="#075BE8"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
+    <g
+      transform={`translate(${x} ${y}) scale(${scale})`}
+      opacity={opacity}
+      className={className}
+      stroke="#075BE8"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+    >
+      <ellipse
+        cx="0"
+        cy="11"
+        rx="28"
+        ry="6"
+        fill="#3182F6"
+        opacity="0.13"
+        stroke="none"
       />
-      <path
-        d="M-35 1 0 18 35 1v8L0 27-35 9Z"
-        fill="#0066F5"
-        stroke="#075BE8"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M-32 -2 0 14 32 -2v12L0 26-32 10Z"
-        fill="#BDD9FF"
-        stroke="#075BE8"
-        strokeWidth="1.6"
-      />
-      <path d="M-32 -2v12L0 26V14Z" fill="#DBECFF" stroke="#075BE8" strokeWidth="1.1" />
-      <path d="M0 14v12L32 10V-2Z" fill="#9EC8FA" stroke="#075BE8" strokeWidth="1.1" />
-      <path
-        d="M-32 -2Q-32 -4-29 -5L0-19Q3-20 5-19L32-5Q35-4 32-2L3 13Q0 15-3 13Z"
-        fill="#FFF"
-        stroke="#075BE8"
-        strokeWidth="1.8"
-        strokeLinejoin="round"
-      />
-      <path d="M-21 2 0 12 21 2" fill="none" stroke="#3182F6" strokeWidth=".9" />
-      <circle cx="-22" cy="5" r="1.4" fill="#00A6AD" />
-      <path d="M-15 7h9M-15 10h5M14 4h7" stroke="#2485FF" strokeWidth="1" strokeLinecap="round" />
+      {[0, -12, -24].map((offsetY) => (
+        <g key={offsetY} transform={`translate(0 ${offsetY})`}>
+          <path d="M-24 -8L0 3 24 -8 24 2 0 13 -24 2Z" fill="#fff" />
+          <path d="M0 3L24 -8V2L0 13Z" fill="#83BCFF" />
+          <path d="M-24 -8L0 -19 24 -8 0 3Z" fill="#E6F3FF" />
+          <circle cx="-18" cy="0" r="1.65" fill="#00BFBB" stroke="none" />
+          <path d="M-13 2l8 3.6" strokeLinecap="round" />
+        </g>
+      ))}
     </g>
   );
 }
+
 
 function CreateLabIllustration({ className }: IllustrationProps) {
   const id = useId().replace(/:/g, "");
@@ -1688,6 +1681,8 @@ function AddContentDialog({
   const reviewLab = selectedLab;
 
   return (
+    // prettier-ignore
+    <>
     <Dialog
       open={open}
       onOpenChange={(next) => {
@@ -2395,18 +2390,19 @@ function AddContentDialog({
             </DialogFooter>
           ) : null}
         </form>
-        <ConfirmDialog
-          open={discardChangesOpen}
-          onOpenChange={setDiscardChangesOpen}
-          title="Discard changes?"
-          description="Your unsaved lesson content will be lost."
-          onConfirm={() => {
-            setDiscardChangesOpen(false);
-            onOpenChange(false);
-          }}
-        />
       </DialogContent>
     </Dialog>
+    <ConfirmDialog
+      open={discardChangesOpen}
+      onOpenChange={setDiscardChangesOpen}
+      title="Discard changes?"
+      description="Your unsaved lesson content will be lost."
+      onConfirm={() => {
+        setDiscardChangesOpen(false);
+        onOpenChange(false);
+      }}
+    />
+    </>
   );
 }
 
