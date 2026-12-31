@@ -402,8 +402,19 @@ fi
 theory_asset_source_migration="$incoming/V62__Theory_Asset_Source.sql"
 if [ -e "$theory_asset_source_migration" ]; then
   test -f "$refresh_session_families_migration" && test -f "$schema_tool" || { echo "Incomplete Theory asset source schema package"; exit 1; }
-  compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
-    python3 "$schema_tool" "$theory_asset_source_migration" /opt/mavis/db-backups/theory-asset-source-before-v62.dump
+  restore_previous_release() {
+    echo "Restoring previous release after V62 migration failure." >&2
+    compose "$old_prefix" "$old_tag" "$previous/compose.production.yml" up -d --no-build --remove-orphans || true
+  }
+  if ! compose "$old_prefix" "$old_tag" "$previous/compose.production.yml" stop backend worker; then
+    restore_previous_release
+    exit 1
+  fi
+  if ! compose "$prefix" "$tag" "$incoming/compose.production.yml" config --format json |
+    python3 "$schema_tool" "$theory_asset_source_migration" /opt/mavis/db-backups/theory-asset-source-before-v62.dump; then
+    restore_previous_release
+    exit 1
+  fi
 fi
 # Ensure persistent data volume upload and worker directories are writable by app user 1654:1654
 docker run --rm --mount source=mavis_data,target=/data alpine:3.20 sh -c "mkdir -p /data/uploads /data/worker-artifacts && chown -R 1654:1654 /data/uploads /data/worker-artifacts" >/dev/null 2>&1 || true
