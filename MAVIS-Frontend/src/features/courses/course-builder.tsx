@@ -394,6 +394,8 @@ type ItemDraft = {
   required: boolean;
   lessonKind: "THEORY" | "ARCHITECTURE";
   theoryAssetId: string;
+  saveToLibrary: boolean;
+  sourceAssetId: string;
   referenceVersionId: string;
   referenceModelId: string;
   quizAssetId: string;
@@ -474,6 +476,8 @@ const emptyDraft = (): ItemDraft => ({
   required: true,
   lessonKind: "THEORY",
   theoryAssetId: "",
+  saveToLibrary: false,
+  sourceAssetId: "",
   referenceVersionId: "",
   referenceModelId: "",
   quizAssetId: "",
@@ -571,6 +575,8 @@ function draftFromItem(item: Item): ItemDraft {
     required: item.required,
     lessonKind: content["lessonKind"] === "ARCHITECTURE" ? "ARCHITECTURE" : "THEORY",
     theoryAssetId: typeof content["theoryAssetId"] === "string" ? content["theoryAssetId"] : "",
+    saveToLibrary: false,
+    sourceAssetId: "",
     referenceVersionId:
       typeof content["referenceVersionId"] === "string" ? content["referenceVersionId"] : "",
     referenceModelId:
@@ -1738,11 +1744,13 @@ function AddContentDialog({
                     ...(moduleTitle ? { moduleTitle } : {}),
                   },
                   onCancel: requestClose,
-                  onChange: ({ title, body, theoryAssetId }) =>
+                  onChange: ({ title, body, theoryAssetId, saveToLibrary, sourceAssetId }) =>
                     onChange({
                       title,
                       body,
                       theoryAssetId,
+                      saveToLibrary: Boolean(saveToLibrary),
+                      sourceAssetId: sourceAssetId ?? "",
                       lessonKind: "THEORY",
                       referenceVersionId: "",
                       referenceModelId: "",
@@ -2395,6 +2403,7 @@ export function CourseBuilder({
   const intentModuleId = params?.get("module") ?? "";
   const intentSaved = params?.get("saved") === "1";
   const course = useCourseAuthoring(workspaceId);
+  const queryClient = useQueryClient();
   const activateCourse = useApiMutation("updateWorkspace", { suppressToast: true });
   const assignments = useApiQuery(
     "assignments",
@@ -2418,6 +2427,7 @@ export function CourseBuilder({
   const [studioLabSaved, setStudioLabSaved] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, ItemDraft>>({});
   const [addContentError, setAddContentError] = useState<unknown>(null);
+  const [savingTheoryAsset, setSavingTheoryAsset] = useState(false);
   const [editContentError, setEditContentError] = useState<unknown>(null);
   const [editingItem, setEditingItem] = useState<{
     moduleId: string;
@@ -2913,7 +2923,7 @@ export function CourseBuilder({
     course.updateModule.mutate(body, { onSuccess: () => closeDrawer() });
   };
 
-  const addItem = (moduleId: string, event: React.FormEvent) => {
+  const addItem = async (moduleId: string, event: React.FormEvent) => {
     event.preventDefault();
     const draft = draftFor(moduleId);
     setAddContentError(null);
@@ -2974,6 +2984,56 @@ export function CourseBuilder({
       });
       return;
     }
+    let itemDraft = draft;
+    if (draft.type === "THEORY" && draft.saveToLibrary && !draft.theoryAssetId) {
+      setSavingTheoryAsset(true);
+      try {
+        const currentAssets = await api<
+          Array<{ id: string; title: string; sourceAssetId: string | null }>
+        >(`workspaces/${workspaceId}/theory-assets`);
+        const normalizedTitle = draft.title.trim().toLowerCase();
+        const existingSourceAsset = draft.sourceAssetId
+          ? currentAssets.find((asset) => asset.sourceAssetId === draft.sourceAssetId)
+          : undefined;
+        const existingTitleAsset = currentAssets.find(
+          (asset) => asset.title.trim().toLowerCase() === normalizedTitle,
+        );
+        const existingAsset = existingSourceAsset ?? existingTitleAsset;
+
+        if (existingAsset) {
+          itemDraft = {
+            ...draft,
+            theoryAssetId: existingAsset.id,
+            saveToLibrary: false,
+            sourceAssetId: existingAsset.sourceAssetId ?? "",
+          };
+        } else {
+          const asset = await api<{ id: string }>(`workspaces/${workspaceId}/theory-assets`, {
+            method: "POST",
+            body: JSON.stringify({
+              title: draft.title.trim(),
+              body: draft.body.trim(),
+              language: locale,
+              style: "CUSTOM",
+              source: "IMPORT",
+              sourceAssetId: draft.sourceAssetId || null,
+            }),
+          });
+          itemDraft = {
+            ...draft,
+            theoryAssetId: asset.id,
+            saveToLibrary: false,
+          };
+          void queryClient.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
+        }
+      } catch (cause) {
+        setSavingTheoryAsset(false);
+        setAddContentError(cause);
+        return;
+      }
+      setSavingTheoryAsset(false);
+    }
+
     const body: {
       moduleId: string;
       type: ItemType;
@@ -2984,16 +3044,16 @@ export function CourseBuilder({
       assignmentId?: string;
     } = {
       moduleId,
-      type: draft.type,
-      title: draft.title.trim(),
-      required: draft.required,
-      content: contentFromDraft(draft),
+      type: itemDraft.type,
+      title: itemDraft.title.trim(),
+      required: itemDraft.required,
+      content: contentFromDraft(itemDraft),
     };
-    if (draft.description.trim()) body.description = draft.description.trim();
+    if (itemDraft.description.trim()) body.description = itemDraft.description.trim();
     // The selector for new Interactive Diagrams is repository-only. Preserve a
     // pre-existing Lab relation when editing an older item so its student Lab
     // and submission flow are not disconnected by an unrelated title/content edit.
-    if (draft.assignmentId) body.assignmentId = draft.assignmentId;
+    if (itemDraft.assignmentId) body.assignmentId = itemDraft.assignmentId;
     course.addItem.mutate(body, {
       onSuccess: () => {
         setDrafts((current) => ({ ...current, [moduleId]: emptyDraft() }));
@@ -4098,7 +4158,7 @@ export function CourseBuilder({
         loading={assignments.isPending}
         loadError={contentLibraryError}
         submitError={addContentError}
-        saving={course.addItem.isPending}
+        saving={course.addItem.isPending || savingTheoryAsset}
         onSubmit={(event) => {
           if (addingItemModule) addItem(addingItemModule.id, event);
           else event.preventDefault();

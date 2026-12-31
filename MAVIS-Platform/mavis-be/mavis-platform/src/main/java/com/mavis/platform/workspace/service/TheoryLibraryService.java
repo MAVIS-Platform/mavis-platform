@@ -54,7 +54,7 @@ public class TheoryLibraryService {
     private final LlmTheoryDraftGenerator generator;
     private final JdbcTemplate jdbc;
 
-    public record AssetView(UUID id, String title, String body, String language, String style,
+    public record AssetView(UUID id, UUID sourceAssetId, String title, String body, String language, String style,
                             String source, String sourceUrl, String licenseNote, int version,
                             OffsetDateTime updatedAt, String createdByName) {}
 
@@ -63,7 +63,12 @@ public class TheoryLibraryService {
                                     OffsetDateTime updatedAt) {}
 
     public record Upsert(String title, String body, String language, String style, String source,
-                         String sourceUrl, String licenseNote) {}
+                         String sourceUrl, String licenseNote, UUID sourceAssetId) {
+        public Upsert(String title, String body, String language, String style, String source,
+                      String sourceUrl, String licenseNote) {
+            this(title, body, language, style, source, sourceUrl, licenseNote, null);
+        }
+    }
 
     public record Attached(UUID assetId, String title, String style, String source, UUID courseItemId) {}
 
@@ -112,6 +117,13 @@ public class TheoryLibraryService {
             throw new BusinessException(ErrorCode.CONFLICT, "WORKSPACE_ARCHIVED", "Archived class cannot be edited");
         }
         User actor = access.requireCurrentActiveUser();
+        TheoryAsset sourceAsset = parts.sourceAssetId() == null ? null : assets.findById(parts.sourceAssetId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "THEORY_SOURCE_ASSET_NOT_FOUND",
+                        "Source theory asset not found"));
+        if (sourceAsset != null && workspaceId.equals(sourceAsset.getWorkspace().getId())) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "THEORY_SOURCE_ASSET_INVALID",
+                    "Source theory asset must belong to another workspace");
+        }
         TheoryAsset asset = assets.save(TheoryAsset.builder()
                 .workspace(workspace)
                 .createdBy(actor)
@@ -122,6 +134,7 @@ public class TheoryLibraryService {
                 .source(parts.source())
                 .sourceUrl(parts.sourceUrl())
                 .licenseNote(parts.licenseNote())
+                .sourceAsset(sourceAsset)
                 .version(1)
                 .build());
         return view(asset);
@@ -385,11 +398,12 @@ public class TheoryLibraryService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "THEORY_ASSET_INVALID", "License note is too long");
         }
         return new Parts(request.title().trim(), request.body().trim(), language, style, source,
-                blankToNull(request.sourceUrl()), blankToNull(request.licenseNote()));
+                blankToNull(request.sourceUrl()), blankToNull(request.licenseNote()), request.sourceAssetId());
     }
 
     private AssetView view(TheoryAsset asset) {
-        return new AssetView(asset.getId(), asset.getTitle(), asset.getBody(), asset.getLanguage(),
+        return new AssetView(asset.getId(), asset.getSourceAsset() == null ? null : asset.getSourceAsset().getId(),
+                asset.getTitle(), asset.getBody(), asset.getLanguage(),
                 asset.getStyle(), asset.getSource(), asset.getSourceUrl(), asset.getLicenseNote(),
                 asset.getVersion(), asset.getUpdatedAt(),
                 asset.getCreatedBy() == null ? null : asset.getCreatedBy().getFullName());
@@ -400,5 +414,5 @@ public class TheoryLibraryService {
     }
 
     private record Parts(String title, String body, String language, String style, String source,
-                         String sourceUrl, String licenseNote) {}
+                         String sourceUrl, String licenseNote, UUID sourceAssetId) {}
 }

@@ -45,6 +45,7 @@ import { smartFormatTheoryMarkdown } from "./theory-markdown";
 
 type TheoryAsset = {
   id: string;
+  sourceAssetId: string | null;
   title: string;
   body: string;
   language: string;
@@ -65,6 +66,7 @@ type Draft = {
   source: string;
   sourceUrl: string;
   licenseNote: string;
+  sourceAssetId: string;
 };
 
 type ImportResponse = {
@@ -98,6 +100,7 @@ const EMPTY_DRAFT: Draft = {
   source: "LECTURER",
   sourceUrl: "",
   licenseNote: "",
+  sourceAssetId: "",
 };
 
 function shortDate(value: string, locale: string) {
@@ -120,7 +123,13 @@ type TheoryLibraryProps = {
       milestoneTitle?: string;
     };
     onCancel?: () => void;
-    onChange: (draft: { title: string; body: string; theoryAssetId: string }) => void;
+    onChange: (draft: {
+      title: string;
+      body: string;
+      theoryAssetId: string;
+      saveToLibrary?: boolean;
+      sourceAssetId?: string;
+    }) => void;
   };
 };
 
@@ -149,11 +158,25 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const [composerPane, setComposerPane] = useState<"editor" | "preview">("editor");
   const [smartFormatNotice, setSmartFormatNotice] = useState("");
   const [smartFormatFlash, setSmartFormatFlash] = useState(false);
+  const [saveReusableToLibrary, setSaveReusableToLibrary] = useState(false);
   const smartFormatFlashTimeout = useRef<number | null>(null);
 
-  const updateDraft = (next: Draft, theoryAssetId = "") => {
+  const updateDraft = (
+    next: Draft,
+    theoryAssetId = "",
+    saveToLibrary = saveReusableToLibrary,
+    sourceAssetId?: string,
+  ) => {
     setDraft(next);
-    composer?.onChange({ title: next.title, body: next.body, theoryAssetId });
+    composer?.onChange({
+      title: next.title,
+      body: next.body,
+      theoryAssetId,
+      saveToLibrary,
+      ...(sourceAssetId || next.sourceAssetId
+        ? { sourceAssetId: sourceAssetId || next.sourceAssetId }
+        : {}),
+    });
   };
 
   const isComposerMode = Boolean(composer);
@@ -213,34 +236,10 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
     retry: false,
   });
 
-  const existingTitles = useMemo(
-    () => new Set((assets.data ?? []).map((item) => item.title.trim().toLowerCase())),
+  const importedSourceIds = useMemo(
+    () => new Set((assets.data ?? []).map((item) => item.sourceAssetId).filter(Boolean)),
     [assets.data],
   );
-
-  const importToLibrary = useMutation({
-    mutationFn: (payload: {
-      title: string;
-      body: string;
-      language: string;
-      style: string;
-      source: string;
-    }) =>
-      api<TheoryAsset>(`workspaces/${workspaceId}/theory-assets`, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      }),
-    onSuccess: (asset) => {
-      void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
-      void cache.invalidateQueries({ queryKey: ["api", "course-setup", workspaceId] });
-      if (composer) {
-        startEdit(asset);
-        setCatalogOpen(false);
-      }
-      setError(null);
-    },
-    onError: (cause) => setError(cause),
-  });
 
   const invalidate = () => {
     void cache.invalidateQueries({ queryKey: ["api", "theory-assets", workspaceId] });
@@ -251,9 +250,11 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
 
   const save = useMutation({
     mutationFn: () => {
+      const { sourceAssetId, ...draftPayload } = draft;
       const payload = {
-        ...draft,
+        ...draftPayload,
         body: applyMarkdownTheme(draft.body.trim(), editTheme),
+        ...(sourceAssetId ? { sourceAssetId } : {}),
       };
       return editorId && editorId !== "new"
         ? api<TheoryAsset>(`workspaces/${workspaceId}/theory-assets/${editorId}`, {
@@ -335,12 +336,14 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   }
 
   const startNew = () => {
+    setSaveReusableToLibrary(false);
     setEditorId("new");
     updateDraft({ ...EMPTY_DRAFT, language: locale });
     setEditTheme("coursera");
     setError(null);
   };
   const startEdit = (asset: TheoryAsset) => {
+    setSaveReusableToLibrary(false);
     const parsed = extractMarkdownTheme(asset.body);
     setEditorId(asset.id);
     setEditTheme(parsed.theme);
@@ -352,8 +355,31 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
       source: asset.source,
       sourceUrl: asset.sourceUrl ?? "",
       licenseNote: asset.licenseNote ?? "",
+      sourceAssetId: asset.sourceAssetId ?? "",
     };
-    updateDraft(nextDraft, composer ? asset.id : "");
+    updateDraft(nextDraft, composer ? asset.id : "", false);
+    setError(null);
+  };
+  const handleReusableLesson = (asset: ReusableTheoryAsset) => {
+    const parsed = extractMarkdownTheme(asset.body);
+    setSaveReusableToLibrary(true);
+    setEditorId("new");
+    setEditTheme(parsed.theme);
+    updateDraft(
+      {
+        ...EMPTY_DRAFT,
+        title: asset.title,
+        body: parsed.body,
+        language: asset.language || locale,
+        style: asset.style || "CUSTOM",
+        source: "IMPORT",
+        sourceAssetId: asset.id,
+      },
+      "",
+      true,
+      asset.id,
+    );
+    setCatalogOpen(false);
     setError(null);
   };
   const editing = Boolean(composer) || editorId !== null;
@@ -559,7 +585,7 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                   );
                 })
                 .map((item) => {
-                  const alreadyAdded = existingTitles.has(item.title.trim().toLowerCase());
+                  const alreadyAdded = importedSourceIds.has(item.id);
                   return (
                     <div
                       key={item.id}
@@ -583,16 +609,8 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                         type="button"
                         size="sm"
                         variant={alreadyAdded ? "secondary" : "default"}
-                        disabled={importToLibrary.isPending || alreadyAdded}
-                        onClick={() =>
-                          importToLibrary.mutate({
-                            title: item.title,
-                            body: item.body,
-                            language: item.language || "vi",
-                            style: item.style || "CUSTOM",
-                            source: "IMPORT",
-                          })
-                        }
+                        disabled={alreadyAdded}
+                        onClick={() => handleReusableLesson(item)}
                       >
                         {alreadyAdded ? t("Added", "Đã có") : t("Add", "Thêm")}
                       </Button>
