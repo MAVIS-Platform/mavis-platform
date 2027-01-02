@@ -1528,6 +1528,7 @@ function AddContentDialog({
   const initialLessonDraftRef = useRef({ title: draft.title, body: draft.body });
   const lessonDraftDirtyRef = useRef(false);
   const previousOpenRef = useRef(false);
+  const contentKindRef = useRef<ContentKind>("LESSON");
   const studioLabCreationForModel = useRef<string | null>(null);
   const createStudioLab = useApiMutation("createAssignment");
   useEffect(() => {
@@ -1545,7 +1546,7 @@ function AddContentDialog({
     setRepositoryDialogMode(pickerMode);
     setRepositoryDialogOpen(true);
   };
-  const contentKind =
+  const draftContentKind =
     draft.type === "THEORY"
       ? "LESSON"
       : draft.type === "STATIC_LAB"
@@ -1553,6 +1554,10 @@ function AddContentDialog({
         : draft.type === "QUIZ"
           ? "QUIZ"
           : "PRACTICE";
+  useEffect(() => {
+    if (open) contentKindRef.current = draftContentKind;
+  }, [draftContentKind, open]);
+  const contentKind = open ? draftContentKind : contentKindRef.current;
   const isDiagram = contentKind === "DIAGRAM";
   const isPractice = contentKind === "PRACTICE";
   const isLessonComposer = contentKind === "LESSON";
