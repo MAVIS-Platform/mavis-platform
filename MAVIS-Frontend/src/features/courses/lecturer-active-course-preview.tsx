@@ -50,6 +50,15 @@ const TYPE_META: Record<string, { en: string; vi: string; icon: LucideIcon }> = 
   },
 };
 
+const TYPE_ICON_STYLES: Record<string, string> = {
+  THEORY: "border border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]",
+  QUIZ: "border border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]",
+  ESSAY: "border border-slate-200 bg-slate-50 text-slate-700",
+  STATIC_LAB: "border border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+  IMPACT_LAB: "border border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+  RUNTIME_LAB: "border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]",
+};
+
 export function LecturerActiveCoursePreview({
   modules,
   workspaceId,
@@ -143,7 +152,9 @@ export function LecturerActiveCoursePreview({
                             setOpenItemId((current) => (current === item.id ? null : item.id))
                           }
                         >
-                          <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                          <span
+                            className={`mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg ${TYPE_ICON_STYLES[effectiveType] ?? "border border-border bg-muted/40 text-muted-foreground"}`}
+                          >
                             <Icon className="size-4" aria-hidden="true" />
                           </span>
                           <span className="min-w-0 flex-1">
