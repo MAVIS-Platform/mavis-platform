@@ -394,9 +394,6 @@ export function InteractiveDiagramPreview({
         </div>
         {embedded && onCancel ? (
           <div className="flex shrink-0 items-center gap-2">
-            <Button type="button" variant="ghost" onClick={onCancel}>
-              {t("Cancel", "Hủy")}
-            </Button>
             <Button
               type="button"
               disabled={submitDisabled}

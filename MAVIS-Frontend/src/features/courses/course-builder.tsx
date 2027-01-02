@@ -2313,21 +2313,6 @@ function AddContentDialog({
                 </div>
               )}
               <Button
-                type="button"
-                variant="ghost"
-                className={
-                  isLessonComposer
-                    ? "mavis-create-lesson-cancel"
-                    : contentKind === "QUIZ"
-                      ? "mavis-create-quiz-cancel"
-                      : undefined
-                }
-                disabled={saving || createStudioLab.isPending}
-                onClick={requestClose}
-              >
-                {t("Cancel", "Hủy")}
-              </Button>
-              <Button
                 type="submit"
                 className={
                   isLessonComposer
