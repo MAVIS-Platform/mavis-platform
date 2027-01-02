@@ -826,6 +826,14 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
             remaining = _studioAckDeliveryTimeout - elapsed;
             if (remaining <= TimeSpan.Zero)
             {
+                // A remote cancel can arrive while the retry delay is elapsing. Give that
+                // cancellation one final chance to win the race with the delivery deadline;
+                // otherwise callers observe ACK_DELIVERY_FAILED instead of cancellation.
+                if (await TryDetectRemoteCancelBeforeAckFailureAsync(ct))
+                {
+                    onRemoteCancel?.Invoke();
+                    throw new OperationCanceledException(ct);
+                }
                 RecordAckFailureContext(pending.ActionId, pending.Status, pending.LastHttpStatus,
                     contractRejected: false, attempts: pending.Attempts, elapsed);
                 throw new RuntimeStageException("ACK_DELIVERY_FAILED");
@@ -863,6 +871,35 @@ public sealed class DockerComposeSession(RuntimeRunDefinition definition, string
                     contractRejected: false, attempts: pending.Attempts, elapsed);
                 throw new RuntimeStageException("ACK_DELIVERY_FAILED");
             }
+        }
+    }
+
+    private async Task<bool> TryDetectRemoteCancelBeforeAckFailureAsync(CancellationToken ct)
+    {
+        if (studio is null) return false;
+
+        using var probeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        probeCts.CancelAfter(TimeSpan.FromMilliseconds(250));
+        try
+        {
+            var status = await WaitWithBudgetAsync(
+                studio.TryGetStudioCancelStatusAsync(definition.SessionId, ResourceProject, probeCts.Token),
+                probeCts.Token);
+            return status is { CancelRequested: true };
+        }
+        catch (RunnerOwnershipLostException)
+        {
+            MarkOwnershipLost();
+            throw;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Preserve the original ACK failure when the best-effort final probe cannot complete.
+            return false;
         }
     }
 
