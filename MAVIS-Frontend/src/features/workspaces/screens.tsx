@@ -640,7 +640,12 @@ export function WorkspaceOverview() {
                     "Khóa học của lớp đã được công bố (Active), nên phần chỉnh sửa đề cương, Quiz và tạo Lab được khóa để bảo vệ tiến độ sinh viên. Hãy mở một lớp ở trạng thái nháp (Inactive) hoặc tạo lớp mới để biên soạn nội dung.",
                   )}
                 </div>
-                <CourseOutline workspaceId={workspace.id} canManage={false} active />
+                <CourseOutline
+                  workspaceId={workspace.id}
+                  canManage={false}
+                  active
+                  lecturerIconsOnly
+                />
               </div>
             )}
           </div>

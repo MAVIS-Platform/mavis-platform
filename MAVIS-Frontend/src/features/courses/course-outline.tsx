@@ -133,11 +133,13 @@ export function CourseOutline({
   canManage,
   active,
   lecturerPreview = false,
+  lecturerIconsOnly = false,
 }: {
   workspaceId: string;
   canManage: boolean;
   active: boolean;
   lecturerPreview?: boolean;
+  lecturerIconsOnly?: boolean;
 }) {
   return canManage || lecturerPreview ? (
     <LecturerCourseOutline
@@ -147,7 +149,11 @@ export function CourseOutline({
       lecturerPreview={lecturerPreview}
     />
   ) : (
-    <StudentCourseOutline workspaceId={workspaceId} active={active} />
+    <StudentCourseOutline
+      workspaceId={workspaceId}
+      active={active}
+      lecturerIconsOnly={lecturerIconsOnly}
+    />
   );
 }
 
@@ -178,7 +184,15 @@ function LecturerCourseOutline({
   );
 }
 
-function StudentCourseOutline({ workspaceId, active }: { workspaceId: string; active: boolean }) {
+function StudentCourseOutline({
+  workspaceId,
+  active,
+  lecturerIconsOnly = false,
+}: {
+  workspaceId: string;
+  active: boolean;
+  lecturerIconsOnly?: boolean;
+}) {
   const publishedQuery = usePublishedCourse(workspaceId);
   return (
     <CourseOutlineBody
@@ -190,6 +204,7 @@ function StudentCourseOutline({ workspaceId, active }: { workspaceId: string; ac
       isLoadError={publishedQuery.isError && !isMissingCourseError(publishedQuery.error)}
       isLoadingInitial={publishedQuery.isPending}
       onRetry={() => void publishedQuery.refetch()}
+      lecturerIconsOnly={lecturerIconsOnly}
     />
   );
 }
@@ -204,6 +219,7 @@ function CourseOutlineBody({
   isLoadingInitial,
   onRetry,
   lecturerPreview = false,
+  lecturerIconsOnly = false,
 }: {
   workspaceId: string;
   canManage: boolean;
@@ -214,6 +230,7 @@ function CourseOutlineBody({
   isLoadingInitial: boolean;
   onRetry: () => void;
   lecturerPreview?: boolean;
+  lecturerIconsOnly?: boolean;
 }) {
   const { t, locale } = useLocale();
   const session = useSession();
@@ -695,10 +712,11 @@ function CourseOutlineBody({
                       };
                       return (
                         <li key={item.id} className="flex flex-wrap items-start gap-3.5 px-5 py-4">
-                          {(canManage || (item.type !== "THEORY" && item.type !== "QUIZ")) && (
+                          {(canManage || lecturerIconsOnly ||
+                            (item.type !== "THEORY" && item.type !== "QUIZ")) && (
                             <span
                               className={`mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg ${
-                                canManage
+                                canManage || lecturerIconsOnly
                                   ? (TYPE_ICON_STYLES[effectiveType] ??
                                     "border border-border bg-muted/40 text-muted-foreground")
                                   : "bg-primary/10 text-primary"
