@@ -601,16 +601,6 @@
   background: var(--create-primary-soft);
   color: var(--create-primary-hover);
 }
-@keyframes mavis-interactive-choice-card-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
 @keyframes mavis-interactive-choice-float {
   0%,
   100% {
@@ -621,11 +611,19 @@
   }
 }
 .mavis-interactive-choice-card {
-  animation: mavis-interactive-choice-card-in 300ms ease-out both;
+  transition:
+    transform 220ms ease-out,
+    box-shadow 220ms ease-out;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .mavis-interactive-choice-illustration {
-    animation: mavis-interactive-choice-float 5s ease-in-out infinite;
+  .mavis-interactive-choice-card:hover,
+  .mavis-interactive-choice-card:focus-within {
+    transform: translateY(-4px);
+    box-shadow: 0 14px 30px rgb(37 99 235 / 0.12);
+  }
+  .mavis-interactive-choice-card:hover .mavis-interactive-choice-illustration,
+  .mavis-interactive-choice-card:focus-within .mavis-interactive-choice-illustration {
+    animation: mavis-interactive-choice-float 2.8s ease-in-out infinite;
   }
 }
 .mavis-create-lesson-secondary {

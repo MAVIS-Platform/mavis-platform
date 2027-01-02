@@ -39,7 +39,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   THEORY: BookOpen,
   QUIZ: HelpCircle,
   ESSAY: FileText,
-  STATIC_LAB: Code2,
+  STATIC_LAB: GitFork,
   IMPACT_LAB: GitFork,
   RUNTIME_LAB: Play,
 };

@@ -1747,6 +1747,7 @@ function AddContentDialog({
                     ...(moduleTitle ? { moduleTitle } : {}),
                   },
                   onCancel: requestClose,
+                  validationRequested: Boolean(submitError),
                   onChange: ({ title, body, theoryAssetId, saveToLibrary, sourceAssetId }) => {
                     lessonDraftDirtyRef.current =
                       title !== initialLessonDraftRef.current.title ||
@@ -1829,7 +1830,13 @@ function AddContentDialog({
                     <button
                       type="button"
                       disabled={saving || createStudioLab.isPending}
-                      onClick={() => onOpenChange(false)}
+                      onClick={() => {
+                        if (showStudioReview) {
+                          onStudioLabReviewChange?.(false);
+                          return;
+                        }
+                        onOpenChange(false);
+                      }}
                       className="group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-sm font-semibold text-[#005FCC] transition-colors hover:bg-[#EFF6FF] hover:text-[#004EAD] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] disabled:opacity-50"
                       aria-label={t("Back to Curriculum Builder", "Quay lại Curriculum Builder")}
                     >
@@ -2187,24 +2194,9 @@ function AddContentDialog({
                     ) : studioLabLibraryTab === "current" ? (
                       <div className="max-h-[55vh] space-y-2 overflow-y-auto">
                         {studioLabs.map((lab) => (
-                          <button
+                          <div
                             key={lab.id}
-                            type="button"
                             className="flex w-full items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-blue-400 hover:bg-blue-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                            onClick={() => {
-                              onChange({
-                                assignmentId: lab.id,
-                                title: lab.title,
-                                referenceModelId: lab.referenceSource?.modelId ?? "",
-                                description:
-                                  lab.instructions
-                                    ?.split("\n")[0]
-                                    ?.replace(/^#+\s*/, "")
-                                    .slice(0, 160) ?? "",
-                              });
-                              onStudioLabReviewChange?.(true);
-                              setStudioLabLibraryOpen(false);
-                            }}
                           >
                             <span className="min-w-0">
                               <span className="block truncate font-semibold text-slate-950">
@@ -2215,10 +2207,27 @@ function AddContentDialog({
                                   t("Repository unavailable", "Chưa có Repository")}
                               </span>
                             </span>
-                            <span className="shrink-0 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">
-                              {t("Ready", "Sẵn sàng")}
-                            </span>
-                          </button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              onClick={() => {
+                                onChange({
+                                  assignmentId: lab.id,
+                                  title: lab.title,
+                                  referenceModelId: lab.referenceSource?.modelId ?? "",
+                                  description:
+                                    lab.instructions
+                                      ?.split("\n")[0]
+                                      ?.replace(/^#+\s*/, "")
+                                      .slice(0, 160) ?? "",
+                                });
+                                onStudioLabReviewChange?.(true);
+                                setStudioLabLibraryOpen(false);
+                              }}
+                            >
+                              {t("Add", "Thêm")}
+                            </Button>
+                          </div>
                         ))}
                       </div>
                     ) : reusableStudioLabs.isPending ? (

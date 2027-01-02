@@ -194,7 +194,17 @@ export function ConfirmDialog({
         {children}
         {error}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>{t("Cancel")}</AlertDialogCancel>
+          <AlertDialogCancel
+            disabled={pending}
+            onPointerDown={(event) => {
+              event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+          >
+            {t("Cancel")}
+          </AlertDialogCancel>
           <AlertDialogAction
             disabled={pending || confirmDisabled}
             onClick={(event) => {

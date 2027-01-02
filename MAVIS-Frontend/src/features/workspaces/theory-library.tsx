@@ -123,6 +123,7 @@ type TheoryLibraryProps = {
       milestoneTitle?: string;
     };
     onCancel?: () => void;
+    validationRequested?: boolean;
     onChange: (draft: {
       title: string;
       body: string;
@@ -182,6 +183,10 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
   const isComposerMode = Boolean(composer);
   const composerTitle = composer?.title ?? "";
   const composerBody = composer?.body ?? "";
+  const titleInvalid = Boolean(composer?.validationRequested && !draft.title.trim());
+  const bodyInvalid = Boolean(
+    composer?.validationRequested && draft.title.trim() && !draft.body.trim(),
+  );
   const smartFormatSource = draft.body || composerBody;
   const handleSmartFormat = () => {
     const formatted = smartFormatTheoryMarkdown(smartFormatSource);
@@ -598,12 +603,6 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
                           </Badge>
                           <span className="truncate font-semibold">{item.title}</span>
                         </div>
-                        <p className="line-clamp-1 text-xs text-muted-foreground">
-                          {extractMarkdownTheme(item.body)
-                            .body.replace(/[#*_>`-]/g, " ")
-                            .trim()
-                            .slice(0, 140)}
-                        </p>
                       </div>
                       <Button
                         type="button"
@@ -732,7 +731,10 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
           <label className="block shrink-0 text-sm font-semibold text-slate-800">
             <span>{t("Lesson title", "Tiêu đề bài học")}</span>
             <Input
-              className="mavis-create-lesson-input mt-1.5 h-11 text-sm shadow-none"
+              id="embedded-lesson-title"
+              aria-invalid={titleInvalid}
+              aria-describedby={titleInvalid ? "embedded-lesson-title-error" : undefined}
+              className={`mavis-create-lesson-input mt-1.5 h-11 text-sm shadow-none ${titleInvalid ? "border-red-500 bg-red-50 text-red-950 placeholder:text-red-300 focus-visible:border-red-500 focus-visible:ring-red-500/20" : ""}`}
               maxLength={255}
               placeholder={t(
                 "e.g. Service Discovery & API Gateway",
@@ -741,9 +743,18 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
               value={draft.title}
               onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
             />
+            {titleInvalid && (
+              <p id="embedded-lesson-title-error" role="alert" className="text-xs font-medium text-red-600">
+                {t("Enter a display title.", "Hãy nhập tên hiển thị.")}
+              </p>
+            )}
           </label>
 
-          <div className="mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div
+            className={`mt-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border bg-white shadow-sm ${bodyInvalid ? "border-red-500 ring-1 ring-red-500/20" : "border-slate-200"}`}
+            aria-invalid={bodyInvalid}
+            aria-describedby={bodyInvalid ? "lesson-body-error" : undefined}
+          >
             <div
               className="flex shrink-0 border-b border-slate-200 lg:hidden"
               role="tablist"
@@ -832,6 +843,11 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
               </div>
             </div>
           </div>
+          {bodyInvalid && (
+            <p id="lesson-body-error" role="alert" className="mt-2 shrink-0 text-xs font-medium text-red-600">
+              {t("Select a Lesson or write its content.", "Hãy chọn bài học hoặc nhập nội dung.")}
+            </p>
+          )}
 
           {(importWarnings.length > 0 || Boolean(error)) && (
             <div className="mt-3 shrink-0 text-xs">
@@ -907,6 +923,10 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
           <label className="block shrink-0 space-y-1.5 text-xs font-medium">
             <span>{t("Lesson title", "Tiêu đề bài học")}</span>
             <Input
+              id="lesson-title"
+              aria-invalid={titleInvalid}
+              aria-describedby={titleInvalid ? "lesson-title-error" : undefined}
+              className={titleInvalid ? "border-red-500 bg-red-50 text-red-950 placeholder:text-red-300 focus-visible:border-red-500 focus-visible:ring-red-500/20" : undefined}
               maxLength={255}
               placeholder={t(
                 "e.g. Service Discovery & API Gateway",
@@ -915,6 +935,11 @@ export function TheoryLibrary({ embedded = false, composer }: TheoryLibraryProps
               value={draft.title}
               onChange={(event) => updateDraft({ ...draft, title: event.target.value })}
             />
+            {titleInvalid && (
+              <p id="lesson-title-error" role="alert" className="text-xs font-medium text-red-600">
+                {t("Enter a display title.", "Hãy nhập tên hiển thị.")}
+              </p>
+            )}
           </label>
 
           <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
