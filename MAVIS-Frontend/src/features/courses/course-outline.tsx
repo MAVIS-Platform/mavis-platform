@@ -93,6 +93,15 @@ const TYPE_META: Record<string, { en: string; vi: string; icon: LucideIcon }> = 
   RUNTIME_LAB: { en: "Practice", vi: "Thực hành", icon: Play },
 };
 
+const TYPE_ICON_STYLES: Record<string, string> = {
+  THEORY: "border border-[#BFDBFE] bg-[#EFF6FF] text-[#1D4ED8]",
+  QUIZ: "border border-[#FED7AA] bg-[#FFF7ED] text-[#C2410C]",
+  ESSAY: "border border-slate-200 bg-slate-50 text-slate-700",
+  STATIC_LAB: "border border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+  IMPACT_LAB: "border border-[#DDD6FE] bg-[#F5F3FF] text-[#6D28D9]",
+  RUNTIME_LAB: "border border-[#A7F3D0] bg-[#ECFDF5] text-[#047857]",
+};
+
 function stepForType(type: string) {
   if (type === "QUIZ" || type === "THEORY" || type === "ESSAY" || type === "IMPACT_LAB") return 2;
   if (type === "RUNTIME_LAB") return 3;
@@ -686,8 +695,15 @@ function CourseOutlineBody({
                       };
                       return (
                         <li key={item.id} className="flex flex-wrap items-start gap-3.5 px-5 py-4">
-                          {item.type !== "THEORY" && item.type !== "QUIZ" && (
-                            <span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                          {(canManage || (item.type !== "THEORY" && item.type !== "QUIZ")) && (
+                            <span
+                              className={`mt-0.5 grid size-9 shrink-0 place-items-center rounded-lg ${
+                                canManage
+                                  ? (TYPE_ICON_STYLES[effectiveType] ??
+                                    "border border-border bg-muted/40 text-muted-foreground")
+                                  : "bg-primary/10 text-primary"
+                              }`}
+                            >
                               <Icon className="size-4" aria-hidden="true" />
                             </span>
                           )}
