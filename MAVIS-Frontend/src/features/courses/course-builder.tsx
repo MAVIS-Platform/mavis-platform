@@ -1842,8 +1842,8 @@ function AddContentDialog({
                       >
                         {isPractice
                           ? showStudioReview
-                            ? t("Review Studio Lab", "Review Studio Lab")
-                            : t("Create Studio Lab", "Create Studio Lab")
+                            ? t("Review Studio Lab", "Xem lại Studio Lab")
+                            : t("Create Studio Lab", "Tạo Studio Lab")
                           : t("Studio Lab", "Studio Lab")}
                       </h2>
                       {selectedLab ? (
@@ -1852,30 +1852,6 @@ function AddContentDialog({
                         </p>
                       ) : null}
                     </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={saving || createStudioLab.isPending}
-                      onClick={() => onOpenChange(false)}
-                    >
-                      {t("Cancel", "Hủy")}
-                    </Button>
-                    {(!isPractice || showStudioReview) && (
-                      <Button
-                        type="submit"
-                        disabled={
-                          saving || loading || createStudioLab.isPending || !draftValid(draft)
-                        }
-                      >
-                        {saving
-                          ? mode === "edit"
-                            ? t("Saving…", "Đang lưu…")
-                            : t("Adding…", "Đang thêm…")
-                          : submitLabel}
-                      </Button>
-                    )}
                   </div>
                 </header>
 
