@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
+  FileText,
   FileQuestion,
+  FileUp,
   Library,
   Pencil,
   Plus,
@@ -29,11 +31,13 @@ import { ConfirmDialog } from "@/components/shared/forms";
 import { ErrorState } from "@/components/shared/request-state";
 import { QuizBuilder } from "@/features/assignments/quiz-builder";
 import {
+  detectQuizImportFormat,
   emptyQuestion,
   parseNotebookLmQuiz,
   parseQuizCsv,
   parseQuizJson,
   type QuizDraft,
+  type QuizImportFormat,
   type QuizQuestion,
 } from "@/features/assignments/quiz-types";
 import { api } from "@/lib/mainflow-api";
@@ -63,8 +67,6 @@ type QuizCatalog = {
     updatedAt: string;
   }>;
 };
-type ImportFormat = "notebooklm" | "json" | "csv";
-
 const NEW_ASSET: QuizAsset = {
   id: "new",
   title: "",
@@ -116,10 +118,11 @@ export function QuizLibrary({
   const [catalogSearch, setCatalogSearch] = useState("");
   const [catalogTab, setCatalogTab] = useState<"current" | "other">("current");
   const [importOpen, setImportOpen] = useState(false);
-  const [importFormat, setImportFormat] = useState<ImportFormat>("notebooklm");
+  const [importFormat, setImportFormat] = useState<QuizImportFormat | null>(null);
+  const [importFile, setImportFile] = useState<File | null>(null);
   const [importText, setImportText] = useState("");
-  const [importTitle, setImportTitle] = useState("");
   const [importErrors, setImportErrors] = useState<Array<{ en: string; vi: string } | unknown>>([]);
+  const importFileInput = useRef<HTMLInputElement | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizAsset | null>(null);
   const [generateRequest, setGenerateRequest] = useState(0);
@@ -228,8 +231,47 @@ export function QuizLibrary({
     setError(null);
     return saved;
   };
+  const resetImportDialog = () => {
+    setImportFile(null);
+    setImportText("");
+    setImportFormat(null);
+    setImportErrors([]);
+    if (importFileInput.current) importFileInput.current.value = "";
+  };
+
+  const readImportFile = (file: File | undefined) => {
+    if (!file) return;
+    setImportFile(file);
+    setImportErrors([]);
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!extension || !["json", "csv", "md", "markdown", "txt"].includes(extension)) {
+      setImportText("");
+      setImportFormat(null);
+      setImportErrors([
+        {
+          en: "Unsupported file format.",
+          vi: "Định dạng tệp không được hỗ trợ.",
+        },
+      ]);
+      return;
+    }
+    void file.text().then((text) => {
+      setImportText(text);
+      setImportFormat(detectQuizImportFormat(text));
+    });
+  };
+
   const submitImportedQuiz = () => {
     setImportErrors([]);
+    if (!importFormat) {
+      setImportErrors([
+        {
+          en: "Unable to detect the quiz format. Please select a format.",
+          vi: "Không thể xác định định dạng Quiz. Vui lòng chọn định dạng.",
+        },
+      ]);
+      return;
+    }
     try {
       const parseWithLocale = (targetLocale: "en" | "vi") =>
         importFormat === "json"
@@ -239,7 +281,8 @@ export function QuizLibrary({
             : parseNotebookLmQuiz(importText, targetLocale);
       const parsedEn = parseWithLocale("en");
       const parsedVi = parseWithLocale("vi");
-      const title = parsedEn.draft.lesson.trim() || importTitle.trim();
+      const fileTitle = importFile?.name.replace(/\.[^.]+$/, "").trim();
+      const title = parsedEn.draft.lesson.trim() || fileTitle || "Untitled Quiz";
       const errors: Array<{ en: string; vi: string }> = parsedEn.errors.map((enMsg, index) => ({
         en: enMsg,
         vi: parsedVi.errors[index] ?? enMsg,
@@ -281,9 +324,7 @@ export function QuizLibrary({
       }
       setEditorRevision((revision) => revision + 1);
       setImportOpen(false);
-      setImportText("");
-      setImportTitle("");
-      setImportErrors([]);
+      resetImportDialog();
     } catch (cause) {
       setImportErrors([cause]);
     }
@@ -654,7 +695,7 @@ export function QuizLibrary({
         open={importOpen}
         onOpenChange={(open) => {
           setImportOpen(open);
-          if (!open) setImportErrors([]);
+          if (!open) resetImportDialog();
         }}
       >
         <DialogContent className="sm:max-w-xl">
@@ -662,98 +703,136 @@ export function QuizLibrary({
             <DialogTitle>{t("Import Quiz", "Nhập Quiz")}</DialogTitle>
             <DialogDescription>
               {t(
-                "Import a complete Quiz from JSON, CSV, or NotebookLM Markdown/JSON.",
-                "Nhập một Quiz hoàn chỉnh từ JSON, CSV hoặc NotebookLM Markdown/JSON.",
+                "Supports JSON, CSV, and NotebookLM Markdown/JSON.",
+                "Hỗ trợ JSON, CSV và NotebookLM Markdown/JSON.",
               )}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div
+              className={`relative flex min-h-40 flex-col items-center justify-center rounded-xl border border-dashed p-4 text-center transition-colors ${importText.trim() && !importFile ? "pointer-events-none border-muted bg-muted/20 opacity-60" : "cursor-pointer hover:border-primary/50 hover:bg-primary/[0.02]"}`}
+              onDragOver={(event) => {
+                if (!importText.trim() || importFile) event.preventDefault();
+              }}
+              onDrop={(event) => {
+                event.preventDefault();
+                if (!importText.trim() || importFile) readImportFile(event.dataTransfer.files?.[0]);
+              }}
+              aria-disabled={Boolean(importText.trim() && !importFile)}
+            >
+              {importFile ? (
+                <>
+                  <FileText className="mb-2 size-5 text-primary" aria-hidden="true" />
+                  <span className="max-w-full truncate text-sm font-medium">{importFile.name}</span>
+                  <span className="mt-1 text-xs text-muted-foreground">
+                    {(importFile.size / 1024).toFixed(1)} KB
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="relative z-10 mt-2 h-7 px-2 text-xs"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setImportFile(null);
+                      setImportText("");
+                      setImportFormat(null);
+                      setImportErrors([]);
+                      if (importFileInput.current) importFileInput.current.value = "";
+                    }}
+                  >
+                    {t("Remove file", "Xóa tệp")}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <FileUp className="mb-2 size-5 text-primary" aria-hidden="true" />
+                  <span className="text-sm font-medium">{t("Choose a file", "Chọn tệp")}</span>
+                  <span className="mt-1 text-xs text-muted-foreground">
+                    {t("JSON, CSV, Markdown", "JSON, CSV, Markdown")}
+                  </span>
+                </>
+              )}
+              <input
+                ref={importFileInput}
+                className="absolute inset-0 cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                type="file"
+                disabled={Boolean(importText.trim() && !importFile)}
+                accept=".json,.csv,.md,.markdown,.txt,application/json,text/csv,text/markdown,text/plain"
+                onChange={(event) => readImportFile(event.target.files?.[0])}
+              />
+            </div>
+            <label className="space-y-2 text-xs font-medium">
+              <span>{t("Paste quiz content", "Dán nội dung Quiz")}</span>
+              <Textarea
+                rows={6}
+                value={importText}
+                disabled={Boolean(importFile)}
+                className="max-h-40 resize-none overflow-y-auto"
+                onChange={(event) => {
+                  const text = event.target.value;
+                  setImportText(text);
+                  setImportFormat(detectQuizImportFormat(text));
+                  setImportErrors([]);
+                }}
+                placeholder={t(
+                  "Paste JSON, CSV, or NotebookLM content…",
+                  "Dán nội dung JSON, CSV hoặc NotebookLM…",
+                )}
+              />
+            </label>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            {t("Choose a file or paste quiz content.", "Chọn một tệp hoặc dán nội dung Quiz.")}
+          </p>
+          {importText.trim() && !importFormat && (
             <label className="space-y-1 text-sm font-medium">
-              <span>{t("Format", "Định dạng")}</span>
+              <span>{t("Select format", "Chọn định dạng")}</span>
               <select
                 className="h-10 w-full rounded-md border bg-background px-3 text-sm"
-                value={importFormat}
+                value=""
                 onChange={(event) => {
-                  setImportFormat(event.target.value as ImportFormat);
+                  setImportFormat(event.target.value as QuizImportFormat);
                   setImportErrors([]);
                 }}
               >
-                <option value="notebooklm">
-                  {t("NotebookLM Markdown / JSON", "NotebookLM Markdown / JSON")}
+                <option value="" disabled>
+                  {t("Select format", "Chọn định dạng")}
                 </option>
+                <option value="notebooklm">NotebookLM Markdown / JSON</option>
                 <option value="json">JSON</option>
                 <option value="csv">CSV</option>
               </select>
             </label>
-            <label className="space-y-1 text-sm font-medium">
-              <span>
-                {t(
-                  "Quiz title (used if imported content has no title)",
-                  "Tiêu đề Quiz (dùng khi nội dung nhập không có tiêu đề)",
-                )}
-              </span>
-              <Input
-                value={importTitle}
-                onChange={(event) => {
-                  setImportTitle(event.target.value);
-                  setImportErrors([]);
-                }}
-              />
-            </label>
-            <Textarea
-              rows={9}
-              value={importText}
-              onChange={(event) => {
-                setImportText(event.target.value);
-                setImportErrors([]);
-              }}
-              placeholder={t("Paste the Quiz content here…", "Dán nội dung Quiz vào đây…")}
-            />
-            <label className="inline-flex cursor-pointer items-center rounded-md border px-3 py-2 text-sm font-medium">
-              <Upload className="mr-1.5 size-4" aria-hidden="true" />
-              {t("Choose file", "Chọn tệp")}
-              <input
-                className="sr-only"
-                type="file"
-                accept=".json,.csv,.md,.txt,application/json,text/csv,text/markdown,text/plain"
-                onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  if (!file) return;
-                  setImportErrors([]);
-                  const extension = file.name.split(".").pop()?.toLowerCase();
-                  if (extension === "csv") setImportFormat("csv");
-                  else if (extension === "json") setImportFormat("json");
-                  else setImportFormat("notebooklm");
-                  if (!importTitle.trim()) setImportTitle(file.name.replace(/\.[^.]+$/, ""));
-                  void file.text().then(setImportText);
-                }}
-              />
-            </label>
-            {importErrors.length > 0 && (
-              <ul
-                role="alert"
-                className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
-              >
-                {importErrors.map((item, index) => {
-                  const text =
-                    item &&
-                    typeof item === "object" &&
-                    "en" in item &&
-                    "vi" in item &&
-                    typeof (item as { en: unknown }).en === "string" &&
-                    typeof (item as { vi: unknown }).vi === "string"
-                      ? t((item as { en: string }).en, (item as { vi: string }).vi)
-                      : getLocalizedErrorMessage(item, locale);
-                  return <li key={`${text}-${index}`}>{text}</li>;
-                })}
-              </ul>
-            )}
-          </div>
+          )}
+          {importErrors.length > 0 && (
+            <ul
+              role="alert"
+              className="space-y-1 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs text-destructive"
+            >
+              {importErrors.map((item, index) => {
+                const text =
+                  item &&
+                  typeof item === "object" &&
+                  "en" in item &&
+                  "vi" in item &&
+                  typeof (item as { en: unknown }).en === "string" &&
+                  typeof (item as { vi: unknown }).vi === "string"
+                    ? t((item as { en: string }).en, (item as { vi: string }).vi)
+                    : getLocalizedErrorMessage(item, locale);
+                return <li key={`${text}-${index}`}>{text}</li>;
+              })}
+            </ul>
+          )}
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => setImportOpen(false)}>
               {t("Cancel", "Hủy")}
             </Button>
-            <Button type="button" disabled={!importText.trim()} onClick={submitImportedQuiz}>
+            <Button
+              type="button"
+              disabled={!importText.trim() || !importFormat}
+              onClick={submitImportedQuiz}
+            >
               {t("Import Quiz", "Nhập Quiz")}
             </Button>
           </DialogFooter>

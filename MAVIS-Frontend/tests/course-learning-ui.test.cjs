@@ -1031,6 +1031,7 @@ test("Quiz builder supports manual types, hierarchical theory-lesson selection, 
 
 test("quiz import parser validates JSON and CSV into typed questions", () => {
   const {
+    detectQuizImportFormat,
     parseQuizJson,
     parseQuizCsv,
     quizToCsv,
@@ -1107,6 +1108,19 @@ test("quiz import parser validates JSON and CSV into typed questions", () => {
   assert.deepEqual(csv.errors, []);
   assert.equal(csv.draft.questions[0].correctOption, 1);
   assert.match(quizToCsv(csv.draft.questions), /SINGLE_CHOICE/);
+  assert.equal(
+    detectQuizImportFormat(JSON.stringify({ questions: [{ prompt: "Pick", options: ["A", "B"] }] })),
+    "json",
+  );
+  assert.equal(
+    detectQuizImportFormat('type,prompt,options,correct\nSINGLE_CHOICE,Pick,"A|B",1'),
+    "csv",
+  );
+  assert.equal(
+    detectQuizImportFormat("1. Pick one\nA. First\nB. Second\nAnswer: A"),
+    "notebooklm",
+  );
+  assert.equal(detectQuizImportFormat("just an ambiguous note"), null);
 });
 
 test("Quiz Library replaces the active draft with imported content without saving it", () => {

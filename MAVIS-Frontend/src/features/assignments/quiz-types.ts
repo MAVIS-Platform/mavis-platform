@@ -1,5 +1,7 @@
 export type QuizQuestionType = "SINGLE_CHOICE" | "MULTI_CHOICE" | "TRUE_FALSE";
 
+export type QuizImportFormat = "notebooklm" | "json" | "csv";
+
 export type QuizQuestion = {
   id?: string;
   prompt: string;
@@ -18,6 +20,72 @@ export type QuizDraft = {
 };
 
 export const DEFAULT_PASS_PERCENT = 70;
+
+/**
+ * Detect a supported import format without changing the parser contract.
+ * Returning null keeps ambiguous input explicit so the UI can ask the user
+ * to choose a parser instead of silently guessing.
+ */
+export function detectQuizImportFormat(text: string): QuizImportFormat | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  const strippedFence = trimmed
+    .replace(/^```(?:json|markdown|md)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  try {
+    const parsed = JSON.parse(strippedFence) as unknown;
+    const root =
+      parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : { questions: parsed };
+    const entries = Array.isArray(root["questions"])
+      ? root["questions"]
+      : Array.isArray(root["quiz"])
+        ? root["quiz"]
+        : Array.isArray(parsed)
+          ? parsed
+          : [];
+    const hasNotebookLmShape = entries.some((entry) => {
+      if (!entry || typeof entry !== "object") return false;
+      const value = entry as Record<string, unknown>;
+      return ["answerOptions", "choices", "rationale", "isCorrect"].some((key) => key in value);
+    });
+    if (hasNotebookLmShape || Array.isArray(root["quiz"])) return "notebooklm";
+    if (entries.length > 0) {
+      const hasQuizShape = entries.every(
+        (entry) =>
+          entry &&
+          typeof entry === "object" &&
+          ("prompt" in entry || "question" in entry) &&
+          ("options" in entry || "choices" in entry),
+      );
+      if (hasQuizShape) return "json";
+    }
+  } catch {
+    // Continue with CSV and NotebookLM Markdown detection.
+  }
+
+  const lines = trimmed.split(/\r?\n/).filter((line) => line.trim());
+  if (lines.length >= 2 && lines.some((line) => line.includes(","))) {
+    const header = lines[0]!.split(",").map((value) => value.trim().toLowerCase());
+    if (header.includes("prompt") || header.includes("type") || lines[1]!.split(",").length >= 4)
+      return "csv";
+  }
+
+  const hasQuestion = lines.some((line) =>
+    /^(?:#{1,4}\s*)?(?:\*\*)?(?:(?:Question|Câu)\s+\d+|\d+[.)])\s*[:.-]?/i.test(line.trim()),
+  );
+  const hasAnswer = lines.some(
+    (line) =>
+      /^(?:[-*]\s*)?(?:\*\*)?[A-Ha-h][.)]\s+/.test(line.trim()) ||
+      /^[-*]?\s*\[[xX ]\]/.test(line.trim()) ||
+      /^(?:\*\*)?(?:Answer|Correct|Đáp án)/i.test(line.trim()),
+  );
+  return hasQuestion && hasAnswer ? "notebooklm" : null;
+}
 
 export function emptyQuestion(type: QuizQuestionType = "SINGLE_CHOICE"): QuizQuestion {
   if (type === "TRUE_FALSE") {
